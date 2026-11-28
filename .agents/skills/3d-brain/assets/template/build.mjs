@@ -8,7 +8,7 @@ import {readCodexMemories} from './codex-memory.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const blocked = new Set(['.git','node_modules','dist','build','archives','archive','tmp','audits','data','assets','scripts','tests','examples']);
 const slash = (s) => s.split(path.sep).join('/');
-const key = (s) => String(s).toLowerCase().replace(/\.(md|txt)$/i,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const key = (s) => String(s).toLowerCase().replace(/\.(md|mdx|txt)$/i,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const heading = (s) => s.match(/^#\s+(.+)$/m)?.[1]?.trim();
 const hash = (s) => createHash('sha256').update(s).digest('hex').slice(0,12);
 const within = (file,root) => file === root || file.startsWith(root+path.sep);
@@ -51,7 +51,7 @@ export async function buildGraph(configFile = path.join(HERE,'brain.config.json'
   async function walk(dir,source,base=dir) {
     const stat = await fs.lstat(dir);
     if (stat.isSymbolicLink()) { warnings.push(`Skipped symbolic link: ${slash(dir)}`); return; }
-    if (stat.isFile()) { if (/\.(md|txt)$/i.test(dir)) await add(dir,source); return; }
+    if (stat.isFile()) { if (/\.(md|mdx|txt)$/i.test(dir)) await add(dir,source); return; }
     if (!stat.isDirectory() || within(await fs.realpath(dir),HERE)) return;
     for (const e of (await fs.readdir(dir,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))) {
       if (records.size >= config.maxNodes) return;
@@ -59,7 +59,7 @@ export async function buildGraph(configFile = path.join(HERE,'brain.config.json'
       const file = path.join(dir,e.name), rel = slash(path.relative(base,file));
       if ((source.exclude||[]).some((x)=>rel === x || rel.startsWith(x.replace(/\/$/,'')+'/'))) continue;
       if (e.isDirectory()) await walk(file,source,base);
-      else if (/\.(md|txt)$/i.test(e.name)) await add(file,source);
+      else if (/\.(md|mdx|txt)$/i.test(e.name)) await add(file,source);
     }
   }
   for (const source of config.sources) for (const p of source.paths) {

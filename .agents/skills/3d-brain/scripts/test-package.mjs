@@ -6,7 +6,7 @@ import http from 'node:http';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
-import {validateConfig} from '../assets/template/config.mjs';
+import {validateConfig,hueOf} from '../assets/template/config.mjs';
 import {planGrowth,growthPosition} from '../assets/template/src/growth.js';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const keep=process.argv.includes('--keep');
@@ -18,6 +18,17 @@ const write=async(name,body)=>{await fs.mkdir(path.dirname(path.join(root,name))
 let child;
 try{
   assert.throws(()=>validateConfig({name:'',sources:[]}),/name/);
+  assert.throws(()=>validateConfig({name:'Test',sources:[]}),/at least one/);
+  const many=(n)=>validateConfig({name:'Test',sources:Array.from({length:n},(_,i)=>({id:`s${i}`,label:`S${i}`,paths:['a']}))}).sources.map((s)=>s.color);
+  assert.deepEqual(many(30).slice(0,12),many(12));
+  assert.equal(new Set(many(30)).size,30);
+  assert.ok(many(30).every((c)=>/^#[0-9A-F]{6}$/.test(c)));
+  const mixed=validateConfig({name:'Test',sources:[{id:'a',label:'A',paths:['a']},{id:'b',label:'B',paths:['b'],color:'#38bdf8'},{id:'c',label:'C',paths:['c'],color:'#808080'}]}).sources.map((s)=>s.color);
+  assert.notEqual(mixed[0].toUpperCase(),'#38BDF8');
+  assert.match(mixed[0],/^#[0-9A-F]{6}$/);
+  const late=validateConfig({name:'Test',sources:[{id:'a',label:'A',paths:['a']},{id:'b',label:'B',paths:['b']},{id:'c',label:'C',paths:['c'],color:'#38bdf8'}]}).sources.map((s)=>hueOf(s.color));
+  const hueGap=(a,b)=>Math.min(Math.abs(a-b),360-Math.abs(a-b));
+  assert.ok(hueGap(late[0],late[1])>30&&hueGap(late[0],late[2])>30,`generated hue ${late[0]} sits beside ${late[1]} or ${late[2]}`);
   assert.throws(()=>validateConfig({name:'Test',sources:[{id:'same',label:'A',paths:['a']},{id:'same',label:'B',paths:['b']}]}),/unique/);
   const config={name:'Atlas Brain',port:4641,sources:[
     {id:'strategy',label:'Strategy',paths:['context']},
@@ -85,8 +96,11 @@ try{
   }
   for(const url of ['/brain.config.json','/setup.json','/build.mjs','/api/node?id=../../outside.md','/api/node?id='+encodeURIComponent(path.join(root,'outside.md'))])assert.equal((await fetch(base+url)).status,404,url);
   assert.equal((await fetch(base+'/api/graph',{headers:{Origin:'https://example.com'}})).status,403);
-  const badHost=await new Promise((resolve,reject)=>{const request=http.get(base+'/api/graph',{headers:{Host:'example.com'}},res=>{res.resume();resolve(res.statusCode);});request.on('error',reject);});
-  assert.equal(badHost,403);
+  const statusWith=(headers)=>new Promise((resolve,reject)=>{const request=http.get(base+'/api/graph',{headers},res=>{res.resume();resolve(res.statusCode);});request.on('error',reject);});
+  assert.equal(await statusWith({'Sec-Fetch-Site':'cross-site'}),403);
+  assert.equal(await statusWith({'Sec-Fetch-Site':'same-site'}),403);
+  assert.equal(await statusWith({'Sec-Fetch-Site':'same-origin'}),200);
+  assert.equal(await statusWith({Host:'example.com'}),403);
   for(const [file,body]of Object.entries(originals))assert.equal(await fs.readFile(path.join(root,file),'utf8'),body);
   const bundle=await fs.readFile(path.join(app,'dist/app.js'),'utf8');
   assert.ok(!/C:\\\\Users\\\\Nate|Herk Brain|Nate only|FIREFLIES_API/i.test(bundle));

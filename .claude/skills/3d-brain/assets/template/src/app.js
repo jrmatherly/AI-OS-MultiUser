@@ -991,6 +991,10 @@ function wireUi() {
     const open = document.body.classList.toggle('sources-open');
     $('btn-sources').setAttribute('aria-expanded', String(open));
   });
+  $('legend-toggle').addEventListener('click', () => {
+    const open = !$('legend').classList.toggle('collapsed');
+    $('legend-toggle').setAttribute('aria-expanded', String(open));
+  });
   motionPreference.addEventListener('change', () => { stopDemo(); setMotion(!motionPreference.matches); });
   $('btn-rotate').addEventListener('click', () => {
     setMotion(!autoRotate);
