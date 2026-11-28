@@ -77,7 +77,7 @@ The kit includes setup, ongoing context interviews, routing, verification, a wee
 
 | Skill | Type | When to run |
 |---|---|---|
-| `/onboard` | Setup wizard (one-time) | Day 1, immediately after clone. 7-question interview. Generates the Day-1 file set and fills the shared `CLAUDE.md` and `AGENTS.md` manuals. |
+| `/onboard` | Setup wizard (one-time) | Day 1, immediately after clone. 7-question interview. Generates the Day-1 file set and fills the operating manual, `AGENTS.md`. |
 | `/grill-me` | Saved context interview | Any time you want to unpack a plan or add more context. Asks one question at a time and saves every answer to `brainstorms/`. |
 | `/audit` | Evidence-based check | After setup, after a meaningful fix, and weekly while building. Checks routing, freshness, and Claude/Codex compatibility, scores verified reliability, and automatically saves a dated report. |
 | `/link` | Routing helper | When adding a project, file, folder, or important source. Adds the smallest useful manual/index route and checks it resolves. |
@@ -118,7 +118,7 @@ The complete [skill package](.claude/skills/3d-brain/README.md) includes source 
 
 The six skills are also installed under `.agents/skills/`. Use the skill picker (`/skills` in Codex CLI or the IDE extension), or type `$` and select `audit`, `link`, `onboard`, `level-up`, `grill-me`, or `3d-brain`. Codex normally detects skill updates automatically; restart it if the list does not refresh.
 
-`.claude/skills/` remains the authoring source. After editing a skill, run `bash scripts/sync-codex-skills.sh <skill-name>` to regenerate its Codex copy, supporting files, and menu metadata. The onboard intake template and level-up framework travel with their skills; existing projects retain their own canonical context routes.
+`.claude/skills/` remains the authoring source. In Claude Code, hooks in `.claude/settings.json` regenerate a skill's Codex copy after each edit and block edits to the copy; they need `jq` and do nothing without it. Anywhere else, run `bash scripts/sync-codex-skills.sh <skill-name>` after editing a skill to regenerate its Codex copy, supporting files, and menu metadata. The onboard intake template and level-up framework travel with their skills; existing projects retain their own canonical context routes.
 
 ### First-time setup
 
@@ -136,8 +136,8 @@ The six skills are also installed under `.agents/skills/`. Use the skill picker 
 ```
 AIS-OS/
 ├── README.md
-├── CLAUDE.md                        ← Shared operating manual for Claude Code
-├── AGENTS.md                        ← Matching operating manual for Codex
+├── CLAUDE.md                        ← One line: imports AGENTS.md for Claude Code
+├── AGENTS.md                        ← The operating manual, read by Claude Code and Codex
 ├── EXPANSIONS.md                    ← What to add as you grow
 ├── LICENSE
 ├── .gitignore
@@ -154,6 +154,8 @@ AIS-OS/
 ├── scripts/sync-codex-skills.sh      ← Regenerates the Codex skill copies
 ├── .agents/skills/                  ← Codex copies of all six skills and supporting files
 └── .claude/
+    ├── settings.json                ← Skill-mirror hooks and the .env read deny
+    ├── rules/skills.md              ← Skill authoring rule
     └── skills/
         ├── onboard/SKILL.md
         ├── audit/SKILL.md

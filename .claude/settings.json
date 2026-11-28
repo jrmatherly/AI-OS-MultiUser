@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v jq >/dev/null || exit 0; jq -e --arg d \"$CLAUDE_PROJECT_DIR/.agents/skills/\" '(.tool_input.file_path // \"\") | startswith($d) | not' >/dev/null || { echo 'Blocked: .agents/skills is a generated mirror. Edit .claude/skills instead; it syncs automatically.' >&2; exit 2; }"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v jq >/dev/null || exit 0; n=$(jq -r --arg d \"$CLAUDE_PROJECT_DIR/.claude/skills/\" '(.tool_input.file_path // \"\") | select(startswith($d)) | ltrimstr($d) | capture(\"^(?<n>[^/]+)/\").n // empty'); [ -z \"$n\" ] || bash \"$CLAUDE_PROJECT_DIR\"/scripts/sync-codex-skills.sh \"$n\""
+          }
+        ]
+      }
+    ]
+  }
+}

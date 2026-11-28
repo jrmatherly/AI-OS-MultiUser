@@ -18,7 +18,7 @@ The AIOS structure should look like a small, well-run business. Not a hoarder's 
 | `connections.md` | Registry of every system your AIOS can reach. |
 | `.claude/skills/` | Your skills: `/onboard`, `/audit`, `/level-up`, `/link`, `/grill-me`, `/3d-brain`. Add more only when they solve a real need. |
 | `aios-intake.md` | Source-of-truth for `/onboard`. Edit and re-run any time. |
-| `CLAUDE.md` | Root operating manual. Filled by `/onboard`. Edit when your role/voice changes. |
+| `AGENTS.md` | Root operating manual. Filled by `/onboard`. Edit when your role/voice changes. `CLAUDE.md` only imports it. |
 
 ---
 
@@ -46,7 +46,7 @@ When each surface gets routinely touched:
 - `references/sops/` — when a process gets re-run by someone new, write the SOP
 - `connections.md` — every time a new tool gets wired in, add a row
 - `references/{tool}-api.md` — same time as `connections.md` update; capture the API once
-- `CLAUDE.md` — quarterly review; rewrite the persona/priorities section after `/level-up` Q90
+- `AGENTS.md` — quarterly review; rewrite the persona/priorities section after `/level-up` Q90
 
 ---
 
@@ -59,7 +59,7 @@ Anti-patterns. These look helpful but rot the structure:
 - **Don't add `notes/`, `misc/`, `tmp/`, or `inbox/`.** Graveyards. Use `archives/` if it's old, write a real file in the right place if it's new.
 - **Don't pre-create folders you don't need yet.** Empty folders are noise. The AIOS will tell you when it's time.
 - **Don't have parallel `decisions.md` and `decisions/log.md`.** Pick one. The kit ships `decisions/log.md`.
-- **Don't fork your operating manual.** One `CLAUDE.md` at the root. Sub-OS folders can have their own scoped CLAUDE.md, but the root is canonical.
+- **Don't fork your operating manual.** One `AGENTS.md` at the root, imported by `CLAUDE.md`. Sub-OS folders can have their own scoped manual, but the root is canonical.
 
 ---
 
