@@ -13,7 +13,7 @@ const hslHex = (h,s,l) => {
   const f = (n) => { const k = (n + h/30) % 12; return Math.round(255 * (l - a * Math.max(-1,Math.min(k-3,9-k,1)))).toString(16).padStart(2,'0'); };
   return `#${f(0)}${f(8)}${f(4)}`.toUpperCase();
 };
-// Past the hand-picked palette, take the hue farthest from every color already in use.
+// When a category's palette color is missing or already taken, take the hue farthest from every color in use.
 // shortcut: 360 x used per pick, about 2 s at 1,000 categories; index the hues if a brain ever gets that large.
 export function nextColor(used) {
   const hues = used.map(hueOf).filter((h) => h !== null);

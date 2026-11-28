@@ -460,10 +460,8 @@ kbd {
 .legend-title:focus-visible { outline:1px solid #67e8f9; outline-offset:4px; }
 .legend-chevron { font-size:12px; transition:transform .15s; }
 .legend:not(.collapsed) .legend-chevron { transform:rotate(90deg); }
-@media (min-width:901px) {
-  .legend.collapsed > :not(.legend-title) { display:none; }
-  .legend.collapsed .legend-title { margin-bottom:0; }
-}
+.legend.collapsed > :not(.legend-title) { display:none; }
+.legend.collapsed .legend-title { margin-bottom:0; }
 .legend-item { width:100%; border:0; background:none; color:inherit; text-align:left; padding:6px; }
 .legend-label { font-size:12px; }
 .legend-count { font-size:11px; }

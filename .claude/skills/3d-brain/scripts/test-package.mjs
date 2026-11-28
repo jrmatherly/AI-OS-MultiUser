@@ -26,6 +26,7 @@ try{
   const mixed=validateConfig({name:'Test',sources:[{id:'a',label:'A',paths:['a']},{id:'b',label:'B',paths:['b'],color:'#38bdf8'},{id:'c',label:'C',paths:['c'],color:'#808080'}]}).sources.map((s)=>s.color);
   assert.notEqual(mixed[0].toUpperCase(),'#38BDF8');
   assert.match(mixed[0],/^#[0-9A-F]{6}$/);
+  assert.deepEqual(mixed.slice(1),['#38bdf8','#808080']);
   const late=validateConfig({name:'Test',sources:[{id:'a',label:'A',paths:['a']},{id:'b',label:'B',paths:['b']},{id:'c',label:'C',paths:['c'],color:'#38bdf8'}]}).sources.map((s)=>hueOf(s.color));
   const hueGap=(a,b)=>Math.min(Math.abs(a-b),360-Math.abs(a-b));
   assert.ok(hueGap(late[0],late[1])>30&&hueGap(late[0],late[2])>30,`generated hue ${late[0]} sits beside ${late[1]} or ${late[2]}`);
@@ -40,6 +41,8 @@ try{
   const originals={
     'context/compass.md':'# Strategy Compass\n\nDirection for a fictional studio. [[Studio Atlas]] and [Launch Plan](../projects/a/plan.md).',
     'studio/atlas.md':'# Studio Atlas\n\nCreative work supported by [[Strategy Compass]].',
+    'studio/guide.mdx':'# Field Guide\n\nAn MDX note linking to [[Strategy Compass]].',
+    'studio/atlas-notes.md':'# Atlas Notes\n\nSee [[guide]].',
     'projects/a/plan.md':'# Launch Plan\n\nLinks to [[Studio Atlas]].',
     'projects/b/plan.md':'# Delivery Plan\n\nLinks to [[Strategy Compass]].',
     'memory/memory_summary.md':'# Working preferences\n\nUse [[Strategy Compass]] for priorities.',
@@ -65,12 +68,14 @@ try{
   const {graph,records}=await buildGraph();
   assert.equal(graph.brain.name,'Atlas Brain');
   assert.equal(graph.sources.length,5);
-  assert.equal(graph.nodes.length,process.argv.includes('--demo')?188:8);
+  assert.equal(graph.nodes.length,process.argv.includes('--demo')?190:10);
   const ids=new Set(graph.nodes.map(n=>n.id));assert.equal(ids.size,graph.nodes.length);
   for(const edge of graph.links){assert.ok(ids.has(edge.source));assert.ok(ids.has(edge.target));}
   assert.equal(graph.nodes.filter(n=>n.path.endsWith('/plan.md')).length,2);
   const compass=graph.nodes.find(n=>n.title==='Strategy Compass');
   assert.equal(compass.linkTargets['../projects/a/plan.md'],graph.nodes.find(n=>n.title==='Launch Plan').id);
+  const guide=graph.nodes.find(n=>n.path.endsWith('guide.mdx'));assert.equal(guide?.title,'Field Guide');
+  assert.ok(graph.links.some(l=>l.source===graph.nodes.find(n=>n.title==='Atlas Notes').id&&l.target===guide.id),'[[guide]] must resolve to guide.mdx');
   assert.ok(graph.warnings.some(w=>w.includes('not-created-yet')));
   assert.ok(!JSON.stringify(graph).includes('SENTINEL'));
   const fakePositions=graph.nodes.map((n,i)=>({...n,x:i+1,y:i%7,z:i%9}));
@@ -100,6 +105,7 @@ try{
   assert.equal(await statusWith({'Sec-Fetch-Site':'cross-site'}),403);
   assert.equal(await statusWith({'Sec-Fetch-Site':'same-site'}),403);
   assert.equal(await statusWith({'Sec-Fetch-Site':'same-origin'}),200);
+  assert.equal(await statusWith({'Sec-Fetch-Site':'none'}),200);
   assert.equal(await statusWith({Host:'example.com'}),403);
   for(const [file,body]of Object.entries(originals))assert.equal(await fs.readFile(path.join(root,file),'utf8'),body);
   const bundle=await fs.readFile(path.join(app,'dist/app.js'),'utf8');

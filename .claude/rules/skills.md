@@ -9,5 +9,5 @@ paths:
 - Write `.claude/skills/` paths inside skill markdown. The sync rewrites them for the mirror.
 - Keep `SKILL.md` under 500 lines. Move detail into `references/` in the skill folder and say when to read it.
 - The `description` says when to use the skill. A skill with side effects gets `disable-model-invocation: true`.
-- Add a skill only when it solves a real need, normally through `/level-up`. When one is added or retired, update the skill lists in `AGENTS.md` and `EXPANSIONS.md`.
+- Add a skill only when it solves a real need, normally through `/level-up`. When one is added or retired, update the skill lists in `AGENTS.md`, `EXPANSIONS.md`, `README.md` and rule 6 of `.claude/skills/onboard/SKILL.md`.
 - A retired skill moves to `archives/`. Never delete it.

@@ -54,10 +54,10 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Keeping two identical manuals and checking for differences. It works but keeps the duplication.
 
-**Consequence:** The hooks and the path rule apply in Claude Code only and need `jq`. Codex reads `AGENTS.md` and the mirror, with nothing enforced.
+**Consequence:** The hooks and the path rule apply in Claude Code only, and the hooks need `jq`. Codex reads `AGENTS.md` and the mirror, with nothing enforced.
 
 ## 2026-11-28 - 3D Brain hardening and limits
 
-**Decision:** The 3D Brain server rejects API requests a browser marks as cross-site or same-site. Renderer dependencies are updated and the bundle rebuilt. The 12-category cap is removed, with colors generated past the palette. The legend starts collapsed and scrolls, the smallest text is 11px, and `.mdx` files are read.
+**Decision:** The 3D Brain server rejects API requests a browser marks as cross-site or same-site. Renderer dependencies are updated and the bundle rebuilt. The 12-category cap is removed, with colors generated past the palette. On wide screens the legend starts collapsed and scrolls, the smallest text is 11px, and `.mdx` files are read.
 
 **Why:** A cross-site GET carries no `Origin` header, so the earlier check missed it. The pinned dompurify had published advisories. A larger AIOS passes 12 categories, and an open legend then covers the intro text.
