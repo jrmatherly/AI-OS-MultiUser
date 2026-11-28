@@ -1,6 +1,6 @@
 Third-party software notices for the bundled 3D Brain renderer.
 
---- 3d-force-graph 1.80.0 ---
+--- 3d-force-graph 1.80.2 ---
 MIT License
 
 Copyright (c) 2017 Vasco Asturiano
@@ -76,7 +76,7 @@ THE SOFTWARE.
 
 
 --- @types/trusted-types 2.0.7 ---
-    MIT License
+MIT License
 
     Copyright (c) Microsoft Corporation.
 
@@ -426,9 +426,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
---- dompurify 3.4.15 ---
-
-                                 Apache License
+--- dompurify 3.5.0 ---
+Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -745,7 +744,7 @@ licenses; we recommend you read them, as their terms may differ from the
 terms above.
 
 
---- marked 18.0.11 ---
+--- marked 18.3.0 ---
 # License information
 
 ## Contribution License Agreement
@@ -984,7 +983,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
---- three 0.185.1 ---
+--- three 0.187.0 ---
 The MIT License
 
 Copyright © 2010-2026 three.js authors
@@ -1077,4 +1076,3 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-

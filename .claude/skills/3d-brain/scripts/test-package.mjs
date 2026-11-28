@@ -6,7 +6,7 @@ import http from 'node:http';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
-import {validateConfig} from '../assets/template/config.mjs';
+import {validateConfig,hueOf} from '../assets/template/config.mjs';
 import {planGrowth,growthPosition} from '../assets/template/src/growth.js';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const keep=process.argv.includes('--keep');
@@ -18,6 +18,18 @@ const write=async(name,body)=>{await fs.mkdir(path.dirname(path.join(root,name))
 let child;
 try{
   assert.throws(()=>validateConfig({name:'',sources:[]}),/name/);
+  assert.throws(()=>validateConfig({name:'Test',sources:[]}),/at least one/);
+  const many=(n)=>validateConfig({name:'Test',sources:Array.from({length:n},(_,i)=>({id:`s${i}`,label:`S${i}`,paths:['a']}))}).sources.map((s)=>s.color);
+  assert.deepEqual(many(30).slice(0,12),many(12));
+  assert.equal(new Set(many(30)).size,30);
+  assert.ok(many(30).every((c)=>/^#[0-9A-F]{6}$/.test(c)));
+  const mixed=validateConfig({name:'Test',sources:[{id:'a',label:'A',paths:['a']},{id:'b',label:'B',paths:['b'],color:'#38bdf8'},{id:'c',label:'C',paths:['c'],color:'#808080'}]}).sources.map((s)=>s.color);
+  assert.notEqual(mixed[0].toUpperCase(),'#38BDF8');
+  assert.match(mixed[0],/^#[0-9A-F]{6}$/);
+  assert.deepEqual(mixed.slice(1),['#38bdf8','#808080']);
+  const late=validateConfig({name:'Test',sources:[{id:'a',label:'A',paths:['a']},{id:'b',label:'B',paths:['b']},{id:'c',label:'C',paths:['c'],color:'#38bdf8'}]}).sources.map((s)=>hueOf(s.color));
+  const hueGap=(a,b)=>Math.min(Math.abs(a-b),360-Math.abs(a-b));
+  assert.ok(hueGap(late[0],late[1])>30&&hueGap(late[0],late[2])>30,`generated hue ${late[0]} sits beside ${late[1]} or ${late[2]}`);
   assert.throws(()=>validateConfig({name:'Test',sources:[{id:'same',label:'A',paths:['a']},{id:'same',label:'B',paths:['b']}]}),/unique/);
   const config={name:'Atlas Brain',port:4641,sources:[
     {id:'strategy',label:'Strategy',paths:['context']},
@@ -29,6 +41,8 @@ try{
   const originals={
     'context/compass.md':'# Strategy Compass\n\nDirection for a fictional studio. [[Studio Atlas]] and [Launch Plan](../projects/a/plan.md).',
     'studio/atlas.md':'# Studio Atlas\n\nCreative work supported by [[Strategy Compass]].',
+    'studio/guide.mdx':'# Field Guide\n\nAn MDX note linking to [[Strategy Compass]].',
+    'studio/atlas-notes.md':'# Atlas Notes\n\nSee [[guide]].',
     'projects/a/plan.md':'# Launch Plan\n\nLinks to [[Studio Atlas]].',
     'projects/b/plan.md':'# Delivery Plan\n\nLinks to [[Strategy Compass]].',
     'memory/memory_summary.md':'# Working preferences\n\nUse [[Strategy Compass]] for priorities.',
@@ -54,12 +68,14 @@ try{
   const {graph,records}=await buildGraph();
   assert.equal(graph.brain.name,'Atlas Brain');
   assert.equal(graph.sources.length,5);
-  assert.equal(graph.nodes.length,process.argv.includes('--demo')?188:8);
+  assert.equal(graph.nodes.length,process.argv.includes('--demo')?190:10);
   const ids=new Set(graph.nodes.map(n=>n.id));assert.equal(ids.size,graph.nodes.length);
   for(const edge of graph.links){assert.ok(ids.has(edge.source));assert.ok(ids.has(edge.target));}
   assert.equal(graph.nodes.filter(n=>n.path.endsWith('/plan.md')).length,2);
   const compass=graph.nodes.find(n=>n.title==='Strategy Compass');
   assert.equal(compass.linkTargets['../projects/a/plan.md'],graph.nodes.find(n=>n.title==='Launch Plan').id);
+  const guide=graph.nodes.find(n=>n.path.endsWith('guide.mdx'));assert.equal(guide?.title,'Field Guide');
+  assert.ok(graph.links.some(l=>l.source===graph.nodes.find(n=>n.title==='Atlas Notes').id&&l.target===guide.id),'[[guide]] must resolve to guide.mdx');
   assert.ok(graph.warnings.some(w=>w.includes('not-created-yet')));
   assert.ok(!JSON.stringify(graph).includes('SENTINEL'));
   const fakePositions=graph.nodes.map((n,i)=>({...n,x:i+1,y:i%7,z:i%9}));
@@ -85,8 +101,12 @@ try{
   }
   for(const url of ['/brain.config.json','/setup.json','/build.mjs','/api/node?id=../../outside.md','/api/node?id='+encodeURIComponent(path.join(root,'outside.md'))])assert.equal((await fetch(base+url)).status,404,url);
   assert.equal((await fetch(base+'/api/graph',{headers:{Origin:'https://example.com'}})).status,403);
-  const badHost=await new Promise((resolve,reject)=>{const request=http.get(base+'/api/graph',{headers:{Host:'example.com'}},res=>{res.resume();resolve(res.statusCode);});request.on('error',reject);});
-  assert.equal(badHost,403);
+  const statusWith=(headers)=>new Promise((resolve,reject)=>{const request=http.get(base+'/api/graph',{headers},res=>{res.resume();resolve(res.statusCode);});request.on('error',reject);});
+  assert.equal(await statusWith({'Sec-Fetch-Site':'cross-site'}),403);
+  assert.equal(await statusWith({'Sec-Fetch-Site':'same-site'}),403);
+  assert.equal(await statusWith({'Sec-Fetch-Site':'same-origin'}),200);
+  assert.equal(await statusWith({'Sec-Fetch-Site':'none'}),200);
+  assert.equal(await statusWith({Host:'example.com'}),403);
   for(const [file,body]of Object.entries(originals))assert.equal(await fs.readFile(path.join(root,file),'utf8'),body);
   const bundle=await fs.readFile(path.join(app,'dist/app.js'),'utf8');
   assert.ok(!/C:\\\\Users\\\\Nate|Herk Brain|Nate only|FIREFLIES_API/i.test(bundle));

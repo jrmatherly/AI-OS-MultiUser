@@ -24,19 +24,19 @@ Fields:
 | `root` | AIOS root relative to the installed app's config. Scaffold sets this automatically. |
 | `port` | Local port, 1024–65535, default 4640. Check for conflicts. |
 | `maxNodes` | Scan cap, default 3000, maximum 10000. Reaching it produces an inventory notice. |
-| `sources` | 1–12 categories. |
+| `sources` | One or more categories, with no upper limit. Past about 20 the colors get hard to tell apart on the globe, and past a few hundred generated colors repeat. |
 | `sources[].id` | Unique lowercase ID beginning with a letter; letters, digits, and hyphens. |
 | `sources[].label` | User-facing category name. |
 | `sources[].paths` | Approved files/folders, relative to the AIOS root or explicit absolute/`~/` paths. No glob patterns. |
 | `sources[].type` | `markdown` (default) or `codex-memory`. |
-| `sources[].color` | Optional six-digit hex color; otherwise a distinct palette color is assigned. |
+| `sources[].color` | Optional six-digit hex color; otherwise one is assigned: a palette color for the first twelve, then the hue farthest from every color in use. An assigned color follows the category's position, so inserting or removing a category, or setting a color another category was assigned, can change it. Set `color` to pin one. |
 | `sources[].exclude` | Optional relative path prefixes beneath each selected directory. |
 | `sources[].staleDays` | Positive number, default 90. `null` disables stale flags for historical records. |
 | `sources[].obsidianVault` | Optional existing Obsidian vault name. Only use when the node paths are valid vault-relative paths. |
 
 ## Supported sources
 
-**Markdown:** recursively scans `.md` and `.txt`, reads simple scalar frontmatter (`title`, `name`, `description`, `type`, `updated`, `created`, `tags`), and resolves Markdown file links and wikilinks. The source's folder structure determines what is included, not an author's hardcoded wiki layout. Project index entries remain note text; actual project folders need to be selected to include their saved notes.
+**Markdown:** recursively scans `.md`, `.mdx` and `.txt`, reads simple scalar frontmatter (`title`, `name`, `description`, `type`, `updated`, `created`, `tags`), and resolves Markdown file links and wikilinks. The source's folder structure determines what is included, not an author's hardcoded wiki layout. Project index entries remain note text; actual project folders need to be selected to include their saved notes.
 
 Hidden directories, git, dependencies, archives, scratch, audit outputs, generated data, and the generated app itself are excluded. Symlinks are skipped during discovery scans. Files over 1 MB produce a notice. Navigation notes are listed in inventory rather than drawn. Choosing the same file twice does not duplicate its node.
 

@@ -23,6 +23,9 @@ const server=http.createServer(async(req,res)=>{
     if(req.method!=='GET') return send(res,405,{error:'Read-only server.'});
     const url=new URL(req.url,`http://127.0.0.1:${port}`);
     if(publicFiles.has(url.pathname)){const [file,type]=publicFiles.get(url.pathname);return send(res,200,await fs.readFile(path.join(HERE,file)),type);}
+    // A cross-site GET (an <img> on any web page) carries no Origin header, so the Origin check misses it. API routes only: a link from another site must still load the page. Browsers that send no Sec-Fetch-Site (Safari before 16.4) are not covered.
+    const site=req.headers['sec-fetch-site'];
+    if(site && site!=='same-origin' && site!=='none') return send(res,403,{error:'Cross-origin request rejected.'});
     if(url.pathname==='/api/graph') return send(res,200,(await load(url.searchParams.get('rebuild')==='1')).graph);
     if(url.pathname==='/api/node' || url.pathname==='/api/reveal') {
       const {records}=await load(), id=url.searchParams.get('id'), record=records.get(id);

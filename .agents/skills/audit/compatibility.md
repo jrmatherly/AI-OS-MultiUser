@@ -12,7 +12,7 @@ Required for every audit. Keep checks bounded and read-only. Inspect the runtime
 
 ## 2. Compare operating instructions
 
-1. Compare root `AGENTS.md` and `CLAUDE.md` when present, then sampled scoped overrides. Compare purpose, user preferences, source authority, routes, output locations, permissions, and workflow instructions.
+1. Compare root `AGENTS.md` and `CLAUDE.md` when present, then sampled scoped overrides. A `CLAUDE.md` that holds only an `@AGENTS.md` import is one shared manual, not a difference. Compare purpose, user preferences, source authority, routes, output locations, permissions, and workflow instructions.
 2. Classify each meaningful difference as shared guidance that agrees, an intentional runtime adaptation, a confirmed conflict/omission, or an unresolved difference. Whitespace and line endings are not behavioral conflicts. Enforce exact synchronization only when the project explicitly promises it; report harmless formatting drift as such.
 3. A missing manual is a migration defect only if the target runtime consequently lacks required guidance and no verified bridge/equivalent supplies it. Do not demand duplicate manuals from a single-runtime setup.
 4. Show both file/line references, the differing rules, the runtime affected, and the likely behavior. For omissions, cite the source rule plus the inspected destination section/file. Never invent a destination line for absent text.

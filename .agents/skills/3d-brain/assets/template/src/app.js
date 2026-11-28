@@ -991,6 +991,12 @@ function wireUi() {
     const open = document.body.classList.toggle('sources-open');
     $('btn-sources').setAttribute('aria-expanded', String(open));
   });
+  $('legend-toggle').addEventListener('click', () => {
+    const open = !$('legend').classList.toggle('collapsed');
+    $('legend-toggle').setAttribute('aria-expanded', String(open));
+  });
+  // Narrow layouts already hide the legend behind the Sources button, so it opens expanded there.
+  if (!matchMedia('(min-width:901px)').matches) $('legend-toggle').click();
   motionPreference.addEventListener('change', () => { stopDemo(); setMotion(!motionPreference.matches); });
   $('btn-rotate').addEventListener('click', () => {
     setMotion(!autoRotate);

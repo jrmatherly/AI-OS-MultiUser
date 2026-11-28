@@ -45,3 +45,19 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Decision:** Adapt Herk-2's grill-me skill for the student kit and ship matching Claude/Codex packages. Save every answer to brainstorms/, preserve resumable Q&A history, and update canonical context only with confirmed facts during requested context-building sessions.
 
 **Why:** Onboarding is an initial snapshot. Ongoing interviews capture changing priorities, decisions, and preferences while keeping tentative ideas distinct from current business facts.
+
+## 2026-11-28 - One operating manual, enforced skill mirror
+
+**Decision:** `AGENTS.md` is the single operating manual and `CLAUDE.md` holds only an `@AGENTS.md` import. `.claude/settings.json` adds two hooks (block edits to `.agents/skills/`, sync a skill to the mirror after each edit under `.claude/skills/`) and denies reading `.env` and `.env.local`. One path-scoped rule, `.claude/rules/skills.md`, covers skill authoring.
+
+**Why:** When both files exist Claude Code reads only `CLAUDE.md`, so two hand-synced copies drift unseen. The generated mirror is a rule with no exceptions, which is what a hook is for. Would change if a runtime that reads neither file needs its own manual.
+
+**Alternatives considered:** Keeping two identical manuals and checking for differences. It works but keeps the duplication.
+
+**Consequence:** The hooks and the path rule apply in Claude Code only, and the hooks need `jq`. Codex reads `AGENTS.md` and the mirror, with nothing enforced.
+
+## 2026-11-28 - 3D Brain hardening and limits
+
+**Decision:** The 3D Brain server rejects API requests a browser marks as cross-site or same-site. Renderer dependencies are updated and the bundle rebuilt. The 12-category cap is removed, with colors generated past the palette. On wide screens the legend starts collapsed and scrolls, the smallest text is 11px, and `.mdx` files are read.
+
+**Why:** A cross-site GET carries no `Origin` header, so the earlier check missed it. The pinned dompurify had published advisories. A larger AIOS passes 12 categories, and an open legend then covers the intro text.

@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v jq >/dev/null || exit 0; jq -e --arg d \"$CLAUDE_PROJECT_DIR/.agents/skills/\" '(.tool_input.file_path // \"\") | ascii_downcase | startswith($d | ascii_downcase) | not' >/dev/null || { echo 'Blocked: .agents/skills is a generated mirror. Edit .claude/skills instead; it syncs automatically.' >&2; exit 2; }"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v jq >/dev/null || { grep -q '/\\.claude/skills/' && echo 'jq is missing, so the skill mirror was not synced. Run scripts/sync-codex-skills.sh.' >&2 && exit 1; exit 0; }; n=$(jq -r --arg d \"$CLAUDE_PROJECT_DIR/.claude/skills/\" '(.tool_input.file_path // \"\") | select(startswith($d)) | ltrimstr($d) | capture(\"^(?<n>[^/]+)/\").n // empty'); [ -z \"$n\" ] || bash \"$CLAUDE_PROJECT_DIR\"/scripts/sync-codex-skills.sh \"$n\" >&2 || { echo \"Skill mirror sync failed for $n. Run scripts/sync-codex-skills.sh $n and fix what it reports.\" >&2; exit 2; }"
+          }
+        ]
+      }
+    ]
+  }
+}
