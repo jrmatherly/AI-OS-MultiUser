@@ -70,7 +70,8 @@ const statements = [
       primary key (note_id, revision),
       check (revision >= 1),
       check ((body is null) <> (ciphertext is null)),
-      check ((ciphertext is null) = (nonce is null))
+      check ((ciphertext is null) = (nonce is null)),
+      check (nonce is null or octet_length(nonce) = 12)
     )`,
   // Moving a note would carry its revisions, plaintext included, to readers of
   // the new scope, so scope, team and owner are fixed at insert.

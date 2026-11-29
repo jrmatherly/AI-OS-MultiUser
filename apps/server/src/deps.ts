@@ -1,5 +1,5 @@
-import type { AuditSink, Config, Db } from "@aios/core";
-import type { Auth, KeyBus } from "./auth/auth.js";
+import type { AuditSink, Config, Db, KeyBus } from "@aios/core";
+import type { Auth } from "./auth/auth.js";
 import type { Mailer } from "./auth/mail.js";
 
 export type ServerDeps = {

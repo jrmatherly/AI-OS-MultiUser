@@ -35,8 +35,36 @@ export type NoteRevisionsTable = {
   size: number;
 };
 
+/** Every `wrapped_dek` is the client's wrap of the data key, wrapped again under the pepper. */
+export type UserKeysTable = {
+  user_id: string;
+  wrapped_dek: Uint8Array;
+  kdf_salt: Uint8Array;
+  /** `KdfParams` as JSON. */
+  kdf_params: unknown;
+  verifier: Uint8Array;
+  verifier_nonce: Uint8Array;
+  created_at: CreatedAt;
+  rotated_at: ColumnType<
+    Date | null,
+    Date | string | null,
+    Date | string | null
+  >;
+};
+
+/** `proof_hash` is the SHA-256 of the code's proof. */
+export type RecoveryCodesTable = {
+  user_id: string;
+  idx: number;
+  wrapped_dek: Uint8Array;
+  proof_hash: Uint8Array;
+  used_at: ColumnType<Date | null, Date | string | null, Date | string | null>;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type AppSchema = {
   "app.notes": NotesTable;
   "app.note_revisions": NoteRevisionsTable;
+  "app.user_keys": UserKeysTable;
+  "app.recovery_codes": RecoveryCodesTable;
 };

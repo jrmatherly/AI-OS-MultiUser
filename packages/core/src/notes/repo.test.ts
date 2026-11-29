@@ -77,7 +77,7 @@ forEachEngine(
         ctx.db,
         sql`
           insert into app.note_revisions (note_id, revision, author_id, ciphertext, nonce, size)
-          values (${id}, 1, ${ownerId}, decode('00', 'hex'), decode('01', 'hex'), 1)`,
+          values (${id}, 1, ${ownerId}, decode('00', 'hex'), decode(repeat('01', 12), 'hex'), 1)`,
       );
       return id;
     };

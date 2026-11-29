@@ -3,11 +3,12 @@ import {
   type Config,
   createAuditSink,
   type Db,
+  type KeyBus,
   loadConfig,
   openDatabase,
 } from "@aios/core";
 import { serve } from "@hono/node-server";
-import { createAuth, type KeyBus } from "./auth/auth.js";
+import { createAuth } from "./auth/auth.js";
 import { prepareBootstrap } from "./auth/bootstrap.js";
 import { createMailer } from "./auth/mail.js";
 import type { ServerDeps } from "./deps.js";

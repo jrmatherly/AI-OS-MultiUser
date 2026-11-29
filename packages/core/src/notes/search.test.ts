@@ -255,7 +255,7 @@ forEachEngine(
           ctx.db,
           sql`
             insert into app.note_revisions (note_id, revision, author_id, ciphertext, nonce, size)
-            values (${personal}, 1, 'alice', decode('00', 'hex'), decode('01', 'hex'), 1)`,
+            values (${personal}, 1, 'alice', decode('00', 'hex'), decode(repeat('01', 12), 'hex'), 1)`,
         );
         expect(await owner(alice, "dingolark")).toEqual([]);
         expect(await owner(bob, "dingolark")).toEqual([]);

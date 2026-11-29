@@ -1,6 +1,6 @@
+import type { KeyBus } from "@aios/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { KeyBus } from "../auth/auth.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { adminRoutes } from "./routes/admin.js";

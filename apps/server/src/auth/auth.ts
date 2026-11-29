@@ -3,6 +3,7 @@ import {
   ConfigError,
   type Db,
   isLocalhost,
+  type KeyBus,
   sql,
   withSystem,
 } from "@aios/core";
@@ -24,11 +25,6 @@ import {
 } from "./access.js";
 import type { Mailer } from "./mail.js";
 import { buildSso, type SsoAuth } from "./sso-rules.js";
-
-export type KeyBus = {
-  dropSession(sessionId: string): void;
-  dropUser(userId: string): void;
-};
 
 export type AuditSink = (event: {
   type: string;

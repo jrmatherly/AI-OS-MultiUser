@@ -2,6 +2,7 @@ import {
   type Actor,
   type Config,
   createAuditSink,
+  type KeyBus,
   sql,
   withSystem,
 } from "@aios/core";
@@ -14,7 +15,7 @@ import {
 import type { User } from "better-auth";
 import type { Hono } from "hono";
 import { beforeAll } from "vitest";
-import { type Auth, createAuth, type KeyBus } from "../auth/auth.js";
+import { type Auth, createAuth } from "../auth/auth.js";
 import type { Mailer } from "../auth/mail.js";
 import type { ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";

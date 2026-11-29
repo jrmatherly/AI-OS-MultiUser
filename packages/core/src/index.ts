@@ -15,6 +15,15 @@ export {
 export { type Config, loadConfig } from "./config/config.js";
 export { ConfigError, isLocalhost, readEnv } from "./config/env.js";
 export { type OidcProvider, parseProviders } from "./config/providers.js";
+export {
+  DecryptError,
+  type NoteAad,
+  openNote,
+  type PersonalPayload,
+  type Sealed,
+  sealNote,
+} from "./crypto/aead.js";
+export { pepperUnwrap, pepperWrap } from "./crypto/pepper.js";
 export { type Db, openDatabase } from "./db/connect.js";
 export { migrate } from "./db/migrate.js";
 export {
@@ -26,6 +35,25 @@ export {
   withSystem,
   withUser,
 } from "./db/tx.js";
+export type { KdfParams } from "./keys/kdf-params.js";
+export {
+  type Caller,
+  createUnlockStore,
+  type KeyBus,
+  type UnlockStore,
+} from "./keys/unlock-store.js";
+export {
+  checkDek,
+  loadKeyMaterial,
+  NoUserKeyError,
+  RecoveryProofError,
+  RecoveryUsedError,
+  remainingRecoveryCodes,
+  replaceUserKeyWrap,
+  saveUserKey,
+  sealVerifier,
+  takeRecoveryWrap,
+} from "./keys/user-keys.js";
 export {
   createNote,
   deleteNote,

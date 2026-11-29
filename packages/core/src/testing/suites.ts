@@ -67,8 +67,8 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
           (${note.org}, 1, ${u.alice}, 'org', null, null, 3),
           (${note.t1}, 1, ${u.alice}, 't1', null, null, 2),
           (${note.t2}, 1, ${u.bob}, 't2', null, null, 2),
-          (${note.alice}, 1, ${u.alice}, null, decode('00', 'hex'), decode('01', 'hex'), 1),
-          (${note.bob}, 1, ${u.bob}, null, decode('00', 'hex'), decode('01', 'hex'), 1)`,
+          (${note.alice}, 1, ${u.alice}, null, decode('00', 'hex'), decode(repeat('01', 12), 'hex'), 1),
+          (${note.bob}, 1, ${u.bob}, null, decode('00', 'hex'), decode(repeat('01', 12), 'hex'), 1)`,
     );
   });
 
@@ -328,7 +328,7 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     const r = await rolledBack(u.alice, (trx) =>
       sql`
         update app.note_revisions
-        set ciphertext = decode('02', 'hex'), nonce = decode('03', 'hex')
+        set ciphertext = decode('02', 'hex'), nonce = decode(repeat('03', 12), 'hex')
         where note_id = ${note.alice} returning note_id`.execute(trx),
     );
     expect(r?.rows).toEqual([{ note_id: note.alice }]);
