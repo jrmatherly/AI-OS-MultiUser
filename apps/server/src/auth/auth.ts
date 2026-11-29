@@ -168,7 +168,8 @@ export function createAuth(deps: {
       organization({
         ac: orgAc,
         roles: orgRoles,
-        teams: { enabled: true },
+        // A team grants team-scope knowledge, so the creator joins none by default.
+        teams: { enabled: true, defaultTeam: { enabled: false } },
         organizationLimit: 1,
         disableOrganizationDeletion: true,
         invitationExpiresIn: 604800,

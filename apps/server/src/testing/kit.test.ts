@@ -9,19 +9,27 @@ import {
 } from "./kit.js";
 
 forEachServerEngine("server test kit", (get) => {
-  it("the kit seeds five users with the stated roles and teams", async () => {
+  it("the kit seeds six users with the stated roles and teams", async () => {
     const kit = get();
-    const { admin, alice, bob, carol, mallory } = kit.users;
+    const { owner, admin, alice, bob, carol, mallory } = kit.users;
     const { t1, t2 } = kit.teams;
-    const all = [admin, alice, bob, carol, mallory];
+    const all = [owner, admin, alice, bob, carol, mallory];
     expect(await Promise.all(all.map((u) => orgRoleOf(kit, u.email)))).toEqual([
+      "owner",
       "admin",
       "editor",
       "member",
       "member",
       null,
     ]);
-    expect(all.map((u) => u.actor.teamIds)).toEqual([[], [t1], [t2], [t1], []]);
+    expect(all.map((u) => u.actor.teamIds)).toEqual([
+      [],
+      [],
+      [t1],
+      [t2],
+      [t1],
+      [],
+    ]);
   });
 
   it("each user's headers return that user's session", async () => {
@@ -40,6 +48,9 @@ forEachServerEngine("server test kit", (get) => {
     });
     expect(s?.user.id).toBe(alice.id);
     expect(s?.session.id).not.toBe(alice.actor.sessionId);
+    const first = await kit.auth.api.getSession({ headers: alice.headers });
+    expect(first?.user.id).toBe(alice.id);
+    expect(first?.session.id).toBe(alice.actor.sessionId);
   });
 
   it("expireInvitation makes an invitation unusable", async () => {
@@ -77,7 +88,7 @@ for (const suite of ["first", "second"]) {
         },
       });
       expect(await countUsersWithEmail(kit, "isolated@example.com")).toBe(1);
-      expect(await countUsers(kit)).toBe(6);
+      expect(await countUsers(kit)).toBe(7);
     });
   });
 }

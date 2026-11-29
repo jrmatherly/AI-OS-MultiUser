@@ -79,6 +79,7 @@ forEachEngine(
         }),
       );
 
+    let teamsAfterOrg: number | undefined;
     let seeded: ReturnType<RlsSeed> | undefined;
     const seed: RlsSeed = () => {
       seeded ??= (async () => {
@@ -87,6 +88,9 @@ forEachEngine(
         const org = await auth.api.createOrganization({
           body: { name: "Example", slug: "example" },
           headers: adminH,
+        });
+        teamsAfterOrg = await (await auth.$context).adapter.count({
+          model: "team",
         });
         // A new session, which the session hook gives the organization.
         adminH = await signIn("admin@example.com");
@@ -179,6 +183,10 @@ forEachEngine(
         ].map((name) => ({ schema: "auth", name })),
         { schema: "public", name: "aios_migrations" },
       ]);
+    });
+
+    it("creating the organization creates no team", () => {
+      expect(teamsAfterOrg).toBe(0);
     });
 
     it("open sign-up is refused", async () => {

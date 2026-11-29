@@ -34,6 +34,7 @@ export type Kit = {
   deps: ServerDeps;
   auth: Auth;
   users: {
+    owner: TestUser;
     admin: TestUser;
     alice: TestUser;
     bob: TestUser;
@@ -42,10 +43,11 @@ export type Kit = {
   };
   teams: { t1: string; t2: string };
   organizationId: string;
-  /** Feeds `deps.now`. Better Auth reads the real clock. */
+  /** Feeds `deps.now` only. Better Auth and audit timestamps use the real clock. */
   clock: FakeClock;
   log: { lines: string[]; text(): string };
   keyBus: KeyBus & { droppedSessions: string[]; droppedUsers: string[] };
+  /** Wired to nothing without `withMail: true`, so an empty `sent` proves nothing then. */
   mail: Mailer & {
     sent: { to: string; subject: string; text: string }[];
     /** The next `send` rejects, once. */
@@ -69,6 +71,7 @@ const schemaConfig: Config = {
 
 // Fourteen characters each.
 const PASSWORDS = {
+  owner: "owner-secret-1",
   admin: "admin-secret-1",
   alice: "alice-secret-1",
   bob: "bob-secret-123",
@@ -175,7 +178,7 @@ export async function makeKit(
           email: `${name}@example.com`,
           password: PASSWORDS[name],
           name,
-          role: name === "admin" ? "admin" : undefined,
+          role: name === "owner" || name === "admin" ? "admin" : undefined,
         },
       });
       return [name, user.id] as const;
@@ -188,7 +191,7 @@ export async function makeKit(
 
   // Organization creation closes when bootstrap completes, so it comes first.
   const org = await auth.api.createOrganization({
-    body: { name: "Example", slug: "example", userId: ids.admin },
+    body: { name: "Example", slug: "example", userId: ids.owner },
   });
   if (!org) throw new Error("kit: no organization");
   const organizationId = org.id;
@@ -198,19 +201,9 @@ export async function makeKit(
     ),
   );
 
-  // The creator is made owner, and Better Auth refuses to demote the last owner.
-  const adapter = await adapterOf(auth);
-  const demoted = await adapter.update({
-    model: "member",
-    where: [
-      { field: "userId", value: ids.admin },
-      { field: "organizationId", value: organizationId },
-    ],
-    update: { role: "admin" },
-  });
-  if (demoted === null) throw new Error("kit: no admin member row");
-
+  // owner already has a member row, with role owner, as the creator.
   for (const [name, role] of [
+    ["admin", "admin"],
     ["alice", "editor"],
     ["bob", "member"],
     ["carol", "member"],
@@ -239,19 +232,6 @@ export async function makeKit(
       headers: headers.admin,
     });
   const teams = { t1: (await team("t1")).id, t2: (await team("t2")).id };
-  // Teams are on, so the organization came with a default team holding admin.
-  // Removed once t1 and t2 exist, since the last team cannot be.
-  const all = await auth.api.listOrganizationTeams({
-    query: { organizationId },
-    headers: headers.admin,
-  });
-  for (const t of all) {
-    if (t.id === teams.t1 || t.id === teams.t2) continue;
-    await auth.api.removeTeam({
-      body: { teamId: t.id, organizationId },
-      headers: headers.admin,
-    });
-  }
   for (const [name, teamId] of [
     ["alice", teams.t1],
     ["bob", teams.t2],
@@ -264,6 +244,7 @@ export async function makeKit(
   }
 
   // Actors come from the rows, not from the assignments above.
+  const adapter = await adapterOf(auth);
   const userOf = async (name: keyof typeof PASSWORDS) => {
     const userId = ids[name];
     const session = await auth.api.getSession({ headers: headers[name] });
@@ -317,6 +298,7 @@ export async function makeKit(
     deps,
     auth,
     users: {
+      owner: await member("owner"),
       admin: await member("admin"),
       alice: await member("alice"),
       bob: await member("bob"),
