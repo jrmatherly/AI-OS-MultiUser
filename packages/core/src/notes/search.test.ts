@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { type Tx, withUser } from "../db/tx.js";
+import { sealVerifier } from "../keys/user-keys.js";
 import type { Actor } from "../policy/actor.js";
 import type { Target } from "../policy/policy.js";
 import {
@@ -260,6 +261,16 @@ forEachEngine(
     describe("personal search", () => {
       const aliceDek = randomBytes(32);
       const bobDek = randomBytes(32);
+      // A key row whose verifier aliceDek opens, which every personal write checks.
+      beforeAll(async () => {
+        const { verifier, verifierNonce } = await sealVerifier(aliceDek);
+        await asOwner(
+          ctx.db,
+          sql`
+            insert into app.user_keys (user_id, wrapped_dek, kdf_salt, kdf_params, verifier, verifier_nonce)
+            values ('alice', decode('00', 'hex'), decode('00', 'hex'), '{}', ${verifier}, ${verifierNonce})`,
+        );
+      });
       const mine: Target = { scope: "personal", ownerId: "alice" };
       const note = (path: string, body: string, title = "Untitled") =>
         as(alice, (trx) =>

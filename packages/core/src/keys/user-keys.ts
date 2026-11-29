@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { DecryptError, open, seal } from "../crypto/aead.js";
+import { DecryptError, open, resealNote, seal } from "../crypto/aead.js";
 import { pepperUnwrap, pepperWrap } from "../crypto/pepper.js";
 import { sql, type Tx } from "../db/tx.js";
 import type { KdfParams } from "./kdf-params.js";
@@ -25,9 +25,26 @@ export class NoUserKeyError extends Error {
 }
 
 type Wrap = { clientWrappedDek: Buffer; kdfSalt: Buffer; kdfParams: KdfParams };
+type Recovery = { wrappedDek: Buffer; proofHash: Buffer }[];
 
 const VERIFIER = Buffer.from("aios-key-check-v1");
 const RECOVERY_CODES = 8;
+
+// Arbitrary, distinct from the audit and migration lock keys.
+const PERSONAL_LOCK = 7_301_016;
+
+/**
+ * Takes the owner's personal-space lock, held to commit. Every personal write
+ * and key change takes it first, so they run one at a time per owner.
+ */
+export async function lockPersonalSpace(
+  trx: Tx,
+  userId: string,
+): Promise<void> {
+  await sql`select pg_advisory_xact_lock(${PERSONAL_LOCK}, hashtext(${userId}))`.execute(
+    trx,
+  );
+}
 
 /** The fixed verifier plaintext sealed under `dek`, for `saveUserKey`. */
 export async function sealVerifier(
@@ -54,6 +71,25 @@ function checkWrap({ kdfSalt, kdfParams: p }: Wrap): void {
   }
 }
 
+type Verifier = { verifier: Buffer; verifierNonce: Buffer };
+
+function checkKeyInput(input: Wrap & Verifier & { recovery: Recovery }): void {
+  checkWrap(input);
+  if (input.verifierNonce.length !== 12) {
+    throw new RangeError("A verifier nonce must be 12 bytes");
+  }
+  checkRecovery(input.recovery);
+}
+
+function checkRecovery(recovery: Recovery): void {
+  if (recovery.length !== RECOVERY_CODES) {
+    throw new RangeError("There must be exactly 8 recovery codes");
+  }
+  if (recovery.some((r) => r.proofHash.length !== 32)) {
+    throw new RangeError("A recovery proof hash must be 32 bytes");
+  }
+}
+
 // Only the three known fields reach the database.
 const paramsJson = ({ memoryKiB, iterations, parallelism }: KdfParams) =>
   JSON.stringify({ memoryKiB, iterations, parallelism });
@@ -63,22 +99,9 @@ export async function saveUserKey(
   trx: Tx,
   pepper: Buffer,
   userId: string,
-  input: Wrap & {
-    verifier: Buffer;
-    verifierNonce: Buffer;
-    recovery: { wrappedDek: Buffer; proofHash: Buffer }[];
-  },
+  input: Wrap & Verifier & { recovery: Recovery },
 ): Promise<void> {
-  checkWrap(input);
-  if (input.verifierNonce.length !== 12) {
-    throw new RangeError("A verifier nonce must be 12 bytes");
-  }
-  if (input.recovery.length !== RECOVERY_CODES) {
-    throw new RangeError("There must be exactly 8 recovery codes");
-  }
-  if (input.recovery.some((r) => r.proofHash.length !== 32)) {
-    throw new RangeError("A recovery proof hash must be 32 bytes");
-  }
+  checkKeyInput(input);
   await sql`
     insert into app.user_keys (user_id, wrapped_dek, kdf_salt, kdf_params, verifier, verifier_nonce)
     values (${userId}, ${await pepperWrap(pepper, keyContext(userId), input.clientWrappedDek)}, ${input.kdfSalt},
@@ -108,6 +131,89 @@ export async function replaceUserKeyWrap(
       rotated_at = now()
     where user_id = ${userId} returning user_id`.execute(trx);
   if (r.rows.length === 0) throw new NoUserKeyError();
+}
+
+/** Replaces all 8 recovery codes in place, each unused again. Throws NoUserKeyError when the user has none. */
+export async function replaceRecoveryCodes(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  recovery: Recovery,
+): Promise<void> {
+  checkRecovery(recovery);
+  for (const [idx, r] of recovery.entries()) {
+    const updated = await sql`
+      update app.recovery_codes
+      set wrapped_dek = ${await pepperWrap(pepper, recoveryContext(userId, idx), r.wrappedDek)},
+        proof_hash = ${r.proofHash}, used_at = null
+      where user_id = ${userId} and idx = ${idx} returning idx`.execute(trx);
+    if (updated.rows.length === 0) throw new NoUserKeyError();
+  }
+}
+
+const REVISION_PAGE = 20;
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * Re-seals every revision of every one of the owner's personal notes, deleted
+ * notes and history included, under `newDek`, then replaces the key row's wrap
+ * and verifier and all 8 recovery codes. The caller holds the personal lock and
+ * has checked `dek`. A revision that does not open under `dek` throws
+ * DecryptError, and the caller's transaction rolls back.
+ */
+export async function rotateUserKey(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  input: Wrap & Verifier & { dek: Buffer; newDek: Buffer; recovery: Recovery },
+): Promise<void> {
+  checkKeyInput(input);
+  if (input.newDek.length !== 32 || input.newDek.equals(input.dek)) {
+    throw new RangeError("The new key must be 32 bytes and not the old one");
+  }
+  if (!(await opensVerifier(input.newDek, input))) {
+    throw new RangeError("The verifier must open under the new key");
+  }
+  // A page at a time, so memory stays bounded: one revision can be 1 MiB.
+  const pageAfter = async (noteId: string, revision: number) =>
+    (
+      await sql<{
+        note_id: string;
+        revision: number;
+        ciphertext: Uint8Array | null;
+        nonce: Uint8Array | null;
+      }>`
+        select r.note_id, r.revision, r.ciphertext, r.nonce
+        from app.note_revisions r join app.notes n on n.id = r.note_id
+        where n.scope = 'personal' and n.owner_id = ${userId}
+          and (r.note_id, r.revision) > (${noteId}::uuid, ${revision}::int)
+        order by r.note_id, r.revision limit ${REVISION_PAGE}`.execute(trx)
+    ).rows;
+  for (let page = await pageAfter(NIL_UUID, 0); page.length > 0; ) {
+    for (const r of page) {
+      if (r.ciphertext === null || r.nonce === null) throw new DecryptError();
+      const { ciphertext, nonce } = await resealNote(
+        input.dek,
+        input.newDek,
+        { ownerId: userId, noteId: r.note_id, revision: r.revision },
+        { ciphertext: Buffer.from(r.ciphertext), nonce: Buffer.from(r.nonce) },
+      );
+      const updated = await sql`
+        update app.note_revisions set ciphertext = ${ciphertext}, nonce = ${nonce}
+        where note_id = ${r.note_id} and revision = ${r.revision}
+        returning revision`.execute(trx);
+      if (updated.rows.length === 0) {
+        throw new Error("A revision was not re-sealed");
+      }
+    }
+    const last = page[page.length - 1] as (typeof page)[number];
+    page = await pageAfter(last.note_id, last.revision);
+  }
+  await replaceUserKeyWrap(trx, pepper, userId, input);
+  await sql`
+    update app.user_keys set verifier = ${input.verifier}, verifier_nonce = ${input.verifierNonce}
+    where user_id = ${userId}`.execute(trx);
+  await replaceRecoveryCodes(trx, pepper, userId, input.recovery);
 }
 
 /**
@@ -153,10 +259,22 @@ export async function checkDek(
       where user_id = ${userId}`.execute(trx)
   ).rows[0];
   if (row === undefined) return false;
+  return opensVerifier(dek, {
+    verifier: Buffer.from(row.verifier),
+    verifierNonce: Buffer.from(row.verifier_nonce),
+  });
+}
+
+/** Whether `dek` opens `verifier` to the fixed check text. */
+export async function opensVerifier(
+  dek: Buffer,
+  { verifier, verifierNonce }: Verifier,
+): Promise<boolean> {
+  if (dek.length !== 32) return false;
   try {
     const plain = await open(dek, {
-      ciphertext: Buffer.from(row.verifier),
-      nonce: Buffer.from(row.verifier_nonce),
+      ciphertext: verifier,
+      nonce: verifierNonce,
     });
     return plain.length === VERIFIER.length && timingSafeEqual(plain, VERIFIER);
   } catch (e) {

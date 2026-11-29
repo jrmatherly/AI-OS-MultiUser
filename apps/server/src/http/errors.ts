@@ -7,6 +7,8 @@ import {
   type NoteView,
   NotFoundError,
   PathTakenError,
+  RecoveryProofError,
+  RecoveryUsedError,
   StaleRevisionError,
   TooLargeError,
 } from "@aios/core";
@@ -100,6 +102,8 @@ const NOTE_ERRORS: [
   [LockedError, 423, "PERSONAL_LOCKED"],
   [NotConfiguredError, 409, "PERSONAL_NOT_CONFIGURED"],
   [DecryptError, 500, "DECRYPT_FAILED"],
+  [RecoveryProofError, 401, "RECOVERY_INVALID"],
+  [RecoveryUsedError, 409, "RECOVERY_USED"],
 ];
 
 /** The Better Auth refusals a wrapper can pass on. Their messages are ours. */

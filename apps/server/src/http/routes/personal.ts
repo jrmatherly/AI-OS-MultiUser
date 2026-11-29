@@ -7,10 +7,17 @@ import {
   hasUserKey,
   isLocalhost,
   loadKeyMaterial,
+  lockPersonalSpace,
   NotConfiguredError,
+  opensVerifier,
+  RecoveryProofError,
   remainingRecoveryCodes,
+  replaceRecoveryCodes,
+  replaceUserKeyWrap,
+  rotateUserKey,
   saveUserKey,
   type Tx,
+  takeRecoveryWrap,
   withUser,
 } from "@aios/core";
 import { type Context, Hono } from "hono";
@@ -78,15 +85,18 @@ const RECOVERY_CODES = 8;
 // Byte lengths, [least, most]. A client wraps the 32-byte key with AES-KW (40)
 // or AES-GCM with its nonce (60). The verifier is the 17-byte check sealed with its tag.
 const LENGTHS = {
+  dek: [32, 32],
+  newDek: [32, 32],
   wrap: [40, 128],
   kdfSalt: [16, 64],
   verifier: [33, 33],
   verifierNonce: [12, 12],
   proofHash: [32, 32],
+  proof: [16, 64],
 } satisfies Record<string, [number, number]>;
 
 const b64 = z.base64();
-const setupBody = z.object({
+const wrapFields = {
   clientWrappedDek: b64,
   kdfSalt: b64,
   kdfParams: z.object({
@@ -94,15 +104,89 @@ const setupBody = z.object({
     iterations: z.number().int().min(KDF_FLOOR.iterations),
     parallelism: z.number().int().min(KDF_FLOOR.parallelism),
   }),
+};
+const keyCheckFields = {
+  ...wrapFields,
   verifier: b64,
   verifierNonce: b64,
   recovery: z
     .array(z.object({ wrappedDek: b64, proofHash: b64 }))
     .length(RECOVERY_CODES),
-});
+};
+const setupBody = z.object(keyCheckFields);
+const passphraseBody = z.object({ dek: b64, ...wrapFields });
+const rotateBody = z.object({ dek: b64, newDek: b64, ...keyCheckFields });
+const recoveryBody = z.object({ dek: b64, recovery: keyCheckFields.recovery });
 
 const invalid = (field: string) =>
   new HttpError(400, "INVALID_INPUT", `The input is not valid: ${field}`);
+
+type SetupInput = z.infer<typeof setupBody>;
+type WrapInput = Pick<SetupInput, "clientWrappedDek" | "kdfSalt" | "kdfParams">;
+type RecoveryInput = SetupInput["recovery"];
+
+/** Base64 fields as buffers, each refused outside its LENGTHS before any SQL. */
+function decoder() {
+  const decoded: Buffer[] = [];
+  const bytes = (field: keyof typeof LENGTHS, value: string) => {
+    const b = Buffer.from(value, "base64");
+    decoded.push(b);
+    const [least, most] = LENGTHS[field];
+    if (b.length < least || b.length > most) throw invalid(field);
+    return b;
+  };
+  return {
+    bytes,
+    wrap: (input: WrapInput) => ({
+      clientWrappedDek: bytes("wrap", input.clientWrappedDek),
+      kdfSalt: bytes("kdfSalt", input.kdfSalt),
+      kdfParams: input.kdfParams,
+    }),
+    recovery: (entries: RecoveryInput) =>
+      entries.map((r) => ({
+        wrappedDek: bytes("wrap", r.wrappedDek),
+        proofHash: bytes("proofHash", r.proofHash),
+      })),
+    clear: () => {
+      for (const b of decoded) b.fill(0);
+    },
+  };
+}
+
+/** Runs `fn` with a decoder, then zero-fills every buffer it decoded. */
+async function decoding<T>(
+  fn: (d: ReturnType<typeof decoder>) => Promise<T>,
+): Promise<T> {
+  const d = decoder();
+  try {
+    return await fn(d);
+  } finally {
+    d.clear();
+  }
+}
+
+/** For a key that does not open the verifier: no space set up, or the wrong key. */
+async function refuseKey(trx: Tx, userId: string): Promise<never> {
+  if (!(await hasUserKey(trx, userId))) throw new NotConfiguredError();
+  throw new HttpError(
+    401,
+    "WRONG_KEY",
+    "This key does not open your personal space",
+  );
+}
+
+/**
+ * Takes the personal lock, then refuses `dek` unless it opens the user's
+ * verifier, so a session alone (an administrator after a password reset)
+ * cannot change the key's wraps.
+ */
+async function confirmKey(trx: Tx, userId: string, dek: Buffer) {
+  await lockPersonalSpace(trx, userId);
+  if (!(await checkDek(trx, userId, dek))) await refuseKey(trx, userId);
+}
+
+// Only 0 to 7 hold a code. Any other index answers as a wrong proof does.
+const RECOVERY_INDEX = /^[0-7]$/;
 
 // Keyed by user id, judged by deps.now, held in this process: phase 1 runs one replica.
 const KEY_MATERIAL_LIMIT = 10;
@@ -165,7 +249,7 @@ const alreadyConfigured = (e: unknown): never => {
     : e;
 };
 
-/** Setup, key material, unlock, lock and status. Every route needs a session read from the database, and all but lock need HTTPS. */
+/** Setup, key material, unlock, lock, status, key changes and recovery. Every route needs a session read from the database, and all but lock need HTTPS. */
 export function personalRoutes(deps: ServerDeps) {
   const allowKeyMaterial = keyMaterialLimiter(deps.now);
   const pepper = deps.config.personalKeyPepper;
@@ -195,35 +279,85 @@ export function personalRoutes(deps: ServerDeps) {
     })
     .post("/api/personal/setup", async (c) => {
       const input = await readBody(c, setupBody);
-      const decoded: Buffer[] = [];
-      const bytes = (field: keyof typeof LENGTHS, value: string) => {
-        const b = Buffer.from(value, "base64");
-        decoded.push(b);
-        const [least, most] = LENGTHS[field];
-        if (b.length < least || b.length > most) throw invalid(field);
-        return b;
-      };
-      try {
-        // Every length is checked before any SQL.
+      const actor = c.get("actor");
+      await decoding(async (d) => {
         const key = {
-          clientWrappedDek: bytes("wrap", input.clientWrappedDek),
-          kdfSalt: bytes("kdfSalt", input.kdfSalt),
-          kdfParams: input.kdfParams,
-          verifier: bytes("verifier", input.verifier),
-          verifierNonce: bytes("verifierNonce", input.verifierNonce),
-          recovery: input.recovery.map((r) => ({
-            wrappedDek: bytes("wrap", r.wrappedDek),
-            proofHash: bytes("proofHash", r.proofHash),
-          })),
+          ...d.wrap(input),
+          verifier: d.bytes("verifier", input.verifier),
+          verifierNonce: d.bytes("verifierNonce", input.verifierNonce),
+          recovery: d.recovery(input.recovery),
         };
-        const actor = c.get("actor");
         await audited(deps, actor, "personal.setup", (trx) =>
           saveUserKey(trx, pepper, actor.userId, key).catch(alreadyConfigured),
         );
-      } finally {
-        for (const b of decoded) b.fill(0);
-      }
+      });
       return c.body(null, 204);
+    })
+    .post("/api/personal/passphrase", async (c) => {
+      const input = await readBody(c, passphraseBody);
+      const actor = c.get("actor");
+      await decoding(async (d) => {
+        const dek = d.bytes("dek", input.dek);
+        const wrap = d.wrap(input);
+        await withUser(deps.db, actor.userId, async (trx) => {
+          await confirmKey(trx, actor.userId, dek);
+          await replaceUserKeyWrap(trx, pepper, actor.userId, wrap);
+        });
+      });
+      return c.body(null, 204);
+    })
+    .post("/api/personal/rotate", async (c) => {
+      const input = await readBody(c, rotateBody);
+      const actor = c.get("actor");
+      await decoding(async (d) => {
+        const key = {
+          dek: d.bytes("dek", input.dek),
+          newDek: d.bytes("newDek", input.newDek),
+          ...d.wrap(input),
+          verifier: d.bytes("verifier", input.verifier),
+          verifierNonce: d.bytes("verifierNonce", input.verifierNonce),
+          recovery: d.recovery(input.recovery),
+        };
+        if (key.newDek.equals(key.dek)) throw invalid("newDek");
+        // A verifier the new key cannot open would lock the user out for good.
+        if (!(await opensVerifier(key.newDek, key))) throw invalid("verifier");
+        await audited(deps, actor, "personal.rotated", async (trx) => {
+          await confirmKey(trx, actor.userId, key.dek);
+          await rotateUserKey(trx, pepper, actor.userId, key);
+        });
+      });
+      // After the commit: every session holds the old key, which now opens nothing.
+      deps.unlock.dropUser(actor.userId);
+      return c.body(null, 204);
+    })
+    .post("/api/personal/recovery", async (c) => {
+      const input = await readBody(c, recoveryBody);
+      const actor = c.get("actor");
+      await decoding(async (d) => {
+        const dek = d.bytes("dek", input.dek);
+        const recovery = d.recovery(input.recovery);
+        await withUser(deps.db, actor.userId, async (trx) => {
+          await confirmKey(trx, actor.userId, dek);
+          await replaceRecoveryCodes(trx, pepper, actor.userId, recovery);
+        });
+      });
+      return c.body(null, 204);
+    })
+    .post("/api/personal/recovery/:index", async (c) => {
+      const input = await readBody(c, z.object({ proof: b64 }));
+      const index = c.req.param("index");
+      const actor = c.get("actor");
+      // The wrap leaves only after its use and audit row commit.
+      const wrap = await decoding(async (d) => {
+        const proof = d.bytes("proof", input.proof);
+        if (!RECOVERY_INDEX.test(index)) throw new RecoveryProofError();
+        return audited(deps, actor, "personal.recovery-used", (trx) =>
+          takeRecoveryWrap(trx, pepper, actor.userId, Number(index), proof),
+        );
+      });
+      const wrappedDek = wrap.toString("base64");
+      wrap.fill(0);
+      return c.json({ wrappedDek });
     })
     .get("/api/personal/key-material", async (c) => {
       const actor = c.get("actor");
@@ -251,15 +385,9 @@ export function personalRoutes(deps: ServerDeps) {
         if (dek.length !== 32) throw invalid("dek");
         const actor = c.get("actor");
         await audited(deps, actor, "personal.unlocked", async (trx) => {
-          if (await checkDek(trx, actor.userId, dek)) return;
-          if (!(await hasUserKey(trx, actor.userId))) {
-            throw new NotConfiguredError();
+          if (!(await checkDek(trx, actor.userId, dek))) {
+            await refuseKey(trx, actor.userId);
           }
-          throw new HttpError(
-            401,
-            "WRONG_KEY",
-            "This key does not open your personal space",
-          );
         });
         deps.unlock.set(callerOf(actor), dek);
       } finally {

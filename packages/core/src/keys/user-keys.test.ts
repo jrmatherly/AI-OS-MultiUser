@@ -15,7 +15,9 @@ import {
   RecoveryProofError,
   RecoveryUsedError,
   remainingRecoveryCodes,
+  replaceRecoveryCodes,
   replaceUserKeyWrap,
+  rotateUserKey,
   saveUserKey,
   sealVerifier,
   takeRecoveryWrap,
@@ -122,6 +124,41 @@ it("replaceUserKeyWrap refuses bad input before any SQL", async () => {
     expect(e).toBeInstanceOf(RangeError);
     expect(e.message).toBe(message);
   }
+});
+
+it("rotateUserKey and replaceRecoveryCodes refuse bad input before any SQL", async () => {
+  const { dek, input } = await material();
+  const newDek = randomBytes(32);
+  const next = { ...input, ...(await sealVerifier(newDek)), dek, newDek };
+  for (const [change, message] of [
+    [{ newDek: dek }, "The new key must be 32 bytes and not the old one"],
+    [
+      { newDek: newDek.subarray(0, 31) },
+      "The new key must be 32 bytes and not the old one",
+    ],
+    [{ verifier: input.verifier }, "The verifier must open under the new key"],
+    [{ verifierNonce: randomBytes(11) }, "A verifier nonce must be 12 bytes"],
+    [{ kdfSalt: randomBytes(8) }, "A KDF salt must be at least 16 bytes"],
+    [
+      { recovery: input.recovery.slice(1) },
+      "There must be exactly 8 recovery codes",
+    ],
+  ] as const) {
+    const e = await rotateUserKey(noSql, pepper, "uma", {
+      ...next,
+      ...change,
+    }).catch((x) => x);
+    expect(e).toBeInstanceOf(RangeError);
+    expect(e.message).toBe(message);
+  }
+  const e = await replaceRecoveryCodes(
+    noSql,
+    pepper,
+    "uma",
+    input.recovery.slice(1),
+  ).catch((x) => x);
+  expect(e).toBeInstanceOf(RangeError);
+  expect(e.message).toBe("There must be exactly 8 recovery codes");
 });
 
 forEachEngine(

@@ -6,7 +6,7 @@ import {
   sealNote,
 } from "../crypto/aead.js";
 import { type RawBuilder, sql, type Tx } from "../db/tx.js";
-import { hasUserKey } from "../keys/user-keys.js";
+import { checkDek, hasUserKey, lockPersonalSpace } from "../keys/user-keys.js";
 import type { Actor } from "../policy/actor.js";
 import { decide, type Target } from "../policy/policy.js";
 
@@ -376,13 +376,23 @@ export async function* personalHeads(
   }
 }
 
-// Arbitrary, distinct from the audit and migration lock keys.
-const PERSONAL_LOCK = 7_301_016;
+/**
+ * Takes the owner's personal lock, then refuses a key the key row no longer
+ * verifies: a rotation that committed while this write waited replaced it.
+ */
+async function lockWithKey(
+  trx: Tx,
+  ownerId: string,
+  dek: Buffer,
+): Promise<void> {
+  await lockPersonalSpace(trx, ownerId);
+  if (!(await checkDek(trx, ownerId, dek))) throw new LockedError();
+}
 
 /**
- * Refuses `path` when another of the owner's notes has it. The lock, held to
- * commit, makes one personal path write per owner at a time, since no index
- * can see an encrypted path.
+ * Refuses `path` when another of the owner's notes has it. The caller holds
+ * the personal lock, which makes one personal path write per owner at a time,
+ * since no index can see an encrypted path.
  */
 async function claimPath(
   trx: Tx,
@@ -391,9 +401,6 @@ async function claimPath(
   path: string,
   self?: string,
 ): Promise<void> {
-  await sql`select pg_advisory_xact_lock(${PERSONAL_LOCK}, hashtext(${ownerId}))`.execute(
-    trx,
-  );
   for await (const { row, text } of personalHeads(trx, ownerId, dek)) {
     if (text.path === path && row.id !== self) throw new PathTakenError();
   }
@@ -492,6 +499,7 @@ async function createPersonal(
     body: input.body,
   };
   sizeOf(text.body);
+  await lockWithKey(trx, ownerId, dek);
   await claimPath(trx, ownerId, dek, text.path);
   const row = await trx
     .insertInto("app.notes")
@@ -534,6 +542,7 @@ export async function updateNote(
   if (!decide(actor, "write", targetOf(row))) throw new ForbiddenError();
   const path = input.path === undefined ? undefined : normalizePath(input.path);
   const size = sizeOf(input.body);
+  if (key !== undefined) await lockWithKey(trx, String(row.owner_id), key);
   const revision = input.baseRevision + 1;
   const moved = await trx
     .updateTable("app.notes")
@@ -588,6 +597,9 @@ export async function deleteNote(
   }
   requireKey(row, dek);
   if (!decide(actor, "write", targetOf(row))) throw new ForbiddenError();
+  if (row.scope === "personal") {
+    await lockPersonalSpace(trx, String(row.owner_id));
+  }
   await trx
     .updateTable("app.notes")
     .set({ deleted_at: sql`now()` })

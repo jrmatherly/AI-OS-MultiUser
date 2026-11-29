@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { DecryptError } from "../crypto/aead.js";
 import { type Tx, withUser } from "../db/tx.js";
+import { sealVerifier } from "../keys/user-keys.js";
 import type { Actor } from "../policy/actor.js";
 import type { Target } from "../policy/policy.js";
 import {
@@ -68,8 +69,7 @@ forEachEngine(
         createNote(trx, alice, target, { path, title: path, body }),
       );
 
-    // Alice has a key row and bob has none. The repository takes whatever key
-    // the caller holds; checking it against the verifier is the route's job.
+    // Alice and bob have key rows whose verifiers their keys open.
     const aliceDek = randomBytes(32);
     const bobDek = randomBytes(32);
     const mine: Target = { scope: "personal", ownerId: "alice" };
@@ -89,13 +89,18 @@ forEachEngine(
       );
 
     beforeAll(async () => {
-      await asOwner(
-        ctx.db,
-        sql`
-          insert into app.user_keys (user_id, wrapped_dek, kdf_salt, kdf_params, verifier, verifier_nonce)
-          values ('alice', decode('00', 'hex'), decode('00', 'hex'), '{}', decode('00', 'hex'),
-            decode(repeat('01', 12), 'hex'))`,
-      );
+      for (const [userId, dek] of [
+        ["alice", aliceDek],
+        ["bob", bobDek],
+      ] as const) {
+        const { verifier, verifierNonce } = await sealVerifier(dek);
+        await asOwner(
+          ctx.db,
+          sql`
+            insert into app.user_keys (user_id, wrapped_dek, kdf_salt, kdf_params, verifier, verifier_nonce)
+            values (${userId}, decode('00', 'hex'), decode('00', 'hex'), '{}', ${verifier}, ${verifierNonce})`,
+        );
+      }
     });
 
     it("create, read, update, list revisions", async () => {
@@ -434,10 +439,41 @@ forEachEngine(
             }),
           ),
         ).rejects.toBeInstanceOf(LockedError);
-        const bobs: Target = { scope: "personal", ownerId: "bob" };
+        // Cy has no key row.
+        const cy: Actor = { ...bob, userId: "cy", sessionId: "s-cy" };
         await expect(
-          as(bob, (trx) => listNotes(trx, bob, bobs)),
+          as(cy, (trx) =>
+            listNotes(trx, cy, { scope: "personal", ownerId: "cy" }),
+          ),
         ).rejects.toBeInstanceOf(NotConfiguredError);
+      });
+
+      it("a create or save under a key the key row does not verify is LockedError and writes nothing", async () => {
+        const n = await personal("verified.md", "kept");
+        const stale = randomBytes(32);
+        await expect(
+          as(alice, (trx) =>
+            createNote(
+              trx,
+              alice,
+              mine,
+              { path: "unverified.md", title: "U", body: "" },
+              stale,
+            ),
+          ),
+        ).rejects.toBeInstanceOf(LockedError);
+        await expect(
+          as(alice, (trx) =>
+            updateNote(trx, alice, n.id, { baseRevision: 1, body: "x" }, stale),
+          ),
+        ).rejects.toBeInstanceOf(LockedError);
+        expect(
+          await as(alice, (trx) => getNote(trx, alice, n.id, aliceDek)),
+        ).toMatchObject({ body: "kept", revision: 1 });
+        const paths = (
+          await as(alice, (trx) => listNotes(trx, alice, mine, aliceDek))
+        ).map((s) => s.path);
+        expect(paths).not.toContain("unverified.md");
       });
 
       it("a stale personal save is refused and returns the current note, decrypted", async () => {

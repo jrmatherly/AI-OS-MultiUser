@@ -98,6 +98,25 @@ export async function sealNote(
   return seal(dek, Buffer.from(JSON.stringify(payload), "utf8"), noteAad(aad));
 }
 
+/**
+ * Opens a note revision under `dek` and seals the same bytes under `newDek`,
+ * with a fresh nonce and the same associated data. The ciphertext keeps its length.
+ */
+export async function resealNote(
+  dek: Buffer,
+  newDek: Buffer,
+  aad: NoteAad,
+  sealed: Sealed,
+): Promise<Sealed> {
+  const bytes = noteAad(aad);
+  const plain = await open(dek, sealed, bytes);
+  try {
+    return await seal(newDek, plain, bytes);
+  } finally {
+    plain.fill(0);
+  }
+}
+
 export async function openNote(
   dek: Buffer,
   aad: NoteAad,
