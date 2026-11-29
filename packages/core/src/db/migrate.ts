@@ -3,6 +3,7 @@ import type { Config } from "../config/config.js";
 import { ConfigError } from "../config/env.js";
 import { type Db, handlesOf, openDatabase } from "./connect.js";
 import * as schemas from "./migrations/0001_schemas.js";
+import * as notes from "./migrations/0002_notes.js";
 
 type Migration = [
   name: string,
@@ -10,7 +11,10 @@ type Migration = [
 ];
 
 /** In order. The first runs as the connecting role, every later one as aios_owner. */
-const migrations: [Migration, ...Migration[]] = [["0001_schemas", schemas.up]];
+const migrations: [Migration, ...Migration[]] = [
+  ["0001_schemas", schemas.up],
+  ["0002_notes", notes.up],
+];
 
 const LOCK_KEY = 7_301_001;
 

@@ -14,3 +14,4 @@ export {
   withSystem,
   withUser,
 } from "./db/tx.js";
+export type { Actor } from "./policy/actor.js";
