@@ -46,6 +46,84 @@ async function material() {
   };
 }
 
+/** Rejects with the fixed DecryptError, which carries no bytes and no cause. */
+async function expectFixedDecryptError(p: Promise<unknown>) {
+  const e = await p.then(
+    () => undefined,
+    (x) => x,
+  );
+  expect(e).toBeInstanceOf(DecryptError);
+  expect(e.message).toBe("Decryption failed");
+  expect(e.cause).toBeUndefined();
+}
+
+// Not a transaction: a check that runs any SQL fails with a TypeError, not a RangeError.
+const noSql = {} as Tx;
+
+it("saveUserKey refuses bad input before any SQL", async () => {
+  const { input } = await material();
+  const bad: [Partial<typeof input>, string][] = [
+    [{ kdfSalt: randomBytes(15) }, "A KDF salt must be at least 16 bytes"],
+    [{ verifierNonce: randomBytes(11) }, "A verifier nonce must be 12 bytes"],
+    [{ verifierNonce: randomBytes(13) }, "A verifier nonce must be 12 bytes"],
+    [
+      { recovery: input.recovery.slice(0, 7) },
+      "There must be exactly 8 recovery codes",
+    ],
+    [
+      { recovery: [...input.recovery, ...input.recovery.slice(0, 1)] },
+      "There must be exactly 8 recovery codes",
+    ],
+    [{ recovery: [] }, "There must be exactly 8 recovery codes"],
+    [
+      {
+        recovery: input.recovery.map((r, i) =>
+          i === 5 ? { ...r, proofHash: randomBytes(31) } : r,
+        ),
+      },
+      "A recovery proof hash must be 32 bytes",
+    ],
+    [
+      { kdfParams: { ...kdfParams, memoryKiB: 0 } },
+      "KDF parameters must be positive integers",
+    ],
+    [
+      { kdfParams: { ...kdfParams, iterations: 1.5 } },
+      "KDF parameters must be positive integers",
+    ],
+    [
+      { kdfParams: { ...kdfParams, parallelism: Number.NaN } },
+      "KDF parameters must be positive integers",
+    ],
+  ];
+  for (const [change, message] of bad) {
+    const e = await saveUserKey(noSql, pepper, "uma", {
+      ...input,
+      ...change,
+    }).catch((x) => x);
+    expect(e).toBeInstanceOf(RangeError);
+    expect(e.message).toBe(message);
+  }
+});
+
+it("replaceUserKeyWrap refuses bad input before any SQL", async () => {
+  const { input } = await material();
+  for (const [change, message] of [
+    [{ kdfSalt: randomBytes(8) }, "A KDF salt must be at least 16 bytes"],
+    [
+      { kdfParams: { ...kdfParams, memoryKiB: -1 } },
+      "KDF parameters must be positive integers",
+    ],
+  ] as const) {
+    const e = await replaceUserKeyWrap(noSql, pepper, "uma", {
+      ...input,
+      ...change,
+    }).catch((x) => x);
+    expect(e).toBeInstanceOf(RangeError);
+    expect(e.message).toBe(message);
+  }
+});
+
 forEachEngine(
   "user keys",
   (ctx) => {
@@ -210,14 +288,63 @@ forEachEngine(
       expect(await check(dek, "nobody")).toBe(false);
     });
 
+    // asOwner stands in for someone with write access to the live database.
+    it("another user's wrapped key copied into mal's row does not unwrap for mal", async () => {
+      await saved("nat");
+      await saved("mal");
+      await asOwner(
+        ctx.db,
+        sql`
+        update app.user_keys m set wrapped_dek = n.wrapped_dek, kdf_salt = n.kdf_salt
+        from app.user_keys n where n.user_id = 'nat' and m.user_id = 'mal'`,
+      );
+      await expectFixedDecryptError(
+        as("mal", (trx) => loadKeyMaterial(trx, pepper, "mal")),
+      );
+    });
+
+    it("a recovery wrap copied into the key row does not unwrap as the key", async () => {
+      await saved("ola");
+      await asOwner(
+        ctx.db,
+        sql`
+        update app.user_keys u set wrapped_dek = c.wrapped_dek
+        from app.recovery_codes c
+        where c.user_id = 'ola' and c.idx = 0 and u.user_id = 'ola'`,
+      );
+      await expectFixedDecryptError(
+        as("ola", (trx) => loadKeyMaterial(trx, pepper, "ola")),
+      );
+    });
+
+    it("a recovery wrap copied to another index is not released and the code stays unused", async () => {
+      const { proofs } = await saved("pia");
+      await asOwner(
+        ctx.db,
+        sql`
+        update app.recovery_codes c1 set wrapped_dek = c0.wrapped_dek
+        from app.recovery_codes c0
+        where c0.user_id = 'pia' and c0.idx = 0 and c1.user_id = 'pia' and c1.idx = 1`,
+      );
+      // Counted in the same transaction, so a rollback cannot hide a used code.
+      const remaining = await as("pia", async (trx) => {
+        await expectFixedDecryptError(
+          takeRecoveryWrap(trx, pepper, "pia", 1, proofs[1] ?? Buffer.alloc(0)),
+        );
+        return remainingRecoveryCodes(trx, "pia");
+      });
+      expect(remaining).toBe(8);
+    });
+
     it("the database refuses a nonce that is not 12 bytes", async () => {
       const { input } = await material();
       await expect(
-        as("lee", (trx) =>
-          saveUserKey(trx, pepper, "lee", {
-            ...input,
-            verifierNonce: randomBytes(11),
-          }),
+        asOwner(
+          ctx.db,
+          sql`
+            insert into app.user_keys (user_id, wrapped_dek, kdf_salt, kdf_params, verifier, verifier_nonce)
+            values ('lee', ${input.clientWrappedDek}, ${input.kdfSalt}, '{}'::jsonb,
+              ${input.verifier}, ${randomBytes(11)})`,
         ),
       ).rejects.toThrow(/violates check constraint/);
       const note = randomUUID();

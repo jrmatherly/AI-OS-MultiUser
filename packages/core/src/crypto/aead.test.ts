@@ -5,6 +5,7 @@ import {
   type NoteAad,
   openNote,
   type PersonalPayload,
+  seal,
   sealNote,
 } from "./aead.js";
 
@@ -78,6 +79,43 @@ it("a key that is not 32 bytes is refused", async () => {
   await expect(sealNote(randomBytes(16), aad, payload)).rejects.toThrow(
     /32 bytes/,
   );
+});
+
+it("associated data with a revision that is not a positive integer, or an empty or malformed id, is refused", async () => {
+  const good = await sealNote(dek, aad, payload);
+  for (const [bad, message] of [
+    [{ ...aad, revision: 3.5 }, /revision must be a positive integer/],
+    [{ ...aad, revision: Number.NaN }, /revision must be a positive integer/],
+    [{ ...aad, revision: 0 }, /revision must be a positive integer/],
+    [{ ...aad, revision: 2 ** 53 }, /revision must be a positive integer/],
+    [{ ...aad, ownerId: "\uD800" }, /well-formed/],
+    [{ ...aad, noteId: "n-\uDC00" }, /well-formed/],
+    [{ ...aad, ownerId: "" }, /non-empty/],
+    [{ ...aad, noteId: "" }, /non-empty/],
+  ] as const) {
+    await expect(sealNote(dek, bad, payload)).rejects.toThrow(RangeError);
+    await expect(sealNote(dek, bad, payload)).rejects.toThrow(message);
+    await expect(openNote(dek, bad, good)).rejects.toThrow(message);
+  }
+});
+
+it("a decrypted value that is not a note payload is a DecryptError that carries none of it", async () => {
+  const bytes = Buffer.from("alice\nn-1\n3", "utf8");
+  for (const plain of [
+    "SECRET-PLAINTEXT not json",
+    "42",
+    JSON.stringify({ ...payload, tags: ["ok", 7] }),
+    JSON.stringify({ path: "p", title: "t", body: "SECRET" }),
+    "null",
+    "[]",
+  ]) {
+    const sealed = await seal(dek, Buffer.from(plain, "utf8"), bytes);
+    const e = await openNote(dek, aad, sealed).catch((x) => x);
+    expect(e).toBeInstanceOf(DecryptError);
+    expect(e.message).toBe("Decryption failed");
+    expect(e.cause).toBeUndefined();
+    expect(String(e.stack)).not.toContain("SECRET");
+  }
 });
 
 it("a DecryptError says only that decryption failed", async () => {

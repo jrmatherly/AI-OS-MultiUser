@@ -12,13 +12,20 @@ export type UnlockStore = KeyBus & {
   /** A copy of the key, which refreshes its idle time, or undefined when locked. */
   get(caller: Caller): Buffer | undefined;
   drop(caller: Caller): void;
-  /** Stops the sweep and zero-fills every key. */
+  /** Stops the sweep and zero-fills every key. A later `set` throws. */
   stop(): void;
 };
 
 type Entry = { userId: string; key: Buffer; usedAt: number };
 
 const SWEEP_MS = 60_000;
+
+// Its own 32-byte allocation: Buffer.from would hand out a slice of Node's shared pool.
+const copyOf = (key: Buffer) => {
+  const out = Buffer.alloc(32);
+  key.copy(out);
+  return out;
+};
 const entriesOf = new WeakMap<UnlockStore, Map<string, Entry>>();
 
 /**
@@ -42,15 +49,17 @@ export function createUnlockStore(opts: {
   };
   const timer = setInterval(sweep, SWEEP_MS);
   timer.unref();
+  let stopped = false;
 
   const store: UnlockStore = {
     set(caller, dek) {
+      if (stopped) throw new Error("The unlock store is stopped");
       if (dek.length !== 32)
         throw new RangeError("A data key must be 32 bytes");
       remove(caller.sessionId);
       entries.set(caller.sessionId, {
         userId: caller.userId,
-        key: Buffer.from(dek),
+        key: copyOf(dek),
         usedAt: now(),
       });
     },
@@ -64,14 +73,19 @@ export function createUnlockStore(opts: {
       }
       e.usedAt = t;
       // A copy, so a drop during a request cannot leave it sealing under zeros.
-      return Buffer.from(e.key);
+      return copyOf(e.key);
     },
-    drop: (caller) => remove(caller.sessionId),
+    drop(caller) {
+      if (entries.get(caller.sessionId)?.userId === caller.userId) {
+        remove(caller.sessionId);
+      }
+    },
     dropSession: remove,
     dropUser(userId) {
       for (const [id, e] of entries) if (e.userId === userId) remove(id);
     },
     stop() {
+      stopped = true;
       clearInterval(timer);
       for (const id of entries.keys()) remove(id);
     },

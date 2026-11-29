@@ -27,6 +27,7 @@ export class NoUserKeyError extends Error {
 type Wrap = { clientWrappedDek: Buffer; kdfSalt: Buffer; kdfParams: KdfParams };
 
 const VERIFIER = Buffer.from("aios-key-check-v1");
+const RECOVERY_CODES = 8;
 
 /** The fixed verifier plaintext sealed under `dek`, for `saveUserKey`. */
 export async function sealVerifier(
@@ -34,6 +35,23 @@ export async function sealVerifier(
 ): Promise<{ verifier: Buffer; verifierNonce: Buffer }> {
   const { ciphertext, nonce } = await seal(dek, VERIFIER);
   return { verifier: ciphertext, verifierNonce: nonce };
+}
+
+// The row and purpose each pepper wrap is bound to.
+const keyContext = (userId: string) => `user_keys\n${userId}`;
+const recoveryContext = (userId: string, idx: number) =>
+  `recovery_codes\n${userId}\n${idx}`;
+
+const positiveInt = (n: number) => Number.isSafeInteger(n) && n > 0;
+
+// Argon2id strength floors are the route's to enforce.
+function checkWrap({ kdfSalt, kdfParams: p }: Wrap): void {
+  if (kdfSalt.length < 16) {
+    throw new RangeError("A KDF salt must be at least 16 bytes");
+  }
+  if (![p.memoryKiB, p.iterations, p.parallelism].every(positiveInt)) {
+    throw new RangeError("KDF parameters must be positive integers");
+  }
 }
 
 // Only the three known fields reach the database.
@@ -51,16 +69,26 @@ export async function saveUserKey(
     recovery: { wrappedDek: Buffer; proofHash: Buffer }[];
   },
 ): Promise<void> {
+  checkWrap(input);
+  if (input.verifierNonce.length !== 12) {
+    throw new RangeError("A verifier nonce must be 12 bytes");
+  }
+  if (input.recovery.length !== RECOVERY_CODES) {
+    throw new RangeError("There must be exactly 8 recovery codes");
+  }
+  if (input.recovery.some((r) => r.proofHash.length !== 32)) {
+    throw new RangeError("A recovery proof hash must be 32 bytes");
+  }
   await sql`
     insert into app.user_keys (user_id, wrapped_dek, kdf_salt, kdf_params, verifier, verifier_nonce)
-    values (${userId}, ${await pepperWrap(pepper, input.clientWrappedDek)}, ${input.kdfSalt},
+    values (${userId}, ${await pepperWrap(pepper, keyContext(userId), input.clientWrappedDek)}, ${input.kdfSalt},
       ${paramsJson(input.kdfParams)}::jsonb, ${input.verifier}, ${input.verifierNonce})`.execute(
     trx,
   );
   for (const [idx, r] of input.recovery.entries()) {
     await sql`
       insert into app.recovery_codes (user_id, idx, wrapped_dek, proof_hash)
-      values (${userId}, ${idx}, ${await pepperWrap(pepper, r.wrappedDek)}, ${r.proofHash})`.execute(
+      values (${userId}, ${idx}, ${await pepperWrap(pepper, recoveryContext(userId, idx), r.wrappedDek)}, ${r.proofHash})`.execute(
       trx,
     );
   }
@@ -73,14 +101,19 @@ export async function replaceUserKeyWrap(
   userId: string,
   input: Wrap,
 ): Promise<void> {
+  checkWrap(input);
   const r = await sql`
-    update app.user_keys set wrapped_dek = ${await pepperWrap(pepper, input.clientWrappedDek)},
+    update app.user_keys set wrapped_dek = ${await pepperWrap(pepper, keyContext(userId), input.clientWrappedDek)},
       kdf_salt = ${input.kdfSalt}, kdf_params = ${paramsJson(input.kdfParams)}::jsonb,
       rotated_at = now()
     where user_id = ${userId} returning user_id`.execute(trx);
   if (r.rows.length === 0) throw new NoUserKeyError();
 }
 
+/**
+ * The user's key material, or null when the caller may not see a row. Throws
+ * DecryptError when the stored wrap does not open for this user's key row.
+ */
 export async function loadKeyMaterial(
   trx: Tx,
   pepper: Buffer,
@@ -97,7 +130,11 @@ export async function loadKeyMaterial(
   ).rows[0];
   if (row === undefined) return null;
   return {
-    clientWrappedDek: await pepperUnwrap(pepper, Buffer.from(row.wrapped_dek)),
+    clientWrappedDek: await pepperUnwrap(
+      pepper,
+      keyContext(userId),
+      Buffer.from(row.wrapped_dek),
+    ),
     kdfSalt: Buffer.from(row.kdf_salt),
     kdfParams: JSON.parse(row.kdf_params),
   };
@@ -132,6 +169,7 @@ export async function checkDek(
  * Marks code `index` used and returns its wrapped key, only for the proof whose
  * SHA-256 is stored. A wrong proof writes nothing, so a session alone cannot
  * burn a user's codes. The conditional update decides a race between two takes.
+ * Throws DecryptError, using no code, when the wrap does not open for this row.
  */
 export async function takeRecoveryWrap(
   trx: Tx,
@@ -142,8 +180,8 @@ export async function takeRecoveryWrap(
 ): Promise<Buffer> {
   if (!Number.isSafeInteger(index)) throw new RecoveryProofError();
   const stored = (
-    await sql<{ proof_hash: Uint8Array }>`
-      select proof_hash from app.recovery_codes
+    await sql<{ proof_hash: Uint8Array; wrapped_dek: Uint8Array }>`
+      select proof_hash, wrapped_dek from app.recovery_codes
       where user_id = ${userId} and idx = ${index}`.execute(trx)
   ).rows[0];
   const hash = createHash("sha256").update(proof).digest();
@@ -151,14 +189,18 @@ export async function takeRecoveryWrap(
   if (stored === undefined || !timingSafeEqual(hash, stored.proof_hash)) {
     throw new RecoveryProofError();
   }
-  const used = (
-    await sql<{ wrapped_dek: Uint8Array }>`
-      update app.recovery_codes set used_at = now()
-      where user_id = ${userId} and idx = ${index} and used_at is null
-      returning wrapped_dek`.execute(trx)
-  ).rows[0];
-  if (used === undefined) throw new RecoveryUsedError();
-  return pepperUnwrap(pepper, Buffer.from(used.wrapped_dek));
+  // Unwrapped before the update, so a wrap that fails to open uses no code.
+  const wrap = await pepperUnwrap(
+    pepper,
+    recoveryContext(userId, index),
+    Buffer.from(stored.wrapped_dek),
+  );
+  const used = await sql`
+    update app.recovery_codes set used_at = now()
+    where user_id = ${userId} and idx = ${index} and used_at is null
+    returning idx`.execute(trx);
+  if (used.rows.length === 0) throw new RecoveryUsedError();
+  return wrap;
 }
 
 export async function remainingRecoveryCodes(
