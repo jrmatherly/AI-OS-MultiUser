@@ -40,9 +40,19 @@ async function targetOf(
   }
   const target = await memberOf(deps, userId);
   if (target === null) throw new MembershipError("NOT_FOUND");
-  // An admin who reset an owner's password could sign in as that owner.
-  if (rolesOf(target).includes("owner") && !callerRoles.includes("owner")) {
-    throw new MembershipError("FORBIDDEN");
+  // An admin acts on members and editors only. One who reset an admin or a
+  // global admin could sign in as them, and from there reach the owner.
+  if (!callerRoles.includes("owner")) {
+    const user = await (await contextOf(deps)).adapter.findOne<{
+      role: string | null;
+    }>({ model: "user", where: [{ field: "id", value: userId }] });
+    const globalRoles = user?.role?.split(",") ?? [];
+    if (
+      rolesOf(target).some((r) => r === "owner" || r === "admin") ||
+      globalRoles.includes("admin")
+    ) {
+      throw new MembershipError("FORBIDDEN");
+    }
   }
   return target;
 }
@@ -73,14 +83,8 @@ export async function removeMember(
   // Removing yourself would ban you; leaving is a different action.
   if (userId === caller.actor.userId) throw new MembershipError("FORBIDDEN");
 
-  // It takes a member id, and deletes the team memberships with the member row.
-  await deps.auth.api.removeMember({
-    body: {
-      memberIdOrEmail: target.id,
-      organizationId: target.organizationId,
-    },
-    headers: caller.headers,
-  });
+  // Ban, sign out and drop the key before the member row goes, so a failure
+  // leaves a banned member that a retry can still find and finish.
   // What banUser does. Its endpoint needs the global admin role, which an
   // invited organization admin does not hold.
   await ctx.internalAdapter.updateUser(userId, {
@@ -90,6 +94,14 @@ export async function removeMember(
   });
   await ctx.internalAdapter.deleteUserSessions(userId);
   deps.keyBus.dropUser(userId);
+  // It takes a member id, and deletes the team memberships with the member row.
+  await deps.auth.api.removeMember({
+    body: {
+      memberIdOrEmail: target.id,
+      organizationId: target.organizationId,
+    },
+    headers: caller.headers,
+  });
   await deps.audit({
     type: "member.removed",
     actorId: caller.actor.userId,

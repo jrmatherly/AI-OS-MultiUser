@@ -1,5 +1,5 @@
 import type { Actor } from "@aios/core";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   findUser,
   forEachServerEngine,
@@ -20,13 +20,22 @@ type Fresh = {
 
 let seq = 0;
 
-/** A new member with no global admin role, as an invited one has. Tests that change membership use these, so the kit's users stay as they are. */
-async function newMember(kit: Kit, role: Actor["orgRole"]): Promise<Fresh> {
+/** A new member, with no global admin role unless `globalAdmin`, as an invited one has. Tests that change membership use these, so the kit's users stay as they are. */
+async function newMember(
+  kit: Kit,
+  role: Actor["orgRole"],
+  globalAdmin = false,
+): Promise<Fresh> {
   seq += 1;
   const email = `fresh-${seq}@example.com`;
   const password = `fresh-secret-${seq}-xx`;
   const { user } = await kit.auth.api.createUser({
-    body: { email, password, name: `fresh ${seq}` },
+    body: {
+      email,
+      password,
+      name: `fresh ${seq}`,
+      ...(globalAdmin && { role: "admin" as const }),
+    },
   });
   const member = await kit.auth.api.addMember({
     body: { userId: user.id, role, organizationId: kit.organizationId },
@@ -405,5 +414,109 @@ forEachServerEngine("member removal and administrator reset", (get) => {
       where: [{ field: "id", value: kit.organizationId }],
     });
     expect(org).not.toBeNull();
+  });
+
+  const wrappers = [
+    ["removeMember", removeMember],
+    ["adminResetPassword", adminResetPassword],
+  ] as const;
+
+  for (const [name, wrapper] of wrappers) {
+    it(`${name}: an administrator cannot act on a peer administrator`, async () => {
+      const kit = get();
+      const a = await newMember(kit, "admin");
+      const peer = await newMember(kit, "admin");
+      await expect(wrapper(kit.deps, a, peer.id)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await noSession(kit, peer.headers)).toBe(false);
+      expect(await orgRoleOf(kit, peer.email)).toBe("admin");
+    });
+
+    it(`${name}: an administrator cannot act on a member who holds the global admin role`, async () => {
+      const kit = get();
+      const a = await newMember(kit, "admin");
+      const m = await newMember(kit, "member", true);
+      await expect(wrapper(kit.deps, a, m.id)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await noSession(kit, m.headers)).toBe(false);
+      expect(await orgRoleOf(kit, m.email)).toBe("member");
+    });
+
+    it(`${name}: an owner can act on an administrator and on a global admin`, async () => {
+      const kit = get();
+      for (const target of [
+        await newMember(kit, "admin"),
+        await newMember(kit, "member", true),
+      ]) {
+        await wrapper(kit.deps, kit.users.owner, target.id);
+        expect(await noSession(kit, target.headers)).toBe(true);
+      }
+    });
+
+    it(`${name}: an administrator can act on a member and an editor`, async () => {
+      const kit = get();
+      const a = await newMember(kit, "admin");
+      for (const target of [
+        await newMember(kit, "member"),
+        await newMember(kit, "editor"),
+      ]) {
+        await wrapper(kit.deps, a, target.id);
+        expect(await noSession(kit, target.headers)).toBe(true);
+      }
+    });
+  }
+
+  it("an administrator cannot reach the owner through another administrator's password", async () => {
+    const kit = get();
+    const a = await newMember(kit, "admin");
+    // kit.users.admin is an organization admin who also holds the global admin role.
+    await expect(
+      adminResetPassword(kit.deps, a, kit.users.admin.id),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      signIn(kit, kit.users.admin.email, "not-the-password-1"),
+    ).rejects.toThrow();
+    // The step the chain needed next is still refused for the admin's own session.
+    await expect(
+      kit.auth.api.setUserPassword({
+        body: { userId: kit.users.owner.id, newPassword: "taken-over-pass-1" },
+        headers: a.headers,
+      }),
+    ).rejects.toMatchObject({
+      body: { code: "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_PASSWORD" },
+    });
+    expect(await noSession(kit, kit.users.admin.headers)).toBe(false);
+    await signIn(kit, kit.users.owner.email, kit.users.owner.password);
+  });
+
+  it("a removal that fails at Better Auth leaves a banned member, and a retry completes", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const spy = vi
+      .spyOn(kit.auth.api, "removeMember")
+      .mockRejectedValueOnce(new Error("test: removeMember failed"));
+    try {
+      await expect(
+        removeMember(kit.deps, kit.users.admin, m.id),
+      ).rejects.toThrow("test: removeMember failed");
+    } finally {
+      spy.mockRestore();
+    }
+    const user = (await findUser(kit, m.email)) as { banned?: boolean } | null;
+    expect(user?.banned).toBe(true);
+    expect(await noSession(kit, m.headers)).toBe(true);
+    expect(kit.keyBus.droppedUsers).toContain(m.id);
+    expect(await orgRoleOf(kit, m.email)).toBe("member");
+    expect(
+      auditRows(kit, "member.removed").filter((r) => r.subjectId === m.id),
+    ).toHaveLength(0);
+
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect(await orgRoleOf(kit, m.email)).toBeNull();
+    expect(
+      auditRows(kit, "member.removed").filter((r) => r.subjectId === m.id),
+    ).toHaveLength(1);
   });
 });
