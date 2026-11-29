@@ -103,17 +103,32 @@ async function createDatabase(
   superUrl: string,
   database: string,
 ): Promise<void> {
+  const names = Object.keys(roles)
+    .map((r) => `'${r}'`)
+    .join(", ");
   const ensureRoles = Object.keys(roles).map(
     (r) =>
       `do $$ begin if not exists (select from pg_roles where rolname = '${r}') then create role ${r}; end if; end $$`,
   );
+  const plain = "login nosuperuser nocreaterole nocreatedb noreplication";
   await asSuperuser(superUrl, [
     "select pg_advisory_lock(7301002)",
     ...ensureRoles,
     // Converges an existing role to the test settings too.
-    `alter role aios_owner login nosuperuser bypassrls password '${roles.aios_owner}'`,
-    `alter role aios_auth login nosuperuser nobypassrls password '${roles.aios_auth}'`,
-    `alter role aios_app login nosuperuser nobypassrls password '${roles.aios_app}'`,
+    `alter role aios_owner ${plain} bypassrls password '${roles.aios_owner}'`,
+    `alter role aios_auth ${plain} nobypassrls password '${roles.aios_auth}'`,
+    `alter role aios_app ${plain} nobypassrls password '${roles.aios_app}'`,
+    // A membership would let one role act as another and void the RLS tests.
+    // The harness grants none, so any is stale and must be removed by hand.
+    `do $$ declare found text; begin
+       select string_agg(m.rolname || ' in ' || r.rolname, ', ') into found
+       from pg_auth_members a
+       join pg_roles r on r.oid = a.roleid join pg_roles m on m.oid = a.member
+       where r.rolname in (${names}) or m.rolname in (${names});
+       if found is not null then
+         raise exception 'Test roles have memberships (%). Revoke them or drop the roles.', found;
+       end if;
+     end $$`,
     `create database "${database}" owner aios_owner`,
     "select pg_advisory_unlock(7301002)",
   ]);

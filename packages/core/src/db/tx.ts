@@ -35,7 +35,8 @@ function asApp<T>(
     .app.transaction()
     .execute(async (trx) => {
       // On PGlite this drops the superuser. On PostgreSQL the pool is already
-      // aios_app, and a pool given any other role's URL fails here instead.
+      // aios_app. A pool on aios_owner's or aios_auth's URL fails here; a
+      // superuser's passes, and the transaction then runs as aios_app.
       await sql`set local role aios_app`.execute(trx);
       await sql`select set_config('app.user_id', ${userId}, true)`.execute(trx);
       return fn(trx);

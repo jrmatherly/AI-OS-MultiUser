@@ -73,7 +73,18 @@ async function openPostgres(config: Config): Promise<Db> {
   if (config.authDatabaseUrl === undefined) {
     throw new ConfigError("Set AUTH_DATABASE_URL");
   }
-  const pool = (url: string) => new pg.Pool({ connectionString: url });
+  const pool = (url: string) => {
+    const p = new pg.Pool({ connectionString: url });
+    // Without a listener, an idle client dropped by the server (restart, idle
+    // timeout) is an unhandled 'error' that exits the process. The pool then
+    // opens a new client on the next query. Only the code is logged, never the URL.
+    p.on("error", (err: Error & { code?: string }) => {
+      console.error(
+        `database: idle connection lost (${err.code ?? "no code"})`,
+      );
+    });
+    return p;
+  };
   const app = new Kysely<AppSchema>({
     dialect: new PostgresDialect({ pool: pool(config.databaseUrl) }),
   });

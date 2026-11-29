@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { asOwner, forEachEngine, stubAuthTables } from "../testing/index.js";
+import {
+  asOwner,
+  asRawApp,
+  forEachEngine,
+  stubAuthTables,
+} from "../testing/index.js";
 import { migrate } from "./migrate.js";
 import { sql, withSystem, withUser } from "./tx.js";
 
@@ -17,8 +22,32 @@ forEachEngine(
 
     it("the setting is cleared after commit", async () => {
       await withUser(ctx.db, "u1", (trx) => userId.execute(trx));
+      // Read raw first: withSystem writes the setting itself, which would hide a leak.
+      const raw = await asRawApp(ctx.db, userId);
+      expect(raw.rows[0]?.id).toBeNull();
       const r = await withSystem(ctx.db, (trx) => userId.execute(trx));
       expect(r.rows[0]?.id).toBeNull();
+    });
+
+    it("aios_app cannot create a temporary table", async () => {
+      await expect(
+        withUser(ctx.db, "u1", (trx) =>
+          sql`create temp table t(x int)`.execute(trx),
+        ),
+      ).rejects.toThrow(/permission denied/);
+    });
+
+    it("the three roles have no memberships", async () => {
+      const r = await asOwner(
+        ctx.db,
+        sql<{ role: string; member: string }>`
+          select r.rolname as role, m.rolname as member from pg_auth_members a
+          join pg_roles r on r.oid = a.roleid
+          join pg_roles m on m.oid = a.member
+          where r.rolname in ('aios_owner', 'aios_auth', 'aios_app')
+             or m.rolname in ('aios_owner', 'aios_auth', 'aios_app')`,
+      );
+      expect(r.rows).toEqual([]);
     });
 
     it("the transaction runs as aios_app", async () => {

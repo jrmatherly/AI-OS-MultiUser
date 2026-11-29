@@ -19,6 +19,13 @@ export async function up(trx: Transaction<unknown>): Promise<void> {
         create schema auth authorization aios_auth;
       end if;
     end $$`.execute(trx);
+  // A temp table outlives the transaction on a pooled connection, so it would
+  // carry data between users with no row-level security. The database owner
+  // (aios_owner on PostgreSQL, the superuser on PGlite) may revoke it.
+  await sql`
+    do $$ begin
+      execute format('revoke temporary on database %I from public', current_database());
+    end $$`.execute(trx);
   await sql`create schema if not exists app authorization aios_owner`.execute(
     trx,
   );
