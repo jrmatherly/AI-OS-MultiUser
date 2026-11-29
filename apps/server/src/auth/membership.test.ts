@@ -1,0 +1,409 @@
+import type { Actor } from "@aios/core";
+import { expect, it } from "vitest";
+import {
+  findUser,
+  forEachServerEngine,
+  type Kit,
+  orgRoleOf,
+  signIn,
+} from "../testing/kit.js";
+import { adminResetPassword, removeMember } from "./membership.js";
+
+type Fresh = {
+  id: string;
+  email: string;
+  password: string;
+  headers: Headers;
+  memberId: string;
+  actor: Actor;
+};
+
+let seq = 0;
+
+/** A new member with no global admin role, as an invited one has. Tests that change membership use these, so the kit's users stay as they are. */
+async function newMember(kit: Kit, role: Actor["orgRole"]): Promise<Fresh> {
+  seq += 1;
+  const email = `fresh-${seq}@example.com`;
+  const password = `fresh-secret-${seq}-xx`;
+  const { user } = await kit.auth.api.createUser({
+    body: { email, password, name: `fresh ${seq}` },
+  });
+  const member = await kit.auth.api.addMember({
+    body: { userId: user.id, role, organizationId: kit.organizationId },
+  });
+  if (member === null) throw new Error("test: no member row");
+  const headers = await signIn(kit, email, password);
+  const session = await kit.auth.api.getSession({ headers });
+  if (session === null) throw new Error("test: no session");
+  return {
+    id: user.id,
+    email,
+    password,
+    headers,
+    memberId: member.id,
+    actor: {
+      userId: user.id,
+      sessionId: session.session.id,
+      orgRole: role,
+      teamIds: [],
+    },
+  };
+}
+
+const auditRows = (kit: Kit, type: string) =>
+  kit.log.lines
+    .map(
+      (l) =>
+        JSON.parse(l) as {
+          type: string;
+          actorId: string | null;
+          subjectId: string | null;
+          data: Record<string, unknown>;
+        },
+    )
+    .filter((r) => r.type === type);
+
+const noSession = async (kit: Kit, headers: Headers) =>
+  (await kit.auth.api.getSession({
+    headers,
+    query: { disableCookieCache: true },
+  })) === null;
+
+const teamRowsOf = async (kit: Kit, userId: string) =>
+  (await kit.auth.$context).adapter.count({
+    model: "teamMember",
+    where: [{ field: "userId", value: userId }],
+  });
+
+forEachServerEngine("member removal and administrator reset", (get) => {
+  it("a removed member's session stops working at once", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect(await noSession(kit, m.headers)).toBe(true);
+  });
+
+  it("removal drops the member's key", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect(kit.keyBus.droppedUsers).toContain(m.id);
+  });
+
+  it("a removed member is banned and cannot sign in", async () => {
+    const kit = get();
+    const m = await newMember(kit, "editor");
+    await removeMember(kit.deps, kit.users.owner, m.id);
+    const user = (await findUser(kit, m.email)) as { banned?: boolean } | null;
+    expect(user?.banned).toBe(true);
+    await expect(
+      kit.auth.api.signInEmail({
+        body: { email: m.email, password: m.password },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("removal deletes the member's team memberships", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    for (const teamId of [kit.teams.t1, kit.teams.t2]) {
+      await kit.auth.api.addTeamMember({
+        body: { teamId, userId: m.id },
+        headers: kit.users.admin.headers,
+      });
+    }
+    expect(await teamRowsOf(kit, m.id)).toBe(2);
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect(await teamRowsOf(kit, m.id)).toBe(0);
+    expect(await orgRoleOf(kit, m.email)).toBeNull();
+  });
+
+  it("removal is audited with the caller as actor", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    const rows = auditRows(kit, "member.removed").filter(
+      (r) => r.subjectId === m.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.actorId).toBe(kit.users.admin.id);
+    expect(JSON.stringify(rows[0])).not.toContain(m.email);
+  });
+
+  it("a member cannot remove another member", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    for (const caller of [kit.users.bob, kit.users.alice]) {
+      await expect(removeMember(kit.deps, caller, m.id)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
+    expect(await orgRoleOf(kit, m.email)).toBe("member");
+  });
+
+  it("the last owner cannot be removed", async () => {
+    const kit = get();
+    await expect(
+      removeMember(kit.deps, kit.users.owner, kit.users.owner.id),
+    ).rejects.toMatchObject({ code: "LAST_OWNER" });
+    expect(await orgRoleOf(kit, kit.users.owner.email)).toBe("owner");
+  });
+
+  it("an administrator cannot remove an owner", async () => {
+    const kit = get();
+    await expect(
+      removeMember(kit.deps, kit.users.admin, kit.users.owner.id),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const second = await newMember(kit, "owner");
+    await expect(
+      removeMember(kit.deps, kit.users.admin, second.id),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await orgRoleOf(kit, second.email)).toBe("owner");
+  });
+
+  it("an owner can remove another owner", async () => {
+    const kit = get();
+    const second = await newMember(kit, "owner");
+    await removeMember(kit.deps, kit.users.owner, second.id);
+    expect(await orgRoleOf(kit, second.email)).toBeNull();
+  });
+
+  it("a caller cannot remove themselves", async () => {
+    const kit = get();
+    const a = await newMember(kit, "admin");
+    await expect(removeMember(kit.deps, a, a.id)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await orgRoleOf(kit, a.email)).toBe("admin");
+  });
+
+  it("removing a user who is not a member is not found", async () => {
+    const kit = get();
+    await expect(
+      removeMember(kit.deps, kit.users.admin, kit.users.mallory.id),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("an administrator reset signs the user out, forces a password change, and drops the key", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const { temporaryPassword } = await adminResetPassword(
+      kit.deps,
+      kit.users.admin,
+      m.id,
+    );
+    expect(temporaryPassword).toHaveLength(20);
+    expect(await noSession(kit, m.headers)).toBe(true);
+    expect((await findUser(kit, m.email))?.mustChangePassword).toBe(true);
+    expect(kit.keyBus.droppedUsers).toContain(m.id);
+    const fresh = await signIn(kit, m.email, temporaryPassword);
+    expect(await noSession(kit, fresh)).toBe(false);
+    await expect(
+      kit.auth.api.signInEmail({
+        body: { email: m.email, password: m.password },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("a reset is audited and the temporary password is not logged", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const { temporaryPassword } = await adminResetPassword(
+      kit.deps,
+      kit.users.owner,
+      m.id,
+    );
+    const rows = auditRows(kit, "admin.password-reset").filter(
+      (r) => r.subjectId === m.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.actorId).toBe(kit.users.owner.id);
+    expect(kit.log.text()).not.toContain(temporaryPassword);
+  });
+
+  it("an organization admin without the global admin role can remove and reset", async () => {
+    const kit = get();
+    const a = await newMember(kit, "admin");
+    const m1 = await newMember(kit, "member");
+    const m2 = await newMember(kit, "member");
+    await removeMember(kit.deps, a, m1.id);
+    expect(await orgRoleOf(kit, m1.email)).toBeNull();
+    const { temporaryPassword } = await adminResetPassword(kit.deps, a, m2.id);
+    await signIn(kit, m2.email, temporaryPassword);
+  });
+
+  it("a member cannot reset a password", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    for (const caller of [kit.users.bob, kit.users.alice]) {
+      await expect(
+        adminResetPassword(kit.deps, caller, m.id),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(await noSession(kit, m.headers)).toBe(false);
+  });
+
+  it("an administrator cannot reset an owner's password", async () => {
+    const kit = get();
+    await expect(
+      adminResetPassword(kit.deps, kit.users.admin, kit.users.owner.id),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await noSession(kit, kit.users.owner.headers)).toBe(false);
+  });
+
+  it("a caller cannot reset their own password", async () => {
+    const kit = get();
+    const a = await newMember(kit, "admin");
+    await expect(adminResetPassword(kit.deps, a, a.id)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await noSession(kit, a.headers)).toBe(false);
+  });
+
+  it("a user with no password cannot be given one", async () => {
+    const kit = get();
+    const { user } = await kit.auth.api.createUser({
+      body: { email: "sso-only@example.com", name: "sso only" },
+    });
+    await kit.auth.api.addMember({
+      body: {
+        userId: user.id,
+        role: "member",
+        organizationId: kit.organizationId,
+      },
+    });
+    await expect(
+      adminResetPassword(kit.deps, kit.users.admin, user.id),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("resetting a user who is not a member is not found", async () => {
+    const kit = get();
+    await expect(
+      adminResetPassword(kit.deps, kit.users.admin, kit.users.mallory.id),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("adding a team member is audited with the team id", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await kit.auth.api.addTeamMember({
+      body: { teamId: kit.teams.t1, userId: m.id },
+      headers: kit.users.admin.headers,
+    });
+    const rows = auditRows(kit, "team.member-added").filter(
+      (r) => r.subjectId === m.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.data.teamId).toBe(kit.teams.t1);
+    expect(rows[0]?.actorId).toBe(kit.users.admin.id);
+  });
+
+  it("removing a team member is audited with the team id", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await kit.auth.api.addTeamMember({
+      body: { teamId: kit.teams.t2, userId: m.id },
+      headers: kit.users.admin.headers,
+    });
+    await kit.auth.api.removeTeamMember({
+      body: { teamId: kit.teams.t2, userId: m.id },
+      headers: kit.users.owner.headers,
+    });
+    const rows = auditRows(kit, "team.member-removed").filter(
+      (r) => r.subjectId === m.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.data).toEqual({ teamId: kit.teams.t2 });
+    expect(rows[0]?.actorId).toBe(kit.users.owner.id);
+  });
+
+  it("changing a role is audited with the old and new role", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await kit.auth.api.updateMemberRole({
+      body: { memberId: m.memberId, role: "editor" },
+      headers: kit.users.admin.headers,
+    });
+    const rows = auditRows(kit, "member.role-changed").filter(
+      (r) => r.subjectId === m.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.data).toEqual({ oldRole: "member", newRole: "editor" });
+    expect(rows[0]?.actorId).toBe(kit.users.admin.id);
+  });
+
+  it("a refused role change is not audited", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await expect(
+      kit.auth.api.updateMemberRole({
+        body: { memberId: m.memberId, role: "editor" },
+        headers: kit.users.bob.headers,
+      }),
+    ).rejects.toMatchObject({
+      body: { code: "YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER" },
+    });
+    expect(
+      auditRows(kit, "member.role-changed").filter((r) => r.subjectId === m.id),
+    ).toHaveLength(0);
+  });
+
+  it("a member cannot add themselves to a team", async () => {
+    const kit = get();
+    await expect(
+      kit.auth.api.addTeamMember({
+        body: { teamId: kit.teams.t1, userId: kit.users.bob.id },
+        headers: kit.users.bob.headers,
+      }),
+    ).rejects.toMatchObject({
+      body: { code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_TEAM_MEMBER" },
+    });
+    expect(
+      auditRows(kit, "team.member-added").filter(
+        (r) =>
+          r.subjectId === kit.users.bob.id && r.data.teamId === kit.teams.t1,
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("an administrator cannot raise a member to owner, and an editor or member cannot change any role", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const attempts: [Headers, string][] = [
+      [kit.users.admin.headers, "owner"],
+      [kit.users.alice.headers, "editor"],
+      [kit.users.alice.headers, "admin"],
+      [kit.users.bob.headers, "editor"],
+      [kit.users.bob.headers, "owner"],
+    ];
+    for (const [headers, role] of attempts) {
+      await expect(
+        kit.auth.api.updateMemberRole({
+          body: { memberId: m.memberId, role },
+          headers,
+        }),
+      ).rejects.toMatchObject({
+        body: { code: "YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER" },
+      });
+    }
+    expect(await orgRoleOf(kit, m.email)).toBe("member");
+  });
+
+  it("deleting the organization is refused", async () => {
+    const kit = get();
+    await expect(
+      kit.auth.api.deleteOrganization({
+        body: { organizationId: kit.organizationId },
+        headers: kit.users.owner.headers,
+      }),
+    ).rejects.toMatchObject({
+      body: { code: "ORGANIZATION_DELETION_DISABLED" },
+    });
+    const org = await (await kit.auth.$context).adapter.findOne({
+      model: "organization",
+      where: [{ field: "id", value: kit.organizationId }],
+    });
+    expect(org).not.toBeNull();
+  });
+});

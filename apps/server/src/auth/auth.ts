@@ -46,6 +46,40 @@ const USER_CHANGES = new Set([
   "/admin/ban-user",
 ]);
 
+const ROLE_CHANGE = "/organization/update-member-role";
+
+/**
+ * The audit event for a successful team or role change, or undefined. The
+ * endpoint checked the caller and the body before it succeeded.
+ */
+function orgChange(
+  ctx: { path?: string; body?: Record<string, unknown> },
+  returned: object,
+): Parameters<AuditSink>[0] | undefined {
+  switch (ctx.path) {
+    case "/organization/add-team-member": {
+      const { teamId, userId } = returned as { teamId: string; userId: string };
+      return { type: "team.member-added", subjectId: userId, data: { teamId } };
+    }
+    case "/organization/remove-team-member":
+      return {
+        type: "team.member-removed",
+        subjectId: String(ctx.body?.userId),
+        data: { teamId: String(ctx.body?.teamId) },
+      };
+    case ROLE_CHANGE: {
+      const { userId, role } = returned as { userId: string; role: string };
+      const oldRole = (ctx as { previousRole?: string }).previousRole;
+      return {
+        type: "member.role-changed",
+        subjectId: userId,
+        data: { oldRole, newRole: role },
+      };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Better Auth's server-side user creation does not enforce the minimum, and
  * enforces the maximum only inside its own call. Callers check both up front,
@@ -193,13 +227,29 @@ export function createAuth(deps: {
       },
     },
     hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== ROLE_CHANGE) return;
+        // The after-hook audits the change and cannot see the role it replaced.
+        const member = await ctx.context.adapter.findOne<{ role: string }>({
+          model: "member",
+          where: [{ field: "id", value: String(ctx.body?.memberId) }],
+        });
+        return { context: { previousRole: member?.role } };
+      }),
       after: createAuthMiddleware(async (ctx) => {
-        if (!USER_CHANGES.has(ctx.path)) return;
         // After-hooks also run when the endpoint threw.
         const returned = ctx.context.returned as
           | { user?: { id?: unknown } }
           | undefined;
         if (returned === undefined || isAPIError(returned)) return;
+        const event = orgChange(ctx, returned);
+        if (event !== undefined) {
+          // organizationHooks would see the change but not who made it.
+          const actorId = (await getSessionFromCtx(ctx))?.user.id;
+          await deps.audit({ ...event, actorId });
+          return;
+        }
+        if (!USER_CHANGES.has(ctx.path)) return;
         // /reset-password names no user here (its token is consumed and it returns
         // { status: true }), so onPasswordReset drops that user. The hook sees the
         // raw request body, so only admin paths, whose endpoints check the
