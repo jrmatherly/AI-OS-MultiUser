@@ -14,7 +14,8 @@ async function seedStubAuth(ctx: EngineCtx) {
   for (const insert of [
     sql`insert into auth."user" (id, email) values
       ('alice', 'alice@example.com'), ('bob', 'bob@example.com'),
-      ('mallory', 'mallory@example.com'), ('carol', 'carol@example.com')`,
+      ('mallory', 'mallory@example.com'), ('carol', 'carol@example.com'),
+      ('dave', 'dave@example.com')`,
     sql`insert into auth.member (id, "organizationId", "userId", role) values
       ('m-alice', 'o1', 'alice', 'editor'),
       ('m-bob', 'o1', 'bob', 'member'),
@@ -22,7 +23,8 @@ async function seedStubAuth(ctx: EngineCtx) {
     sql`insert into auth.team (id, "organizationId", name) values
       ('t1', 'o1', 'Team 1'), ('t2', 'o1', 'Team 2')`,
     sql`insert into auth."teamMember" (id, "teamId", "userId") values
-      ('tm-alice', 't1', 'alice'), ('tm-bob', 't2', 'bob')`,
+      ('tm-alice', 't1', 'alice'), ('tm-bob', 't2', 'bob'),
+      ('tm-dave', 't1', 'dave')`,
   ]) {
     await insert.execute(auth);
   }
@@ -31,6 +33,7 @@ async function seedStubAuth(ctx: EngineCtx) {
     bob: "bob",
     mallory: "mallory",
     carol: "carol",
+    dave: "dave",
     t1: "t1",
     t2: "t2",
   };

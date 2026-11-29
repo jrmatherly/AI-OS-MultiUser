@@ -46,7 +46,9 @@ const statements = [
       deleted_at timestamptz,
       check (case scope
         when 'org' then team_id is null and owner_id is null and tier is null
+          and path is not null and title is not null
         when 'team' then team_id is not null and owner_id is null and tier is null
+          and path is not null and title is not null
         when 'personal' then team_id is null and owner_id is not null
           and tier is not null and path is null and title is null
       end)
@@ -68,6 +70,22 @@ const statements = [
       check ((body is null) <> (ciphertext is null)),
       check ((ciphertext is null) = (nonce is null))
     )`,
+  // Moving a note would carry its revisions, plaintext included, to readers of
+  // the new scope, so scope, team and owner are fixed at insert.
+  sql`
+    create function app.notes_keep_scope() returns trigger
+    language plpgsql security invoker set search_path = ''
+    as $$ begin
+      if new.scope is distinct from old.scope
+        or new.team_id is distinct from old.team_id
+        or new.owner_id is distinct from old.owner_id then
+        raise exception 'A note''s scope, team and owner cannot change';
+      end if;
+      return new;
+    end $$`,
+  sql`
+    create trigger notes_keep_scope before update on app.notes
+    for each row execute function app.notes_keep_scope()`,
   sql`alter table app.notes enable row level security`,
   sql`alter table app.notes force row level security`,
   sql`alter table app.note_revisions enable row level security`,
@@ -94,10 +112,20 @@ const statements = [
   // Team and personal notes are writable by whoever can read them, so only
   // org scope adds the editor check.
   sql`
-    create policy revisions_write on app.note_revisions for all
-    using (exists (
+    create policy revisions_insert on app.note_revisions for insert
+    with check (author_id = app.current_user_id() and exists (
       select 1 from app.notes n where n.id = note_id
         and (n.scope <> 'org' or app.org_roles() && array['owner', 'admin', 'editor'])))`,
+  // Revisions are append-only, except that an owner rewrites their own personal
+  // revisions when re-encrypting. With no delete policy, a delete affects 0 rows.
+  sql`
+    create policy revisions_update on app.note_revisions for update
+    using (exists (
+      select 1 from app.notes n where n.id = note_id
+        and n.scope = 'personal' and n.owner_id = app.current_user_id()))
+    with check (exists (
+      select 1 from app.notes n where n.id = note_id
+        and n.scope = 'personal' and n.owner_id = app.current_user_id()))`,
   sql`
     grant select, insert, update, delete on app.notes, app.note_revisions to aios_app`,
   sql`grant select on auth.member, auth.team, auth."teamMember" to aios_app`,

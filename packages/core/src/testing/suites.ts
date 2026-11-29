@@ -1,18 +1,28 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, expect, it } from "vitest";
-import { asOwner, asRawApp, sql, withSystem, withUser } from "../db/tx.js";
+import {
+  asOwner,
+  asRawApp,
+  type RawBuilder,
+  sql,
+  type Tx,
+  withSystem,
+  withUser,
+} from "../db/tx.js";
 import type { EngineCtx } from "./engines.js";
 
 /**
  * Creates the users and teams in schema auth and returns their ids. Alice is
  * an editor in team t1, bob a member in team t2, mallory has no member row,
- * and carol is a member with role "editor,admin" in no team.
+ * carol is a member with role "editor,admin" in no team, and dave is in team
+ * t1 with no member row.
  */
 export type RlsSeed = () => Promise<{
   alice: string;
   bob: string;
   mallory: string;
   carol: string;
+  dave: string;
   t1: string;
   t2: string;
 }>;
@@ -23,7 +33,7 @@ const ids = (r: { rows: { id: string }[] }) =>
 const appTables = sql<{ name: string }>`
   select c.relname as name from pg_class c
   join pg_namespace n on n.oid = c.relnamespace
-  where n.nspname = 'app' and c.relkind = 'r' order by 1`;
+  where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1`;
 
 /** Row-level security alone: every query bypasses the policy code. */
 export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
@@ -60,10 +70,24 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     );
   });
 
+  const as = <T>(userId: string, query: RawBuilder<T>) =>
+    withUser(ctx.db, userId, (trx) => query.execute(trx));
+
+  // Runs as the user and rolls back, so the seeded rows stay as the other tests expect.
+  const rolledBack = async <T>(userId: string, fn: (trx: Tx) => Promise<T>) => {
+    const undo = new Error("rollback");
+    let result: T | undefined;
+    await withUser(ctx.db, userId, async (trx) => {
+      result = await fn(trx);
+      throw undo;
+    }).catch((e) => {
+      if (e !== undo) throw e;
+    });
+    return result;
+  };
+
   const visible = (userId: string) =>
-    withUser(ctx.db, userId, (trx) =>
-      sql<{ id: string }>`select id from app.notes`.execute(trx),
-    );
+    as(userId, sql<{ id: string }>`select id from app.notes`);
 
   // Fails on the first table that shows a row, naming it.
   const expectNoRows = async (
@@ -92,6 +116,10 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     expect((await visible(u.mallory)).rows).toEqual([]);
   });
 
+  it("a team member with no member row sees 0 notes", async () => {
+    expect((await visible(u.dave)).rows).toEqual([]);
+  });
+
   it("an empty user id sees 0 rows in every app table", async () => {
     await expectNoRows((t) =>
       withSystem(ctx.db, (trx) =>
@@ -117,74 +145,253 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
 
   it("bob cannot insert an org note", async () => {
     await expect(
-      withUser(ctx.db, u.bob, (trx) =>
+      as(
+        u.bob,
         sql`
           insert into app.notes (scope, path, title, head_revision)
-          values ('org', 'bob.md', 'Bob', 1)`.execute(trx),
+          values ('org', 'bob.md', 'Bob', 1)`,
       ),
     ).rejects.toThrow(/row-level security/);
   });
 
-  it("bob cannot read alice's revisions by note id", async () => {
-    const r = await withUser(ctx.db, u.bob, (trx) =>
-      sql`select * from app.note_revisions where note_id = ${note.alice}`.execute(
-        trx,
+  it("bob cannot insert a revision on the org note", async () => {
+    await expect(
+      as(
+        u.bob,
+        sql`
+          insert into app.note_revisions (note_id, revision, author_id, body, size)
+          values (${note.org}, 2, ${u.bob}, 'x', 1)`,
       ),
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  it("bob's delete of the org note affects 0 rows", async () => {
+    const r = await as(
+      u.bob,
+      sql`delete from app.notes where id = ${note.org} returning id`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+
+  it("bob's update of the org note affects 0 rows", async () => {
+    const r = await as(
+      u.bob,
+      sql`update app.notes set title = 'Bob' where id = ${note.org} returning id`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+
+  it("bob cannot read alice's revisions by note id", async () => {
+    const r = await as(
+      u.bob,
+      sql`select * from app.note_revisions where note_id = ${note.alice}`,
     );
     expect(r.rows).toEqual([]);
   });
 
   it("alice cannot insert a personal note owned by bob", async () => {
     await expect(
-      withUser(ctx.db, u.alice, (trx) =>
+      as(
+        u.alice,
         sql`
           insert into app.notes (scope, owner_id, tier, head_revision)
-          values ('personal', ${u.bob}, 'standard', 1)`.execute(trx),
+          values ('personal', ${u.bob}, 'standard', 1)`,
       ),
     ).rejects.toThrow(/row-level security/);
   });
 
+  it("alice cannot insert a t2 note", async () => {
+    await expect(
+      as(
+        u.alice,
+        sql`
+          insert into app.notes (scope, team_id, path, title, head_revision)
+          values ('team', ${u.t2}, 'alice.md', 'Alice', 1)`,
+      ),
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  it("alice can insert a t1 note and a revision on it", async () => {
+    const id = randomUUID();
+    const r = await rolledBack(u.alice, async (trx) => [
+      ...(
+        await sql<{ id: string }>`
+          insert into app.notes (id, scope, team_id, path, title, head_revision)
+          values (${id}, 'team', ${u.t1}, ${`${id}.md`}, 'New', 1) returning id`.execute(
+          trx,
+        )
+      ).rows,
+      ...(
+        await sql<{ id: string }>`
+          insert into app.note_revisions (note_id, revision, author_id, body, size)
+          values (${id}, 1, ${u.alice}, 'x', 1) returning note_id as id`.execute(
+          trx,
+        )
+      ).rows,
+    ]);
+    expect(r).toEqual([{ id }, { id }]);
+  });
+
+  it("alice can update her t1 note's title", async () => {
+    const r = await rolledBack(u.alice, (trx) =>
+      sql`update app.notes set title = 'Renamed' where id = ${note.t1} returning id`.execute(
+        trx,
+      ),
+    );
+    expect(r?.rows).toEqual([{ id: note.t1 }]);
+  });
+
+  it("alice cannot move a t1 note into her personal scope", async () => {
+    await expect(
+      as(
+        u.alice,
+        sql`
+          update app.notes set scope = 'personal', team_id = null, owner_id = ${u.alice},
+            tier = 'standard', path = null, title = null
+          where id = ${note.t1}`,
+      ),
+    ).rejects.toThrow(/cannot change/);
+  });
+
+  it("alice cannot move a t1 note to t2", async () => {
+    await expect(
+      as(
+        u.alice,
+        sql`update app.notes set team_id = ${u.t2} where id = ${note.t1}`,
+      ),
+    ).rejects.toThrow(/cannot change/);
+  });
+
+  it("alice cannot give her personal note to bob", async () => {
+    await expect(
+      as(
+        u.alice,
+        sql`update app.notes set owner_id = ${u.bob} where id = ${note.alice}`,
+      ),
+    ).rejects.toThrow(/cannot change/);
+  });
+
+  it("alice cannot insert a t1 revision authored by bob", async () => {
+    await expect(
+      as(
+        u.alice,
+        sql`
+          insert into app.note_revisions (note_id, revision, author_id, body, size)
+          values (${note.t1}, 2, ${u.bob}, 'x', 1)`,
+      ),
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  it("alice's update of a t1 revision affects 0 rows", async () => {
+    const r = await as(
+      u.alice,
+      sql`update app.note_revisions set body = 'x' where note_id = ${note.t1} returning note_id`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+
+  it("alice's delete of a t1 revision affects 0 rows", async () => {
+    const r = await as(
+      u.alice,
+      sql`delete from app.note_revisions where note_id = ${note.t1} returning note_id`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+
+  it("alice can update a revision of her own personal note", async () => {
+    const r = await rolledBack(u.alice, (trx) =>
+      sql`
+        update app.note_revisions set ciphertext = decode('02', 'hex')
+        where note_id = ${note.alice} returning note_id`.execute(trx),
+    );
+    expect(r?.rows).toEqual([{ note_id: note.alice }]);
+  });
+
+  it("alice's delete of her own personal revision affects 0 rows", async () => {
+    const r = await as(
+      u.alice,
+      sql`delete from app.note_revisions where note_id = ${note.alice} returning note_id`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+
+  it("an org note without a path is rejected", async () => {
+    await expect(
+      asOwner(
+        ctx.db,
+        sql`
+          insert into app.notes (scope, title, head_revision)
+          values ('org', 'No path', 1)`,
+      ),
+    ).rejects.toThrow(/violates check constraint/);
+  });
+
   it("withUser cannot write auth.member", async () => {
     await expect(
-      withUser(ctx.db, u.mallory, (trx) =>
+      as(
+        u.mallory,
         sql`
           insert into auth.member (id, "organizationId", "userId", role)
-          values (${randomUUID()}, 'org', ${u.mallory}, 'owner')`.execute(trx),
+          values (${randomUUID()}, 'org', ${u.mallory}, 'owner')`,
       ),
     ).rejects.toThrow(/permission denied/);
   });
 
   it('a member with role "editor,admin" may write an org note', async () => {
     const id = randomUUID();
-    // Deleted again in the same transaction, so the other tests' counts hold.
-    const r = await withUser(ctx.db, u.carol, async (trx) => {
-      const inserted = await sql<{ id: string }>`
+    const r = await rolledBack(u.carol, (trx) =>
+      sql`
         insert into app.notes (id, scope, path, title, head_revision)
         values (${id}, 'org', ${`${id}.md`}, 'New', 1) returning id`.execute(
         trx,
-      );
-      await sql`delete from app.notes where id = ${id}`.execute(trx);
-      return inserted;
-    });
-    expect(r.rows).toEqual([{ id }]);
+      ),
+    );
+    expect(r?.rows).toEqual([{ id }]);
   });
 }
 
 /** Catalog rules that keep row-level security from being bypassed by new objects. */
 export function catalogSuite(
   ctx: EngineCtx,
-  allow: { definerFunctions: string[]; views: string[] },
+  allow: {
+    definerFunctions: string[];
+    views: string[];
+    /** Privileges aios_app holds on each table in schema app, by table name. */
+    appGrants: Record<string, string[]>;
+  },
 ): void {
   it("every app table has forced row-level security and a policy", async () => {
     const r = await asOwner(
       ctx.db,
       sql`
         select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
-        where n.nspname = 'app' and c.relkind = 'r'
+        where n.nspname = 'app' and c.relkind in ('r', 'p')
           and (not c.relrowsecurity or not c.relforcerowsecurity
                or not exists (select 1 from pg_policy p where p.polrelid = c.oid))`,
     );
     expect(r.rows).toEqual([]);
+  });
+
+  it("aios_app holds exactly the listed grants", async () => {
+    // Grantee 0 is PUBLIC, whose privileges aios_app also holds.
+    const r = await asOwner(
+      ctx.db,
+      sql<{ g: string }>`
+        select n.nspname || '.' || c.relname || ' ' || a.privilege_type as g
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        cross join lateral aclexplode(c.relacl) a
+        where n.nspname in ('app', 'auth')
+          and a.grantee in (0, 'aios_app'::regrole::oid)`,
+    );
+    const expected = [
+      ...Object.entries(allow.appGrants).flatMap(([table, privileges]) =>
+        privileges.map((p) => `app.${table} ${p}`),
+      ),
+      "auth.member SELECT",
+      "auth.team SELECT",
+      "auth.teamMember SELECT",
+    ];
+    expect(r.rows.map((row) => row.g).sort()).toEqual(expected.sort());
   });
 
   it("aios_app has no BYPASSRLS and is not superuser", async () => {
