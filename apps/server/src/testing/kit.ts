@@ -58,7 +58,7 @@ export type Kit = {
 type Overrides = { config?: Partial<Config>; withMail?: boolean };
 
 // The schema Better Auth migrates depends on these fields, not on the engine.
-const schemaConfig: Config = {
+export const schemaConfig: Config = {
   publicUrl: "http://localhost:8787",
   engine: "pglite",
   authSecrets: "1:test-only-secret-not-for-deployment-0123456789",
@@ -109,10 +109,16 @@ export function signIn(
   return signInWith(kit.auth, email, password);
 }
 
-export async function makeKit(
+export type BareDeps = Pick<
+  Kit,
+  "deps" | "auth" | "clock" | "log" | "keyBus" | "mail"
+>;
+
+/** `ServerDeps` with a recording log, a fake clock and a key bus, and no users or organization. */
+export function makeBareDeps(
   ctx: EngineCtx,
   overrides: Overrides = {},
-): Promise<Kit> {
+): BareDeps {
   const config = { ...ctx.config, ...overrides.config };
   const lines: string[] = [];
   const log = (line: string) => {
@@ -169,6 +175,22 @@ export async function makeKit(
     now: clock.now,
     log,
   };
+  return {
+    deps,
+    auth,
+    clock,
+    log: { lines, text: () => lines.join("\n") },
+    keyBus,
+    mail,
+  };
+}
+
+export async function makeKit(
+  ctx: EngineCtx,
+  overrides: Overrides = {},
+): Promise<Kit> {
+  const bare = makeBareDeps(ctx, overrides);
+  const { auth } = bare;
 
   const names = Object.keys(PASSWORDS) as (keyof typeof PASSWORDS)[];
   const created = await Promise.all(
@@ -295,8 +317,7 @@ export async function makeKit(
   };
 
   return {
-    deps,
-    auth,
+    ...bare,
     users: {
       owner: await member("owner"),
       admin: await member("admin"),
@@ -307,10 +328,6 @@ export async function makeKit(
     },
     teams,
     organizationId,
-    clock,
-    log: { lines, text: () => lines.join("\n") },
-    keyBus,
-    mail,
   };
 }
 
@@ -348,7 +365,7 @@ export function forEachServerEngine(
 }
 
 export async function findUser(
-  kit: Kit,
+  kit: Pick<Kit, "auth">,
   email: string,
 ): Promise<(User & { mustChangePassword: boolean }) | null> {
   const adapter = await adapterOf(kit.auth);
@@ -376,7 +393,7 @@ export async function orgRoleOf(
   return member?.role ?? null;
 }
 
-export async function countUsers(kit: Kit): Promise<number> {
+export async function countUsers(kit: Pick<Kit, "auth">): Promise<number> {
   return (await adapterOf(kit.auth)).count({ model: "user" });
 }
 
