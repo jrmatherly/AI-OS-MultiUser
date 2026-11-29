@@ -20,7 +20,21 @@ export class RecoveryUsedError extends Error {
 /** The user has no stored key, or the caller may not see it. */
 export class NoUserKeyError extends Error {
   constructor() {
-    super("No personal key is set up");
+    super("The personal space is not set up");
+  }
+}
+
+/** The key does not open the user's verifier. */
+export class WrongKeyError extends Error {
+  constructor() {
+    super("This key does not open your personal space");
+  }
+}
+
+/** Another request held the owner's personal lock for longer than a request waits. */
+export class PersonalBusyError extends Error {
+  constructor() {
+    super("The personal space is busy. Try again shortly.");
   }
 }
 
@@ -32,18 +46,52 @@ const RECOVERY_CODES = 8;
 
 // Arbitrary, distinct from the audit and migration lock keys.
 const PERSONAL_LOCK = 7_301_016;
+// Bounds the wait, so requests queued behind a long rotation give their
+// connections back instead of holding the pool for everyone.
+const PERSONAL_LOCK_WAIT = "3s";
 
 /**
  * Takes the owner's personal-space lock, held to commit. Every personal write
- * and key change takes it first, so they run one at a time per owner.
+ * and key change takes it first, so they run one at a time per owner. Throws
+ * PersonalBusyError when another holder keeps it past the wait.
  */
 export async function lockPersonalSpace(
   trx: Tx,
   userId: string,
 ): Promise<void> {
-  await sql`select pg_advisory_xact_lock(${PERSONAL_LOCK}, hashtext(${userId}))`.execute(
+  await sql`select set_config('lock_timeout', ${PERSONAL_LOCK_WAIT}, true)`.execute(
     trx,
   );
+  try {
+    await sql`select pg_advisory_xact_lock(${PERSONAL_LOCK}, hashtext(${userId}))`.execute(
+      trx,
+    );
+  } catch (e) {
+    // lock_not_available: the wait ran out. The database's text stays here.
+    if ((e as { code?: unknown }).code === "55P03") {
+      throw new PersonalBusyError();
+    }
+    throw e;
+  }
+  // The deployment's own setting again, so the caller's later waits are not cut short.
+  await sql`set local lock_timeout to default`.execute(trx);
+}
+
+/**
+ * Takes the personal lock, then refuses `dek` unless it opens the user's
+ * verifier: NoUserKeyError when there is no key row, WrongKeyError otherwise.
+ * A session alone (an administrator after a password reset) gets no further.
+ */
+export async function confirmKey(
+  trx: Tx,
+  userId: string,
+  dek: Buffer,
+): Promise<void> {
+  await lockPersonalSpace(trx, userId);
+  if (await checkDek(trx, userId, dek)) return;
+  throw (await hasUserKey(trx, userId))
+    ? new WrongKeyError()
+    : new NoUserKeyError();
 }
 
 /** The fixed verifier plaintext sealed under `dek`, for `saveUserKey`. */
@@ -117,14 +165,24 @@ export async function saveUserKey(
   }
 }
 
-/** Rewraps after a passphrase change. Throws NoUserKeyError when no row is updated. */
+/** Rewraps after a passphrase change, for the current `dek` only (see confirmKey). */
 export async function replaceUserKeyWrap(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  input: Wrap & { dek: Buffer },
+): Promise<void> {
+  checkWrap(input);
+  await confirmKey(trx, userId, input.dek);
+  await writeWrap(trx, pepper, userId, input);
+}
+
+async function writeWrap(
   trx: Tx,
   pepper: Buffer,
   userId: string,
   input: Wrap,
 ): Promise<void> {
-  checkWrap(input);
   const r = await sql`
     update app.user_keys set wrapped_dek = ${await pepperWrap(pepper, keyContext(userId), input.clientWrappedDek)},
       kdf_salt = ${input.kdfSalt}, kdf_params = ${paramsJson(input.kdfParams)}::jsonb,
@@ -133,14 +191,24 @@ export async function replaceUserKeyWrap(
   if (r.rows.length === 0) throw new NoUserKeyError();
 }
 
-/** Replaces all 8 recovery codes in place, each unused again. Throws NoUserKeyError when the user has none. */
+/** Replaces all 8 recovery codes in place, each unused again, for the current `dek` only (see confirmKey). */
 export async function replaceRecoveryCodes(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  input: { dek: Buffer; recovery: Recovery },
+): Promise<void> {
+  checkRecovery(input.recovery);
+  await confirmKey(trx, userId, input.dek);
+  await writeRecovery(trx, pepper, userId, input.recovery);
+}
+
+async function writeRecovery(
   trx: Tx,
   pepper: Buffer,
   userId: string,
   recovery: Recovery,
 ): Promise<void> {
-  checkRecovery(recovery);
   for (const [idx, r] of recovery.entries()) {
     const updated = await sql`
       update app.recovery_codes
@@ -155,10 +223,10 @@ const REVISION_PAGE = 20;
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
 /**
- * Re-seals every revision of every one of the owner's personal notes, deleted
- * notes and history included, under `newDek`, then replaces the key row's wrap
- * and verifier and all 8 recovery codes. The caller holds the personal lock and
- * has checked `dek`. A revision that does not open under `dek` throws
+ * For the current `dek` only (see confirmKey): re-seals every revision of
+ * every one of the owner's personal notes, deleted notes and history
+ * included, under `newDek`, then replaces the key row's wrap and verifier and
+ * all 8 recovery codes. A revision that does not open under `dek` throws
  * DecryptError, and the caller's transaction rolls back.
  */
 export async function rotateUserKey(
@@ -174,6 +242,7 @@ export async function rotateUserKey(
   if (!(await opensVerifier(input.newDek, input))) {
     throw new RangeError("The verifier must open under the new key");
   }
+  await confirmKey(trx, userId, input.dek);
   // A page at a time, so memory stays bounded: one revision can be 1 MiB.
   const pageAfter = async (noteId: string, revision: number) =>
     (
@@ -209,11 +278,11 @@ export async function rotateUserKey(
     const last = page[page.length - 1] as (typeof page)[number];
     page = await pageAfter(last.note_id, last.revision);
   }
-  await replaceUserKeyWrap(trx, pepper, userId, input);
+  await writeWrap(trx, pepper, userId, input);
   await sql`
     update app.user_keys set verifier = ${input.verifier}, verifier_nonce = ${input.verifierNonce}
     where user_id = ${userId}`.execute(trx);
-  await replaceRecoveryCodes(trx, pepper, userId, input.recovery);
+  await writeRecovery(trx, pepper, userId, input.recovery);
 }
 
 /**
@@ -297,6 +366,8 @@ export async function takeRecoveryWrap(
   proof: Buffer,
 ): Promise<Buffer> {
   if (!Number.isSafeInteger(index)) throw new RecoveryProofError();
+  // So the row read below is the one any code replacement or rotation committed.
+  await lockPersonalSpace(trx, userId);
   const stored = (
     await sql<{ proof_hash: Uint8Array; wrapped_dek: Uint8Array }>`
       select proof_hash, wrapped_dek from app.recovery_codes
@@ -313,12 +384,19 @@ export async function takeRecoveryWrap(
     recoveryContext(userId, index),
     Buffer.from(stored.wrapped_dek),
   );
-  const used = await sql`
-    update app.recovery_codes set used_at = now()
-    where user_id = ${userId} and idx = ${index} and used_at is null
-    returning idx`.execute(trx);
-  if (used.rows.length === 0) throw new RecoveryUsedError();
-  return wrap;
+  try {
+    // Pinned to the hash checked above, so it cannot mark a row it did not verify.
+    const used = await sql`
+      update app.recovery_codes set used_at = now()
+      where user_id = ${userId} and idx = ${index} and used_at is null
+        and proof_hash = ${hash}
+      returning idx`.execute(trx);
+    if (used.rows.length === 0) throw new RecoveryUsedError();
+    return wrap;
+  } catch (e) {
+    wrap.fill(0);
+    throw e;
+  }
 }
 
 /** Whether the user has set up a personal key. False too when the caller may not see the row. */

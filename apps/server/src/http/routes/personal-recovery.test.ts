@@ -1,8 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
-import { DecryptError, openNote, sealVerifier } from "@aios/core";
+import {
+  DecryptError,
+  lockPersonalSpace,
+  openNote,
+  sealVerifier,
+  type Tx,
+} from "@aios/core";
 import { asOwner, sql, withOwnerTx } from "@aios/core/testing";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   callerOf,
   forEachServerEngine,
@@ -14,6 +21,22 @@ import {
   type TestUser,
   unlockAs,
 } from "../../testing/kit.js";
+
+// Every wrap takeRecoveryWrap releases, so a test can see whether the route zero-filled it.
+const released = vi.hoisted(() => [] as Buffer[]);
+vi.mock("@aios/core", async (importOriginal) => {
+  const core = await importOriginal<typeof import("@aios/core")>();
+  return {
+    ...core,
+    takeRecoveryWrap: async (
+      ...args: Parameters<typeof core.takeRecoveryWrap>
+    ) => {
+      const wrap = await core.takeRecoveryWrap(...args);
+      released.push(wrap);
+      return wrap;
+    },
+  };
+});
 
 type Signed = Pick<TestUser, "headers">;
 
@@ -75,8 +98,92 @@ const rotateBody = async (dek: Buffer, newDek: Buffer) => ({
 const status = async (kit: Kit, user: Signed) =>
   (await (await kit.request(user, "GET", "/api/personal/status")).json()) as {
     configured: boolean;
+    unlocked: boolean;
     recoveryCodesLeft: number;
   };
+
+/**
+ * PostgreSQL only. Runs `fn` while an owner transaction holds what `hold`
+ * takes, then releases it and waits for that transaction to end.
+ */
+async function whileHeld<T>(
+  kit: Kit,
+  hold: (trx: Tx) => Promise<unknown>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let held!: () => void;
+  let release!: () => void;
+  const ready = new Promise<void>((r) => {
+    held = r;
+  });
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const blocker = withOwnerTx(kit.deps.db, async (trx) => {
+    await hold(trx);
+    held();
+    await gate;
+  });
+  await ready;
+  try {
+    return await fn();
+  } finally {
+    release();
+    await blocker;
+  }
+}
+
+/**
+ * Waits until `n` backends of this database wait on a lock, polling well
+ * inside the personal lock's 3 s wait so no waiter times out first.
+ */
+async function lockWaiters(kit: Kit, n: number): Promise<void> {
+  const waiting = async () =>
+    (
+      await asOwner(
+        kit.deps.db,
+        sql<{ n: number }>`
+          select count(*)::int as n from pg_locks
+          where not granted and pid in (
+            select pid from pg_stat_activity where datname = current_database())`,
+      )
+    ).rows[0]?.n ?? 0;
+  for (let i = 0; (await waiting()) < n; i++) {
+    if (i > 150) throw new Error(`test: ${n} lock waiters never appeared`);
+    await delay(10);
+  }
+}
+
+/** Runs `fn` while every audit row of `type` fails, at its insert or at commit. */
+async function failingAudit(
+  kit: Kit,
+  type: string,
+  at: "insert" | "commit",
+  fn: () => Promise<void>,
+): Promise<void> {
+  const when = `for each row when (new.type = '${type}') execute function app.zz_fail()`;
+  await asOwner(
+    kit.deps.db,
+    sql`create function app.zz_fail() returns trigger language plpgsql
+      as $$ begin raise exception 'injected'; end $$`,
+  );
+  try {
+    await asOwner(
+      kit.deps.db,
+      sql.raw(
+        at === "insert"
+          ? `create trigger zz_fail before insert on app.audit_log ${when}`
+          : `create constraint trigger zz_fail after insert on app.audit_log
+             deferrable initially deferred ${when}`,
+      ),
+    );
+    await fn();
+  } finally {
+    await asOwner(kit.deps.db, sql`drop function app.zz_fail() cascade`);
+  }
+}
+
+const isZero = (b: Buffer) => b.equals(Buffer.alloc(b.length));
 
 const useCode = (kit: Kit, user: Signed, index: string, proof: Buffer) =>
   kit.request(user, "POST", `/api/personal/recovery/${index}`, {
@@ -178,6 +285,9 @@ forEachServerEngine("personal passphrase, rotation and recovery", (get) => {
     const short = await change(b64(s.dek.subarray(0, 31)));
     expect([short.status, await codeOf(short)]).toEqual([400, "INVALID_INPUT"]);
     expect(await material()).toEqual(before);
+    expect(
+      await storedAuditRows(kit, "personal.passphrase-changed"),
+    ).not.toContainEqual(expect.objectContaining({ actorId: s.user.id }));
   });
 
   it("rotate re-encrypts every revision", async () => {
@@ -593,7 +703,230 @@ forEachServerEngine("personal passphrase, rotation and recovery", (get) => {
     expect(await fresh.json()).toEqual({ wrappedDek: recovery[0]?.wrappedDek });
   });
 
-  it("rotation and recovery are audited, answer no-store, and no key reaches a log line or audit row", async () => {
+  /**
+   * Runs `change` and a use of the OLD code 0 together. On PostgreSQL the
+   * blocker holds code 7's row, so `change` stops there and the use arrives
+   * while it is in flight. On PGlite they race.
+   */
+  async function useDuringChange(
+    kit: Kit,
+    s: Space,
+    change: () => Promise<Response>,
+  ): Promise<[Response, Response]> {
+    const use = () => useCode(kit, s.user, "0", s.proofs[0] as Buffer);
+    if (kit.deps.config.engine !== "postgres") {
+      return Promise.all([change(), use()]);
+    }
+    const [changing, using] = await whileHeld(
+      kit,
+      (trx) =>
+        sql`select 1 from app.recovery_codes
+          where user_id = ${s.user.id} and idx = 7 for update`.execute(trx),
+      async () => {
+        const changing = change();
+        await lockWaiters(kit, 1);
+        const using = use();
+        await lockWaiters(kit, 2);
+        return [changing, using] as const;
+      },
+    );
+    return Promise.all([changing, using]);
+  }
+
+  const expectOldCodeRefused = async (kit: Kit, used: Response) => {
+    if (kit.deps.config.engine === "postgres") {
+      expect([used.status, await codeOf(used)]).toEqual([
+        401,
+        "RECOVERY_INVALID",
+      ]);
+    } else {
+      expect([200, 401]).toContain(used.status);
+    }
+  };
+
+  it("a use of an old code during a code replacement releases nothing and burns no new code", async () => {
+    const kit = get();
+    const s = await space(kit);
+    const proofs = newProofs();
+    const recovery = recoveryFor(proofs);
+    const [replaced, used] = await useDuringChange(kit, s, () =>
+      kit.request(s.user, "POST", "/api/personal/recovery", {
+        dek: b64(s.dek),
+        recovery,
+      }),
+    );
+    expect(replaced.status).toBe(204);
+    await expectOldCodeRefused(kit, used);
+    expect((await status(kit, s.user)).recoveryCodesLeft).toBe(8);
+    const fresh = await useCode(kit, s.user, "0", proofs[0] as Buffer);
+    expect([fresh.status, await fresh.json()]).toEqual([
+      200,
+      { wrappedDek: recovery[0]?.wrappedDek },
+    ]);
+  });
+
+  it("a use of an old code during a rotation releases nothing and burns no new code", async () => {
+    const kit = get();
+    const s = await space(kit);
+    await write(kit, s.user, "kept.md", "kept");
+    const proofs = newProofs();
+    const recovery = recoveryFor(proofs);
+    const body = { ...(await rotateBody(s.dek, randomBytes(32))), recovery };
+    const [rotated, used] = await useDuringChange(kit, s, () =>
+      kit.request(s.user, "POST", "/api/personal/rotate", body),
+    );
+    expect(rotated.status).toBe(204);
+    await expectOldCodeRefused(kit, used);
+    expect((await status(kit, s.user)).recoveryCodesLeft).toBe(8);
+    const fresh = await useCode(kit, s.user, "0", proofs[0] as Buffer);
+    expect([fresh.status, await fresh.json()]).toEqual([
+      200,
+      { wrappedDek: recovery[0]?.wrappedDek },
+    ]);
+  });
+
+  it("an unlock with the old key during a rotation leaves that session locked, and no read fails to decrypt", async () => {
+    const kit = get();
+    const s = await space(kit);
+    const id = await write(kit, s.user, "unlock-race.md", "words");
+    // Signed in first: a sign-in writes an audit row, which the blocker below would hold up.
+    const second = {
+      headers: await signIn(kit, s.user.email, s.user.password),
+    };
+    const body = await rotateBody(s.dek, randomBytes(32));
+    const rotate = () =>
+      kit.request(s.user, "POST", "/api/personal/rotate", body);
+    const unlock = () =>
+      kit.request(second, "POST", "/api/personal/unlock", { dek: b64(s.dek) });
+    let rotated: Response;
+    let unlocked: Response;
+    if (kit.deps.config.engine === "postgres") {
+      // The blocker holds the audit lock, so the rotation re-seals everything
+      // and then waits to append its row, and the unlock arrives meanwhile.
+      const [rotating, unlocking] = await whileHeld(
+        kit,
+        (trx) => sql`select pg_advisory_xact_lock(7301003)`.execute(trx),
+        async () => {
+          const rotating = rotate();
+          await lockWaiters(kit, 1);
+          const unlocking = unlock();
+          await lockWaiters(kit, 2);
+          return [rotating, unlocking] as const;
+        },
+      );
+      [rotated, unlocked] = await Promise.all([rotating, unlocking]);
+      expect([unlocked.status, await codeOf(unlocked)]).toEqual([
+        401,
+        "WRONG_KEY",
+      ]);
+      expect((await status(kit, second)).unlocked).toBe(false);
+    } else {
+      [rotated, unlocked] = await Promise.all([rotate(), unlock()]);
+    }
+    expect(rotated.status).toBe(204);
+    const read = await kit.request(second, "GET", `/api/notes/${id}`);
+    const list = await kit.request(second, "GET", "/api/notes?scope=personal");
+    // Locked, a note by id is 404 and the list 423.
+    expect([read.status, list.status]).toEqual(
+      (await status(kit, second)).unlocked ? [200, 200] : [404, 423],
+    );
+  });
+
+  it("an unlock whose commit fails leaves the session locked", async () => {
+    const kit = get();
+    const s = await space(kit);
+    await kit.request(s.user, "POST", "/api/personal/lock");
+    await failingAudit(kit, "personal.unlocked", "commit", async () => {
+      const r = await kit.request(s.user, "POST", "/api/personal/unlock", {
+        dek: b64(s.dek),
+      });
+      expect([r.status, await codeOf(r)]).toEqual([500, "INTERNAL"]);
+    });
+    expect((await status(kit, s.user)).unlocked).toBe(false);
+  });
+
+  for (const at of ["insert", "commit"] as const) {
+    it(`a recovery wrap is zero-filled when its audit ${at} fails, and no code is used`, async () => {
+      const kit = get();
+      const s = await space(kit);
+      await failingAudit(kit, "personal.recovery-used", at, async () => {
+        released.length = 0;
+        const r = await useCode(kit, s.user, "1", s.proofs[1] as Buffer);
+        expect([r.status, await codeOf(r)]).toEqual([500, "INTERNAL"]);
+        expect(released).toHaveLength(1);
+        expect(isZero(released[0] as Buffer)).toBe(true);
+      });
+      expect((await status(kit, s.user)).recoveryCodesLeft).toBe(8);
+    });
+  }
+
+  it("a personal save that waits on the personal lock answers PERSONAL_BUSY in about 3 s, and other members are not held up", async () => {
+    const kit = get();
+    // PostgreSQL only: on PGlite an open transaction holds the whole
+    // instance, so no request waits inside the database.
+    if (kit.deps.config.engine !== "postgres") return;
+    const s = await space(kit);
+    const id = await write(kit, s.user, "busy.md", "one");
+    await whileHeld(
+      kit,
+      (trx) => lockPersonalSpace(trx, s.user.id),
+      async () => {
+        const sent = performance.now();
+        const saving = save(kit, s.user, id, 1, "two").then((r) => ({
+          r,
+          ms: performance.now() - sent,
+        }));
+        await lockWaiters(kit, 1);
+        const started = performance.now();
+        const other = await kit.request(
+          kit.users.bob,
+          "GET",
+          "/api/notes?scope=org",
+        );
+        expect(other.status).toBe(200);
+        expect(performance.now() - started).toBeLessThan(500);
+        const answered = await Promise.race([saving, delay(6_000, null)]);
+        if (answered === null) throw new Error("the save never answered");
+        expect([answered.r.status, await codeOf(answered.r)]).toEqual([
+          409,
+          "PERSONAL_BUSY",
+        ]);
+        expect(answered.ms).toBeGreaterThan(2_500);
+        expect(answered.ms).toBeLessThan(4_500);
+      },
+    );
+    expect((await save(kit, s.user, id, 1, "two")).status).toBe(200);
+  }, 10_000);
+
+  it("the key changes answer PERSONAL_NOT_CONFIGURED for a space never set up", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const dek = randomBytes(32);
+    for (const [path, body] of [
+      [
+        "/api/personal/passphrase",
+        {
+          dek: b64(dek),
+          clientWrappedDek: b64(randomBytes(60)),
+          kdfSalt: b64(randomBytes(16)),
+          kdfParams: { memoryKiB: 19_456, iterations: 2, parallelism: 1 },
+        },
+      ],
+      ["/api/personal/rotate", await rotateBody(dek, randomBytes(32))],
+      [
+        "/api/personal/recovery",
+        { dek: b64(dek), recovery: recoveryFor(newProofs()) },
+      ],
+    ] as const) {
+      const r = await kit.request(m, "POST", path, body);
+      expect({ path, got: [r.status, await codeOf(r)] }).toEqual({
+        path,
+        got: [409, "PERSONAL_NOT_CONFIGURED"],
+      });
+    }
+  });
+
+  it("key changes and recovery are audited, answer no-store, and no key reaches a log line or audit row", async () => {
     const kit = get();
     const s = await space(kit);
     const newDek = randomBytes(32);
@@ -620,6 +953,16 @@ forEachServerEngine("personal passphrase, rotation and recovery", (get) => {
     const own = { actorId: s.user.id, subjectId: s.user.id, data: {} };
     const rotations = await storedAuditRows(kit, "personal.rotated");
     expect(rotations).toContainEqual(own);
+    const passphrases = await storedAuditRows(
+      kit,
+      "personal.passphrase-changed",
+    );
+    expect(passphrases).toContainEqual(own);
+    const replacements = await storedAuditRows(
+      kit,
+      "personal.recovery-replaced",
+    );
+    expect(replacements).toContainEqual(own);
     const t = await space(kit);
     expect(
       (await useCode(kit, t.user, "6", t.proofs[6] as Buffer)).status,
@@ -640,7 +983,7 @@ forEachServerEngine("personal passphrase, rotation and recovery", (get) => {
       Buffer.from(body.clientWrappedDek, "base64"),
       Buffer.from(t.recovery[6]?.wrappedDek ?? "", "base64"),
     ];
-    const text = `${kit.log.text()}\n${JSON.stringify([rotations, uses])}`;
+    const text = `${kit.log.text()}\n${JSON.stringify([rotations, passphrases, replacements, uses])}`;
     for (const k of secrets) {
       expect(text).not.toContain(k.toString("base64"));
       expect(text).not.toContain(k.toString("hex"));

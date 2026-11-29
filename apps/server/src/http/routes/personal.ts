@@ -3,11 +3,10 @@ import {
   type AuditType,
   appendAudit,
   type Caller,
-  checkDek,
+  confirmKey,
   hasUserKey,
   isLocalhost,
   loadKeyMaterial,
-  lockPersonalSpace,
   NotConfiguredError,
   opensVerifier,
   RecoveryProofError,
@@ -165,26 +164,6 @@ async function decoding<T>(
   }
 }
 
-/** For a key that does not open the verifier: no space set up, or the wrong key. */
-async function refuseKey(trx: Tx, userId: string): Promise<never> {
-  if (!(await hasUserKey(trx, userId))) throw new NotConfiguredError();
-  throw new HttpError(
-    401,
-    "WRONG_KEY",
-    "This key does not open your personal space",
-  );
-}
-
-/**
- * Takes the personal lock, then refuses `dek` unless it opens the user's
- * verifier, so a session alone (an administrator after a password reset)
- * cannot change the key's wraps.
- */
-async function confirmKey(trx: Tx, userId: string, dek: Buffer) {
-  await lockPersonalSpace(trx, userId);
-  if (!(await checkDek(trx, userId, dek))) await refuseKey(trx, userId);
-}
-
 // Only 0 to 7 hold a code. Any other index answers as a wrong proof does.
 const RECOVERY_INDEX = /^[0-7]$/;
 
@@ -297,12 +276,10 @@ export function personalRoutes(deps: ServerDeps) {
       const input = await readBody(c, passphraseBody);
       const actor = c.get("actor");
       await decoding(async (d) => {
-        const dek = d.bytes("dek", input.dek);
-        const wrap = d.wrap(input);
-        await withUser(deps.db, actor.userId, async (trx) => {
-          await confirmKey(trx, actor.userId, dek);
-          await replaceUserKeyWrap(trx, pepper, actor.userId, wrap);
-        });
+        const wrap = { dek: d.bytes("dek", input.dek), ...d.wrap(input) };
+        await audited(deps, actor, "personal.passphrase-changed", (trx) =>
+          replaceUserKeyWrap(trx, pepper, actor.userId, wrap),
+        );
       });
       return c.body(null, 204);
     })
@@ -321,10 +298,9 @@ export function personalRoutes(deps: ServerDeps) {
         if (key.newDek.equals(key.dek)) throw invalid("newDek");
         // A verifier the new key cannot open would lock the user out for good.
         if (!(await opensVerifier(key.newDek, key))) throw invalid("verifier");
-        await audited(deps, actor, "personal.rotated", async (trx) => {
-          await confirmKey(trx, actor.userId, key.dek);
-          await rotateUserKey(trx, pepper, actor.userId, key);
-        });
+        await audited(deps, actor, "personal.rotated", (trx) =>
+          rotateUserKey(trx, pepper, actor.userId, key),
+        );
       });
       // After the commit: every session holds the old key, which now opens nothing.
       deps.unlock.dropUser(actor.userId);
@@ -334,12 +310,13 @@ export function personalRoutes(deps: ServerDeps) {
       const input = await readBody(c, recoveryBody);
       const actor = c.get("actor");
       await decoding(async (d) => {
-        const dek = d.bytes("dek", input.dek);
-        const recovery = d.recovery(input.recovery);
-        await withUser(deps.db, actor.userId, async (trx) => {
-          await confirmKey(trx, actor.userId, dek);
-          await replaceRecoveryCodes(trx, pepper, actor.userId, recovery);
-        });
+        const codes = {
+          dek: d.bytes("dek", input.dek),
+          recovery: d.recovery(input.recovery),
+        };
+        await audited(deps, actor, "personal.recovery-replaced", (trx) =>
+          replaceRecoveryCodes(trx, pepper, actor.userId, codes),
+        );
       });
       return c.body(null, 204);
     })
@@ -347,13 +324,25 @@ export function personalRoutes(deps: ServerDeps) {
       const input = await readBody(c, z.object({ proof: b64 }));
       const index = c.req.param("index");
       const actor = c.get("actor");
-      // The wrap leaves only after its use and audit row commit.
+      // The wrap leaves only after its use and audit row commit. If either
+      // fails, it is zero-filled here.
+      let taken: Buffer | undefined;
       const wrap = await decoding(async (d) => {
         const proof = d.bytes("proof", input.proof);
         if (!RECOVERY_INDEX.test(index)) throw new RecoveryProofError();
-        return audited(deps, actor, "personal.recovery-used", (trx) =>
-          takeRecoveryWrap(trx, pepper, actor.userId, Number(index), proof),
-        );
+        return audited(deps, actor, "personal.recovery-used", async (trx) => {
+          taken = await takeRecoveryWrap(
+            trx,
+            pepper,
+            actor.userId,
+            Number(index),
+            proof,
+          );
+          return taken;
+        });
+      }).catch((e: unknown) => {
+        taken?.fill(0);
+        throw e;
       });
       const wrappedDek = wrap.toString("base64");
       wrap.fill(0);
@@ -381,15 +370,20 @@ export function personalRoutes(deps: ServerDeps) {
     .post("/api/personal/unlock", async (c) => {
       const { dek: raw } = await readBody(c, z.object({ dek: b64 }));
       const dek = Buffer.from(raw, "base64");
+      const actor = c.get("actor");
+      let set = false;
       try {
         if (dek.length !== 32) throw invalid("dek");
-        const actor = c.get("actor");
+        // Set under the personal lock, before commit, so a rotation waiting on
+        // the lock commits after it and then drops this key with the rest.
         await audited(deps, actor, "personal.unlocked", async (trx) => {
-          if (!(await checkDek(trx, actor.userId, dek))) {
-            await refuseKey(trx, actor.userId);
-          }
+          await confirmKey(trx, actor.userId, dek);
+          deps.unlock.set(callerOf(actor), dek);
+          set = true;
         });
-        deps.unlock.set(callerOf(actor), dek);
+      } catch (e) {
+        if (set) deps.unlock.drop(callerOf(actor));
+        throw e;
       } finally {
         dek.fill(0);
       }

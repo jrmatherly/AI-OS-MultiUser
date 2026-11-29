@@ -44,11 +44,13 @@ export {
 } from "./keys/unlock-store.js";
 export {
   checkDek,
+  confirmKey,
   hasUserKey,
   loadKeyMaterial,
   lockPersonalSpace,
   NoUserKeyError,
   opensVerifier,
+  PersonalBusyError,
   RecoveryProofError,
   RecoveryUsedError,
   remainingRecoveryCodes,
@@ -58,6 +60,7 @@ export {
   saveUserKey,
   sealVerifier,
   takeRecoveryWrap,
+  WrongKeyError,
 } from "./keys/user-keys.js";
 export {
   createNote,

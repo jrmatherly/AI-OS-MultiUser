@@ -6,11 +6,14 @@ import {
   NotConfiguredError,
   type NoteView,
   NotFoundError,
+  NoUserKeyError,
   PathTakenError,
+  PersonalBusyError,
   RecoveryProofError,
   RecoveryUsedError,
   StaleRevisionError,
   TooLargeError,
+  WrongKeyError,
 } from "@aios/core";
 import { isAPIError } from "better-auth/api";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -101,6 +104,9 @@ const NOTE_ERRORS: [
   [InvalidPathError, 400, "INVALID_PATH"],
   [LockedError, 423, "PERSONAL_LOCKED"],
   [NotConfiguredError, 409, "PERSONAL_NOT_CONFIGURED"],
+  [NoUserKeyError, 409, "PERSONAL_NOT_CONFIGURED"],
+  [WrongKeyError, 401, "WRONG_KEY"],
+  [PersonalBusyError, 409, "PERSONAL_BUSY"],
   [DecryptError, 500, "DECRYPT_FAILED"],
   [RecoveryProofError, 401, "RECOVERY_INVALID"],
   [RecoveryUsedError, 409, "RECOVERY_USED"],

@@ -331,7 +331,7 @@ Tests, in `auth/auth.test.ts`, using `forEachEngine(…, { authMigrations: authM
 - Consumes: `withUser`, `withSystem`, `asOwner`, `Actor`.
 - Produces:
   - Table `app.audit_log(seq bigserial pk, at timestamptz, type text, actor_id text null, subject_id text null, data jsonb, prev_hash bytea, hash bytea)`
-  - `type AuditType = "sign-in" | "bootstrap.completed" | "invite.created" | "invite.accepted" | "member.removed" | "member.role-changed" | "team.member-added" | "team.member-removed" | "personal.setup" | "personal.unlocked" | "personal.rotated" | "personal.recovery-used" | "personal.purged" | "import" | "export" | "admin.password-reset"`
+  - `type AuditType = "sign-in" | "bootstrap.completed" | "invite.created" | "invite.accepted" | "member.removed" | "member.role-changed" | "team.member-added" | "team.member-removed" | "personal.setup" | "personal.unlocked" | "personal.passphrase-changed" | "personal.rotated" | "personal.recovery-used" | "personal.recovery-replaced" | "personal.purged" | "import" | "export" | "admin.password-reset"`
   - `appendAudit(trx: Tx, event: { type: AuditType; actorId?: string; subjectId?: string; data?: Record<string, unknown> }, log?: (line: string) => void): Promise<void>`
   - `createAuditSink(db: Db, log: (line: string) => void): AuditSink` opens its own `withSystem` transaction
   - `listAudit(trx: Tx, opts: { after?: number; limit?: number }): Promise<AuditRow[]>`
@@ -858,10 +858,10 @@ Tests:
 
 **Interfaces:**
 - Produces routes, behind `requireFreshSession` and the insecure-origin rule:
-  - `POST /api/personal/passphrase` body `{ dek, clientWrappedDek, kdfSalt, kdfParams }`. `checkDek` first, then `replaceUserKeyWrap`.
+  - `POST /api/personal/passphrase` body `{ dek, clientWrappedDek, kdfSalt, kdfParams }`. `checkDek` first, then `replaceUserKeyWrap`. Audits `personal.passphrase-changed`.
   - `POST /api/personal/rotate` body `{ dek, newDek, clientWrappedDek, kdfSalt, kdfParams, verifier, verifierNonce, recovery }`. Re-encrypts every revision of every personal note in one transaction, replaces the key row and all 8 recovery entries, and drops every unlock for that user. Audits `personal.rotated`.
   - `POST /api/personal/recovery/:index` body `{ proof }` → `{ wrappedDek }`. Audits `personal.recovery-used`.
-  - `POST /api/personal/recovery` body `{ dek, recovery }` replaces all 8 entries, for a user who has used some.
+  - `POST /api/personal/recovery` body `{ dek, recovery }` replaces all 8 entries, for a user who has used some. Audits `personal.recovery-replaced`.
 
 Rules:
 - A recovery code is used client-side to unwrap the key. The client then must set a new passphrase before anything else. The server enforces nothing about that order.

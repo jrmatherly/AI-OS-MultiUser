@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { DecryptError } from "../crypto/aead.js";
 import { type Tx, withSystem, withUser } from "../db/tx.js";
 import {
@@ -11,6 +11,7 @@ import {
 import {
   checkDek,
   loadKeyMaterial,
+  lockPersonalSpace,
   NoUserKeyError,
   RecoveryProofError,
   RecoveryUsedError,
@@ -21,7 +22,22 @@ import {
   saveUserKey,
   sealVerifier,
   takeRecoveryWrap,
+  WrongKeyError,
 } from "./user-keys.js";
+
+// Every buffer pepperUnwrap hands out, so a test can see whether it was zero-filled.
+const unwrapped = vi.hoisted(() => [] as Buffer[]);
+vi.mock("../crypto/pepper.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../crypto/pepper.js")>();
+  return {
+    ...real,
+    pepperUnwrap: async (...args: Parameters<typeof real.pepperUnwrap>) => {
+      const b = await real.pepperUnwrap(...args);
+      unwrapped.push(b);
+      return b;
+    },
+  };
+});
 
 const pepper = randomBytes(32);
 const kdfParams = { memoryKiB: 65_536, iterations: 3, parallelism: 1 };
@@ -119,6 +135,7 @@ it("replaceUserKeyWrap refuses bad input before any SQL", async () => {
   ] as const) {
     const e = await replaceUserKeyWrap(noSql, pepper, "uma", {
       ...input,
+      dek: randomBytes(32),
       ...change,
     }).catch((x) => x);
     expect(e).toBeInstanceOf(RangeError);
@@ -151,12 +168,10 @@ it("rotateUserKey and replaceRecoveryCodes refuse bad input before any SQL", asy
     expect(e).toBeInstanceOf(RangeError);
     expect(e.message).toBe(message);
   }
-  const e = await replaceRecoveryCodes(
-    noSql,
-    pepper,
-    "uma",
-    input.recovery.slice(1),
-  ).catch((x) => x);
+  const e = await replaceRecoveryCodes(noSql, pepper, "uma", {
+    dek,
+    recovery: input.recovery.slice(1),
+  }).catch((x) => x);
   expect(e).toBeInstanceOf(RangeError);
   expect(e.message).toBe("There must be exactly 8 recovery codes");
 });
@@ -173,7 +188,7 @@ forEachEngine(
     };
 
     it("stored key material round-trips through the pepper", async () => {
-      const { input } = await saved("ann");
+      const { dek, input } = await saved("ann");
       const { clientWrappedDek, kdfSalt } = input;
       expect(
         await as("ann", (trx) => loadKeyMaterial(trx, pepper, "ann")),
@@ -187,7 +202,9 @@ forEachEngine(
         kdfSalt: randomBytes(16),
         kdfParams: { memoryKiB: 131_072, iterations: 4, parallelism: 2 },
       };
-      await as("ann", (trx) => replaceUserKeyWrap(trx, pepper, "ann", next));
+      await as("ann", (trx) =>
+        replaceUserKeyWrap(trx, pepper, "ann", { ...next, dek }),
+      );
       expect(
         await as("ann", (trx) => loadKeyMaterial(trx, pepper, "ann")),
       ).toEqual(next);
@@ -282,7 +299,7 @@ forEachEngine(
     });
 
     it("bob cannot use, count, change or add to another user's keys", async () => {
-      const { proofs, input } = await saved("hal");
+      const { dek, proofs, input } = await saved("hal");
       await expect(
         as("bob", (trx) =>
           takeRecoveryWrap(trx, pepper, "hal", 0, proofs[0] ?? Buffer.alloc(0)),
@@ -292,7 +309,9 @@ forEachEngine(
         0,
       );
       await expect(
-        as("bob", (trx) => replaceUserKeyWrap(trx, pepper, "hal", input)),
+        as("bob", (trx) =>
+          replaceUserKeyWrap(trx, pepper, "hal", { ...input, dek }),
+        ),
       ).rejects.toBeInstanceOf(NoUserKeyError);
       await expect(
         as("bob", (trx) => saveUserKey(trx, pepper, "ivy", input)),
@@ -371,6 +390,81 @@ forEachEngine(
         return remainingRecoveryCodes(trx, "pia");
       });
       expect(remaining).toBe(8);
+    });
+
+    const keyRows = async (userId: string) =>
+      (
+        await asOwner(
+          ctx.db,
+          sql`
+            select u.wrapped_dek, u.kdf_salt, u.kdf_params::text as kdf_params,
+              u.verifier, u.verifier_nonce, u.rotated_at,
+              c.idx, c.wrapped_dek as code_wrap, c.proof_hash, c.used_at
+            from app.user_keys u join app.recovery_codes c using (user_id)
+            where user_id = ${userId} order by c.idx`,
+        )
+      ).rows;
+
+    it("a key change with the wrong key is WrongKeyError and changes nothing, with no revisions too", async () => {
+      await saved("quin");
+      const before = await keyRows("quin");
+      expect(before).toHaveLength(8);
+      const wrong = randomBytes(32);
+      const newDek = randomBytes(32);
+      const next = await material();
+      const verifier = await sealVerifier(newDek);
+      for (const change of [
+        (trx: Tx) =>
+          replaceUserKeyWrap(trx, pepper, "quin", {
+            ...next.input,
+            dek: wrong,
+          }),
+        (trx: Tx) =>
+          replaceRecoveryCodes(trx, pepper, "quin", {
+            dek: wrong,
+            recovery: next.input.recovery,
+          }),
+        (trx: Tx) =>
+          rotateUserKey(trx, pepper, "quin", {
+            ...next.input,
+            ...verifier,
+            dek: wrong,
+            newDek,
+          }),
+      ]) {
+        await expect(as("quin", change)).rejects.toBeInstanceOf(WrongKeyError);
+      }
+      expect(await keyRows("quin")).toEqual(before);
+    });
+
+    it("a code already used releases nothing and zero-fills what it unwrapped", async () => {
+      const { proofs } = await saved("rae");
+      const take = () =>
+        as("rae", (trx) =>
+          takeRecoveryWrap(trx, pepper, "rae", 2, proofs[2] ?? Buffer.alloc(0)),
+        );
+      const first = await take();
+      unwrapped.length = 0;
+      await expect(take()).rejects.toBeInstanceOf(RecoveryUsedError);
+      expect(unwrapped).toHaveLength(1);
+      const [again] = unwrapped as [Buffer];
+      expect(again.equals(Buffer.alloc(again.length))).toBe(true);
+      expect(first.equals(Buffer.alloc(first.length))).toBe(false);
+    });
+
+    it("lockPersonalSpace leaves the transaction's lock_timeout as it found it", async () => {
+      const show = async (trx: Tx) =>
+        (
+          await sql<{
+            t: string;
+          }>`select current_setting('lock_timeout') as t`.execute(trx)
+        ).rows[0]?.t;
+      const [before, after] = await as("sam", async (trx) => {
+        const b = await show(trx);
+        await lockPersonalSpace(trx, "sam");
+        return [b, await show(trx)];
+      });
+      expect(after).toBe(before);
     });
 
     it("the database refuses a nonce that is not 12 bytes", async () => {
