@@ -140,6 +140,30 @@ forEachServerEngine("http app", (get) => {
     );
   });
 
+  it("note and search routes reject a revoked session that the cookie cache still accepts", async () => {
+    const kit = get();
+    const fay = await newMember(kit, "fay");
+    expect((await kit.request(fay, "GET", "/api/notes?scope=org")).status).toBe(
+      200,
+    );
+    await kit.auth.api.revokeUserSessions({
+      body: { userId: fay.id },
+      headers: kit.users.admin.headers,
+    });
+    expect((await kit.request(fay, "GET", "/api/test/cached")).status).toBe(
+      200,
+    );
+    for (const path of ["/api/notes?scope=org", "/api/search?q=x"]) {
+      expect({
+        path,
+        status: (await kit.request(fay, "GET", path)).status,
+      }).toEqual({
+        path,
+        status: 401,
+      });
+    }
+  });
+
   it("requireFreshSession rejects a session with impersonatedBy set", async () => {
     const kit = get();
     const ed = await newMember(kit, "ed");
@@ -664,5 +688,33 @@ forEachServerEngine("http app", (get) => {
     await expect(
       deps.auth.api.requestPasswordReset({ body }),
     ).resolves.toMatchObject({ status: true });
+  });
+
+  it("main.ts's Better Auth drops keys from main.ts's unlock store", async () => {
+    const kit = get();
+    const deps = buildDeps(kit.deps.config, kit.deps.db, () => {});
+    try {
+      const gus = await newMember(kit, "gus");
+      const session = await deps.auth.api.getSession({ headers: gus.headers });
+      if (session === null) throw new Error("test: no session");
+      const caller = {
+        kind: "session" as const,
+        sessionId: session.session.id,
+        userId: gus.id,
+      };
+      deps.unlock.set(caller, Buffer.alloc(32, 1));
+      // Kept sessions, so only the key bus can drop the key.
+      await deps.auth.api.changePassword({
+        body: {
+          currentPassword: gus.password,
+          newPassword: "gus-password-2",
+          revokeOtherSessions: false,
+        },
+        headers: gus.headers,
+      });
+      expect(deps.unlock.get(caller)).toBeUndefined();
+    } finally {
+      deps.unlock.stop();
+    }
   });
 });

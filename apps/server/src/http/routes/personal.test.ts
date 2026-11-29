@@ -56,6 +56,8 @@ forEachServerEngine("personal space", (get) => {
     const { alice } = kit.users;
     const status = async () =>
       (await kit.request(alice, "GET", "/api/personal/status")).json();
+    // Another test may have left this session unlocked.
+    await kit.request(alice, "POST", "/api/personal/lock");
     expect(await status()).toEqual({
       configured: true,
       unlocked: false,
@@ -143,10 +145,17 @@ forEachServerEngine("personal space", (get) => {
     );
   });
 
-  it("an unconfigured user's list, create and key material are 409 PERSONAL_NOT_CONFIGURED", async () => {
+  it("an unconfigured user's list, create, key material and unlock are 409 PERSONAL_NOT_CONFIGURED", async () => {
     const kit = get();
     const m = await newMember(kit, "member");
+    const unlock = (dek: Buffer) =>
+      kit.request(m, "POST", "/api/personal/unlock", {
+        dek: dek.toString("base64"),
+      });
+    const short = await unlock(randomBytes(31));
+    expect([short.status, await codeOf(short)]).toEqual([400, "INVALID_INPUT"]);
     for (const r of [
+      await unlock(randomBytes(32)),
       await list(kit, m),
       await kit.request(m, "POST", "/api/notes", {
         scope: "personal",
@@ -290,6 +299,41 @@ forEachServerEngine("personal space", (get) => {
     expect(kit.unlock.get(callerOf(m))).toBeDefined();
     await action(kit, m);
     expect(kit.unlock.get(callerOf(m))).toBeUndefined();
+  });
+
+  it("org notes read every 800 seconds do not keep the space unlocked", async () => {
+    const kit = get();
+    const { alice } = kit.users;
+    await unlockAs(kit, alice, aliceDek);
+    const org = await kit.request(alice, "POST", "/api/notes", {
+      scope: "org",
+      path: `idle-${randomUUID()}.md`,
+      title: "Idle",
+      body: "",
+    });
+    expect(org.status).toBe(201);
+    const { id } = (await org.json()) as { id: string };
+    for (let i = 0; i < 3; i++) {
+      kit.clock.advance(800_000);
+      expect(
+        (await kit.request(alice, "GET", "/api/notes?scope=org")).status,
+      ).toBe(200);
+      expect((await kit.request(alice, "GET", `/api/notes/${id}`)).status).toBe(
+        200,
+      );
+    }
+    const r = await list(kit, alice);
+    expect([r.status, await codeOf(r)]).toEqual([423, "PERSONAL_LOCKED"]);
+  });
+
+  it("personal notes read every 800 seconds keep the space unlocked", async () => {
+    const kit = get();
+    const { alice } = kit.users;
+    await unlockAs(kit, alice, aliceDek);
+    for (let i = 0; i < 3; i++) {
+      kit.clock.advance(800_000);
+      expect((await list(kit, alice)).status).toBe(200);
+    }
   });
 
   it("the space locks after the idle time", async () => {
@@ -504,10 +548,19 @@ forEachServerEngine("personal space", (get) => {
     }
   });
 
-  // Last, so every key above, refused ones included, has had its chance to leak.
-  it("no key reaches the log", () => {
-    const text = get().log.text();
-    expect(keys.length).toBeGreaterThan(5);
+  // Its own keys make it hold in any order. Last in file order, it also sees every key above.
+  it("no key reaches the log", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const dek = await setup(kit, m);
+    const wrong = randomBytes(32);
+    keys.push(wrong);
+    const refused = await kit.request(m, "POST", "/api/personal/unlock", {
+      dek: wrong.toString("base64"),
+    });
+    expect(refused.status).toBe(401);
+    await unlockAs(kit, m, dek);
+    const text = kit.log.text();
     for (const k of keys) {
       expect(text).not.toContain(k.toString("base64"));
       expect(text).not.toContain(k.toString("hex"));
@@ -524,11 +577,12 @@ forEachServerEngine(
       method: string,
       path: string,
       body?: unknown,
+      user: Signed = kit.users.alice,
     ) =>
       kit.app.request(`${kit.deps.config.publicUrl}${path}`, {
         method,
         headers: {
-          cookie: kit.users.alice.headers.get("cookie") ?? "",
+          cookie: user.headers.get("cookie") ?? "",
           origin: kit.deps.config.publicUrl,
           "content-type": "application/json",
           "x-forwarded-proto": proto,
@@ -570,6 +624,65 @@ forEachServerEngine(
       expect((await tls("GET", "/api/notes?scope=personal")).status).toBe(423);
       // Shared notes do not need the key, so plain HTTP still serves them.
       expect((await plain("GET", "/api/notes?scope=org")).status).toBe(200);
+    });
+
+    it("over plain HTTP an unlocked session's personal note answers as a hidden one", async () => {
+      const kit = get();
+      const m = await newMember(kit, "member");
+      const as = (
+        proto: string,
+        method: string,
+        path: string,
+        body?: unknown,
+      ) => request(kit, proto, method, path, body, m);
+      const dek = randomBytes(32);
+      const setup = await as(
+        "https",
+        "POST",
+        "/api/personal/setup",
+        await personalSetupBody(dek),
+      );
+      expect(setup.status).toBe(204);
+      const unlock = await as("https", "POST", "/api/personal/unlock", {
+        dek: dek.toString("base64"),
+      });
+      expect(unlock.status).toBe(204);
+      const created = await as("https", "POST", "/api/notes", {
+        scope: "personal",
+        path: "plain.md",
+        title: "Plain",
+        body: "the plainwombat",
+      });
+      expect(created.status).toBe(201);
+      const { id } = (await created.json()) as { id: string };
+      expect((await as("https", "GET", `/api/notes/${id}`)).status).toBe(200);
+
+      const answer = async (path: string) => {
+        const r = await as("http", "GET", path);
+        return [r.status, await r.text()];
+      };
+      const hidden = await answer(`/api/notes/${randomUUID()}`);
+      expect(hidden[0]).toBe(404);
+      expect(await answer(`/api/notes/${id}`)).toEqual(hidden);
+      const search = await as("http", "GET", "/api/search?q=plainwombat");
+      expect(await search.json()).toEqual({ shared: [] });
+      expect(kit.unlock.has(callerOf(m))).toBe(true);
+    });
+
+    it("lock works over plain HTTP", async () => {
+      const kit = get();
+      const m = await newMember(kit, "member");
+      kit.unlock.set(callerOf(m), randomBytes(32));
+      const r = await request(
+        kit,
+        "http",
+        "POST",
+        "/api/personal/lock",
+        undefined,
+        m,
+      );
+      expect(r.status).toBe(204);
+      expect(kit.unlock.has(callerOf(m))).toBe(false);
     });
   },
   { config: { publicUrl: "https://notes.example.com" } },

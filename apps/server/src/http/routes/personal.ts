@@ -45,19 +45,27 @@ export function requireSecure(deps: ServerDeps, c: Context): void {
 }
 
 /**
- * Runs `fn` with a copy of the session's key, or with none when it is locked or
- * the request is not over HTTPS, and zero-fills the copy afterwards.
+ * Runs `fn` with a getter for a copy of the session's key, which gives none
+ * when it is locked or the request is not over HTTPS, and zero-fills the copy
+ * afterwards. The store is read on the first call only, since a read refreshes
+ * the key's idle time and only personal use should.
  */
 export async function withKey<T>(
   deps: ServerDeps,
   c: Context<AppEnv>,
-  fn: (dek: Buffer | undefined) => Promise<T>,
+  fn: (dek: () => Buffer | undefined) => Promise<T>,
 ): Promise<T> {
-  const dek = isSecure(deps, c)
-    ? deps.unlock.get(callerOf(c.get("actor")))
-    : undefined;
+  let read = false;
+  let dek: Buffer | undefined;
+  const get = () => {
+    if (!read) {
+      read = true;
+      if (isSecure(deps, c)) dek = deps.unlock.get(callerOf(c.get("actor")));
+    }
+    return dek;
+  };
   try {
-    return await fn(dek);
+    return await fn(get);
   } finally {
     dek?.fill(0);
   }
@@ -157,7 +165,7 @@ const alreadyConfigured = (e: unknown): never => {
     : e;
 };
 
-/** Setup, key material, unlock, lock and status. Every route needs HTTPS and a session read from the database. */
+/** Setup, key material, unlock, lock and status. Every route needs a session read from the database, and all but lock need HTTPS. */
 export function personalRoutes(deps: ServerDeps) {
   const allowKeyMaterial = keyMaterialLimiter(deps.now);
   const pepper = deps.config.personalKeyPepper;
@@ -166,7 +174,8 @@ export function personalRoutes(deps: ServerDeps) {
     .use(
       "/api/personal/*",
       async (c, next) => {
-        requireSecure(deps, c);
+        // Locking only drops a key, so it must work whatever the proxy sends.
+        if (c.req.path !== "/api/personal/lock") requireSecure(deps, c);
         await next();
       },
       requireFreshSession(deps),
@@ -242,13 +251,15 @@ export function personalRoutes(deps: ServerDeps) {
         if (dek.length !== 32) throw invalid("dek");
         const actor = c.get("actor");
         await audited(deps, actor, "personal.unlocked", async (trx) => {
-          if (!(await checkDek(trx, actor.userId, dek))) {
-            throw new HttpError(
-              401,
-              "WRONG_KEY",
-              "This key does not open your personal space",
-            );
+          if (await checkDek(trx, actor.userId, dek)) return;
+          if (!(await hasUserKey(trx, actor.userId))) {
+            throw new NotConfiguredError();
           }
+          throw new HttpError(
+            401,
+            "WRONG_KEY",
+            "This key does not open your personal space",
+          );
         });
         deps.unlock.set(callerOf(actor), dek);
       } finally {

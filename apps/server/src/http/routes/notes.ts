@@ -73,7 +73,7 @@ export function noteRoutes(deps: ServerDeps) {
   const member = requireFreshSession(deps);
   const as = <T>(
     c: Context<AppEnv>,
-    fn: (trx: Tx, actor: Actor, dek: Buffer | undefined) => Promise<T>,
+    fn: (trx: Tx, actor: Actor, dek: () => Buffer | undefined) => Promise<T>,
   ) => {
     const actor = c.get("actor");
     return withKey(deps, c, (dek) =>

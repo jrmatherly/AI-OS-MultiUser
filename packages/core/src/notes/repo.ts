@@ -142,10 +142,24 @@ function targetOf(row: NoteRow): Target {
   return { scope: "org" };
 }
 
+/**
+ * The key, or a getter called only when a personal note needs it, since
+ * reading the key refreshes its idle time.
+ */
+export type DekSource = Buffer | (() => Buffer | undefined);
+
+const keyOf = (dek: DekSource | undefined) =>
+  typeof dek === "function" ? dek() : dek;
+
 /** The key a personal note needs. Without one its id answers as a hidden note's does. */
-function requireKey(row: NoteRow, dek: Buffer | undefined): Buffer | undefined {
-  if (row.scope === "personal" && dek === undefined) throw new NotFoundError();
-  return row.scope === "personal" ? dek : undefined;
+function requireKey(
+  row: NoteRow,
+  dek: DekSource | undefined,
+): Buffer | undefined {
+  if (row.scope !== "personal") return undefined;
+  const key = keyOf(dek);
+  if (key === undefined) throw new NotFoundError();
+  return key;
 }
 
 type Fields = Omit<PersonalPayload, "body">;
@@ -389,13 +403,14 @@ export async function listNotes(
   trx: Tx,
   actor: Actor,
   target: Target,
-  dek?: Buffer,
+  dek?: DekSource,
 ): Promise<NoteSummary[]> {
   if (!decide(actor, "read", target)) throw new NotFoundError();
   if (target.scope === "personal") {
-    if (dek === undefined) return keyMissing(trx, target.ownerId);
+    const key = keyOf(dek);
+    if (key === undefined) return keyMissing(trx, target.ownerId);
     const notes: NoteSummary[] = [];
-    for await (const { row, text } of personalHeads(trx, target.ownerId, dek)) {
+    for await (const { row, text } of personalHeads(trx, target.ownerId, key)) {
       notes.push(summary(row, text));
     }
     return notes.sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -419,7 +434,7 @@ export async function getNote(
   trx: Tx,
   actor: Actor,
   id: string,
-  dek?: Buffer,
+  dek?: DekSource,
 ): Promise<NoteView> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
@@ -434,13 +449,14 @@ export async function createNote(
   actor: Actor,
   target: Target,
   input: { path: string; title: string; body: string; tags?: string[] },
-  dek?: Buffer,
+  dek?: DekSource,
 ): Promise<NoteView> {
   if (!decide(actor, "read", target)) throw new NotFoundError();
   if (!decide(actor, "write", target)) throw new ForbiddenError();
   if (target.scope === "personal") {
-    if (dek === undefined) return keyMissing(trx, target.ownerId);
-    return createPersonal(trx, actor, target.ownerId, dek, input);
+    const key = keyOf(dek);
+    if (key === undefined) return keyMissing(trx, target.ownerId);
+    return createPersonal(trx, actor, target.ownerId, key, input);
   }
   const path = normalizePath(input.path);
   const size = sizeOf(input.body);
@@ -508,7 +524,7 @@ export async function updateNote(
     body: string;
     tags?: string[];
   },
-  dek?: Buffer,
+  dek?: DekSource,
 ): Promise<NoteView> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
@@ -564,7 +580,7 @@ export async function deleteNote(
   trx: Tx,
   actor: Actor,
   id: string,
-  dek?: Buffer,
+  dek?: DekSource,
 ): Promise<void> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
@@ -584,7 +600,7 @@ export async function listRevisions(
   trx: Tx,
   actor: Actor,
   id: string,
-  dek?: Buffer,
+  dek?: DekSource,
 ): Promise<RevisionView[]> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
@@ -605,7 +621,7 @@ export async function getRevision(
   actor: Actor,
   id: string,
   revision: number,
-  dek?: Buffer,
+  dek?: DekSource,
 ): Promise<RevisionView & { body: string }> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {

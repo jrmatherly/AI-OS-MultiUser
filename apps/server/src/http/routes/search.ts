@@ -12,14 +12,16 @@ export function searchRoutes(deps: ServerDeps) {
     async (c) => {
       const actor = c.get("actor");
       const q = c.req.query("q") ?? "";
-      const hits = await withKey(deps, c, (dek) =>
-        withUser(deps.db, actor.userId, async (trx) => ({
+      // Read at once: a search that can return personal hits is personal use.
+      const hits = await withKey(deps, c, (key) => {
+        const dek = key();
+        return withUser(deps.db, actor.userId, async (trx) => ({
           shared: await searchShared(trx, actor, q),
           ...(dek !== undefined && {
             personal: await searchPersonal(trx, actor, dek, q),
           }),
-        })),
-      );
+        }));
+      });
       return c.json(hits);
     },
   );
