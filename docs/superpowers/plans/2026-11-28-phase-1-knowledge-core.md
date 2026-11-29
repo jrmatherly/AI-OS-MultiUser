@@ -765,7 +765,7 @@ Tests:
   - `type PersonalPayload = { path: string; title: string; tags: string[]; body: string }`
   - `sealNote(dek: Buffer, aad: NoteAad, payload: PersonalPayload): Promise<{ ciphertext: Buffer; nonce: Buffer }>`
   - `openNote(dek: Buffer, aad: NoteAad, sealed: { ciphertext: Buffer; nonce: Buffer }): Promise<PersonalPayload>` throws `DecryptError`
-  - `pepperWrap(pepper: Buffer, blob: Buffer): Promise<Buffer>`, `pepperUnwrap(pepper: Buffer, wrapped: Buffer): Promise<Buffer>`
+  - `pepperWrap(pepper: Buffer, context: string, blob: Buffer): Promise<Buffer>`, `pepperUnwrap(pepper: Buffer, context: string, wrapped: Buffer): Promise<Buffer>`. `context` names the row and purpose and is the cipher's associated data, so a wrap copied to another row fails to open
   - `type Caller = { kind: "session"; sessionId: string; userId: string }`
   - `type UnlockStore = KeyBus & { set(caller: Caller, dek: Buffer): void; get(caller: Caller): Buffer | undefined; drop(caller: Caller): void }`
   - `createUnlockStore(opts: { idleSeconds: number; now?: () => number }): UnlockStore`
