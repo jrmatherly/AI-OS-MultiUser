@@ -92,3 +92,14 @@ export {
 } from "./notes/search.js";
 export type { Actor } from "./policy/actor.js";
 export { decide, type Target } from "./policy/policy.js";
+export { ExportTooLargeError, exportScope } from "./transfer/export.js";
+export {
+  type ImportEntry,
+  type ImportPlan,
+  ImportTooLargeError,
+  InvalidArchiveError,
+  MAX_IMPORT_BYTES,
+  planImport,
+  readZip,
+  runImport,
+} from "./transfer/import.js";

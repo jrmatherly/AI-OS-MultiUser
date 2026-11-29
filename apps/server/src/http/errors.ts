@@ -1,6 +1,9 @@
 import {
   DecryptError,
+  ExportTooLargeError,
   ForbiddenError,
+  ImportTooLargeError,
+  InvalidArchiveError,
   InvalidPathError,
   LockedError,
   NotConfiguredError,
@@ -24,10 +27,11 @@ import { BootstrapError } from "../auth/bootstrap.js";
 import { InviteError } from "../auth/invites.js";
 import { MembershipError } from "../auth/membership.js";
 
-/** `current` is the note as it stands, on STALE_REVISION only. */
+/** `current` is the note as it stands, on STALE_REVISION only. `committed` is how many files an import saved before it failed. */
 export type ErrorBody = {
   error: { code: string; message: string };
   current?: NoteView;
+  committed?: number;
 };
 
 /** An error whose code and message are fixed, so they may reach the client. */
@@ -38,6 +42,17 @@ export class HttpError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/** An import batch failed after earlier batches saved `committed` files. It answers as its cause does. */
+export class PartialImportError extends Error {
+  constructor(
+    readonly cause: unknown,
+    readonly committed: number,
+  ) {
+    super("An import stopped part way");
+    this.name = cause instanceof Error ? cause.name : "Error";
   }
 }
 
@@ -114,6 +129,9 @@ const NOTE_ERRORS: [
   [RecoveryUsedError, 409, "RECOVERY_USED"],
   [PurgeNotAllowedError, 404, "NOT_FOUND"],
   [StillAMemberError, 409, "STILL_A_MEMBER"],
+  [ImportTooLargeError, 413, "IMPORT_TOO_LARGE"],
+  [InvalidArchiveError, 400, "INVALID_ARCHIVE"],
+  [ExportTooLargeError, 413, "EXPORT_TOO_LARGE"],
 ];
 
 /** The Better Auth refusals a wrapper can pass on. Their messages are ours. */
@@ -145,6 +163,10 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
   const body = (code: string, message: string): ErrorBody => ({
     error: { code, message },
   });
+  if (e instanceof PartialImportError) {
+    const [status, b] = toErrorBody(e.cause);
+    return [status, { ...b, committed: e.committed }];
+  }
   if (e instanceof HttpError) return [e.status, body(e.code, e.message)];
   if (e instanceof InviteError) {
     return [INVITE_STATUS[e.code], body(e.code, e.message)];

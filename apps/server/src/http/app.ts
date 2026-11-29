@@ -1,3 +1,4 @@
+import { MAX_IMPORT_BYTES } from "@aios/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ServerDeps } from "../deps.js";
@@ -10,6 +11,7 @@ import { noteRoutes } from "./routes/notes.js";
 import { personalRoutes } from "./routes/personal.js";
 import { searchRoutes } from "./routes/search.js";
 import { setupRoutes } from "./routes/setup.js";
+import { transferRoutes } from "./routes/transfer.js";
 import { type AppEnv, sessionGate } from "./session.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -24,7 +26,7 @@ const logPath = (path: string) =>
   SECRET_SEGMENTS.reduce((p, [re, to]) => p.replace(re, to), path);
 
 // Personal notes and keys pass through these. Set after the handler, so an error answer carries it too.
-const NO_STORE = /^\/api\/(notes|personal|search)(\/|$)/;
+const NO_STORE = /^\/api\/(notes|personal|search|import|export)(\/|$)/;
 
 export function createApp(deps: ServerDeps): Hono<AppEnv> {
   const origin = new URL(deps.config.publicUrl).origin;
@@ -59,19 +61,26 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
     await next();
   });
 
-  // A 1 MiB note body can take six times that as JSON escapes; the repository refuses it past 1 MiB.
-  app.use(
-    "/api/*",
+  const cap = (maxSize: number, code: string, message: string) =>
     bodyLimit({
-      maxSize: 8 * 1024 * 1024,
+      maxSize,
       onError: () => {
-        throw new HttpError(
-          413,
-          "PAYLOAD_TOO_LARGE",
-          "The request body is too large",
-        );
+        throw new HttpError(413, code, message);
       },
-    }),
+    });
+  // A 1 MiB note body can take six times that as JSON escapes; the repository refuses it past 1 MiB.
+  const bodyCap = cap(
+    8 * 1024 * 1024,
+    "PAYLOAD_TOO_LARGE",
+    "The request body is too large",
+  );
+  const importCap = cap(
+    MAX_IMPORT_BYTES,
+    "IMPORT_TOO_LARGE",
+    "An import is at most 50 MiB",
+  );
+  app.use("/api/*", (c, next) =>
+    (c.req.path === "/api/import" ? importCap : bodyCap)(c, next),
   );
   app.use("/api/*", sessionGate(deps));
   app.all("/api/auth/*", (c) => deps.auth.handler(c.req.raw));
@@ -84,6 +93,7 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
   app.route("/", noteRoutes(deps));
   app.route("/", personalRoutes(deps));
   app.route("/", searchRoutes(deps));
+  app.route("/", transferRoutes(deps));
 
   app.notFound((c) =>
     c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404),

@@ -193,21 +193,28 @@ function keyMaterialLimiter(now: () => number): (userId: string) => boolean {
 }
 
 /**
- * Runs `fn` and appends its audit row in one transaction, so neither commits
- * without the other. The log line follows the commit, as the audit sink's does.
+ * Runs `fn` and appends its audit row, with `data` from its result, in one
+ * transaction, so neither commits without the other. The log line follows the
+ * commit, as the audit sink's does.
  */
-async function audited<T>(
+export async function audited<T>(
   deps: ServerDeps,
   actor: Actor,
   type: AuditType,
   fn: (trx: Tx) => Promise<T>,
+  data?: (result: T) => Record<string, unknown>,
 ): Promise<T> {
   let line: string | undefined;
   const out = await withUser(deps.db, actor.userId, async (trx) => {
     const result = await fn(trx);
     await appendAudit(
       trx,
-      { type, actorId: actor.userId, subjectId: actor.userId },
+      {
+        type,
+        actorId: actor.userId,
+        subjectId: actor.userId,
+        ...(data && { data: data(result) }),
+      },
       (l) => {
         line = l;
       },

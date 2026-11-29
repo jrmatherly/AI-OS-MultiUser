@@ -63,6 +63,11 @@ const TEAM_KEYS = new Set([
   "newRole",
   "method",
   "count",
+  // An import or export of a team: its scope and file counts.
+  "scope",
+  "created",
+  "revised",
+  "rejected",
 ]);
 
 function checkTeamRow(data: Record<string, unknown>): void {

@@ -85,7 +85,7 @@ export class NotConfiguredError extends Error {
   }
 }
 
-const MAX_BODY_BYTES = 1_048_576;
+export const MAX_BODY_BYTES = 1_048_576;
 const MAX_PATH_BYTES = 1024;
 
 const NOTE_COLUMNS = [
@@ -243,7 +243,8 @@ const revisionView = (r: {
   size: r.size,
 });
 
-function normalizePath(raw: string): string {
+/** The path as stored: NFC, or InvalidPathError. */
+export function normalizePath(raw: string): string {
   const path = raw.normalize("NFC");
   const names = path.split("/");
   if (
@@ -501,6 +502,17 @@ async function createPersonal(
   sizeOf(text.body);
   await lockWithKey(trx, ownerId, dek);
   await claimPath(trx, ownerId, dek, text.path);
+  return insertPersonal(trx, actor, ownerId, dek, text);
+}
+
+/** The caller holds the personal lock and has claimed the path. */
+async function insertPersonal(
+  trx: Tx,
+  actor: Actor,
+  ownerId: string,
+  dek: Buffer,
+  text: PersonalPayload,
+): Promise<NoteView> {
   const row = await trx
     .insertInto("app.notes")
     .values({
@@ -582,6 +594,84 @@ export async function updateNote(
   }
   await insertSealed(trx, actor, moved, revision, key, text);
   return view(moved, text);
+}
+
+/**
+ * Saves each note at its path: a revision on the live note there, else a new
+ * note, so a deleted note's path is not revived. A personal batch takes the
+ * owner's lock first and opens the heads once for every path in it, rather
+ * than once per new note as createNote does.
+ */
+export async function saveByPath(
+  trx: Tx,
+  actor: Actor,
+  target: Target,
+  notes: { path: string; title: string; body: string }[],
+  dek?: DekSource,
+): Promise<{ created: number; revised: number }> {
+  if (!decide(actor, "read", target)) throw new NotFoundError();
+  if (!decide(actor, "write", target)) throw new ForbiddenError();
+  const counts = { created: 0, revised: 0 };
+  if (notes.length === 0) return counts;
+  const heads = new Map<string, { id: string; revision: number }>();
+  let key: Buffer | undefined;
+  if (target.scope === "personal") {
+    key = keyOf(dek);
+    if (key === undefined) return keyMissing(trx, target.ownerId);
+    await lockWithKey(trx, target.ownerId, key);
+    for await (const { row, text } of personalHeads(trx, target.ownerId, key)) {
+      heads.set(text.path, { id: row.id, revision: row.head_revision });
+    }
+  } else {
+    const live = await trx
+      .selectFrom("app.notes")
+      .select(["id", "path", "head_revision"])
+      .where("scope", "=", target.scope)
+      .where(
+        "team_id",
+        "is not distinct from",
+        target.scope === "team" ? target.teamId : null,
+      )
+      .where("deleted_at", "is", null)
+      .where(
+        "path",
+        "in",
+        notes.map((n) => normalizePath(n.path)),
+      )
+      .execute();
+    for (const r of live) {
+      heads.set(String(r.path), { id: r.id, revision: r.head_revision });
+    }
+  }
+  for (const n of notes) {
+    const path = normalizePath(n.path);
+    const head = heads.get(path);
+    let saved: NoteView;
+    if (head !== undefined) {
+      saved = await updateNote(
+        trx,
+        actor,
+        head.id,
+        { baseRevision: head.revision, title: n.title, body: n.body },
+        key,
+      );
+      counts.revised += 1;
+    } else if (target.scope === "personal" && key !== undefined) {
+      sizeOf(n.body);
+      saved = await insertPersonal(trx, actor, target.ownerId, key, {
+        path,
+        title: n.title,
+        tags: [],
+        body: n.body,
+      });
+      counts.created += 1;
+    } else {
+      saved = await createNote(trx, actor, target, { ...n, path });
+      counts.created += 1;
+    }
+    heads.set(path, { id: saved.id, revision: saved.revision });
+  }
+  return counts;
 }
 
 /** Sets deleted_at. The revisions stay, and the database refuses a restore. */

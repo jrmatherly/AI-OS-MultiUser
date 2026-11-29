@@ -23,7 +23,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Nine digits stays inside the revision column's int.
 const REVISION = /^[1-9]\d{0,8}$/;
 
-const target = z.discriminatedUnion("scope", [
+export const target = z.discriminatedUnion("scope", [
   z.object({ scope: z.literal("org") }),
   z.object({ scope: z.literal("team"), teamId: z.string() }),
   z.object({ scope: z.literal("personal") }),
@@ -49,6 +49,18 @@ const updateBody = z.object({
   ...noteFields,
   title: title.optional(),
 });
+
+/** The scope a request names. A personal one is always the actor's own, and needs HTTPS. */
+export function targetOf(
+  deps: ServerDeps,
+  c: Context<AppEnv>,
+  t: z.infer<typeof target>,
+): Target {
+  if (t.scope === "team") return { scope: "team", teamId: t.teamId };
+  if (t.scope === "org") return { scope: "org" };
+  requireSecure(deps, c);
+  return { scope: "personal", ownerId: c.get("actor").userId };
+}
 
 // A malformed id or revision answers as a hidden note does, before any query.
 function noteId(c: Context<AppEnv>): string {
@@ -80,12 +92,6 @@ export function noteRoutes(deps: ServerDeps) {
       withUser(deps.db, actor.userId, (trx) => fn(trx, actor, dek)),
     );
   };
-  const targetFor = (c: Context<AppEnv>, t: z.infer<typeof target>): Target => {
-    if (t.scope === "team") return { scope: "team", teamId: t.teamId };
-    if (t.scope === "org") return { scope: "org" };
-    requireSecure(deps, c);
-    return { scope: "personal", ownerId: c.get("actor").userId };
-  };
 
   return new Hono<AppEnv>()
     .get("/api/notes", member, async (c) => {
@@ -97,7 +103,7 @@ export function noteRoutes(deps: ServerDeps) {
           "The input is not valid: scope, teamId",
         );
       }
-      const t = targetFor(c, q.data);
+      const t = targetOf(deps, c, q.data);
       const notes = await as(c, (trx, actor, dek) =>
         listNotes(trx, actor, t, dek),
       );
@@ -105,7 +111,7 @@ export function noteRoutes(deps: ServerDeps) {
     })
     .post("/api/notes", member, async (c) => {
       const input = await readBody(c, createBody);
-      const t = targetFor(c, input);
+      const t = targetOf(deps, c, input);
       const note = await as(c, (trx, actor, dek) =>
         createNote(trx, actor, t, input, dek),
       );
