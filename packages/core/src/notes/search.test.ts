@@ -1,0 +1,232 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { type Tx, withUser } from "../db/tx.js";
+import type { Actor } from "../policy/actor.js";
+import type { Target } from "../policy/policy.js";
+import {
+  asOwner,
+  forEachEngine,
+  sql,
+  stubAuthTables,
+  withOwnerTx,
+} from "../testing/index.js";
+import { createNote, deleteNote, updateNote } from "./repo.js";
+import { searchShared } from "./search.js";
+
+// Alice is an editor in team t1, bob a member in team t2.
+const seedAuth = async () => [
+  ...(await stubAuthTables()),
+  `insert into auth."user" (id, email) values
+     ('alice', 'alice@example.com'), ('bob', 'bob@example.com')`,
+  `insert into auth.member (id, "organizationId", "userId", role) values
+     ('m-alice', 'o1', 'alice', 'editor'), ('m-bob', 'o1', 'bob', 'member')`,
+  `insert into auth.team (id, "organizationId", name) values
+     ('t1', 'o1', 'Team 1'), ('t2', 'o1', 'Team 2')`,
+  `insert into auth."teamMember" (id, "teamId", "userId") values
+     ('tm-alice', 't1', 'alice'), ('tm-bob', 't2', 'bob')`,
+];
+
+const alice: Actor = {
+  userId: "alice",
+  sessionId: "s-alice",
+  orgRole: "editor",
+  teamIds: ["t1"],
+};
+const bob: Actor = {
+  userId: "bob",
+  sessionId: "s-bob",
+  orgRole: "member",
+  teamIds: ["t2"],
+};
+const org: Target = { scope: "org" };
+const t1: Target = { scope: "team", teamId: "t1" };
+
+const START = "\u0002";
+const STOP = "\u0003";
+
+forEachEngine(
+  "shared search",
+  (ctx) => {
+    const as = <T>(a: Actor, fn: (trx: Tx) => Promise<T>) =>
+      withUser(ctx.db, a.userId, fn);
+    const create = (target: Target, body: string, title = "Untitled") =>
+      as(alice, (trx) =>
+        createNote(trx, alice, target, {
+          path: `${randomUUID()}.md`,
+          title,
+          body,
+        }),
+      );
+    const search = (a: Actor, q: string, limit?: number) =>
+      as(a, (trx) => searchShared(trx, a, q, limit));
+    const ids = async (a: Actor, q: string) =>
+      (await search(a, q)).map((h) => h.id);
+
+    it("finds a word in an org note body", async () => {
+      const n = await create(org, "the quarterly zebracorn review", "Review");
+      expect(await search(bob, "zebracorn")).toEqual([
+        {
+          id: n.id,
+          scope: "org",
+          path: n.path,
+          title: "Review",
+          snippet: `the quarterly ${START}zebracorn${STOP} review`,
+        },
+      ]);
+    });
+
+    it("does not return or quote another team's note", async () => {
+      const n = await create(t1, "the t1 secret is okapiwhale");
+      expect(await search(bob, "okapiwhale")).toEqual([]);
+      expect(await ids(alice, "okapiwhale")).toEqual([n.id]);
+    });
+
+    it("the same word in an org note and a t1 note returns only the org note to bob", async () => {
+      const o = await create(org, "shared lemurtide");
+      const t = await create(t1, "team lemurtide");
+      expect(await ids(bob, "lemurtide")).toEqual([o.id]);
+      expect((await ids(alice, "lemurtide")).sort()).toEqual(
+        [o.id, t.id].sort(),
+      );
+    });
+
+    it("a team hit carries its team", async () => {
+      const n = await create(t1, "team ibexmoon");
+      expect(await search(alice, "ibexmoon")).toMatchObject([
+        { id: n.id, scope: "team", teamId: "t1" },
+      ]);
+    });
+
+    it("an updated note is found by its new text and not its old", async () => {
+      const n = await create(org, "old tapirsong", "Gnuwhistle");
+      await as(alice, (trx) =>
+        updateNote(trx, alice, n.id, {
+          baseRevision: 1,
+          body: "new quokkadawn",
+        }),
+      );
+      expect(await ids(bob, "tapirsong")).toEqual([]);
+      expect(await ids(bob, "quokkadawn")).toEqual([n.id]);
+      // The update left the title out, so the stored title stays searchable.
+      expect(await ids(bob, "gnuwhistle")).toEqual([n.id]);
+      await as(alice, (trx) =>
+        updateNote(trx, alice, n.id, {
+          baseRevision: 2,
+          title: "Yakfern",
+          body: "new quokkadawn",
+        }),
+      );
+      expect(await ids(bob, "gnuwhistle")).toEqual([]);
+      expect(await ids(bob, "yakfern")).toEqual([n.id]);
+    });
+
+    it("a deleted note is not found", async () => {
+      const n = await create(org, "doomed narwhalpie");
+      await as(alice, (trx) => deleteNote(trx, alice, n.id));
+      expect(await ids(alice, "narwhalpie")).toEqual([]);
+    });
+
+    it("a blank or one-character query returns nothing", async () => {
+      await create(org, "a b c x");
+      for (const q of ["", "   ", "a", " x "]) {
+        expect(await search(alice, q)).toEqual([]);
+      }
+    });
+
+    it("a snippet contains no angle bracket", async () => {
+      await create(
+        org,
+        "before <script>alert(1)</script> <b>marmotfig</b> <<after>>",
+      );
+      const [hit] = await search(alice, "marmotfig");
+      expect(hit?.snippet).toContain(`${START}marmotfig${STOP}`);
+      expect(hit?.snippet).not.toMatch(/[<>]/);
+    });
+
+    it("a marker stored in a body cannot forge emphasis", async () => {
+      await create(org, `the ${START}forged${STOP} words near gibbonleaf`);
+      const [hit] = await search(alice, "gibbonleaf");
+      expect(hit?.snippet).toBe(
+        `the forged words near ${START}gibbonleaf${STOP}`,
+      );
+    });
+
+    it("a query that parses to nothing, or is too long, or holds a NUL returns nothing", async () => {
+      await create(org, "or and the koalabeam");
+      for (const q of ['"', "-", "- -", ":*", "'", "\\", "!!", "<->", '""']) {
+        expect({ q, hits: await search(alice, q) }).toEqual({ q, hits: [] });
+      }
+      expect(await search(alice, `koalabeam ${"z".repeat(191)}`)).toEqual([]);
+      expect(await search(alice, "koala\u0000beam")).toEqual([]);
+      // Operators still work around a word.
+      expect(await search(alice, "koalabeam -nothere")).toHaveLength(1);
+    });
+
+    it("a 1 MiB body of distinct short words saves, and only its first 200,000 characters are searched", async () => {
+      // Indexed whole, these words make a tsvector over its 1 MiB limit.
+      let body = "earlyrhino ";
+      for (let i = 0; body.length < 1_048_000; i++)
+        body += `${i.toString(36)} `;
+      body += "laterhino";
+      const n = await create(org, body);
+      expect(await ids(alice, "earlyrhino")).toEqual([n.id]);
+      expect(await ids(alice, "laterhino")).toEqual([]);
+    });
+
+    it("hits come best first, and limit defaults to 20 within 1 to 50", async () => {
+      const once = await create(org, "crowbloom");
+      const twice = await create(org, "crowbloom crowbloom");
+      expect(await ids(alice, "crowbloom")).toEqual([twice.id, once.id]);
+
+      await asOwner(
+        ctx.db,
+        sql`
+          with n as (
+            insert into app.notes (scope, path, title, head_revision, search)
+            select 'org', 'many-' || g || '.md', 'Many', 1, to_tsvector('simple', 'manyheron')
+            from generate_series(1, 52) g
+            returning id)
+          insert into app.note_revisions (note_id, revision, author_id, body, size)
+          select id, 1, 'alice', 'manyheron', 9 from n`,
+      );
+      const count = async (limit?: number) =>
+        (await search(alice, "manyheron", limit)).length;
+      expect(await count()).toBe(20);
+      expect(await count(0)).toBe(1);
+      expect(await count(51)).toBe(50);
+      expect(await count(Number.NaN)).toBe(20);
+    });
+
+    describe("policy alone", () => {
+      // aios_owner bypasses row-level security, so only the query's own scope
+      // filter stands between these notes and the caller.
+      const owner = (a: Actor, q: string) =>
+        withOwnerTx(ctx.db, (trx) => searchShared(trx, a, q));
+
+      it("bob gets nothing from a t1 note, and nobody gets a personal note", async () => {
+        const n = await create(t1, "only in t1: wombatrain");
+        expect(await owner(bob, "wombatrain")).toEqual([]);
+        expect((await owner(alice, "wombatrain")).map((h) => h.id)).toEqual([
+          n.id,
+        ]);
+
+        const personal = randomUUID();
+        await asOwner(
+          ctx.db,
+          sql`
+            insert into app.notes (id, scope, owner_id, tier, head_revision, search)
+            values (${personal}, 'personal', 'alice', 'standard', 1, to_tsvector('simple', 'dingolark'))`,
+        );
+        await asOwner(
+          ctx.db,
+          sql`
+            insert into app.note_revisions (note_id, revision, author_id, ciphertext, nonce, size)
+            values (${personal}, 1, 'alice', decode('00', 'hex'), decode('01', 'hex'), 1)`,
+        );
+        expect(await owner(alice, "dingolark")).toEqual([]);
+        expect(await owner(bob, "dingolark")).toEqual([]);
+      });
+    });
+  },
+  { authMigrations: seedAuth },
+);

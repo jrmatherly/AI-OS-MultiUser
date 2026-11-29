@@ -44,5 +44,6 @@ export {
   TooLargeError,
   updateNote,
 } from "./notes/repo.js";
+export { type SearchHit, searchShared } from "./notes/search.js";
 export type { Actor } from "./policy/actor.js";
 export { decide, type Target } from "./policy/policy.js";

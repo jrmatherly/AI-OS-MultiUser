@@ -1,4 +1,4 @@
-import { sql, type Tx } from "../db/tx.js";
+import { type RawBuilder, sql, type Tx } from "../db/tx.js";
 import type { Actor } from "../policy/actor.js";
 import { decide, type Target } from "../policy/policy.js";
 
@@ -177,6 +177,14 @@ const pathTaken = (e: unknown): never => {
     : e;
 };
 
+// shortcut: only the first SEARCH_CHARS characters are searchable, until long notes are indexed in parts.
+// A tsvector holds under 1 MiB of lexemes and positions, which a 1 MiB body of distinct
+// short words exceeds. Text costs it at most 4.5 bytes a character, so this many fits.
+export const SEARCH_CHARS = 200_000;
+
+const searchOf = (title: string | RawBuilder<unknown>, body: string) =>
+  sql<string>`to_tsvector('simple', left(${title}::text || ' ' || ${body}::text, ${SEARCH_CHARS}))`;
+
 const insertRevision = (
   trx: Tx,
   actor: Actor,
@@ -251,6 +259,7 @@ export async function createNote(
       path,
       title: input.title,
       head_revision: 1,
+      search: searchOf(input.title, input.body),
     })
     .returning(NOTE_COLUMNS)
     .executeTakeFirstOrThrow()
@@ -291,6 +300,8 @@ export async function updateNote(
       updated_at: sql`now()`,
       ...(path !== undefined && { path }),
       ...(input.title !== undefined && { title: input.title }),
+      // A SET expression reads the old row, so an omitted title is the stored one.
+      search: searchOf(input.title ?? sql.ref("title"), input.body),
     })
     .where("id", "=", id)
     .where("head_revision", "=", input.baseRevision)

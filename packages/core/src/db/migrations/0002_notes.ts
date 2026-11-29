@@ -56,6 +56,7 @@ const statements = [
   sql`
     create unique index notes_path on app.notes (scope, team_id, path) nulls not distinct
     where scope <> 'personal' and deleted_at is null`,
+  sql`create index notes_search on app.notes using gin (search)`,
   sql`
     create table app.note_revisions (
       note_id uuid not null references app.notes (id) on delete cascade,
