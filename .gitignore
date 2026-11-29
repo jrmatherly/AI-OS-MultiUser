@@ -11,3 +11,10 @@ private/
 .remember/
 .codegraph/
 
+dist/
+.turbo/
+*.tsbuildinfo
+.pglite/
+deploy/secrets/
+playwright-report/
+test-results/
