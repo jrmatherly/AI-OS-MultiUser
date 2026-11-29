@@ -65,8 +65,9 @@ const statements = [
       body text,
       ciphertext bytea,
       nonce bytea,
-      size int not null,
+      size int not null check (size >= 0),
       primary key (note_id, revision),
+      check (revision >= 1),
       check ((body is null) <> (ciphertext is null)),
       check ((ciphertext is null) = (nonce is null))
     )`,
@@ -81,27 +82,47 @@ const statements = [
         or new.owner_id is distinct from old.owner_id then
         raise exception 'A note''s scope, team and owner cannot change';
       end if;
+      if old.deleted_at is not null and new.deleted_at is null then
+        raise exception 'A deleted note cannot be restored';
+      end if;
       return new;
     end $$`,
   sql`
     create trigger notes_keep_scope before update on app.notes
     for each row execute function app.notes_keep_scope()`,
+  // Re-encryption rewrites ciphertext and nonce only.
+  sql`
+    create function app.revisions_keep_identity() returns trigger
+    language plpgsql security invoker set search_path = ''
+    as $$ begin
+      if new.note_id is distinct from old.note_id
+        or new.revision is distinct from old.revision
+        or new.author_id is distinct from old.author_id
+        or new.created_at is distinct from old.created_at then
+        raise exception 'A revision''s note, number, author and time cannot change';
+      end if;
+      return new;
+    end $$`,
+  sql`
+    create trigger revisions_keep_identity before update on app.note_revisions
+    for each row execute function app.revisions_keep_identity()`,
   sql`alter table app.notes enable row level security`,
   sql`alter table app.notes force row level security`,
   sql`alter table app.note_revisions enable row level security`,
   sql`alter table app.note_revisions force row level security`,
-  // Permissive policies, so a row passes if any one does. There is no delete
-  // policy: a delete affects 0 rows, so revisions cannot be removed by cascade.
-  // Notes are soft-deleted through deleted_at.
+  // Permissive policies, so a row passes if any one does. aios_app holds no
+  // DELETE, so notes are soft-deleted through deleted_at, and only aios_owner
+  // removes a row. A function in a scalar subquery runs once per query, not
+  // once per row (docs/superpowers/research/policy-initplan.md).
   sql`
     create policy org_read on app.notes for select
-    using (scope = 'org' and app.is_member())`,
+    using (scope = 'org' and (select app.is_member()))`,
   sql`
     create policy org_insert on app.notes for insert
-    with check (scope = 'org' and app.org_roles() && array['owner', 'admin', 'editor'])`,
+    with check (scope = 'org' and (select app.org_roles()) && array['owner', 'admin', 'editor'])`,
   sql`
     create policy org_update on app.notes for update
-    using (scope = 'org' and app.org_roles() && array['owner', 'admin', 'editor'])`,
+    using (scope = 'org' and (select app.org_roles()) && array['owner', 'admin', 'editor'])`,
   sql`
     create policy team_read on app.notes for select
     using (scope = 'team' and app.in_team(team_id))`,
@@ -113,13 +134,13 @@ const statements = [
     using (scope = 'team' and app.in_team(team_id))`,
   sql`
     create policy personal_read on app.notes for select
-    using (scope = 'personal' and owner_id = app.current_user_id())`,
+    using (scope = 'personal' and owner_id = (select app.current_user_id()))`,
   sql`
     create policy personal_insert on app.notes for insert
-    with check (scope = 'personal' and owner_id = app.current_user_id())`,
+    with check (scope = 'personal' and owner_id = (select app.current_user_id()))`,
   sql`
     create policy personal_update on app.notes for update
-    using (scope = 'personal' and owner_id = app.current_user_id())`,
+    using (scope = 'personal' and owner_id = (select app.current_user_id()))`,
   // The subquery on app.notes runs under its policies, so a revision is visible
   // exactly when its note is.
   sql`
@@ -129,21 +150,21 @@ const statements = [
   // org scope adds the editor check.
   sql`
     create policy revisions_insert on app.note_revisions for insert
-    with check (author_id = app.current_user_id() and exists (
+    with check (author_id = (select app.current_user_id()) and exists (
       select 1 from app.notes n where n.id = note_id
-        and (n.scope <> 'org' or app.org_roles() && array['owner', 'admin', 'editor'])))`,
+        and (n.scope <> 'org' or (select app.org_roles()) && array['owner', 'admin', 'editor'])))`,
   // Revisions are append-only, except that an owner rewrites their own personal
-  // revisions when re-encrypting. With no delete policy, a delete affects 0 rows.
+  // revisions when re-encrypting.
   sql`
     create policy revisions_update on app.note_revisions for update
     using (exists (
       select 1 from app.notes n where n.id = note_id
-        and n.scope = 'personal' and n.owner_id = app.current_user_id()))
+        and n.scope = 'personal' and n.owner_id = (select app.current_user_id())))
     with check (exists (
       select 1 from app.notes n where n.id = note_id
-        and n.scope = 'personal' and n.owner_id = app.current_user_id()))`,
+        and n.scope = 'personal' and n.owner_id = (select app.current_user_id())))`,
   sql`
-    grant select, insert, update, delete on app.notes, app.note_revisions to aios_app`,
+    grant select, insert, update on app.notes, app.note_revisions to aios_app`,
   sql`grant select on auth.member, auth.team, auth."teamMember" to aios_app`,
 ];
 

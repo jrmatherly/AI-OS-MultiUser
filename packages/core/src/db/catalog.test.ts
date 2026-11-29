@@ -7,13 +7,13 @@ import {
 forEachEngine(
   "catalog",
   (ctx) => {
-    const all = ["DELETE", "INSERT", "SELECT", "UPDATE"];
+    const write = ["SELECT", "INSERT", "UPDATE"];
     catalogSuite(ctx, {
       definerFunctions: ["audit_head"],
       views: [],
       appGrants: {
-        notes: all,
-        note_revisions: all,
+        notes: write,
+        note_revisions: write,
         bootstrap_state: ["SELECT", "UPDATE"],
         audit_log: ["INSERT", "SELECT"],
         audit_log_seq_seq: ["USAGE"],

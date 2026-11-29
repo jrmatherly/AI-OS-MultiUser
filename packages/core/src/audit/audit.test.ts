@@ -1,7 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { withSystem, withUser } from "../db/tx.js";
 import {
   asOwner,
+  asRawApp,
   forEachEngine,
   sql,
   stubAuthTables,
@@ -33,9 +35,15 @@ forEachEngine(
   (ctx) => {
     const verify = () => withUser(ctx.db, "ann", verifyAuditChain);
 
+    it("the first append on an empty log is accepted", async () => {
+      await withSystem(ctx.db, (trx) =>
+        appendAudit(trx, { type: "bootstrap.completed", actorId: "ann" }),
+      );
+      expect(await verify()).toEqual({ ok: true, count: 1 });
+    });
+
     it("the chain verifies after three appends", async () => {
       await withSystem(ctx.db, async (trx) => {
-        await appendAudit(trx, { type: "bootstrap.completed", actorId: "ann" });
         await appendAudit(trx, {
           type: "invite.created",
           actorId: "ann",
@@ -107,7 +115,7 @@ forEachEngine(
       );
       await asOwner(
         ctx.db,
-        sql`update app.audit_log set prev_hash = ${Buffer.alloc(32)} where seq = 2`,
+        sql`update app.audit_log set prev_hash = ${Buffer.alloc(32, 1)} where seq = 2`,
       );
       try {
         expect(await verify()).toEqual({ ok: false, brokenAt: 2 });
@@ -155,6 +163,35 @@ forEachEngine(
         }),
       );
       expect(await verify()).toEqual({ ok: true, count: before.count + 1 });
+    });
+
+    it("a row that does not chain onto the head is refused", async () => {
+      const before = await verify();
+      if (!before.ok) throw new Error("chain broken before the test");
+      await expect(
+        asRawApp(
+          ctx.db,
+          sql`
+            insert into app.audit_log (seq, at, type, prev_hash, hash)
+            values (nextval('app.audit_log_seq_seq'), now(), 'import',
+              ${randomBytes(32)}, ${randomBytes(32)})`,
+        ),
+      ).rejects.toThrow(/chain onto the head/);
+      expect(await verify()).toEqual(before);
+    });
+
+    it("two rows cannot share a previous hash", async () => {
+      // Both rows chain onto the head, the first by repeating its hash, so only
+      // the unique index can refuse the second.
+      await expect(
+        asOwner(
+          ctx.db,
+          sql`
+            insert into app.audit_log (seq, at, type, prev_hash, hash)
+            select nextval('app.audit_log_seq_seq'), now(), 'import', h.head, h.head
+            from (select app.audit_head() as head) h, generate_series(1, 2)`,
+        ),
+      ).rejects.toThrow(/audit_log_prev_hash_key/);
     });
 
     it("the application role cannot update or delete", async () => {

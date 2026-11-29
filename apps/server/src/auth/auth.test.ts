@@ -260,6 +260,31 @@ forEachEngine(
       });
     });
 
+    it("a second organization row is refused by the database", async () => {
+      const { adapter } = await auth.$context;
+      await expect(
+        adapter.create({
+          model: "organization",
+          data: { name: "Third", slug: "third", createdAt: new Date() },
+        }),
+      ).rejects.toThrow(/organization_single/);
+    });
+
+    it("a second member row for the same user and organization is refused by the database", async () => {
+      const { adapter } = await auth.$context;
+      await expect(
+        adapter.create({
+          model: "member",
+          data: {
+            organizationId,
+            userId: u.alice,
+            role: "member",
+            createdAt: new Date(),
+          },
+        }),
+      ).rejects.toThrow(/member_org_user/);
+    });
+
     it("a user can be in two teams", async () => {
       const erin = await newUser("erin");
       await auth.api.addMember({
@@ -392,13 +417,13 @@ forEachEngine(
     describe("row-level security", () => rlsSuite(ctx, seed));
 
     describe("catalog", () => {
-      const all = ["DELETE", "INSERT", "SELECT", "UPDATE"];
+      const write = ["SELECT", "INSERT", "UPDATE"];
       catalogSuite(ctx, {
         definerFunctions: ["audit_head"],
         views: [],
         appGrants: {
-          notes: all,
-          note_revisions: all,
+          notes: write,
+          note_revisions: write,
           bootstrap_state: ["SELECT", "UPDATE"],
           audit_log: ["INSERT", "SELECT"],
           audit_log_seq_seq: ["USAGE"],

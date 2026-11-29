@@ -167,41 +167,27 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     ).rejects.toThrow(/row-level security/);
   });
 
-  it("bob's delete of the org note affects 0 rows", async () => {
-    const r = await as(
-      u.bob,
-      sql`delete from app.notes where id = ${note.org} returning id`,
-    );
-    expect(r.rows).toEqual([]);
+  it("the application cannot hard-delete a note or a revision", async () => {
+    for (const [userId, query] of [
+      [u.bob, sql`delete from app.notes where id = ${note.org}`],
+      [u.alice, sql`delete from app.notes where id = ${note.t1}`],
+      [u.alice, sql`delete from app.notes where id = ${note.alice}`],
+      [u.alice, sql`delete from app.note_revisions where note_id = ${note.t1}`],
+      [
+        u.alice,
+        sql`delete from app.note_revisions where note_id = ${note.alice}`,
+      ],
+    ] as const) {
+      await expect(
+        rolledBack(userId, (trx) => query.execute(trx)),
+      ).rejects.toThrow(/permission denied/);
+    }
   });
 
   it("bob's update of the org note affects 0 rows", async () => {
     const r = await as(
       u.bob,
       sql`update app.notes set title = 'Bob' where id = ${note.org} returning id`,
-    );
-    expect(r.rows).toEqual([]);
-  });
-
-  it("alice's delete of her t1 note affects 0 rows and keeps its revisions", async () => {
-    const r = await as(
-      u.alice,
-      sql`delete from app.notes where id = ${note.t1} returning id`,
-    );
-    expect(r.rows).toEqual([]);
-    const left = await asOwner(
-      ctx.db,
-      sql<{
-        n: number;
-      }>`select count(*)::int as n from app.note_revisions where note_id = ${note.t1}`,
-    );
-    expect(left.rows).toEqual([{ n: 1 }]);
-  });
-
-  it("alice's delete of her own personal note affects 0 rows", async () => {
-    const r = await as(
-      u.alice,
-      sql`delete from app.notes where id = ${note.alice} returning id`,
     );
     expect(r.rows).toEqual([]);
   });
@@ -324,29 +310,58 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     expect(r.rows).toEqual([]);
   });
 
-  it("alice's delete of a t1 revision affects 0 rows", async () => {
-    const r = await as(
-      u.alice,
-      sql`delete from app.note_revisions where note_id = ${note.t1} returning note_id`,
-    );
-    expect(r.rows).toEqual([]);
-  });
-
-  it("alice can update a revision of her own personal note", async () => {
+  it("a revision's note, number, author and time cannot change", async () => {
+    for (const set of [
+      sql`note_id = ${note.bob}`,
+      sql`revision = 2`,
+      sql`author_id = ${u.bob}`,
+      sql`created_at = created_at - interval '1 day'`,
+    ]) {
+      await expect(
+        rolledBack(u.alice, (trx) =>
+          sql`update app.note_revisions set ${set} where note_id = ${note.alice}`.execute(
+            trx,
+          ),
+        ),
+      ).rejects.toThrow(/cannot change/);
+    }
     const r = await rolledBack(u.alice, (trx) =>
       sql`
-        update app.note_revisions set ciphertext = decode('02', 'hex')
+        update app.note_revisions
+        set ciphertext = decode('02', 'hex'), nonce = decode('03', 'hex')
         where note_id = ${note.alice} returning note_id`.execute(trx),
     );
     expect(r?.rows).toEqual([{ note_id: note.alice }]);
   });
 
-  it("alice's delete of her own personal revision affects 0 rows", async () => {
-    const r = await as(
-      u.alice,
-      sql`delete from app.note_revisions where note_id = ${note.alice} returning note_id`,
-    );
-    expect(r.rows).toEqual([]);
+  it("revision 0 and a negative size are refused", async () => {
+    for (const [revision, size] of [
+      [0, 1],
+      [2, -1],
+    ]) {
+      await expect(
+        rolledBack(u.alice, (trx) =>
+          sql`
+            insert into app.note_revisions (note_id, revision, author_id, body, size)
+            values (${note.t1}, ${revision}, ${u.alice}, 'x', ${size})`.execute(
+            trx,
+          ),
+        ),
+      ).rejects.toThrow(/violates check constraint/);
+    }
+  });
+
+  it("a deleted note cannot be restored", async () => {
+    await expect(
+      rolledBack(u.carol, async (trx) => {
+        await sql`update app.notes set deleted_at = now() where id = ${note.org}`.execute(
+          trx,
+        );
+        await sql`update app.notes set deleted_at = null where id = ${note.org}`.execute(
+          trx,
+        );
+      }),
+    ).rejects.toThrow(/cannot be restored/);
   });
 
   it("an org note without a path is rejected", async () => {

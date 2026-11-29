@@ -28,7 +28,14 @@ export function authStatements(compiled: string): string[] {
   return statements;
 }
 
-/** Better Auth's own migrations, for `migrate` to run as aios_auth. */
+// One organization per deployment, and one member row per user in it. Run on
+// every start after Better Auth's own, hence "if not exists".
+const AUTH_INDEXES = [
+  "create unique index if not exists organization_single on auth.organization ((true))",
+  'create unique index if not exists member_org_user on auth.member ("organizationId", "userId")',
+];
+
+/** Better Auth's own migrations and our indexes, for `migrate` to run as aios_auth. */
 export function authMigrationsFor(
   config: Config,
 ): (db: Db) => Promise<string[]> {
@@ -41,7 +48,7 @@ export function authMigrationsFor(
     });
     // Leaves its Kysely open: the dialect's pool or instance belongs to `db`.
     const { compileMigrations } = await getMigrations(auth.options);
-    return authStatements(await compileMigrations());
+    return [...authStatements(await compileMigrations()), ...AUTH_INDEXES];
   };
 }
 
