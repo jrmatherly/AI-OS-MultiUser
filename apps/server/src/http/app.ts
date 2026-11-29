@@ -121,14 +121,29 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
   // Every other path gets the single-page app, which routes on the client.
   // Without a build (the server's own tests) they fall through to 404.
   if (existsSync(WEB_ROOT)) {
-    for (const serve of [
-      serveStatic({ root: WEB_ROOT }),
-      serveStatic({ root: WEB_ROOT, path: "index.html" }),
-    ]) {
-      app.get("*", (c, next) =>
-        c.req.path.startsWith("/api/") ? next() : serve(c, next),
-      );
-    }
+    // Hashed files never change. Pages are revalidated, so an upgrade cannot leave one pointing at files that are gone.
+    const file = serveStatic({
+      root: WEB_ROOT,
+      onFound: (_, c) =>
+        c.header(
+          "Cache-Control",
+          c.req.path.startsWith("/assets/")
+            ? "public, max-age=31536000, immutable"
+            : "no-cache",
+        ),
+    });
+    const page = serveStatic({
+      root: WEB_ROOT,
+      path: "index.html",
+      onFound: (_, c) => c.header("Cache-Control", "no-cache"),
+    });
+    app.get("*", (c, next) =>
+      c.req.path.startsWith("/api/") ? next() : file(c, next),
+    );
+    // A missing asset is a 404, never the page: a script answered as HTML fails silently.
+    app.get("*", (c, next) =>
+      /^\/(api|assets)\//.test(c.req.path) ? next() : page(c, next),
+    );
   }
 
   app.notFound((c) =>

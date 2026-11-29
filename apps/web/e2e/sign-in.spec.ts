@@ -115,5 +115,19 @@ test("the sign-in page has no accessibility violations", async ({ page }) => {
 
 test('an unknown path shows "Not found"', async ({ page }) => {
   await page.goto("/no-such-page");
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Not found", exact: true }),
+  ).toBeVisible();
+});
+
+test("pages are revalidated, hashed files are cached, and a missing file is 404", async ({
+  request,
+}) => {
+  const page = await request.get("/sign-in");
+  expect(page.headers()["cache-control"]).toBe("no-cache");
+  const asset = /\/assets\/[^"]+\.js/.exec(await page.text())?.[0] ?? "";
+  const found = await request.get(asset);
+  expect(found.headers()["cache-control"]).toContain("immutable");
+  const missing = await request.get("/assets/no-such-file.js");
+  expect(missing.status()).toBe(404);
 });
