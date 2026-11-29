@@ -16,6 +16,7 @@ import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
 import { adminAc, adminRoles, orgAc, orgRoles } from "./access.js";
 import type { Mailer } from "./mail.js";
+import { buildSso, type SsoAuth } from "./sso-rules.js";
 
 export type KeyBus = {
   dropSession(sessionId: string): void;
@@ -130,7 +131,7 @@ export function createAuth(deps: {
   mail?: Mailer;
 }) {
   const { config, db, keyBus, mail } = deps;
-  return betterAuth({
+  const auth = betterAuth({
     baseURL: config.publicUrl,
     secrets: parseSecrets(config.authSecrets),
     trustedOrigins: [
@@ -180,6 +181,9 @@ export function createAuth(deps: {
         },
       },
     },
+    // Single sign-on stores the provider's access and refresh tokens (not its
+    // id token). Nothing here reads them back.
+    account: { encryptOAuthTokens: true },
     session: {
       expiresIn: 604800,
       updateAge: 86400,
@@ -296,8 +300,10 @@ export function createAuth(deps: {
         roles: adminRoles,
         adminRoles: ["admin"],
       }),
+      buildSso({ config, audit: deps.audit, auth: (): SsoAuth => auth }),
     ],
   });
+  return auth;
 }
 
 export type Auth = ReturnType<typeof createAuth>;

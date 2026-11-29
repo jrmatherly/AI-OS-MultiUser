@@ -181,6 +181,7 @@ forEachEngine(
           "organization",
           "rateLimit",
           "session",
+          "ssoProvider",
           "team",
           "teamMember",
           "user",
