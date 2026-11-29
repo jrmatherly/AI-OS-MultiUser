@@ -4,6 +4,7 @@ import { ConfigError } from "../config/env.js";
 import { type Db, handlesOf, openDatabase } from "./connect.js";
 import * as schemas from "./migrations/0001_schemas.js";
 import * as notes from "./migrations/0002_notes.js";
+import * as bootstrapState from "./migrations/0003_bootstrap_state.js";
 
 type Migration = [
   name: string,
@@ -14,6 +15,7 @@ type Migration = [
 const migrations: [Migration, ...Migration[]] = [
   ["0001_schemas", schemas.up],
   ["0002_notes", notes.up],
+  ["0003_bootstrap_state", bootstrapState.up],
 ];
 
 const LOCK_KEY = 7_301_001;
@@ -72,6 +74,11 @@ async function asAuth(
   conn: Kysely<unknown>,
   authMigrations: ((db: Db) => Promise<void>) | undefined,
 ): Promise<void> {
+  // Better Auth's migrations open with `create schema if not exists auth`, and
+  // PostgreSQL checks CREATE on the database before it sees that the schema
+  // exists. So aios_auth holds CREATE for this step only. conn is the database
+  // owner: aios_owner on PostgreSQL, the superuser on PGlite.
+  await onDatabase(conn, "grant create on database %I to aios_auth");
   // PGlite has one session, so the role is set on it. On PostgreSQL authDialect
   // already connects as aios_auth.
   if (db.engine === "pglite") await sql`set role aios_auth`.execute(conn);
@@ -89,5 +96,14 @@ async function asAuth(
       to aios_owner with grant option`.execute(auth);
   } finally {
     if (db.engine === "pglite") await sql`reset role`.execute(conn);
+    await onDatabase(conn, "revoke create on database %I from aios_auth");
   }
+}
+
+/** Runs a statement whose one `%I` is the current database's name. */
+async function onDatabase(conn: Kysely<unknown>, statement: string) {
+  await sql`
+    do $$ begin
+      execute format(${sql.lit(statement)}, current_database());
+    end $$`.execute(conn);
 }

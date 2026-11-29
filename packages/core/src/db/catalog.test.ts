@@ -11,7 +11,11 @@ forEachEngine(
     catalogSuite(ctx, {
       definerFunctions: [],
       views: [],
-      appGrants: { notes: all, note_revisions: all },
+      appGrants: {
+        notes: all,
+        note_revisions: all,
+        bootstrap_state: ["SELECT", "UPDATE"],
+      },
     });
   },
   { authMigrations: stubAuthTables },

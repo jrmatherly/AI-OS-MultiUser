@@ -1,0 +1,331 @@
+import type { Config } from "@aios/core";
+import { withSystem } from "@aios/core";
+import {
+  asOwner,
+  catalogSuite,
+  forEachEngine,
+  type RlsSeed,
+  rlsSuite,
+  sql,
+} from "@aios/core/testing";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { authMigrationsFor } from "../migrate-all.js";
+import { type Auth, createAuth } from "./auth.js";
+
+// Only the schema matters for migrations, and it does not depend on the engine.
+const config: Config = {
+  publicUrl: "http://localhost:8787",
+  engine: "pglite",
+  authSecrets: "1:test-only-secret-not-for-deployment-0123456789",
+  passwordLogin: true,
+  oidcProviders: [],
+  personalKeyPepper: Buffer.alloc(32),
+  personalIdleSeconds: 900,
+  clientIpHeader: "x-real-ip",
+};
+
+const PASSWORD = "a-long-test-password";
+
+forEachEngine(
+  "better auth",
+  (ctx) => {
+    const keyBus = { dropSession: vi.fn(), dropUser: vi.fn() };
+    let auth: Auth;
+    let adminH: Headers;
+    let organizationId: string;
+
+    const signIn = async (email: string, password = PASSWORD) => {
+      const r = await auth.api.signInEmail({
+        body: { email, password },
+        asResponse: true,
+      });
+      expect(r.status).toBe(200);
+      const cookie = r.headers
+        .getSetCookie()
+        .map((c) => c.split(";")[0])
+        .join("; ");
+      return new Headers({ cookie });
+    };
+
+    const newUser = async (name: string, role?: "admin") =>
+      (
+        await auth.api.createUser({
+          body: {
+            email: `${name}@example.com`,
+            password: PASSWORD,
+            name,
+            role,
+          },
+        })
+      ).user;
+
+    const sessionId = async (headers: Headers) => {
+      const s = await auth.api.getSession({ headers });
+      if (s === null) throw new Error("no session");
+      return s.session.id;
+    };
+
+    const post = (path: string, headers: Headers, body: unknown) =>
+      auth.handler(
+        new Request(`${config.publicUrl}/api/auth${path}`, {
+          method: "POST",
+          headers: {
+            cookie: headers.get("cookie") ?? "",
+            "content-type": "application/json",
+            origin: config.publicUrl,
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    let seeded: ReturnType<RlsSeed> | undefined;
+    const seed: RlsSeed = () => {
+      seeded ??= (async () => {
+        await newUser("admin", "admin");
+        adminH = await signIn("admin@example.com");
+        const org = await auth.api.createOrganization({
+          body: { name: "Example", slug: "example" },
+          headers: adminH,
+        });
+        // A new session, which the session hook gives the organization.
+        adminH = await signIn("admin@example.com");
+        const [alice, bob, mallory, carol, dave] = await Promise.all(
+          ["alice", "bob", "mallory", "carol", "dave"].map((n) => newUser(n)),
+        );
+        if (!org || !alice || !bob || !mallory || !carol || !dave) {
+          throw new Error("seed failed");
+        }
+        organizationId = org.id;
+        for (const [userId, role] of [
+          [alice.id, "editor"],
+          [bob.id, "member"],
+          [carol.id, ["editor", "admin"]],
+        ] as const) {
+          await auth.api.addMember({
+            body: { userId, role: [role].flat(), organizationId },
+          });
+        }
+        const team = (name: string) =>
+          auth.api.createTeam({
+            body: { name, organizationId },
+            headers: adminH,
+          });
+        const t1 = await team("t1");
+        const t2 = await team("t2");
+        for (const [teamId, userId] of [
+          [t1.id, alice.id],
+          [t2.id, bob.id],
+        ] as const) {
+          await auth.api.addTeamMember({
+            body: { teamId, userId },
+            headers: adminH,
+          });
+        }
+        // addTeamMember refuses a user with no member row, and removeMember
+        // deletes the user's team rows, so dave's row goes through the adapter.
+        const { adapter } = await auth.$context;
+        await adapter.create({
+          model: "teamMember",
+          data: { teamId: t1.id, userId: dave.id, createdAt: new Date() },
+        });
+        return {
+          alice: alice.id,
+          bob: bob.id,
+          mallory: mallory.id,
+          carol: carol.id,
+          dave: dave.id,
+          t1: t1.id,
+          t2: t2.id,
+        };
+      })();
+      return seeded;
+    };
+
+    let u: Awaited<ReturnType<RlsSeed>>;
+    beforeAll(async () => {
+      auth = createAuth({
+        config: ctx.config,
+        db: ctx.db,
+        keyBus,
+        audit: async () => {},
+      });
+      u = await seed();
+    });
+    beforeEach(() => {
+      keyBus.dropSession.mockClear();
+      keyBus.dropUser.mockClear();
+    });
+
+    it("Better Auth tables are in schema auth and none are in public", async () => {
+      const r = await asOwner(
+        ctx.db,
+        sql<{ schema: string; name: string }>`
+          select schemaname as schema, tablename as name from pg_tables
+          where schemaname in ('auth', 'public') order by 1, 2`,
+      );
+      expect(r.rows).toEqual([
+        ...[
+          "account",
+          "invitation",
+          "member",
+          "organization",
+          "rateLimit",
+          "session",
+          "team",
+          "teamMember",
+          "user",
+          "verification",
+        ].map((name) => ({ schema: "auth", name })),
+        { schema: "public", name: "aios_migrations" },
+      ]);
+    });
+
+    it("open sign-up is refused", async () => {
+      await expect(
+        auth.api.signUpEmail({
+          body: { email: "x@example.com", password: PASSWORD, name: "X" },
+        }),
+      ).rejects.toMatchObject({
+        body: { code: "EMAIL_PASSWORD_SIGN_UP_DISABLED" },
+      });
+    });
+
+    it("an administrator cannot impersonate", async () => {
+      await expect(
+        auth.api.impersonateUser({
+          body: { userId: u.bob },
+          headers: adminH,
+        }),
+      ).rejects.toMatchObject({ status: "FORBIDDEN" });
+      const r = await post("/admin/impersonate-user", adminH, {
+        userId: u.bob,
+      });
+      expect(r.status).toBe(404);
+    });
+
+    it("an editor may write org notes and a member may not", async () => {
+      const can = async (email: string) =>
+        (
+          await auth.api.hasPermission({
+            headers: await signIn(email),
+            body: { permissions: { notes: ["write-org"] } },
+          })
+        ).success;
+      expect(await can("alice@example.com")).toBe(true);
+      expect(await can("bob@example.com")).toBe(false);
+    });
+
+    it("a second organization is refused once bootstrap is done", async () => {
+      // An administrator in no organization, so the organization limit is not what refuses.
+      await newUser("admin2", "admin");
+      await withSystem(ctx.db, (trx) =>
+        sql`update app.bootstrap_state set completed_at = now() where id = 1`.execute(
+          trx,
+        ),
+      );
+      await expect(
+        auth.api.createOrganization({
+          body: { name: "Second", slug: "second" },
+          headers: await signIn("admin2@example.com"),
+        }),
+      ).rejects.toMatchObject({
+        status: "FORBIDDEN",
+        body: { code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_ORGANIZATION" },
+      });
+    });
+
+    it("a user can be in two teams", async () => {
+      const erin = await newUser("erin");
+      await auth.api.addMember({
+        body: { userId: erin.id, role: ["member"], organizationId },
+      });
+      for (const teamId of [u.t1, u.t2]) {
+        await auth.api.addTeamMember({
+          body: { teamId, userId: erin.id },
+          headers: adminH,
+        });
+      }
+      const teams = await auth.api.listUserTeams({
+        headers: await signIn("erin@example.com"),
+      });
+      expect(new Set(teams.map((t) => t.id))).toEqual(new Set([u.t1, u.t2]));
+    });
+
+    describe("revokeUserSessions, banUser and sign-out each call keyBus.dropSession with that session's id", () => {
+      it("revokeUserSessions", async () => {
+        const user = await newUser("frank");
+        const id = await sessionId(await signIn("frank@example.com"));
+        await auth.api.revokeUserSessions({
+          body: { userId: user.id },
+          headers: adminH,
+        });
+        expect(keyBus.dropSession).toHaveBeenCalledWith(id);
+      });
+
+      it("banUser", async () => {
+        const user = await newUser("grace");
+        const id = await sessionId(await signIn("grace@example.com"));
+        await auth.api.banUser({ body: { userId: user.id }, headers: adminH });
+        expect(keyBus.dropSession).toHaveBeenCalledWith(id);
+      });
+
+      it("sign-out", async () => {
+        await newUser("heidi");
+        const h = await signIn("heidi@example.com");
+        const id = await sessionId(h);
+        await auth.api.signOut({ headers: h });
+        expect(keyBus.dropSession).toHaveBeenCalledWith(id);
+      });
+    });
+
+    it("an administrator setting a user's password calls keyBus.dropUser", async () => {
+      const user = await newUser("ivan");
+      const r = await post("/admin/set-user-password", adminH, {
+        userId: user.id,
+        newPassword: "another-long-password",
+      });
+      expect(r.status).toBe(200);
+      expect(keyBus.dropUser).toHaveBeenCalledWith(user.id);
+    });
+
+    it("an administrator changing a user's email calls keyBus.dropUser", async () => {
+      const user = await newUser("judy");
+      const r = await post("/admin/update-user", adminH, {
+        userId: user.id,
+        data: { email: "judy2@example.com" },
+      });
+      expect(r.status).toBe(200);
+      expect(keyBus.dropUser).toHaveBeenCalledWith(user.id);
+    });
+
+    it("a failed change-password does not call keyBus.dropUser", async () => {
+      await newUser("ken");
+      await expect(
+        auth.api.changePassword({
+          body: {
+            currentPassword: "not-the-password",
+            newPassword: "another-long-password",
+          },
+          headers: await signIn("ken@example.com"),
+        }),
+      ).rejects.toMatchObject({ status: "BAD_REQUEST" });
+      expect(keyBus.dropUser).not.toHaveBeenCalled();
+    });
+
+    describe("row-level security", () => rlsSuite(ctx, seed));
+
+    describe("catalog", () => {
+      const all = ["DELETE", "INSERT", "SELECT", "UPDATE"];
+      catalogSuite(ctx, {
+        definerFunctions: [],
+        views: [],
+        appGrants: {
+          notes: all,
+          note_revisions: all,
+          bootstrap_state: ["SELECT", "UPDATE"],
+        },
+      });
+    });
+  },
+  { authMigrations: authMigrationsFor(config) },
+);

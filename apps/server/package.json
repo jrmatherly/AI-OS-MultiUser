@@ -1,0 +1,16 @@
+{
+  "name": "@aios/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aios/core": "workspace:*",
+    "better-auth": "1.7.28",
+    "zod": "4.6.7"
+  }
+}

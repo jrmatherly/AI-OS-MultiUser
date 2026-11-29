@@ -1,0 +1,176 @@
+import {
+  type Config,
+  ConfigError,
+  type Db,
+  isLocalhost,
+  sql,
+  withSystem,
+} from "@aios/core";
+import { betterAuth, getCurrentAdapter } from "better-auth";
+import {
+  createAuthMiddleware,
+  getSessionFromCtx,
+  isAPIError,
+} from "better-auth/api";
+import { admin } from "better-auth/plugins/admin";
+import { organization } from "better-auth/plugins/organization";
+import { adminAc, adminRoles, orgAc, orgRoles } from "./access.js";
+import type { Mailer } from "./mail.js";
+
+export type KeyBus = {
+  dropSession(sessionId: string): void;
+  dropUser(userId: string): void;
+};
+
+export type AuditSink = (event: {
+  type: string;
+  actorId?: string;
+  subjectId?: string;
+  data?: Record<string, unknown>;
+}) => Promise<void>;
+
+/** Endpoints that change a user's password, email or standing. The user's keys go with them. */
+const USER_CHANGES = new Set([
+  "/change-password",
+  "/reset-password",
+  "/change-email",
+  "/admin/set-user-password",
+  "/admin/update-user",
+  "/admin/remove-user",
+  "/admin/ban-user",
+]);
+
+export async function bootstrapDone(db: Db): Promise<boolean> {
+  const r = await withSystem(db, (trx) =>
+    sql<{ done: boolean }>`
+      select completed_at is not null as done from app.bootstrap_state where id = 1`.execute(
+      trx,
+    ),
+  );
+  return r.rows[0]?.done === true;
+}
+
+/** `<version>:<secret>` entries, comma-separated, current first. */
+function parseSecrets(raw: string): { version: number; value: string }[] {
+  return raw.split(",").map((entry) => {
+    const colon = entry.indexOf(":");
+    if (colon < 1) {
+      throw new ConfigError(
+        "BETTER_AUTH_SECRETS entries must be <version>:<secret>",
+      );
+    }
+    return {
+      version: Number(entry.slice(0, colon)),
+      value: entry.slice(colon + 1).trim(),
+    };
+  });
+}
+
+export function createAuth(deps: {
+  config: Config;
+  db: Db;
+  keyBus: KeyBus;
+  audit: AuditSink;
+  mail?: Mailer;
+}) {
+  const { config, db, keyBus } = deps;
+  return betterAuth({
+    baseURL: config.publicUrl,
+    secrets: parseSecrets(config.authSecrets),
+    trustedOrigins: [
+      config.publicUrl,
+      ...config.oidcProviders.map((p) => new URL(p.issuer).origin),
+    ],
+    database: {
+      dialect: db.authDialect,
+      type: "postgres",
+      schemaName: "auth",
+      transaction: true,
+    },
+    emailAndPassword: {
+      enabled: config.passwordLogin,
+      disableSignUp: true,
+      minPasswordLength: 12,
+      revokeSessionsOnPasswordReset: true,
+    },
+    user: {
+      additionalFields: {
+        mustChangePassword: {
+          type: "boolean",
+          defaultValue: false,
+          input: false,
+        },
+      },
+    },
+    session: {
+      expiresIn: 604800,
+      updateAge: 86400,
+      cookieCache: { enabled: true, maxAge: 60 },
+    },
+    rateLimit: { enabled: true, storage: "database" },
+    advanced: {
+      ipAddress: { ipAddressHeaders: [config.clientIpHeader] },
+      useSecureCookies: !isLocalhost(config.publicUrl),
+    },
+    disabledPaths: ["/admin/impersonate-user", "/admin/stop-impersonating"],
+    databaseHooks: {
+      session: {
+        create: {
+          // So hasPermission works without an organizationId.
+          before: async (session, ctx) => {
+            if (ctx === null) return;
+            // The current adapter, because a session can be created inside
+            // Better Auth's transaction, and PGlite has one connection.
+            const adapter = await getCurrentAdapter(ctx.context.adapter);
+            const [org] = await adapter.findMany<{ id: string }>({
+              model: "organization",
+              limit: 1,
+            });
+            if (org === undefined) return;
+            return { data: { ...session, activeOrganizationId: org.id } };
+          },
+        },
+        delete: {
+          after: async (session) => keyBus.dropSession(session.id),
+        },
+      },
+    },
+    hooks: {
+      after: createAuthMiddleware(async (ctx) => {
+        if (!USER_CHANGES.has(ctx.path)) return;
+        // After-hooks also run when the endpoint threw.
+        const returned = ctx.context.returned as
+          | { user?: { id?: unknown } }
+          | undefined;
+        if (returned === undefined || isAPIError(returned)) return;
+        // shortcut: /reset-password names no user here (its token is consumed and it
+        // returns { status: true }), so only its session deletions drop keys. Unreachable
+        // until sendResetPassword is configured; drop the user from onPasswordReset then.
+        const userId =
+          ctx.body?.userId ??
+          returned.user?.id ??
+          (await getSessionFromCtx(ctx))?.user.id;
+        if (typeof userId === "string") keyBus.dropUser(userId);
+      }),
+    },
+    plugins: [
+      organization({
+        ac: orgAc,
+        roles: orgRoles,
+        teams: { enabled: true },
+        organizationLimit: 1,
+        disableOrganizationDeletion: true,
+        invitationExpiresIn: 604800,
+        requireEmailVerificationOnInvitation: false,
+        allowUserToCreateOrganization: async () => !(await bootstrapDone(db)),
+      }),
+      admin({
+        ac: adminAc,
+        roles: adminRoles,
+        adminRoles: ["admin"],
+      }),
+    ],
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;

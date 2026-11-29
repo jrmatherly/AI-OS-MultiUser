@@ -11,7 +11,7 @@ type Opts = { authMigrations?: (db: Db) => Promise<void> };
 
 const testConfig = {
   publicUrl: "http://localhost:8787",
-  authSecrets: "test-only-secret-not-for-deployment",
+  authSecrets: "1:test-only-secret-not-for-deployment-0123456789",
   passwordLogin: true,
   oidcProviders: [],
   personalKeyPepper: Buffer.alloc(32),
