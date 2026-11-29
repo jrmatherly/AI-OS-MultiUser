@@ -69,6 +69,7 @@ const TEAM_KEYS = new Set([
   "revised",
   "rejected",
 ]);
+const SCOPES = new Set(["org", "team", "personal"]);
 
 function checkTeamRow(data: Record<string, unknown>): void {
   if (!("teamId" in data)) return;
@@ -82,6 +83,9 @@ function checkTeamRow(data: Record<string, unknown>): void {
       throw new AuditDataError(
         `audit: key "${k}" must be a string or a number in a team row`,
       );
+    }
+    if (k === "scope" && !SCOPES.has(v as string)) {
+      throw new AuditDataError('audit: key "scope" is not a scope');
     }
   }
 }

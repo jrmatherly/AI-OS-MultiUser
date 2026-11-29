@@ -1,9 +1,10 @@
-import { createInflateRaw } from "node:zlib";
+import { crc32, createInflateRaw } from "node:zlib";
 import type { Tx } from "../db/tx.js";
 import {
   type DekSource,
   MAX_BODY_BYTES,
   normalizePath,
+  type PathCache,
   saveByPath,
 } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
@@ -81,20 +82,18 @@ function splitFrontMatter(body: string): { block?: string[]; rest: string } {
 }
 
 /**
- * `title` from `key: scalar` lines. Any other line, or a value that starts an
- * anchor, alias, tag, block scalar or flow collection, voids the whole block.
- * Matching outer quotes are dropped; nothing is unescaped.
+ * `title` from a `title: scalar` line. Every other line is skipped, and so is
+ * a title whose value starts an anchor, alias, tag, block scalar or flow
+ * collection, or continues on an indented line. Matching outer quotes are
+ * dropped; nothing is unescaped.
  */
 function frontMatterTitle(block: string[]): string | undefined {
   let title: string | undefined;
-  for (const line of block) {
-    if (line.trim() === "") continue;
-    const m = /^([\w-]+):[ \t]+(\S(?:.*\S)?)[ \t]*$/.exec(line);
-    if (m === null || /^[&*!|>[{]/.test(m[2] as string)) return undefined;
-    if (m[1] === "title") {
-      const v = m[2] as string;
-      title = /^(".*"|'.*')$/.test(v) ? v.slice(1, -1) : v;
-    }
+  for (const [i, line] of block.entries()) {
+    const v = /^title:[ \t]+(\S(?:.*\S)?)[ \t]*$/.exec(line)?.[1];
+    if (v === undefined || /^[&*!|>[{]/.test(v)) continue;
+    if (/^[ \t]/.test(block[i + 1] ?? "")) continue;
+    title = /^(".*"|'.*')$/.test(v) ? v.slice(1, -1) : v;
   }
   return title;
 }
@@ -122,7 +121,8 @@ export function titleOf(path: string, body: string): string | undefined {
   if (explicit !== undefined) {
     return explicit.length > MAX_TITLE ? undefined : explicit;
   }
-  const heading = /^#[ \t]+(\S.*?)[ \t]*$/m.exec(rest)?.[1];
+  // No lazy capture and no trailing-space pattern: either backtracks quadratically on a long line.
+  const heading = /^#[ \t]+(\S.*)$/m.exec(rest)?.[1]?.trimEnd();
   return truncate(heading ?? (path.split("/").pop() as string).slice(0, -3));
 }
 
@@ -197,9 +197,10 @@ const S_IFLNK = 0o120000;
  * skipped, a symbolic link (by the Unix mode in its external attributes) comes
  * back with no bytes, and so does a file that is not `.md`, which is never
  * inflated. Markdown is inflated as a stream and every byte produced
- * counts, so overlapping or repeated entries reach the same cap. Throws
- * ImportTooLargeError past 50 MiB or 5,000 files, before inflating further.
- * A file's bytes stop one past 1 MiB, which is enough to refuse it.
+ * counts. Records whose data overlap past the archive's length, a CRC that
+ * does not match, and data after the final DEFLATE block are InvalidArchiveError.
+ * Throws ImportTooLargeError past 50 MiB or 5,000 files, before inflating
+ * further. A file's bytes stop one past 1 MiB, which is enough to refuse it.
  */
 export async function readZip(
   stream: ReadableStream<Uint8Array>,
@@ -238,6 +239,7 @@ export async function readZip(
   const files: {
     name: string;
     method: number;
+    crc: number;
     size: number;
     offset: number;
     link: boolean;
@@ -255,6 +257,7 @@ export async function readZip(
     const entry = {
       name,
       method: u16(at + 10),
+      crc: u32(at + 16),
       size: u32(at + 20),
       offset: u32(at + 42),
       link: ((u32(at + 38) >>> 16) & S_IFMT) === S_IFLNK,
@@ -266,6 +269,8 @@ export async function readZip(
   }
 
   let inflated = 0;
+  // Disjoint entries read at most the archive's length, so more means overlapping records.
+  let consumed = 0;
   const entries: ImportEntry[] = [];
   for (const f of files) {
     if (f.link || !f.name.endsWith(".md")) {
@@ -276,15 +281,19 @@ export async function readZip(
       });
       continue;
     }
+    consumed += f.size;
+    if (consumed > zip.length) throw new InvalidArchiveError();
     if (u32(f.offset) !== 0x04034b50) throw new InvalidArchiveError();
     const start = f.offset + 30 + u16(f.offset + 26) + u16(f.offset + 28);
     need(start, f.size);
     const data = zip.subarray(start, start + f.size);
     const kept: Uint8Array[] = [];
     let keptSize = 0;
+    let crc = 0;
     const take = (chunk: Uint8Array) => {
       inflated += chunk.length;
       if (inflated > MAX_IMPORT_BYTES) throw new ImportTooLargeError();
+      crc = crc32(chunk, crc);
       const room = MAX_BODY_BYTES + 1 - keptSize;
       if (room > 0) {
         kept.push(chunk.subarray(0, room));
@@ -304,21 +313,27 @@ export async function readZip(
       } finally {
         inflater.destroy();
       }
+      // zlib stops at the final block and counts only the input it read.
+      if (inflater.bytesWritten !== data.length) {
+        throw new InvalidArchiveError();
+      }
     } else {
       throw new InvalidArchiveError();
     }
+    if (crc !== f.crc) throw new InvalidArchiveError();
     entries.push({ path: f.name, bytes: Buffer.concat(kept, keptSize) });
   }
   return entries;
 }
 
-/** Saves one batch of a plan's accepted notes through the repository. */
+/** Saves one batch of a plan's accepted notes through the repository. Pass one `paths` to every batch of an import. */
 export function runImport(
   trx: Tx,
   actor: Actor,
   target: Target,
   plan: ImportPlan,
   dek?: DekSource,
+  paths?: PathCache,
 ): Promise<{ created: number; revised: number }> {
-  return saveByPath(trx, actor, target, plan.accepted, dek);
+  return saveByPath(trx, actor, target, plan.accepted, dek, paths);
 }

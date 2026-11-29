@@ -79,6 +79,7 @@ export {
   type NoteSummary,
   type NoteView,
   NotFoundError,
+  type PathCache,
   PathTakenError,
   type RevisionView,
   StaleRevisionError,

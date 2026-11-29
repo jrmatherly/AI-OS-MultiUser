@@ -353,7 +353,19 @@ export async function* personalHeads(
     .orderBy("updated_at", "desc")
     .orderBy("id");
   if (limit !== undefined) ids = ids.limit(limit);
-  const order = (await ids.execute()).map((r) => r.id);
+  yield* openHeads(
+    trx,
+    (await ids.execute()).map((r) => r.id),
+    dek,
+  );
+}
+
+/** Each of `order` still live, with its head revision opened, a page at a time. */
+async function* openHeads(
+  trx: Tx,
+  order: string[],
+  dek: Buffer,
+): AsyncGenerator<{ row: NoteRow; text: PersonalPayload }> {
   for (let i = 0; i < order.length; i += PAGE) {
     const page = order.slice(i, i + PAGE);
     const rows = await trx
@@ -597,10 +609,45 @@ export async function updateNote(
 }
 
 /**
+ * Each of an owner's personal notes, by id, with its path at the head revision
+ * it was read at. One import keeps it across its batches, and only while
+ * every batch that filled it has committed.
+ */
+export type PathCache = Map<string, { path: string; revision: number }>;
+
+/**
+ * Brings `paths` to the owner's live notes, under the personal lock the
+ * caller holds: drops a note that is gone or whose head moved, and opens only
+ * the heads it does not hold.
+ */
+async function refreshPaths(
+  trx: Tx,
+  ownerId: string,
+  dek: Buffer,
+  paths: PathCache,
+): Promise<void> {
+  const live = await trx
+    .selectFrom("app.notes")
+    .select(["id", "head_revision"])
+    .where("scope", "=", "personal")
+    .where("owner_id", "=", ownerId)
+    .where("deleted_at", "is", null)
+    .execute();
+  const heads = new Map(live.map((r) => [r.id, r.head_revision]));
+  for (const [id, p] of paths) {
+    if (heads.get(id) !== p.revision) paths.delete(id);
+  }
+  const missing = live.filter((r) => !paths.has(r.id)).map((r) => r.id);
+  for await (const { row, text } of openHeads(trx, missing, dek)) {
+    paths.set(row.id, { path: text.path, revision: row.head_revision });
+  }
+}
+
+/**
  * Saves each note at its path: a revision on the live note there, else a new
  * note, so a deleted note's path is not revived. A personal batch takes the
- * owner's lock first and opens the heads once for every path in it, rather
- * than once per new note as createNote does.
+ * owner's lock first and checks every path in it against `paths`, which opens
+ * only the heads that are new or moved since an earlier batch filled it.
  */
 export async function saveByPath(
   trx: Tx,
@@ -608,6 +655,7 @@ export async function saveByPath(
   target: Target,
   notes: { path: string; title: string; body: string }[],
   dek?: DekSource,
+  paths: PathCache = new Map(),
 ): Promise<{ created: number; revised: number }> {
   if (!decide(actor, "read", target)) throw new NotFoundError();
   if (!decide(actor, "write", target)) throw new ForbiddenError();
@@ -619,8 +667,9 @@ export async function saveByPath(
     key = keyOf(dek);
     if (key === undefined) return keyMissing(trx, target.ownerId);
     await lockWithKey(trx, target.ownerId, key);
-    for await (const { row, text } of personalHeads(trx, target.ownerId, key)) {
-      heads.set(text.path, { id: row.id, revision: row.head_revision });
+    await refreshPaths(trx, target.ownerId, key, paths);
+    for (const [id, p] of paths) {
+      heads.set(p.path, { id, revision: p.revision });
     }
   } else {
     const live = await trx
@@ -670,6 +719,9 @@ export async function saveByPath(
       counts.created += 1;
     }
     heads.set(path, { id: saved.id, revision: saved.revision });
+    if (key !== undefined) {
+      paths.set(saved.id, { path, revision: saved.revision });
+    }
   }
   return counts;
 }

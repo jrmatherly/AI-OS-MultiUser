@@ -1,4 +1,4 @@
-import { constants, deflateRawSync } from "node:zlib";
+import { constants, crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import {
@@ -28,6 +28,26 @@ const ZERO_MIB = deflateRawSync(Buffer.alloc(MiB), {
 const END = Buffer.from([0x03, 0x00]);
 const zeros = (mib: number) =>
   Buffer.concat([...Array.from({ length: mib }, () => ZERO_MIB), END]);
+// The CRC of `mib` MiB of zeros, without holding them.
+const zerosCrc = (mib: number) =>
+  Array.from({ length: mib }).reduce<number>(
+    (c) => crc32(Buffer.alloc(MiB), c),
+    0,
+  );
+// An empty stored block that is not final: five bytes that inflate to nothing.
+const EMPTY_BLOCK = Buffer.from([0x00, 0x00, 0x00, 0xff, 0xff]);
+
+type Local = { name: string; data: Uint8Array; method?: number; crc?: number };
+
+// The CRC of what `l` inflates to, or 0 when it does not inflate.
+function crcOf(l: Local): number {
+  if (l.crc !== undefined) return l.crc;
+  try {
+    return crc32(l.method === 0 ? l.data : inflateRawSync(l.data));
+  } catch {
+    return 0;
+  }
+}
 
 /**
  * A zip of `locals`, with central records naming them by index, so several
@@ -35,7 +55,7 @@ const zeros = (mib: number) =>
  * readZip trusts no stated inflated size.
  */
 function rawZip(
-  locals: { name: string; data: Uint8Array; method?: number }[],
+  locals: Local[],
   central = locals.map((l, i) => ({ name: l.name, local: i })),
 ): Uint8Array {
   const parts: Buffer[] = [];
@@ -59,6 +79,7 @@ function rawZip(
     const r = Buffer.alloc(46);
     r.writeUInt32LE(0x02014b50, 0);
     r.writeUInt16LE(l.method ?? 8, 10);
+    r.writeUInt32LE(crcOf(l), 16);
     r.writeUInt32LE(l.data.length, 20);
     r.writeUInt16LE(name.length, 28);
     r.writeUInt32LE(offsets[c.local] as number, 42);
@@ -180,11 +201,34 @@ describe("planImport", () => {
     expect(titleOf("---\ntitle:\n  x: 1\n---\n# Other")).toBe("Other");
   });
 
-  it("front matter with a tag or a list is ignored", () => {
+  it("a front matter title with a tag, or that continues on an indented line, is ignored", () => {
     expect(titleOf("---\ntitle: !t Hello\n---\n# Other")).toBe("Other");
+    expect(titleOf("---\ntitle: [a, b]\n---\n# Other")).toBe("Other");
+    expect(titleOf("---\ntitle: Hello\n  world\n---\n# Other")).toBe("Other");
+  });
+
+  it("a front matter line it cannot read is skipped, and the title is kept", () => {
     expect(titleOf("---\ntitle: Hello\ntags:\n- a\n---\n# Other")).toBe(
-      "Other",
+      "Hello",
     );
+    expect(
+      titleOf(
+        "---\n# a comment\naliases: [x]\nmeta:\n  title: Nested\nmy key: v\ntitle: Hello\n---\n# Other",
+      ),
+    ).toBe("Hello");
+  });
+
+  it("a heading's trailing spaces and tabs are not part of the title", () => {
+    expect(titleOf("# Title \t \nbody")).toBe("Title");
+  });
+
+  it("a 1 MiB heading built to backtrack is planned in well under a second", () => {
+    const body = `# a${" ".repeat(MiB - 5)}\u00a0`;
+    expect(Buffer.byteLength(body)).toBe(MiB);
+    const started = performance.now();
+    const plan = planImport([file("slow.md", body)]);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(plan.accepted[0]?.title).toBe("a");
   });
 
   it("without front matter or a heading the file name is the title", () => {
@@ -263,8 +307,8 @@ describe("readZip", () => {
   it("a zip that inflates past 50 MiB is refused before it is fully inflated", async () => {
     // The last entry is not DEFLATE, so reading it would throw InvalidArchiveError instead.
     const zip = rawZip([
-      { name: "a.md", data: zeros(40) },
-      { name: "b.md", data: zeros(40) },
+      { name: "a.md", data: zeros(40), crc: zerosCrc(40) },
+      { name: "b.md", data: zeros(40), crc: zerosCrc(40) },
       { name: "c.md", data: zeros(1), method: 99 },
     ]);
     expect(zip.length).toBeLessThan(MiB);
@@ -274,16 +318,49 @@ describe("readZip", () => {
     expect(peakGrowth).toBeLessThan(100 * MiB);
   });
 
-  it("central records that overlap one entry count every inflation", async () => {
-    const zip = overlapping(60, 1);
-    expect(zip.length).toBeLessThan(MiB);
-    await expect(readZip(streamOf(zip))).rejects.toThrow(ImportTooLargeError);
-    // Under the cap the copies read, and a repeated name is a duplicate.
-    const entries = await readZip(streamOf(overlapping(3, 1)));
-    expect(entries.map((e) => [e.path, e.bytes.length])).toEqual([
-      ["n0.md", MiB],
-      ["n1.md", MiB],
-      ["n2.md", MiB],
+  it("central records that overlap one entry past the archive's length are refused", async () => {
+    for (const copies of [60, 3]) {
+      const zip = overlapping(copies, 1);
+      expect(zip.length).toBeLessThan(MiB);
+      await expect(readZip(streamOf(zip))).rejects.toThrow(InvalidArchiveError);
+    }
+  });
+
+  it("two records on one stream that inflates to nothing are refused", async () => {
+    const data = Buffer.concat([
+      ...Array.from({ length: 200_000 }, () => EMPTY_BLOCK),
+      END,
     ]);
+    const one = rawZip([{ name: "a.md", data }]);
+    expect(
+      (await readZip(streamOf(one))).map((e) => [e.path, e.bytes.length]),
+    ).toEqual([["a.md", 0]]);
+    const two = rawZip(
+      [{ name: "a.md", data }],
+      [
+        { name: "a.md", local: 0 },
+        { name: "b.md", local: 0 },
+      ],
+    );
+    await expect(readZip(streamOf(two))).rejects.toThrow(InvalidArchiveError);
+  });
+
+  it("refuses an entry whose CRC does not match its bytes", async () => {
+    for (const level of [0, 6] as const) {
+      const zip = zipSync({ "a.md": [strToU8("text"), { level }] });
+      expect(await readZip(streamOf(zip))).toHaveLength(1);
+      const bad = patchCentral(zip, (v, at) =>
+        v.setUint32(at + 16, v.getUint32(at + 16, true) ^ 1, true),
+      );
+      await expect(readZip(streamOf(bad))).rejects.toThrow(InvalidArchiveError);
+    }
+  });
+
+  it("refuses data after the final DEFLATE block", async () => {
+    const data = Buffer.concat([deflateRawSync("text"), Buffer.from("junk")]);
+    const zip = rawZip([{ name: "a.md", data, crc: crc32("text") }]);
+    await expect(readZip(streamOf(zip))).rejects.toThrow(InvalidArchiveError);
+    const clean = rawZip([{ name: "a.md", data: deflateRawSync("text") }]);
+    expect(await readZip(streamOf(clean))).toHaveLength(1);
   });
 });

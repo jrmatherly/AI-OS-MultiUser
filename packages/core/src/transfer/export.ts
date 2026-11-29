@@ -74,5 +74,6 @@ export async function exportScope(
       select n.path, n.title, r.body ${heads} order by n.path`.execute(trx);
     for (const r of rows.rows) add(r.path, r.title, r.body);
   }
-  return { zip: zipSync(files), count };
+  // Stored, not compressed: compressing 50 MiB holds the event loop for over a second.
+  return { zip: zipSync(files, { level: 0 }), count };
 }

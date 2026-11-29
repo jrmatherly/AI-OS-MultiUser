@@ -11,6 +11,7 @@ import {
   LockedError,
   listNotes,
   NotFoundError,
+  type PathCache,
   updateNote,
 } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
@@ -37,7 +38,7 @@ vi.mock("../crypto/aead.js", async (original) => {
 });
 
 const MiB = 1024 * 1024;
-const TEAMS = ["t1", "t2", "t3", "tc", "tn", "ts"];
+const TEAMS = ["t1", "t2", "t3", "tb", "tc", "tn", "ts"];
 
 // Alice is an editor in every team but t2, bob a member in t2.
 const seedAuth = async () => [
@@ -291,6 +292,73 @@ forEachEngine(
       expect(result).toEqual({ created: 2, revised: 2 });
       // Every head listed once, then the base of each of the two revised notes.
       expect(opened.count).toBe(heads + 2);
+    });
+
+    it("a personal import across batches opens only the heads that are new or moved", async () => {
+      const paths: PathCache = new Map();
+      const batch = (names: string[]) =>
+        as(alice, (trx) =>
+          runImport(
+            trx,
+            alice,
+            mine,
+            planImport(names.map((p) => file(p, "v"))),
+            dek,
+            paths,
+          ),
+        );
+      await batch(["q/a.md", "q/b.md", "q/c.md"]);
+      opened.count = 0;
+      expect(await batch(["q/a.md", "q/d.md"])).toEqual({
+        created: 1,
+        revised: 1,
+      });
+      // q/a.md's base for its revision. No head was opened again.
+      expect(opened.count).toBe(1);
+
+      // Between batches another save moves q/b.md and a delete removes q/c.md.
+      const byPath = new Map(
+        (await as(alice, (trx) => listNotes(trx, alice, mine, dek))).map(
+          (n) => [n.path, n],
+        ),
+      );
+      const b = byPath.get("q/b.md");
+      const c = byPath.get("q/c.md");
+      if (b === undefined || c === undefined) throw new Error("not saved");
+      await as(alice, (trx) =>
+        updateNote(
+          trx,
+          alice,
+          b.id,
+          { baseRevision: b.revision, path: "q/b2.md", body: "moved" },
+          dek,
+        ),
+      );
+      await as(alice, (trx) => deleteNote(trx, alice, c.id, dek));
+      opened.count = 0;
+      expect(await batch(["q/b.md", "q/b2.md", "q/c.md"])).toEqual({
+        created: 2,
+        revised: 1,
+      });
+      // q/b.md's moved head, then its base for the revision at q/b2.md.
+      expect(opened.count).toBe(2);
+      const body = await as(alice, (trx) => getNote(trx, alice, b.id, dek));
+      expect([body.path, body.body]).toEqual(["q/b2.md", "v"]);
+    });
+
+    it("an export of a scope holding a 1 MiB heading built to backtrack is quick", async () => {
+      const body = `# a${" ".repeat(MiB - 5)}\u00a0`;
+      await as(alice, (trx) =>
+        createNote(trx, alice, team("tb"), {
+          path: "slow.md",
+          title: "a",
+          body,
+        }),
+      );
+      const started = performance.now();
+      const { zip } = await exportOf(alice, team("tb"));
+      expect(performance.now() - started).toBeLessThan(2_000);
+      expect(filesOf(zip)).toEqual({ "slow.md": body });
     });
 
     it("a personal import without the key is locked", async () => {

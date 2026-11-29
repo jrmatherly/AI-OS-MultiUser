@@ -187,6 +187,25 @@ forEachEngine(
       expect(await verify()).toEqual(before);
     });
 
+    it("a team-visible row whose scope is not one of the three is rejected", async () => {
+      const before = await verify();
+      if (!before.ok) throw new Error("chain broken before the test");
+      const append = (scope: string) =>
+        withSystem(ctx.db, (trx) =>
+          appendAudit(trx, {
+            type: "import",
+            // A team no test user is in, so no member's listing changes.
+            data: { teamId: "t-none", scope, created: 1 },
+          }),
+        );
+      await expect(append("x@example.com")).rejects.toBeInstanceOf(
+        AuditDataError,
+      );
+      expect(await verify()).toEqual(before);
+      await append("team");
+      expect(await verify()).toEqual({ ok: true, count: before.count + 1 });
+    });
+
     it("a team-visible row with allowed keys is appended", async () => {
       const before = await verify();
       if (!before.ok) throw new Error("chain broken before the test");

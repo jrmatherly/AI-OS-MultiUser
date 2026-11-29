@@ -1,5 +1,12 @@
-import { readZip } from "@aios/core";
-import { strToU8, zipSync } from "@aios/core/testing";
+import { setTimeout as delay } from "node:timers/promises";
+import { lockPersonalSpace, readZip } from "@aios/core";
+import {
+  asOwner,
+  sql,
+  strToU8,
+  withOwnerTx,
+  zipSync,
+} from "@aios/core/testing";
 import { beforeAll, expect, it } from "vitest";
 import {
   forEachServerEngine,
@@ -45,6 +52,43 @@ function upload(
   for (const [k, v] of Object.entries(scope)) form.set(k, v);
   form.set("file", new Blob([zip]), "notes.zip");
   return send(kit, user, form);
+}
+
+const codeOf = async (r: Response) =>
+  ((await r.json()) as { error: { code: string } }).error.code;
+
+/** `n` files `<dir>/n<i>.md`, in order. */
+const numbered = (dir: string, n: number) =>
+  Object.fromEntries(
+    Array.from({ length: n }, (_, i) => [`${dir}/n${i}.md`, `# N${i}`]),
+  );
+
+/** PostgreSQL only. Holds the user's personal lock from an owner transaction until `fn` settles. */
+async function whileLocked<T>(
+  kit: Kit,
+  userId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let held!: () => void;
+  let release!: () => void;
+  const ready = new Promise<void>((r) => {
+    held = r;
+  });
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const blocker = withOwnerTx(kit.deps.db, async (trx) => {
+    await lockPersonalSpace(trx, userId);
+    held();
+    await gate;
+  });
+  await ready;
+  try {
+    return await fn();
+  } finally {
+    release();
+    await blocker;
+  }
 }
 
 /** The export's files as text, by path. */
@@ -311,4 +355,147 @@ forEachServerEngine("transfer routes", (get) => {
       ((await note.json()) as { error: { code: string } }).error.code,
     ).toBe("PAYLOAD_TOO_LARGE");
   });
+
+  it("bob importing a zip with no Markdown into t1 is 404", async () => {
+    const kit = get();
+    const before = (await storedAuditRows(kit, "import")).length;
+    const r = await upload(
+      kit,
+      kit.users.bob,
+      t1(kit),
+      zipOf({ "x.png": "png" }),
+    );
+    expect(r.status).toBe(404);
+    expect(await r.json()).toEqual(NOT_FOUND);
+    expect((await storedAuditRows(kit, "import")).length).toBe(before);
+  });
+
+  it("an import the caller may not make is refused before the archive is read", async () => {
+    const kit = get();
+    const notZip = strToU8("not a zip");
+    const bobT1 = await upload(kit, kit.users.bob, t1(kit), notZip);
+    expect([bobT1.status, await codeOf(bobT1)]).toEqual([404, "NOT_FOUND"]);
+    const bobOrg = await upload(kit, kit.users.bob, { scope: "org" }, notZip);
+    expect([bobOrg.status, await codeOf(bobOrg)]).toEqual([403, "FORBIDDEN"]);
+    const other = await signIn(
+      kit,
+      kit.users.carol.email,
+      kit.users.carol.password,
+    );
+    const locked = await upload(
+      kit,
+      { headers: other },
+      { scope: "personal" },
+      notZip,
+    );
+    expect([locked.status, await codeOf(locked)]).toEqual([
+      423,
+      "PERSONAL_LOCKED",
+    ]);
+    const never = await upload(
+      kit,
+      kit.users.alice,
+      { scope: "personal" },
+      notZip,
+    );
+    expect([never.status, await codeOf(never)]).toEqual([
+      409,
+      "PERSONAL_NOT_CONFIGURED",
+    ]);
+  });
+
+  it("an import that fails in a later batch answers what it committed, and audits it", async () => {
+    const kit = get();
+    await asOwner(
+      kit.deps.db,
+      sql`create function app.zz_fail() returns trigger language plpgsql
+        as $$ begin raise exception 'injected part/n120.md'; end $$`,
+    );
+    try {
+      await asOwner(
+        kit.deps.db,
+        sql`create trigger zz_fail before insert on app.notes for each row
+          when (new.path = 'part/n120.md') execute function app.zz_fail()`,
+      );
+      const r = await upload(
+        kit,
+        kit.users.alice,
+        t1(kit),
+        zipOf(numbered("part", 250)),
+      );
+      expect(r.status).toBe(500);
+      expect(await r.json()).toMatchObject({
+        error: { code: "INTERNAL" },
+        committed: 100,
+      });
+      const saved = (
+        await paths(kit, `scope=team&teamId=${kit.teams.t1}`)
+      ).filter((p) => p.startsWith("part/"));
+      expect(saved).toHaveLength(100);
+      expect((await storedAuditRows(kit, "import")).at(-1)).toEqual({
+        actorId: kit.users.alice.id,
+        subjectId: kit.users.alice.id,
+        data: {
+          scope: "team",
+          teamId: kit.teams.t1,
+          created: 100,
+          revised: 0,
+          rejected: 0,
+        },
+      });
+      expect(kit.log.text()).not.toMatch(/part\/n|injected/);
+    } finally {
+      await asOwner(kit.deps.db, sql`drop function app.zz_fail() cascade`);
+    }
+  }, 30_000);
+
+  it("a personal import that waits on the lock after a batch answers PERSONAL_BUSY with what it committed", async () => {
+    const kit = get();
+    // PostgreSQL only: on PGlite an open transaction holds the whole
+    // instance, so no request waits inside the database.
+    if (kit.deps.config.engine !== "postgres") return;
+    const carol = kit.users.carol;
+    const saved = async () =>
+      (
+        await asOwner(
+          kit.deps.db,
+          sql<{ n: number }>`
+            select count(*)::int as n from app.notes
+            where scope = 'personal' and owner_id = ${carol.id} and deleted_at is null`,
+        )
+      ).rows[0]?.n ?? 0;
+    const start = await saved();
+    const total = 1000;
+    const importing = upload(
+      kit,
+      carol,
+      { scope: "personal" },
+      zipOf(numbered("busy", total)),
+    );
+    // Once the first batch has committed, the lock is held until the import answers.
+    for (let i = 0; (await saved()) === start; i++) {
+      if (i > 5_000) throw new Error("test: no batch ever committed");
+      await delay(2);
+    }
+    const r = await whileLocked(kit, carol.id, async () => importing);
+    const body = (await r.json()) as {
+      error: { code: string };
+      committed: number;
+    };
+    expect([r.status, body.error.code]).toEqual([409, "PERSONAL_BUSY"]);
+    expect(body.committed).toBeGreaterThan(0);
+    expect(body.committed).toBeLessThan(total);
+    expect(body.committed % 50).toBe(0);
+    expect(await saved()).toBe(start + body.committed);
+    expect((await storedAuditRows(kit, "import")).at(-1)).toEqual({
+      actorId: carol.id,
+      subjectId: carol.id,
+      data: {
+        scope: "personal",
+        created: body.committed,
+        revised: 0,
+        rejected: 0,
+      },
+    });
+  }, 30_000);
 });

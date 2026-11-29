@@ -1,5 +1,12 @@
 import {
+  decide,
   exportScope,
+  ForbiddenError,
+  hasUserKey,
+  LockedError,
+  NotConfiguredError,
+  NotFoundError,
+  type PathCache,
   PathTakenError,
   planImport,
   readZip,
@@ -53,19 +60,29 @@ export function transferRoutes(deps: ServerDeps) {
         );
       }
       const t = targetOf(deps, c, named.data);
-      const plan = planImport(await readZip(file.stream()));
       const actor = c.get("actor");
-      const rejected = plan.rejected.length;
-      const done = { created: 0, revised: 0 };
-      // At least one, so an import with nothing to save is still decided and audited.
-      const batches = Array.from(
-        { length: Math.max(1, Math.ceil(plan.accepted.length / BATCH)) },
-        (_, i) => plan.accepted.slice(i * BATCH, (i + 1) * BATCH),
-      );
-      await withKey(deps, c, async (dek) => {
+      // Access and the key are settled before the archive is read, so a refused import parses nothing.
+      if (!decide(actor, "read", t)) throw new NotFoundError();
+      if (!decide(actor, "write", t)) throw new ForbiddenError();
+      const result = await withKey(deps, c, async (dek) => {
+        if (t.scope === "personal" && dek() === undefined) {
+          const configured = await withUser(deps.db, actor.userId, (trx) =>
+            hasUserKey(trx, t.ownerId),
+          );
+          throw configured ? new LockedError() : new NotConfiguredError();
+        }
+        const plan = planImport(await readZip(file.stream()));
+        const rejected = plan.rejected.length;
+        const done = { created: 0, revised: 0 };
+        // At least one, so an import with nothing to save is still decided and audited.
+        const batches = Array.from(
+          { length: Math.max(1, Math.ceil(plan.accepted.length / BATCH)) },
+          (_, i) => plan.accepted.slice(i * BATCH, (i + 1) * BATCH),
+        );
+        const paths: PathCache = new Map();
         for (const [i, accepted] of batches.entries()) {
           const run = (trx: Tx) =>
-            runImport(trx, actor, t, { accepted, rejected: [] }, dek);
+            runImport(trx, actor, t, { accepted, rejected: [] }, dek, paths);
           try {
             const r =
               i < batches.length - 1
@@ -97,8 +114,9 @@ export function transferRoutes(deps: ServerDeps) {
             throw new PartialImportError(cause, committed);
           }
         }
+        return { ...done, rejected: plan.rejected };
       });
-      return c.json({ ...done, rejected: plan.rejected });
+      return c.json(result);
     })
     .post("/api/export", member, async (c) => {
       const input = await readBody(c, exportBody);
