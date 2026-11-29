@@ -1,0 +1,68 @@
+# Phase 4: Hardening (skeleton)
+
+**Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
+
+**Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Sign-in and membership", "Personal-space encryption" and "Deployment".
+**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Better Auth" and "Encrypting the personal space".
+**Depends on:** Phase 1. The vault also needs phase 3, because its guarantee holds only in the signed desktop app.
+
+## Goal
+
+Make the product fit a real organization's deployment and identity setup, and add the strongest privacy option.
+
+This phase is several independent pieces. The full plan may split it.
+
+## What will be built
+
+**Kubernetes**
+- A Helm chart for the server, with probes, secrets, an ingress and a migration job.
+- Guidance for the database, backups and the personal-space pepper as a cluster secret.
+
+**Identity**
+- SAML single sign-on, through the same Better Auth plugin that provides OpenID Connect in phase 1.
+- SCIM, so an identity provider creates and deactivates users automatically.
+- Administrators adding and editing identity providers in the UI. Phase 1 takes them from the deployment only.
+- Passkey sign-in.
+
+**Recovery**
+- The recovery mode as a per-deployment setting, shown to every user before they write anything.
+- Organization escrow as the second mode: a recovery key split between two or more named custodians, with every use logged and visible to the affected user.
+
+**Vault**
+- A third tier of personal notes, encrypted and decrypted only on the user's device. The server stores ciphertext and never receives the key.
+- The assistant, server search and the connector cannot read vault notes.
+- Search over vault notes on the device.
+
+## Already decided
+
+- Recovery defaults to user-held recovery codes. Escrow is an option an organization turns on.
+- The vault's guarantee holds only in the signed desktop app. In a browser, the server could serve code that leaks the key, and the product says so.
+- The tier column already exists from phase 1.
+- SCIM deactivation deletes sessions only, so our code revokes membership, OAuth grants and the personal-space key as well.
+- Passkey unlock of the personal space is offered only where it is proven to work. The passphrase stays the dependable method.
+
+## Known from research
+
+- The SSO plugin handles SAML, and SCIM plugs into its user-resolution hook (reported). SCIM needs native database transactions, and passed on the embedded database (ran it).
+- Providers defined at deploy time cannot be edited through the runtime provider API (reported). Supporting both kinds means deciding which wins.
+- Better Auth's audit log and self-service SSO onboarding belong to its paid service (reported). We write our own audit log.
+- Bitwarden and 1Password give SSO users device keys with an organization recovery path (reported). That is the prior art for escrow.
+- Synced passkeys have reported mismatches between devices in the feature that derives a key from a passkey (reported).
+- Confidential computing needs specific hardware or clouds and does not fit ordinary Kubernetes (reported).
+
+## Done when
+
+- A Helm install passes its probes.
+- A user deactivated in the identity provider loses access and their unlocked key within one request.
+- The server never receives a vault key, shown by inspecting every request the desktop app sends.
+- An escrow recovery cannot happen without two custodians, and the affected user can see that it happened.
+
+## To research before planning
+
+- Escrow: how the key is split, where shares live, the custodian ceremony, and what a user sees.
+- Whether an organization can change recovery mode after people have written notes, and what that does to existing keys.
+- Vault multi-device: how a second device gets the key without the server seeing it.
+- Helm conventions for the migration job, and whether to support an operator-managed database.
+- Running more than one server replica, which unlock state in memory prevents today. This may belong here.
+- Which identity providers to test by hand, and their SAML and SCIM quirks.
+- A legal-hold and data-retention position for departed members' encrypted notes.

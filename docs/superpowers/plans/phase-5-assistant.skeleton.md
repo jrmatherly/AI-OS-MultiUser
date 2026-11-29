@@ -1,0 +1,79 @@
+# Phase 5: Assistant (skeleton)
+
+**Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research, four prototypes and a full plan come in a later session, before any of this is built.
+
+**Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Assistant" and "Prototypes required before phase 5 is planned".
+**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Who runs the assistant", "Sandboxing the assistant" and "Threat model".
+**Depends on:** Phases 1 and 2. Phase 3 for the standalone assistant on a Mac.
+
+## Goal
+
+Staff open the web UI or desktop app and work with a built-in assistant that runs the kit's skills, with nothing for them to set up.
+
+## What will be built
+
+- A chat interface in the web UI and desktop app.
+- The Claude Agent SDK running per signed-in user. The server keeps the session, hooks and permission callbacks. The model process itself runs inside a sandbox.
+- One small sandbox interface: start an isolated process, hand back its input and output, tear it down.
+  - **Kubernetes:** OpenShell, through its Helm chart.
+  - **macOS Apple Silicon, standalone:** OpenShell with its lightweight virtual machine, which needs no container runtime.
+  - **Windows, standalone:** none yet. Windows uses the assistant through an organization's server.
+- The model key held outside the sandbox and injected into outbound requests, so the assistant never holds it.
+- Model providers: Anthropic's API, Bedrock, Vertex and Foundry.
+- **Organization key:** set once by the administrator. Staff configure nothing.
+- **Standalone:** the user enters their own key, kept in the operating system's secure storage, or connects the app to an organization's server.
+- Notes reach the sandbox through the phase 1 policy layer, not a mounted folder.
+- The kit's skills running in the assistant: onboard, audit, grill-me, link, level-up and 3d-brain, adapted where a skill assumes one person and a folder of files.
+- Skill approval: publishing or changing a skill in a shared scope needs an approver permission, and versions are pinned.
+- Per-user spending limits and usage tracking.
+- Audit events for assistant tool calls and network access.
+- Onboarding on a Mac that downloads the sandbox files itself and verifies their checksums.
+
+## Already decided
+
+- Mac first for the standalone assistant, using OpenShell. Windows later.
+- Podman is the container runtime wherever one is needed. Never Docker Desktop.
+- Intel Macs are unsupported for the standalone assistant.
+- On Windows, virtualization with its admin step and restart is a stated requirement where a sandbox is needed.
+- A user may not sign in with their own Claude account. The organization holds the key, or the user brings their own.
+
+**Rules that prevent one person's private notes leaking through the assistant.** Shared notes are untrusted input, since anyone who can write them can plant instructions.
+
+- A run that has read personal content loses network access beyond the model, and loses writes to organization and team scopes, unless the user confirms each action.
+- Writes to a shared scope are shown as a diff for the user to approve.
+- A write into the Automation folder needs the same confirmation as a person moving a note there by hand.
+- Skills that run shell commands get no network by default.
+
+## Known from research
+
+- The Agent SDK starts a bundled process per session and needs about 1 GiB of memory per agent. It loads skills from the file system. Its `spawnClaudeCodeProcess` option lets the server start that process inside a sandbox (reported).
+- The SDK cannot use non-Claude models, so there is no fully offline assistant (checked at source).
+- OpenShell supports Kubernetes and Apple Silicon. It refuses Intel Macs and has no supported route on Windows (checked at source).
+- OpenShell keeps the model key in a provider and substitutes it at its proxy (reported). Its TypeScript SDK has no file-transfer call, which is why notes go through the policy layer.
+- OpenShell is pre-1.0 and at the CNCF's entry tier. Pin its release.
+- Its sandbox blocks the user namespaces that Claude Code's own inner sandbox needs, so that inner sandbox stays off (reported).
+- Whoever controls the model key proxy can see personal content the assistant sends to the model.
+- No part of this design has been run end to end.
+
+## Prototypes that must pass before the plan is written
+
+1. The Agent SDK's process running inside an OpenShell sandbox, driven through the TypeScript SDK's interactive exec. Pass: one full session with a skill that runs a shell command.
+2. The model key injected at the proxy while the sandbox holds only a placeholder. Pass: the model answers, and the key is absent from the sandbox's environment and memory.
+3. OpenShell's virtual machine driver on an Apple Silicon Mac, installed from release files with no Homebrew. Pass: a sandbox reaches ready.
+4. Notes served into the sandbox through the policy layer. Pass: a request for another user's note is refused.
+
+## Done when
+
+- A planted instruction in a team note cannot move a personal note to a shared scope or to the network.
+- A help desk user with no setup gets a useful answer on first use.
+- A user's spending stops at their limit.
+
+## To research before planning
+
+- How "a run has read personal content" is tracked reliably, and what the confirmation looks like without wearing users down.
+- Memory and start time per sandbox, and how many sessions one node can hold. OpenShell's virtual machine uses a fixed 2 GiB.
+- Idle sandboxes: when they are stopped, and what a user sees on return.
+- How each kit skill changes for many users. For example, who may run onboarding for the organization, and what an audit measures.
+- A fallback if OpenShell proves unsuitable. Anthropic's guidance lists hardened containers, gVisor and virtual machines behind a key-injecting proxy.
+- Streaming the assistant's output to the browser, and resuming a session after a reload.
+- Cost attribution under one organization key.
