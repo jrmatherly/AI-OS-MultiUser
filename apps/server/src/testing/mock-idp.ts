@@ -14,7 +14,8 @@ export type MockUser = {
   sub: string;
   email: string;
   name: string;
-  emailVerified?: boolean;
+  /** Defaults to true; null leaves the claim out. */
+  emailVerified?: boolean | null;
 };
 
 type Grant = {
@@ -117,7 +118,9 @@ export async function startMockIdp(opts: {
           const { user } = grant;
           const idToken = await new SignJWT({
             email: user.email,
-            email_verified: user.emailVerified ?? true,
+            ...(user.emailVerified !== null && {
+              email_verified: user.emailVerified ?? true,
+            }),
             name: user.name,
             ...(grant.nonce !== null && { nonce: grant.nonce }),
           })

@@ -181,8 +181,9 @@ export function createAuth(deps: {
         },
       },
     },
-    // Single sign-on stores the provider's access and refresh tokens (not its
-    // id token). Nothing here reads them back.
+    // Single sign-on stores the provider's access, refresh and id tokens. This
+    // encrypts the first two; the id token stays in plain text. Nothing here
+    // reads them back.
     account: { encryptOAuthTokens: true },
     session: {
       expiresIn: 604800,

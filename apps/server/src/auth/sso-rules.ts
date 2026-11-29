@@ -132,27 +132,45 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       });
       if (user !== null && isBanned(user)) return reject("ACCOUNT_DISABLED");
 
-      // An account the provider did not create: only a provider that owns the
-      // domain and vouches for the address may take it over.
+      const inDomains = p.domains.some(
+        (d) => d.toLowerCase() === domainOf(email),
+      );
+      const emailVerified = verified(input.verifiedIdTokenClaims);
+      // An account this provider and subject did not make. Only a password
+      // account may be taken over, and only by a provider that owns the domain
+      // and vouches for the address: an account another provider made stays
+      // that provider's.
       const link = user !== null && account === null;
       if (
         link &&
         !(
           p.trusted &&
-          p.domains.some((d) => d.toLowerCase() === domainOf(email)) &&
-          verified(input.verifiedIdTokenClaims)
+          inDomains &&
+          emailVerified &&
+          (await database.findOne({
+            model: "account",
+            where: [
+              { field: "userId", value: user.id },
+              { field: "providerId", value: "credential" },
+            ],
+          })) !== null
         )
       ) {
         return reject("ACCOUNT_EXISTS");
       }
 
       const member = user === null ? null : await memberOf(database, user.id);
-      if (
-        member === null &&
-        p.join === "invite" &&
-        (await pendingInvitationFor(database, email)) === undefined
-      ) {
-        return reject("INVITATION_REQUIRED");
+      if (member === null && p.join === "invite") {
+        if ((await pendingInvitationFor(database, email)) === undefined) {
+          return reject("INVITATION_REQUIRED");
+        }
+        // An invitation names an address; only a provider trusted with it, or
+        // one that verified it, may claim it.
+        if (!p.trusted && !emailVerified) return reject("EMAIL_NOT_VERIFIED");
+      }
+      // An invited address may be on any domain; an auto-join one may not.
+      if (member === null && p.join === "auto" && !inDomains) {
+        return reject("DOMAIN_NOT_ALLOWED");
       }
       return link
         ? { action: "link", userId: user.id, profile: "preserve" }

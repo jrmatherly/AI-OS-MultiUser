@@ -106,6 +106,11 @@ withIdp(
           provider(issuer, { id: "auto", join: "auto", trusted: true }),
           provider(issuer, { id: "invite", join: "invite", trusted: false }),
           provider(issuer, { id: "untrusted", join: "auto", trusted: false }),
+          provider(issuer, {
+            id: "trusted-invite",
+            join: "invite",
+            trusted: true,
+          }),
         ],
       },
     }),
@@ -144,9 +149,115 @@ withIdp(
         sub: "invite-2",
         email: "invited@example.com",
         name: "Invited",
+        emailVerified: true,
       });
       expect(location(r)).toBe(APP);
       expect(await orgRoleOf(kit, "invited@example.com")).toBe("editor");
+    });
+
+    const invitationStatus = async (kit: Kit, id: string) =>
+      (
+        await (
+          await kit.auth.$context
+        ).adapter.findOne<{ status: string }>({
+          model: "invitation",
+          where: [{ field: "id", value: id }],
+        })
+      )?.status;
+
+    it("an untrusted invite-only provider that does not verify the email is refused and the invitation stays pending", async () => {
+      const kit = get();
+      const { id } = await createInvite(kit.deps, kit.users.admin, {
+        email: "boss@example.com",
+        role: "admin",
+      });
+      const r = await login("invite", {
+        sub: "invite-5",
+        email: "boss@example.com",
+        name: "Boss",
+        emailVerified: false,
+      });
+      expect(location(r)).toMatch(/error=EMAIL_NOT_VERIFIED/);
+      expect(await countUsersWithEmail(kit, "boss@example.com")).toBe(0);
+      expect(await invitationStatus(kit, id)).toBe("pending");
+    });
+
+    it("an untrusted invite-only provider that sends no email_verified claim is refused", async () => {
+      const kit = get();
+      const { id } = await createInvite(kit.deps, kit.users.admin, {
+        email: "noclaim@example.com",
+        role: "member",
+      });
+      const r = await login("invite", {
+        sub: "invite-6",
+        email: "noclaim@example.com",
+        name: "No claim",
+        emailVerified: null,
+      });
+      expect(location(r)).toMatch(/error=EMAIL_NOT_VERIFIED/);
+      expect(await countUsersWithEmail(kit, "noclaim@example.com")).toBe(0);
+      expect(await invitationStatus(kit, id)).toBe("pending");
+    });
+
+    it("a trusted invite-only provider admits an invited user whose email it did not verify", async () => {
+      const kit = get();
+      await createInvite(kit.deps, kit.users.admin, {
+        email: "trusted-invite@example.com",
+        role: "editor",
+      });
+      const r = await login("trusted-invite", {
+        sub: "invite-7",
+        email: "trusted-invite@example.com",
+        name: "Trusted",
+        emailVerified: false,
+      });
+      expect(location(r)).toBe(APP);
+      expect(await orgRoleOf(kit, "trusted-invite@example.com")).toBe("editor");
+    });
+
+    it("an auto-join provider refuses an address outside its domains and creates no account", async () => {
+      const r = await login("auto", {
+        sub: "auto-2",
+        email: "guest@other.test",
+        name: "Guest",
+      });
+      expect(location(r)).toMatch(/error=DOMAIN_NOT_ALLOWED/);
+      expect(await countUsersWithEmail(get(), "guest@other.test")).toBe(0);
+    });
+
+    it("an auto-join provider admits its domain in any letter case", async () => {
+      const r = await login("auto", {
+        sub: "auto-3",
+        email: "casey@Example.COM",
+        name: "Casey",
+      });
+      expect(location(r)).toBe(APP);
+      expect(await orgRoleOf(get(), "casey@example.com")).toBe("member");
+    });
+
+    it("an account another provider made is not linked by a trusted provider", async () => {
+      const kit = get();
+      const victim = "victim@example.com";
+      const first = await login("untrusted", {
+        sub: "attacker",
+        email: victim,
+        name: "Victim",
+        emailVerified: false,
+      });
+      expect(location(first)).toBe(APP);
+      const r = await login("auto", {
+        sub: "victim",
+        email: victim,
+        name: "Victim",
+      });
+      expect(location(r)).toMatch(/error=ACCOUNT_EXISTS/);
+      const user = await (await kit.auth.$context).adapter.findOne<{
+        id: string;
+      }>({
+        model: "user",
+        where: [{ field: "email", value: victim }],
+      });
+      expect(await accountsOf(kit, user?.id ?? "")).toHaveLength(1);
     });
 
     it("joining through an invitation accepts it and audits invite.accepted", async () => {
@@ -263,7 +374,7 @@ withIdp(
       expect(await orgRoleOf(kit, "removed@example.com")).toBeNull();
     });
 
-    it("provider tokens are stored encrypted", async () => {
+    it("a stored provider token is not the token the provider issued", async () => {
       const kit = get();
       await login("auto", {
         sub: "tokens-1",
