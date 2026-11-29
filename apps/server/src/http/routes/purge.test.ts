@@ -221,15 +221,15 @@ forEachServerEngine("purging a departed member's personal space", (get) => {
     expect(kit.unlock.has(callerOf(m))).toBe(false);
   });
 
-  it("an id that names no user purges nothing and answers 204", async () => {
+  it("an id that names no user answers 404 and writes no audit row", async () => {
     const kit = get();
-    const id = "no-such-user";
-    expect((await purge(kit, kit.users.admin, id)).status).toBe(204);
-    expect(await storedAuditRows(kit, "personal.purged")).toContainEqual({
-      actorId: kit.users.admin.id,
-      subjectId: id,
-      data: { count: 0 },
-    });
+    const before = await storedAuditRows(kit, "personal.purged");
+    const r = await purge(kit, kit.users.admin, "no-such-user");
+    expect([r.status, await r.json()]).toEqual([
+      404,
+      { error: { code: "NOT_FOUND", message: "Not found" } },
+    ]);
+    expect(await storedAuditRows(kit, "personal.purged")).toEqual(before);
   });
 
   it("a purge behind a held personal lock answers PERSONAL_BUSY and deletes nothing", async (t) => {

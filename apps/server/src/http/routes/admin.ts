@@ -92,6 +92,12 @@ export function adminRoutes(deps: ServerDeps) {
     .delete("/api/admin/users/:userId/personal", async (c) => {
       const actorId = c.get("actor").userId;
       const userId = c.req.param("userId");
+      // Before the transaction: Better Auth must not run inside one. A removed user keeps this row.
+      const user = await (await deps.auth.$context).adapter.findOne({
+        model: "user",
+        where: [{ field: "id", value: userId }],
+      });
+      if (user === null) throw new HttpError(404, "NOT_FOUND", "Not found");
       let line: string | undefined;
       await withUser(deps.db, actorId, async (trx) => {
         const count = await purgePersonalSpace(trx, userId);
