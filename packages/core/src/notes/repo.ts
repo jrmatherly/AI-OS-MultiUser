@@ -58,12 +58,13 @@ export class PathTakenError extends Error {
 export class InvalidPathError extends Error {
   constructor() {
     super(
-      "A path is names joined by /, ends in .md, and has no backslash, no .. and no empty or . name",
+      "A path is at most 1024 bytes of names joined by /, ends in .md, and has no backslash, no NUL, no .. and no empty or . name",
     );
   }
 }
 
 const MAX_BODY_BYTES = 1_048_576;
+const MAX_PATH_BYTES = 1024;
 
 const NOTE_COLUMNS = [
   "id",
@@ -146,8 +147,10 @@ function normalizePath(raw: string): string {
   const names = path.split("/");
   if (
     !path.endsWith(".md") ||
+    Buffer.byteLength(path, "utf8") > MAX_PATH_BYTES ||
     path.includes("..") ||
     path.includes("\\") ||
+    path.includes("\u0000") ||
     names.some((n) => n === "" || n === ".")
   ) {
     throw new InvalidPathError();
@@ -163,8 +166,13 @@ function sizeOf(body: string): number {
 }
 
 // The database's message names the index and the value, so only the type passes on.
+// The code matters too: an oversized index row (54000) also names notes_path.
 const pathTaken = (e: unknown): never => {
-  throw (e as { constraint?: unknown } | null)?.constraint === "notes_path"
+  const { code, constraint } = (e ?? {}) as {
+    code?: unknown;
+    constraint?: unknown;
+  };
+  throw code === "23505" && constraint === "notes_path"
     ? new PathTakenError()
     : e;
 };

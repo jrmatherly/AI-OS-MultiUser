@@ -189,6 +189,73 @@ forEachEngine(
       },
     );
 
+    it("a path over 1024 UTF-8 bytes or with a NUL is refused", async () => {
+      for (const path of [
+        `${"a".repeat(1022)}.md`,
+        // 514 characters, 1025 bytes.
+        `${"é".repeat(511)}.md`,
+        "a\u0000b.md",
+      ]) {
+        await expect(create(t1, path)).rejects.toBeInstanceOf(InvalidPathError);
+      }
+      await expect(create(t1, `${"a".repeat(1021)}.md`)).resolves.toMatchObject(
+        { revision: 1 },
+      );
+    });
+
+    it("an error on notes_path other than a unique violation is not PathTakenError", async () => {
+      const n = await create(t1, "raise.md");
+      // A trigger raising 54000 on notes_path, as an oversized index row does. It is rolled back with the transaction.
+      const raising = <T>(fn: (trx: Tx) => Promise<T>) =>
+        withOwnerTx(ctx.db, async (trx) => {
+          await sql`
+            create function app.test_raise_on_notes() returns trigger language plpgsql as $$
+            begin
+              raise exception 'index row too big' using errcode = '54000', constraint = 'notes_path';
+            end $$`.execute(trx);
+          await sql`
+            create trigger raise_on_notes before insert or update on app.notes
+            for each row execute function app.test_raise_on_notes()`.execute(
+            trx,
+          );
+          return fn(trx);
+        });
+      for (const call of [
+        (trx: Tx) =>
+          createNote(trx, alice, t1, { path: "new.md", title: "N", body: "" }),
+        (trx: Tx) =>
+          updateNote(trx, alice, n.id, {
+            baseRevision: 1,
+            path: "moved.md",
+            body: "",
+          }),
+      ]) {
+        const e = await raising<unknown>(call).catch((err: unknown) => err);
+        expect(e).not.toBeInstanceOf(PathTakenError);
+        expect(e).toMatchObject({ code: "54000", constraint: "notes_path" });
+      }
+    });
+
+    it("parallel saves on one base give one success and the rest stale", async () => {
+      const n = await create(t1, "race.md", "0");
+      const results = await Promise.allSettled(
+        Array.from({ length: 5 }, (_, i) =>
+          as(alice, (trx) =>
+            updateNote(trx, alice, n.id, { baseRevision: 1, body: `${i}` }),
+          ),
+        ),
+      );
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const refused = results.flatMap((r) =>
+        r.status === "rejected" ? [r.reason as unknown] : [],
+      );
+      expect(refused).toHaveLength(4);
+      for (const e of refused) {
+        expect(e).toBeInstanceOf(StaleRevisionError);
+        expect((e as StaleRevisionError).current.revision).toBe(2);
+      }
+    });
+
     it("two org notes cannot share a path", async () => {
       await create(org, "café.md");
       // The decomposed spelling normalizes to the first note's path.

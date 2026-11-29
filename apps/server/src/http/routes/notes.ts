@@ -27,19 +27,24 @@ const target = z.discriminatedUnion("scope", [
   z.object({ scope: z.literal("team"), teamId: z.string() }),
 ]);
 
+// PostgreSQL text cannot hold NUL. The path's own check is the repository's, so it answers INVALID_PATH.
+const text = z.string().refine((s) => !s.includes("\u0000"));
+const title = text.max(1000);
+
 const noteFields = {
-  title: z.string(),
-  body: z.string(),
+  title,
+  body: text,
   tags: z.array(z.string()).optional(),
 };
 
 const createBody = z.object({ path: z.string(), ...noteFields }).and(target);
 
 const updateBody = z.object({
-  baseRevision: z.number().int().min(1),
+  // One below int's maximum, since the save stores baseRevision + 1.
+  baseRevision: z.number().int().min(1).max(2_147_483_646),
   path: z.string().optional(),
   ...noteFields,
-  title: z.string().optional(),
+  title: title.optional(),
 });
 
 // A malformed id or revision answers as a hidden note does, before any query.

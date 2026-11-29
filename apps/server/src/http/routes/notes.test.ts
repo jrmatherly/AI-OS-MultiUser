@@ -73,12 +73,26 @@ forEachServerEngine("note routes", (get) => {
 
   it("a 404 for a hidden note and a 404 for a random uuid have identical bodies", async () => {
     const kit = get();
-    const answer = async (path: string) => {
-      const r = await kit.request(kit.users.bob, "GET", path);
+    const answer = async (path: string, user = kit.users.bob) => {
+      const r = await kit.request(user, "GET", path);
       return [r.status, await r.text()];
     };
     const hidden = await answer(`/api/notes/${t1NoteId}`);
     expect(hidden[0]).toBe(404);
+    const deleted = await post(kit, {
+      scope: "team",
+      teamId: kit.teams.t1,
+      path: "deleted.md",
+    });
+    const del = await kit.request(
+      kit.users.alice,
+      "DELETE",
+      `/api/notes/${deleted.id}`,
+    );
+    expect(del.status).toBe(204);
+    expect(await answer(`/api/notes/${deleted.id}`, kit.users.alice)).toEqual(
+      hidden,
+    );
     for (const path of [
       `/api/notes/${randomUUID()}`,
       "/api/notes/not-a-uuid",
@@ -192,6 +206,105 @@ forEachServerEngine("note routes", (get) => {
 
     expect((await call("DELETE", url)).status).toBe(204);
     expect((await call("GET", url)).status).toBe(404);
+  });
+
+  it("a body over 8 MiB is 413 PAYLOAD_TOO_LARGE, with or without Content-Length", async () => {
+    const kit = get();
+    const big = {
+      scope: "team",
+      teamId: kit.teams.t1,
+      path: "over-cap.md",
+      title: "T",
+      body: "a".repeat(9 * 1024 * 1024),
+    };
+    const tooLarge = {
+      error: {
+        code: "PAYLOAD_TOO_LARGE",
+        message: "The request body is too large",
+      },
+    };
+    const streamed = await kit.request(
+      kit.users.alice,
+      "POST",
+      "/api/notes",
+      big,
+    );
+    expect(streamed.status).toBe(413);
+    expect(await streamed.json()).toEqual(tooLarge);
+
+    const json = JSON.stringify(big);
+    const declared = await kit.app.request(
+      `${kit.deps.config.publicUrl}/api/notes`,
+      {
+        method: "POST",
+        headers: {
+          origin: kit.deps.config.publicUrl,
+          cookie: kit.users.alice.headers.get("cookie") ?? "",
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(json)),
+        },
+        body: json,
+      },
+    );
+    expect(declared.status).toBe(413);
+    expect(await declared.json()).toEqual(tooLarge);
+  });
+
+  it("a 1 MiB body of control characters, about 6 MiB as JSON, is accepted", async () => {
+    const kit = get();
+    const body = "\u0001".repeat(1_048_576);
+    expect(JSON.stringify(body).length).toBeGreaterThan(6 * 1_048_576);
+    const n = await post(kit, {
+      scope: "team",
+      teamId: kit.teams.t1,
+      path: "control.md",
+      body,
+    });
+    expect(n.revision).toBe(1);
+  });
+
+  it("a long title, a NUL or a baseRevision past int is 400, not 500", async () => {
+    const kit = get();
+    const team = { scope: "team", teamId: kit.teams.t1 };
+    const create = async (fields: Record<string, unknown>) => {
+      const r = await kit.request(kit.users.alice, "POST", "/api/notes", {
+        ...team,
+        path: "edge.md",
+        title: "T",
+        body: "x",
+        ...fields,
+      });
+      return [
+        r.status,
+        ((await r.json()) as { error?: { code: string } }).error?.code,
+      ];
+    };
+    expect(await create({ title: "t".repeat(1001) })).toEqual([
+      400,
+      "INVALID_INPUT",
+    ]);
+    expect(await create({ title: "a\u0000b" })).toEqual([400, "INVALID_INPUT"]);
+    expect(await create({ body: "a\u0000b" })).toEqual([400, "INVALID_INPUT"]);
+    expect(await create({ path: "a\u0000b.md" })).toEqual([
+      400,
+      "INVALID_PATH",
+    ]);
+    expect(await create({ title: "t".repeat(1000) })).toEqual([201, undefined]);
+
+    const n = await post(kit, { ...team, path: "edge-put.md" });
+    const put = async (fields: Record<string, unknown>) =>
+      (
+        await kit.request(kit.users.alice, "PUT", `/api/notes/${n.id}`, {
+          baseRevision: 1,
+          body: "y",
+          ...fields,
+        })
+      ).status;
+    expect(await put({ baseRevision: 2_147_483_647 })).toBe(400);
+    expect(await put({ title: "t".repeat(1001) })).toBe(400);
+    expect(await put({ title: "a\u0000b" })).toBe(400);
+    expect(await put({ body: "a\u0000b" })).toBe(400);
+    expect(await put({ baseRevision: 2_147_483_646 })).toBe(409);
   });
 
   it("an anonymous request is 401", async () => {

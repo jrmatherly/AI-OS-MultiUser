@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { KeyBus } from "../auth/auth.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
@@ -53,6 +54,20 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     await next();
   });
 
+  // A 1 MiB note body can take six times that as JSON escapes; the repository refuses it past 1 MiB.
+  app.use(
+    "/api/*",
+    bodyLimit({
+      maxSize: 8 * 1024 * 1024,
+      onError: () => {
+        throw new HttpError(
+          413,
+          "PAYLOAD_TOO_LARGE",
+          "The request body is too large",
+        );
+      },
+    }),
+  );
   app.use("/api/*", sessionGate(deps));
   app.all("/api/auth/*", (c) => deps.auth.handler(c.req.raw));
 
