@@ -7,6 +7,7 @@ import * as notes from "./migrations/0002_notes.js";
 import * as bootstrapState from "./migrations/0003_bootstrap_state.js";
 import * as auditLog from "./migrations/0004_audit_log.js";
 import * as userKeys from "./migrations/0005_user_keys.js";
+import * as purgePersonal from "./migrations/0006_purge_personal.js";
 
 type Migration = [
   name: string,
@@ -20,6 +21,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0003_bootstrap_state", bootstrapState.up],
   ["0004_audit_log", auditLog.up],
   ["0005_user_keys", userKeys.up],
+  ["0006_purge_personal", purgePersonal.up],
 ];
 
 const LOCK_KEY = 7_301_001;

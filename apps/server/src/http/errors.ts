@@ -9,9 +9,11 @@ import {
   NoUserKeyError,
   PathTakenError,
   PersonalBusyError,
+  PurgeNotAllowedError,
   RecoveryProofError,
   RecoveryUsedError,
   StaleRevisionError,
+  StillAMemberError,
   TooLargeError,
   WrongKeyError,
 } from "@aios/core";
@@ -110,6 +112,8 @@ const NOTE_ERRORS: [
   [DecryptError, 500, "DECRYPT_FAILED"],
   [RecoveryProofError, 401, "RECOVERY_INVALID"],
   [RecoveryUsedError, 409, "RECOVERY_USED"],
+  [PurgeNotAllowedError, 404, "NOT_FOUND"],
+  [StillAMemberError, 409, "STILL_A_MEMBER"],
 ];
 
 /** The Better Auth refusals a wrapper can pass on. Their messages are ours. */

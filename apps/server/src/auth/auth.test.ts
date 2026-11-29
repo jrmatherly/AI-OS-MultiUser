@@ -419,7 +419,7 @@ forEachEngine(
     describe("catalog", () => {
       const write = ["SELECT", "INSERT", "UPDATE"];
       catalogSuite(ctx, {
-        definerFunctions: ["audit_head"],
+        definerFunctions: ["audit_head", "purge_personal"],
         views: [],
         appGrants: {
           notes: write,

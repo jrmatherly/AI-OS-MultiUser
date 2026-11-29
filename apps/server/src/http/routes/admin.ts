@@ -1,6 +1,8 @@
 import {
   AuditNotAllowedError,
+  appendAudit,
   listAudit,
+  purgePersonalSpace,
   verifyAuditChain,
   withUser,
 } from "@aios/core";
@@ -85,6 +87,30 @@ export function adminRoutes(deps: ServerDeps) {
     .delete("/api/admin/members/:userId", async (c) => {
       const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
       await removeMember(deps, caller, c.req.param("userId"));
+      return c.body(null, 204);
+    })
+    .delete("/api/admin/users/:userId/personal", async (c) => {
+      const actorId = c.get("actor").userId;
+      const userId = c.req.param("userId");
+      let line: string | undefined;
+      await withUser(deps.db, actorId, async (trx) => {
+        const count = await purgePersonalSpace(trx, userId);
+        await appendAudit(
+          trx,
+          {
+            type: "personal.purged",
+            actorId,
+            subjectId: userId,
+            data: { count },
+          },
+          (l) => {
+            line = l;
+          },
+        );
+      });
+      // After the commit, as the audit sink logs.
+      if (line !== undefined) deps.log(line);
+      deps.unlock.dropUser(userId);
       return c.body(null, 204);
     })
     .post("/api/admin/users/:userId/reset-password", async (c) => {

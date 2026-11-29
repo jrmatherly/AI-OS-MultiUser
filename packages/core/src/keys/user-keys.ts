@@ -38,6 +38,19 @@ export class PersonalBusyError extends Error {
   }
 }
 
+/** The caller is not an owner or admin. Its message is an unknown route's. */
+export class PurgeNotAllowedError extends Error {
+  constructor() {
+    super("Not found");
+  }
+}
+
+export class StillAMemberError extends Error {
+  constructor() {
+    super("This user is still a member. Remove them first.");
+  }
+}
+
 type Wrap = { clientWrappedDek: Buffer; kdfSalt: Buffer; kdfParams: KdfParams };
 type Recovery = { wrappedDek: Buffer; proofHash: Buffer }[];
 
@@ -395,6 +408,29 @@ export async function takeRecoveryWrap(
     return wrap;
   } catch (e) {
     wrap.fill(0);
+    throw e;
+  }
+}
+
+/**
+ * Deletes a departed member's personal notes, their revisions, the key row and
+ * the recovery codes, through app.purge_personal, and returns how many notes
+ * went. The caller must be an owner or admin and `userId` no longer a member.
+ */
+export async function purgePersonalSpace(
+  trx: Tx,
+  userId: string,
+): Promise<number> {
+  // The bounded wait first, so a busy space answers PersonalBusyError.
+  await lockPersonalSpace(trx, userId);
+  try {
+    const r = await sql<{ n: number }>`
+      select app.purge_personal(${userId}) as n`.execute(trx);
+    return r.rows[0]?.n ?? 0;
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    if (code === "AIO01") throw new PurgeNotAllowedError();
+    if (code === "AIO02") throw new StillAMemberError();
     throw e;
   }
 }
