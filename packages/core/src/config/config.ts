@@ -17,6 +17,8 @@ export type Config = {
   personalKeyPepper: Buffer;
   personalIdleSeconds: number;
   clientIpHeader: string;
+  /** PostgreSQL pools give up on a connection after this long. No variable sets it, so a deployment waits; the test harness sets it. */
+  connectTimeoutMs?: number;
 };
 
 const schema = z.object({

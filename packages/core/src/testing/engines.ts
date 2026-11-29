@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { afterAll, beforeAll, describe } from "vitest";
 import type { Config } from "../config/config.js";
@@ -8,6 +9,8 @@ import { migrate } from "../db/migrate.js";
 export type EngineCtx = { db: Db; config: Config; ownerUrl?: string };
 type Opts = { authMigrations?: (db: Db) => Promise<string[]> };
 
+const CONNECT_TIMEOUT_MS = 10_000;
+
 const testConfig = {
   publicUrl: "http://localhost:8787",
   authSecrets: "1:test-only-secret-not-for-deployment-0123456789",
@@ -16,6 +19,7 @@ const testConfig = {
   personalKeyPepper: Buffer.alloc(32),
   personalIdleSeconds: 900,
   clientIpHeader: "x-real-ip",
+  connectTimeoutMs: CONNECT_TIMEOUT_MS,
 } satisfies Partial<Config>;
 
 // Fixed test passwords for a throwaway database. Deployment makes its own.
@@ -87,10 +91,41 @@ export function forEachEngine(
         ctx.db = await openDatabase(ctx.config);
       });
       afterAll(async () => {
-        await ctx.db?.close();
-        await asSuperuser(superUrl, [
-          `drop database if exists "${database}" with (force)`,
-        ]);
+        const closing = ctx.db?.close();
+        try {
+          // Vitest does not cancel a timed-out hook, and pg-pool's end() waits for every checked-out client.
+          const settled =
+            closing === undefined ||
+            (await Promise.race([
+              closing.then(
+                () => true,
+                () => true,
+              ),
+              delay(5_000, false, { ref: false }),
+            ]));
+          if (settled) {
+            await closing;
+          } else {
+            // Its outcome stops mattering once the drop below ends the connections.
+            closing?.catch(() => {});
+            const held = await asSuperuser(superUrl, [
+              `select pid, usename, state, wait_event_type, wait_event,
+                 (now() - xact_start)::text as xact_age, left(query, 200) as query
+               from pg_stat_activity where datname = '${database}'`,
+            ]);
+            // Not console.error: Vitest loses intercepted output when the drop then crashes the worker.
+            process.stderr.write(
+              `${[
+                `engines: the pools of ${database} did not close in 5 s, so a forced drop ends these connections:`,
+                ...held.map((r) => JSON.stringify(r)),
+              ].join("\n")}\n`,
+            );
+          }
+        } finally {
+          await asSuperuser(superUrl, [
+            `drop database if exists "${database}" with (force)`,
+          ]);
+        }
       });
       body(ctx);
     });
@@ -133,11 +168,20 @@ async function createDatabase(
   ]);
 }
 
-async function asSuperuser(url: string, statements: string[]): Promise<void> {
-  const client = new pg.Client({ connectionString: url });
+/** Runs `statements` in order and returns the last one's rows. */
+async function asSuperuser(
+  url: string,
+  statements: string[],
+): Promise<unknown[]> {
+  const client = new pg.Client({
+    connectionString: url,
+    connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+  });
   await client.connect();
   try {
-    for (const s of statements) await client.query(s);
+    let rows: unknown[] = [];
+    for (const s of statements) ({ rows } = await client.query(s));
+    return rows;
   } finally {
     await client.end();
   }
