@@ -50,12 +50,13 @@ const statements = [
         when 'team' then team_id is not null and owner_id is null and tier is null
           and path is not null and title is not null
         when 'personal' then team_id is null and owner_id is not null
-          and tier is not null and path is null and title is null
+          and tier is not null and path is null and title is null and search is null
       end)
     )`,
   sql`
     create unique index notes_path on app.notes (scope, team_id, path) nulls not distinct
     where scope <> 'personal' and deleted_at is null`,
+  sql`create index notes_owner on app.notes (owner_id) where scope = 'personal'`,
   sql`create index notes_search on app.notes using gin (search)`,
   sql`
     create table app.note_revisions (
@@ -73,6 +74,25 @@ const statements = [
       check ((ciphertext is null) = (nonce is null)),
       check (nonce is null or octet_length(nonce) = 12)
     )`,
+  // With the checks above, a personal revision is ciphertext only and a shared
+  // one a body only, so no code path stores a personal note in the clear. A
+  // note the inserter cannot see is left to the insert policy, which refuses it.
+  sql`
+    create function app.revisions_match_scope() returns trigger
+    language plpgsql security invoker set search_path = ''
+    as $$
+    declare personal boolean;
+    begin
+      select n.scope = 'personal' into personal from app.notes n where n.id = new.note_id;
+      if personal <> (new.ciphertext is not null) then
+        raise exception 'A personal revision must be ciphertext and a shared one plaintext'
+          using errcode = 'check_violation';
+      end if;
+      return new;
+    end $$`,
+  sql`
+    create trigger revisions_match_scope before insert on app.note_revisions
+    for each row execute function app.revisions_match_scope()`,
   // Moving a note would carry its revisions, plaintext included, to readers of
   // the new scope, so scope, team and owner are fixed at insert.
   sql`

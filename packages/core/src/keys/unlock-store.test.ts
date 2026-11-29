@@ -176,3 +176,14 @@ it("a data key that is not 32 bytes is refused", () => {
   const { store } = setup();
   expect(() => store.set(alice1, randomBytes(16))).toThrow(/32 bytes/);
 });
+
+it("has tells whether a session is unlocked without refreshing its idle time", () => {
+  const { store, at } = setup();
+  store.set(alice1, randomBytes(32));
+  at(600);
+  expect(store.has(alice1)).toBe(true);
+  expect(store.has(alice2)).toBe(false);
+  expect(store.has(session("s-a1", "bob"))).toBe(false);
+  at(901);
+  expect(store.has(alice1)).toBe(false);
+});

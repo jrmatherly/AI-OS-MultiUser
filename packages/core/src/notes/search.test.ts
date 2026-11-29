@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { type Tx, withUser } from "../db/tx.js";
 import type { Actor } from "../policy/actor.js";
@@ -11,7 +11,7 @@ import {
   withOwnerTx,
 } from "../testing/index.js";
 import { createNote, deleteNote, updateNote } from "./repo.js";
-import { searchShared } from "./search.js";
+import { searchPersonal, searchShared } from "./search.js";
 
 // Alice is an editor in team t1, bob a member in team t2.
 const seedAuth = async () => [
@@ -244,21 +244,102 @@ forEachEngine(
           n.id,
         ]);
 
-        const personal = randomUUID();
-        await asOwner(
-          ctx.db,
-          sql`
-            insert into app.notes (id, scope, owner_id, tier, head_revision, search)
-            values (${personal}, 'personal', 'alice', 'standard', 1, to_tsvector('simple', 'dingolark'))`,
+        // A personal note has no search vector, so the full-text query cannot
+        // reach one even with the scope filter gone.
+        await expect(
+          asOwner(
+            ctx.db,
+            sql`
+              insert into app.notes (scope, owner_id, tier, head_revision, search)
+              values ('personal', 'alice', 'standard', 1, to_tsvector('simple', 'dingolark'))`,
+          ),
+        ).rejects.toMatchObject({ code: "23514" });
+      });
+    });
+
+    describe("personal search", () => {
+      const aliceDek = randomBytes(32);
+      const bobDek = randomBytes(32);
+      const mine: Target = { scope: "personal", ownerId: "alice" };
+      const note = (path: string, body: string, title = "Untitled") =>
+        as(alice, (trx) =>
+          createNote(trx, alice, mine, { path, title, body }, aliceDek),
         );
-        await asOwner(
-          ctx.db,
-          sql`
-            insert into app.note_revisions (note_id, revision, author_id, ciphertext, nonce, size)
-            values (${personal}, 1, 'alice', decode('00', 'hex'), decode(repeat('01', 12), 'hex'), 1)`,
+      const find = (q: string) =>
+        as(alice, (trx) => searchPersonal(trx, alice, aliceDek, q));
+      const found = async (q: string) => (await find(q)).map((h) => h.id);
+
+      it("finds a word in the body, title or path, in any letter case", async () => {
+        const n = await note(
+          "plans/Emuvault.md",
+          "the Secret ferretglow plan",
+          "Lynxcrown",
         );
-        expect(await owner(alice, "dingolark")).toEqual([]);
-        expect(await owner(bob, "dingolark")).toEqual([]);
+        expect(await find("FERRETGLOW")).toEqual([
+          {
+            id: n.id,
+            scope: "personal",
+            path: "plans/Emuvault.md",
+            title: "Lynxcrown",
+            snippet: `the Secret ${START}ferretglow${STOP} plan`,
+          },
+        ]);
+        expect(await found("lynxcrown")).toEqual([n.id]);
+        expect(await found("emuvault")).toEqual([n.id]);
+        expect(await found("ret ferr")).toEqual([n.id]);
+      });
+
+      it("an updated note is found by its new text, and a deleted one not at all", async () => {
+        const n = await note("moved.md", "old civetdusk");
+        await as(alice, (trx) =>
+          updateNote(
+            trx,
+            alice,
+            n.id,
+            { baseRevision: 1, body: "new civetdawn" },
+            aliceDek,
+          ),
+        );
+        expect(await found("civetdusk")).toEqual([]);
+        expect(await found("civetdawn")).toEqual([n.id]);
+        await as(alice, (trx) => deleteNote(trx, alice, n.id, aliceDek));
+        expect(await found("civetdawn")).toEqual([]);
+      });
+
+      it("a stored marker or angle bracket is dropped from the snippet", async () => {
+        await note(
+          "marks.md",
+          `<b>${START}forged${STOP}</b> near (ocelotfog).* <i>`,
+        );
+        const [hit] = await find("(ocelotfog).*");
+        expect(hit?.snippet).toBe(
+          `bforged/b near ${START}(ocelotfog).*${STOP} i`,
+        );
+      });
+
+      it("a blank, one-character, long or NUL query returns nothing", async () => {
+        await note("short.md", "a b c x");
+        for (const q of ["", "   ", "a", " x ", "x".repeat(201), "a\u0000b"]) {
+          expect({ q, hits: await find(q) }).toEqual({ q, hits: [] });
+        }
+      });
+
+      it("returns at most 20 hits, newest first", async () => {
+        const made: string[] = [];
+        for (let i = 0; i < 22; i++) {
+          made.push((await note(`many-${i}.md`, "manywren")).id);
+        }
+        expect(await found("manywren")).toEqual(made.reverse().slice(0, 20));
+      });
+
+      it("policy alone: bob, holding a key of his own, finds nothing of alice's", async () => {
+        await note("only-alice.md", "alice alone: tapirmoss");
+        const owner = (a: Actor, dek: Buffer) =>
+          withOwnerTx(ctx.db, (trx) =>
+            searchPersonal(trx, a, dek, "tapirmoss"),
+          );
+        expect(await owner(bob, bobDek)).toEqual([]);
+        expect(await owner(alice, aliceDek)).toHaveLength(1);
       });
     });
   },

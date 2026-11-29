@@ -366,6 +366,58 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     }
   });
 
+  it("a personal revision is ciphertext only and a shared one a body only", async () => {
+    const ct = sql`decode('00', 'hex')`;
+    const nonce = sql`decode(repeat('01', 12), 'hex')`;
+    const kinds = {
+      body: [sql`'x'`, sql`null`, sql`null`],
+      sealed: [sql`null`, ct, nonce],
+      both: [sql`'x'`, ct, nonce],
+      noNonce: [sql`null`, ct, sql`null`],
+      neither: [sql`null`, sql`null`, sql`null`],
+    };
+    const insert = (noteId: string, kind: keyof typeof kinds) => {
+      const [body, ciphertext, n] = kinds[kind];
+      return rolledBack(u.alice, (trx) =>
+        sql`
+          insert into app.note_revisions (note_id, revision, author_id, body, ciphertext, nonce, size)
+          values (${noteId}, 2, ${u.alice}, ${body}, ${ciphertext}, ${n}, 1)
+          returning note_id`.execute(trx),
+      );
+    };
+    for (const [noteId, valid] of [
+      [note.alice, "sealed"],
+      [note.org, "body"],
+      [note.t1, "body"],
+    ] as const) {
+      for (const kind of Object.keys(kinds) as (keyof typeof kinds)[]) {
+        const result =
+          kind === valid
+            ? await insert(noteId, kind).then((r) => r?.rows)
+            : await insert(noteId, kind).catch((e: unknown) => ({
+                code: (e as { code?: unknown }).code,
+              }));
+        expect({ noteId, kind, result }).toEqual({
+          noteId,
+          kind,
+          result: kind === valid ? [{ note_id: noteId }] : { code: "23514" },
+        });
+      }
+    }
+  });
+
+  it("a personal note cannot carry a search vector", async () => {
+    await expect(
+      rolledBack(u.alice, (trx) =>
+        sql`
+          insert into app.notes (scope, owner_id, tier, head_revision, search)
+          values ('personal', ${u.alice}, 'standard', 1, to_tsvector('simple', 'plain'))`.execute(
+          trx,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
   it("a deleted note cannot be restored", async () => {
     await expect(
       rolledBack(u.carol, async (trx) => {

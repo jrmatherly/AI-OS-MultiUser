@@ -2,8 +2,8 @@ import { fileURLToPath } from "node:url";
 import {
   type Config,
   createAuditSink,
+  createUnlockStore,
   type Db,
-  type KeyBus,
   loadConfig,
   openDatabase,
 } from "@aios/core";
@@ -15,18 +15,31 @@ import type { ServerDeps } from "./deps.js";
 import { createApp } from "./http/app.js";
 import { migrateAll } from "./migrate-all.js";
 
-/** The deployed wiring. The mailer is made once, and its presence turns the mail senders on. */
+/**
+ * The deployed wiring. The mailer is made once, and its presence turns the
+ * mail senders on. The one unlock store is also the key bus Better Auth drops
+ * keys through. loadConfig has already refused a pepper that is not 32 bytes.
+ */
 export function buildDeps(
   config: Config,
   db: Db,
   log: (line: string) => void,
 ): ServerDeps {
-  // Until the unlock store, nothing holds a key to drop.
-  const keyBus: KeyBus = { dropSession() {}, dropUser() {} };
+  const unlock = createUnlockStore({ idleSeconds: config.personalIdleSeconds });
   const mail = config.smtp && createMailer(config.smtp);
   const audit = createAuditSink(db, log);
-  const auth = createAuth({ config, db, keyBus, audit, mail, log });
-  return { config, db, auth, keyBus, audit, mail, now: Date.now, log };
+  const auth = createAuth({ config, db, keyBus: unlock, audit, mail, log });
+  return {
+    config,
+    db,
+    auth,
+    keyBus: unlock,
+    unlock,
+    audit,
+    mail,
+    now: Date.now,
+    log,
+  };
 }
 
 async function main(): Promise<void> {
@@ -46,6 +59,7 @@ async function main(): Promise<void> {
     log(`listening on port ${port}`),
   );
   const stop = () => {
+    deps.unlock.stop();
     server.close(() => {
       void db.close().then(() => process.exit(0));
     });

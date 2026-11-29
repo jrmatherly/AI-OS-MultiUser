@@ -1,6 +1,9 @@
 import {
+  DecryptError,
   ForbiddenError,
   InvalidPathError,
+  LockedError,
+  NotConfiguredError,
   type NoteView,
   NotFoundError,
   PathTakenError,
@@ -82,6 +85,7 @@ const BOOTSTRAP_STATUS: Record<BootstrapError["code"], ContentfulStatusCode> = {
 };
 
 // NOT_FOUND's body is the same as an unknown route's, so a hidden note looks like no note.
+// DecryptError's message is fixed and carries nothing of the ciphertext or the key.
 const NOTE_ERRORS: [
   abstract new (...args: never[]) => Error,
   ContentfulStatusCode,
@@ -93,6 +97,9 @@ const NOTE_ERRORS: [
   [TooLargeError, 413, "NOTE_TOO_LARGE"],
   [PathTakenError, 409, "PATH_TAKEN"],
   [InvalidPathError, 400, "INVALID_PATH"],
+  [LockedError, 423, "PERSONAL_LOCKED"],
+  [NotConfiguredError, 409, "PERSONAL_NOT_CONFIGURED"],
+  [DecryptError, 500, "DECRYPT_FAILED"],
 ];
 
 /** The Better Auth refusals a wrapper can pass on. Their messages are ours. */

@@ -16,7 +16,8 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { ServerDeps } from "../../deps.js";
 import { HttpError, readBody } from "../errors.js";
-import { type AppEnv, requireMember } from "../session.js";
+import { type AppEnv, requireFreshSession } from "../session.js";
+import { requireSecure, withKey } from "./personal.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Nine digits stays inside the revision column's int.
@@ -25,6 +26,7 @@ const REVISION = /^[1-9]\d{0,8}$/;
 const target = z.discriminatedUnion("scope", [
   z.object({ scope: z.literal("org") }),
   z.object({ scope: z.literal("team"), teamId: z.string() }),
+  z.object({ scope: z.literal("personal") }),
 ]);
 
 // PostgreSQL text cannot hold NUL. The path's own check is the repository's, so it answers INVALID_PATH.
@@ -34,7 +36,8 @@ const title = text.max(1000);
 const noteFields = {
   title,
   body: text,
-  tags: z.array(z.string()).optional(),
+  // Kept for personal notes, inside the ciphertext, which these bound.
+  tags: z.array(z.string().max(200)).max(100).optional(),
 };
 
 const createBody = z.object({ path: z.string(), ...noteFields }).and(target);
@@ -60,15 +63,28 @@ function revisionOf(c: Context<AppEnv>): number {
   return Number(n);
 }
 
-/** Organization and team notes. The actor is the member gate's, never the body's or the session's active team. */
+/**
+ * Notes in every scope. The actor is the member gate's, never the body's or
+ * the session's active team, and a personal target is always the actor's own.
+ * The session is read from the database, since these routes can touch the
+ * personal space. A personal id over plain HTTP answers as a locked one does.
+ */
 export function noteRoutes(deps: ServerDeps) {
-  const member = requireMember(deps);
+  const member = requireFreshSession(deps);
   const as = <T>(
     c: Context<AppEnv>,
-    fn: (trx: Tx, actor: Actor) => Promise<T>,
+    fn: (trx: Tx, actor: Actor, dek: Buffer | undefined) => Promise<T>,
   ) => {
     const actor = c.get("actor");
-    return withUser(deps.db, actor.userId, (trx) => fn(trx, actor));
+    return withKey(deps, c, (dek) =>
+      withUser(deps.db, actor.userId, (trx) => fn(trx, actor, dek)),
+    );
+  };
+  const targetFor = (c: Context<AppEnv>, t: z.infer<typeof target>): Target => {
+    if (t.scope === "team") return { scope: "team", teamId: t.teamId };
+    if (t.scope === "org") return { scope: "org" };
+    requireSecure(deps, c);
+    return { scope: "personal", ownerId: c.get("actor").userId };
   };
 
   return new Hono<AppEnv>()
@@ -81,40 +97,44 @@ export function noteRoutes(deps: ServerDeps) {
           "The input is not valid: scope, teamId",
         );
       }
-      const notes = await as(c, (trx, actor) => listNotes(trx, actor, q.data));
+      const t = targetFor(c, q.data);
+      const notes = await as(c, (trx, actor, dek) =>
+        listNotes(trx, actor, t, dek),
+      );
       return c.json({ notes });
     })
     .post("/api/notes", member, async (c) => {
       const input = await readBody(c, createBody);
-      const t: Target =
-        input.scope === "team"
-          ? { scope: "team", teamId: input.teamId }
-          : { scope: "org" };
-      const note = await as(c, (trx, actor) =>
-        createNote(trx, actor, t, input),
+      const t = targetFor(c, input);
+      const note = await as(c, (trx, actor, dek) =>
+        createNote(trx, actor, t, input, dek),
       );
       return c.json(note, 201);
     })
     .get("/api/notes/:id", member, async (c) => {
       const id = noteId(c);
-      return c.json(await as(c, (trx, actor) => getNote(trx, actor, id)));
+      return c.json(
+        await as(c, (trx, actor, dek) => getNote(trx, actor, id, dek)),
+      );
     })
     .put("/api/notes/:id", member, async (c) => {
       const id = noteId(c);
       const input = await readBody(c, updateBody);
       return c.json(
-        await as(c, (trx, actor) => updateNote(trx, actor, id, input)),
+        await as(c, (trx, actor, dek) =>
+          updateNote(trx, actor, id, input, dek),
+        ),
       );
     })
     .delete("/api/notes/:id", member, async (c) => {
       const id = noteId(c);
-      await as(c, (trx, actor) => deleteNote(trx, actor, id));
+      await as(c, (trx, actor, dek) => deleteNote(trx, actor, id, dek));
       return c.body(null, 204);
     })
     .get("/api/notes/:id/revisions", member, async (c) => {
       const id = noteId(c);
-      const revisions = await as(c, (trx, actor) =>
-        listRevisions(trx, actor, id),
+      const revisions = await as(c, (trx, actor, dek) =>
+        listRevisions(trx, actor, id, dek),
       );
       return c.json({ revisions });
     })
@@ -122,7 +142,7 @@ export function noteRoutes(deps: ServerDeps) {
       const id = noteId(c);
       const n = revisionOf(c);
       return c.json(
-        await as(c, (trx, actor) => getRevision(trx, actor, id, n)),
+        await as(c, (trx, actor, dek) => getRevision(trx, actor, id, n, dek)),
       );
     });
 }

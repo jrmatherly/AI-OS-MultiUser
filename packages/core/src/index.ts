@@ -44,6 +44,7 @@ export {
 } from "./keys/unlock-store.js";
 export {
   checkDek,
+  hasUserKey,
   loadKeyMaterial,
   NoUserKeyError,
   RecoveryProofError,
@@ -61,8 +62,10 @@ export {
   getNote,
   getRevision,
   InvalidPathError,
+  LockedError,
   listNotes,
   listRevisions,
+  NotConfiguredError,
   type NoteSummary,
   type NoteView,
   NotFoundError,
@@ -72,6 +75,10 @@ export {
   TooLargeError,
   updateNote,
 } from "./notes/repo.js";
-export { type SearchHit, searchShared } from "./notes/search.js";
+export {
+  type SearchHit,
+  searchPersonal,
+  searchShared,
+} from "./notes/search.js";
 export type { Actor } from "./policy/actor.js";
 export { decide, type Target } from "./policy/policy.js";

@@ -1,64 +1,14 @@
-import type { Actor } from "@aios/core";
 import { expect, it, vi } from "vitest";
 import {
   auditRows,
   findUser,
   forEachServerEngine,
   type Kit,
+  newMember,
   orgRoleOf,
   signIn,
 } from "../testing/kit.js";
 import { adminResetPassword, removeMember } from "./membership.js";
-
-type Fresh = {
-  id: string;
-  email: string;
-  password: string;
-  headers: Headers;
-  memberId: string;
-  actor: Actor;
-};
-
-let seq = 0;
-
-/** A new member, with no global admin role unless `globalAdmin`, as an invited one has. Tests that change membership use these, so the kit's users stay as they are. */
-async function newMember(
-  kit: Kit,
-  role: Actor["orgRole"],
-  globalAdmin = false,
-): Promise<Fresh> {
-  seq += 1;
-  const email = `fresh-${seq}@example.com`;
-  const password = `fresh-secret-${seq}-xx`;
-  const { user } = await kit.auth.api.createUser({
-    body: {
-      email,
-      password,
-      name: `fresh ${seq}`,
-      ...(globalAdmin && { role: "admin" as const }),
-    },
-  });
-  const member = await kit.auth.api.addMember({
-    body: { userId: user.id, role, organizationId: kit.organizationId },
-  });
-  if (member === null) throw new Error("test: no member row");
-  const headers = await signIn(kit, email, password);
-  const session = await kit.auth.api.getSession({ headers });
-  if (session === null) throw new Error("test: no session");
-  return {
-    id: user.id,
-    email,
-    password,
-    headers,
-    memberId: member.id,
-    actor: {
-      userId: user.id,
-      sessionId: session.session.id,
-      orgRole: role,
-      teamIds: [],
-    },
-  };
-}
 
 const noSession = async (kit: Kit, headers: Headers) =>
   (await kit.auth.api.getSession({

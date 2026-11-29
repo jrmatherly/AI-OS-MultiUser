@@ -1,4 +1,3 @@
-import type { KeyBus } from "@aios/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ServerDeps } from "../deps.js";
@@ -8,13 +7,10 @@ import { healthRoutes } from "./routes/health.js";
 import { inviteRoutes } from "./routes/invite.js";
 import { meRoutes } from "./routes/me.js";
 import { noteRoutes } from "./routes/notes.js";
+import { personalRoutes } from "./routes/personal.js";
 import { searchRoutes } from "./routes/search.js";
 import { setupRoutes } from "./routes/setup.js";
 import { type AppEnv, sessionGate } from "./session.js";
-
-/** The key bus until the unlock store widens it. */
-export type UnlockStoreLike = KeyBus;
-export type AppDeps = ServerDeps & { unlock?: UnlockStoreLike };
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -27,7 +23,10 @@ const SECRET_SEGMENTS: [RegExp, string][] = [
 const logPath = (path: string) =>
   SECRET_SEGMENTS.reduce((p, [re, to]) => p.replace(re, to), path);
 
-export function createApp(deps: AppDeps): Hono<AppEnv> {
+// Personal notes and keys pass through these. Set after the handler, so an error answer carries it too.
+const NO_STORE = /^\/api\/(notes|personal|search)(\/|$)/;
+
+export function createApp(deps: ServerDeps): Hono<AppEnv> {
   const origin = new URL(deps.config.publicUrl).origin;
   const app = new Hono<AppEnv>();
 
@@ -37,6 +36,11 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     await next();
     const ms = Math.round(performance.now() - start);
     deps.log(`${c.req.method} ${logPath(c.req.path)} ${c.res.status} ${ms}ms`);
+  });
+
+  app.use(async (c, next) => {
+    await next();
+    if (NO_STORE.test(c.req.path)) c.header("cache-control", "no-store");
   });
 
   // Better Auth checks the origin of its own routes.
@@ -78,6 +82,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", meRoutes(deps));
   app.route("/", adminRoutes(deps));
   app.route("/", noteRoutes(deps));
+  app.route("/", personalRoutes(deps));
   app.route("/", searchRoutes(deps));
 
   app.notFound((c) =>

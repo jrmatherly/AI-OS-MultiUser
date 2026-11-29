@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
+import { DecryptError } from "../crypto/aead.js";
 import { type Tx, withUser } from "../db/tx.js";
 import type { Actor } from "../policy/actor.js";
 import type { Target } from "../policy/policy.js";
@@ -17,8 +18,11 @@ import {
   getNote,
   getRevision,
   InvalidPathError,
+  LockedError,
   listNotes,
   listRevisions,
+  NotConfiguredError,
+  type NoteView,
   NotFoundError,
   PathTakenError,
   StaleRevisionError,
@@ -64,23 +68,35 @@ forEachEngine(
         createNote(trx, alice, target, { path, title: path, body }),
       );
 
-    // Personal notes carry ciphertext, so the owner writes them directly.
-    const personalNote = async (ownerId: string) => {
-      const id = randomUUID();
+    // Alice has a key row and bob has none. The repository takes whatever key
+    // the caller holds; checking it against the verifier is the route's job.
+    const aliceDek = randomBytes(32);
+    const bobDek = randomBytes(32);
+    const mine: Target = { scope: "personal", ownerId: "alice" };
+    const personal = (
+      path: string,
+      body = "text",
+      tags?: string[],
+    ): Promise<NoteView> =>
+      as(alice, (trx) =>
+        createNote(
+          trx,
+          alice,
+          mine,
+          { path, title: `T ${path}`, body, tags },
+          aliceDek,
+        ),
+      );
+
+    beforeAll(async () => {
       await asOwner(
         ctx.db,
         sql`
-          insert into app.notes (id, scope, owner_id, tier, head_revision)
-          values (${id}, 'personal', ${ownerId}, 'standard', 1)`,
+          insert into app.user_keys (user_id, wrapped_dek, kdf_salt, kdf_params, verifier, verifier_nonce)
+          values ('alice', decode('00', 'hex'), decode('00', 'hex'), '{}', decode('00', 'hex'),
+            decode(repeat('01', 12), 'hex'))`,
       );
-      await asOwner(
-        ctx.db,
-        sql`
-          insert into app.note_revisions (note_id, revision, author_id, ciphertext, nonce, size)
-          values (${id}, 1, ${ownerId}, decode('00', 'hex'), decode(repeat('01', 12), 'hex'), 1)`,
-      );
-      return id;
-    };
+    });
 
     it("create, read, update, list revisions", async () => {
       const created = await as(alice, (trx) =>
@@ -293,23 +309,242 @@ forEachEngine(
       });
     });
 
-    it("a personal target or note is not found, even for its owner", async () => {
-      const mine = await personalNote("alice");
-      const personal: Target = { scope: "personal", ownerId: "alice" };
-      for (const call of [
-        (trx: Tx) => getNote(trx, alice, mine),
-        (trx: Tx) => listNotes(trx, alice, personal),
-        (trx: Tx) =>
-          createNote(trx, alice, personal, {
-            path: "p.md",
-            title: "P",
-            body: "",
-          }),
-      ]) {
-        await expect(as<unknown>(alice, call)).rejects.toBeInstanceOf(
-          NotFoundError,
+    describe("personal space", () => {
+      const stored = async (id: string) =>
+        (
+          await asOwner(
+            ctx.db,
+            sql<{
+              path: string | null;
+              title: string | null;
+              search: string | null;
+              body: string | null;
+              ciphertext: Uint8Array;
+              size: number;
+            }>`
+              select n.path, n.title, n.search::text as search, r.body, r.ciphertext, r.size
+              from app.notes n join app.note_revisions r on r.note_id = n.id
+              where n.id = ${id} order by r.revision`,
+          )
+        ).rows;
+
+      it("a personal note round-trips path, title, tags and body, and stores none of them", async () => {
+        const created = await personal("diary/one.md", "first words", [
+          "a",
+          "b",
+        ]);
+        expect(created).toMatchObject({
+          scope: "personal",
+          path: "diary/one.md",
+          title: "T diary/one.md",
+          tags: ["a", "b"],
+          body: "first words",
+          revision: 1,
+        });
+        expect(created).not.toHaveProperty("teamId");
+        const read = (fn: (trx: Tx) => Promise<unknown>) => as(alice, fn);
+        expect(
+          await read((trx) => getNote(trx, alice, created.id, aliceDek)),
+        ).toEqual(created);
+
+        const updated = await as(alice, (trx) =>
+          updateNote(
+            trx,
+            alice,
+            created.id,
+            { baseRevision: 1, title: "Renamed", body: "second words" },
+            aliceDek,
+          ),
         );
-      }
+        // Omitted fields are the base revision's.
+        expect(updated).toMatchObject({
+          revision: 2,
+          path: "diary/one.md",
+          title: "Renamed",
+          tags: ["a", "b"],
+          body: "second words",
+        });
+        const listed = (
+          await as(alice, (trx) => listNotes(trx, alice, mine, aliceDek))
+        ).find((n) => n.id === created.id);
+        expect(listed).toEqual({
+          id: created.id,
+          scope: "personal",
+          path: "diary/one.md",
+          title: "Renamed",
+          tags: ["a", "b"],
+          revision: 2,
+          updatedAt: updated.updatedAt,
+        });
+        expect(
+          (await read((trx) =>
+            getRevision(trx, alice, created.id, 1, aliceDek),
+          )) as { body: string },
+        ).toMatchObject({ revision: 1, body: "first words" });
+
+        const rows = await stored(created.id);
+        expect(
+          rows.map(({ path, title, search, body }) => [
+            path,
+            title,
+            search,
+            body,
+          ]),
+        ).toEqual([
+          [null, null, null, null],
+          [null, null, null, null],
+        ]);
+        for (const r of rows) {
+          expect(Buffer.from(r.ciphertext).toString("latin1")).not.toMatch(
+            /words|diary|Renamed/,
+          );
+        }
+        // The stored size is the ciphertext's.
+        const sizes = await read((trx) =>
+          listRevisions(trx, alice, created.id, aliceDek),
+        );
+        expect((sizes as { size: number }[]).map((r) => r.size)).toEqual(
+          rows.map((r) => r.ciphertext.length),
+        );
+      });
+
+      it("without the key an id is not found, and a list or create is locked or not configured", async () => {
+        const n = await personal("locked.md");
+        for (const call of [
+          (trx: Tx) => getNote(trx, alice, n.id),
+          (trx: Tx) =>
+            updateNote(trx, alice, n.id, { baseRevision: 1, body: "x" }),
+          (trx: Tx) => deleteNote(trx, alice, n.id),
+          (trx: Tx) => listRevisions(trx, alice, n.id),
+          (trx: Tx) => getRevision(trx, alice, n.id, 1),
+        ]) {
+          await expect(as<unknown>(alice, call)).rejects.toBeInstanceOf(
+            NotFoundError,
+          );
+        }
+        await expect(
+          as(alice, (trx) => listNotes(trx, alice, mine)),
+        ).rejects.toBeInstanceOf(LockedError);
+        await expect(
+          as(alice, (trx) =>
+            createNote(trx, alice, mine, {
+              path: "new.md",
+              title: "N",
+              body: "",
+            }),
+          ),
+        ).rejects.toBeInstanceOf(LockedError);
+        const bobs: Target = { scope: "personal", ownerId: "bob" };
+        await expect(
+          as(bob, (trx) => listNotes(trx, bob, bobs)),
+        ).rejects.toBeInstanceOf(NotConfiguredError);
+      });
+
+      it("a stale personal save is refused and returns the current note, decrypted", async () => {
+        const n = await personal("stale-p.md", "1", ["t"]);
+        const save = (body: string) =>
+          as(alice, (trx) =>
+            updateNote(trx, alice, n.id, { baseRevision: 1, body }, aliceDek),
+          );
+        await save("2");
+        const e = await save("3").catch((err: unknown) => err);
+        expect(e).toBeInstanceOf(StaleRevisionError);
+        expect((e as StaleRevisionError).current).toMatchObject({
+          revision: 2,
+          path: "stale-p.md",
+          tags: ["t"],
+          body: "2",
+        });
+      });
+
+      // In bob's space: every later create in alice's would open this note again.
+      it("the 1 MiB limit is on the plaintext body", async () => {
+        const big = (path: string, body: string) =>
+          as(bob, (trx) =>
+            createNote(
+              trx,
+              bob,
+              { scope: "personal", ownerId: "bob" },
+              { path, title: "Big", body },
+              bobDek,
+            ),
+          );
+        await expect(
+          big("big-p1.md", "a".repeat(1_048_577)),
+        ).rejects.toBeInstanceOf(TooLargeError);
+        const ok = await big("big-p2.md", "a".repeat(1_048_576));
+        const [r] = await as(bob, (trx) =>
+          listRevisions(trx, bob, ok.id, bobDek),
+        );
+        expect(r?.size).toBeGreaterThan(1_048_576);
+      });
+
+      it("personal paths follow the path rules and are unique per owner", async () => {
+        await expect(personal("../out.md")).rejects.toBeInstanceOf(
+          InvalidPathError,
+        );
+        const a = await personal("same.md");
+        const b = await personal("other.md");
+        await expect(personal("same.md")).rejects.toBeInstanceOf(
+          PathTakenError,
+        );
+        // The decomposed spelling is the same path once normalized.
+        await expect(personal("cafe\u0301.md")).resolves.toMatchObject({
+          revision: 1,
+        });
+        await expect(personal("café.md")).rejects.toBeInstanceOf(
+          PathTakenError,
+        );
+        const rename = (path: string) =>
+          as(alice, (trx) =>
+            updateNote(
+              trx,
+              alice,
+              b.id,
+              { baseRevision: 1, path, body: "" },
+              aliceDek,
+            ),
+          );
+        await expect(rename("same.md")).rejects.toBeInstanceOf(PathTakenError);
+        await expect(rename("../x.md")).rejects.toBeInstanceOf(
+          InvalidPathError,
+        );
+        await as(alice, (trx) => deleteNote(trx, alice, a.id, aliceDek));
+        await expect(rename("same.md")).resolves.toMatchObject({
+          path: "same.md",
+          revision: 2,
+        });
+        // Another owner's space is separate.
+        await expect(
+          as(bob, (trx) =>
+            createNote(
+              trx,
+              bob,
+              { scope: "personal", ownerId: "bob" },
+              { path: "same.md", title: "B", body: "" },
+              bobDek,
+            ),
+          ),
+        ).resolves.toMatchObject({ path: "same.md" });
+      });
+
+      it("parallel personal creates on one path give one note", async () => {
+        const results = await Promise.allSettled(
+          Array.from({ length: 4 }, () => personal("race-p.md")),
+        );
+        expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        for (const r of results) {
+          if (r.status === "rejected")
+            expect(r.reason).toBeInstanceOf(PathTakenError);
+        }
+      });
+
+      it("a personal note read under another key fails to decrypt, never reading as empty", async () => {
+        const n = await personal("wrong-key.md");
+        await expect(
+          as(alice, (trx) => getNote(trx, alice, n.id, bobDek)),
+        ).rejects.toBeInstanceOf(DecryptError);
+      });
     });
 
     describe("policy alone", () => {
@@ -323,7 +558,7 @@ forEachEngine(
       beforeAll(async () => {
         t1Note = (await create(t1, "policy-t1.md")).id;
         orgNote = (await create(org, "policy-org.md")).id;
-        alicePersonal = await personalNote("alice");
+        alicePersonal = (await personal("policy-personal.md")).id;
       });
 
       it("the owner connection bypasses row-level security", async () => {
@@ -337,15 +572,18 @@ forEachEngine(
         expect(rows).toHaveLength(2);
       });
 
+      // Bob holds a key of his own, so the personal note's path runs to its
+      // decryption and only decide can stop him.
       const byId: [string, (trx: Tx, id: string) => Promise<unknown>][] = [
-        ["getNote", (trx, id) => getNote(trx, bob, id)],
-        ["listRevisions", (trx, id) => listRevisions(trx, bob, id)],
-        ["getRevision", (trx, id) => getRevision(trx, bob, id, 1)],
+        ["getNote", (trx, id) => getNote(trx, bob, id, bobDek)],
+        ["listRevisions", (trx, id) => listRevisions(trx, bob, id, bobDek)],
+        ["getRevision", (trx, id) => getRevision(trx, bob, id, 1, bobDek)],
         [
           "updateNote",
-          (trx, id) => updateNote(trx, bob, id, { baseRevision: 1, body: "x" }),
+          (trx, id) =>
+            updateNote(trx, bob, id, { baseRevision: 1, body: "x" }, bobDek),
         ],
-        ["deleteNote", (trx, id) => deleteNote(trx, bob, id)],
+        ["deleteNote", (trx, id) => deleteNote(trx, bob, id, bobDek)],
       ];
       it.each(byId)(
         "%s on another team's note and another user's personal note is NotFoundError",
@@ -358,19 +596,23 @@ forEachEngine(
         },
       );
 
-      it("listNotes and createNote in another team are NotFoundError", async () => {
-        await expect(
-          owner((trx) => listNotes(trx, bob, t1)),
-        ).rejects.toBeInstanceOf(NotFoundError);
-        await expect(
-          owner((trx) =>
-            createNote(trx, bob, t1, {
-              path: "in-t1.md",
-              title: "X",
-              body: "",
-            }),
-          ),
-        ).rejects.toBeInstanceOf(NotFoundError);
+      it("listNotes and createNote in another team or another user's personal space are NotFoundError", async () => {
+        for (const target of [t1, mine]) {
+          await expect(
+            owner((trx) => listNotes(trx, bob, target, bobDek)),
+          ).rejects.toBeInstanceOf(NotFoundError);
+          await expect(
+            owner((trx) =>
+              createNote(
+                trx,
+                bob,
+                target,
+                { path: "by-bob.md", title: "X", body: "" },
+                bobDek,
+              ),
+            ),
+          ).rejects.toBeInstanceOf(NotFoundError);
+        }
       });
 
       it("a member's createNote, updateNote and deleteNote in org scope are ForbiddenError", async () => {

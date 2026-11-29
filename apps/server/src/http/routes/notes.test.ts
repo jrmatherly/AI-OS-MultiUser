@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, expect, it } from "vitest";
-import { forEachServerEngine, type Kit } from "../../testing/kit.js";
+import {
+  forEachServerEngine,
+  type Kit,
+  setupPersonal,
+  signIn,
+  unlockAs,
+} from "../../testing/kit.js";
 
 type Note = { id: string; revision: number };
 
@@ -73,7 +79,10 @@ forEachServerEngine("note routes", (get) => {
 
   it("a 404 for a hidden note and a 404 for a random uuid have identical bodies", async () => {
     const kit = get();
-    const answer = async (path: string, user = kit.users.bob) => {
+    const answer = async (
+      path: string,
+      user: Pick<Kit["users"]["bob"], "headers"> = kit.users.bob,
+    ) => {
       const r = await kit.request(user, "GET", path);
       return [r.status, await r.text()];
     };
@@ -93,6 +102,25 @@ forEachServerEngine("note routes", (get) => {
     expect(await answer(`/api/notes/${deleted.id}`, kit.users.alice)).toEqual(
       hidden,
     );
+    // Alice's own personal note, seen from a second session she has not unlocked.
+    const { dek } = await setupPersonal(kit, kit.users.alice);
+    await unlockAs(kit, kit.users.alice, dek);
+    const personal = await kit.request(kit.users.alice, "POST", "/api/notes", {
+      scope: "personal",
+      path: "mine.md",
+      title: "Mine",
+      body: "x",
+    });
+    expect(personal.status).toBe(201);
+    const personalId = ((await personal.json()) as Note).id;
+    const locked = {
+      headers: await signIn(
+        kit,
+        kit.users.alice.email,
+        kit.users.alice.password,
+      ),
+    };
+    expect(await answer(`/api/notes/${personalId}`, locked)).toEqual(hidden);
     for (const path of [
       `/api/notes/${randomUUID()}`,
       "/api/notes/not-a-uuid",

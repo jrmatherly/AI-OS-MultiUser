@@ -1,4 +1,12 @@
+import { randomUUID } from "node:crypto";
+import {
+  DecryptError,
+  openNote,
+  type PersonalPayload,
+  sealNote,
+} from "../crypto/aead.js";
 import { type RawBuilder, sql, type Tx } from "../db/tx.js";
+import { hasUserKey } from "../keys/user-keys.js";
 import type { Actor } from "../policy/actor.js";
 import { decide, type Target } from "../policy/policy.js";
 
@@ -63,6 +71,20 @@ export class InvalidPathError extends Error {
   }
 }
 
+/** A personal list or create without the key, by a user who has set the space up. */
+export class LockedError extends Error {
+  constructor() {
+    super("The personal space is locked");
+  }
+}
+
+/** A personal list or create by a user who has not set the space up. */
+export class NotConfiguredError extends Error {
+  constructor() {
+    super("The personal space is not set up");
+  }
+}
+
 const MAX_BODY_BYTES = 1_048_576;
 const MAX_PATH_BYTES = 1024;
 
@@ -95,18 +117,20 @@ type NoteRow = {
   updated_at: Date;
 };
 
+type StoredText = {
+  body: string | null;
+  ciphertext: Uint8Array | null;
+  nonce: Uint8Array | null;
+};
+
 /** The live note without its body, or undefined. It does not decide: every caller does, so access holds with row-level security bypassed. */
 function load(trx: Tx, id: string): Promise<NoteRow | undefined> {
-  return (
-    trx
-      .selectFrom("app.notes")
-      .select(NOTE_COLUMNS)
-      .where("id", "=", id)
-      .where("deleted_at", "is", null)
-      // shortcut: personal notes are ciphertext and not served here, until the personal space reads them.
-      .where("scope", "<>", "personal")
-      .executeTakeFirst()
-  );
+  return trx
+    .selectFrom("app.notes")
+    .select(NOTE_COLUMNS)
+    .where("id", "=", id)
+    .where("deleted_at", "is", null)
+    .executeTakeFirst();
 }
 
 function targetOf(row: NoteRow): Target {
@@ -118,17 +142,80 @@ function targetOf(row: NoteRow): Target {
   return { scope: "org" };
 }
 
-// path and title are null only on personal notes, which load never returns.
-const summary = (row: NoteRow): NoteSummary => ({
+/** The key a personal note needs. Without one its id answers as a hidden note's does. */
+function requireKey(row: NoteRow, dek: Buffer | undefined): Buffer | undefined {
+  if (row.scope === "personal" && dek === undefined) throw new NotFoundError();
+  return row.scope === "personal" ? dek : undefined;
+}
+
+type Fields = Omit<PersonalPayload, "body">;
+
+const summary = (row: NoteRow, f: Fields): NoteSummary => ({
   id: row.id,
   scope: row.scope,
   ...(row.team_id !== null && { teamId: row.team_id }),
-  path: row.path ?? "",
-  title: row.title ?? "",
-  tags: [],
+  path: f.path,
+  title: f.title,
+  tags: f.tags,
   revision: row.head_revision,
   updatedAt: row.updated_at.toISOString(),
 });
+
+const view = (row: NoteRow, p: PersonalPayload): NoteView => ({
+  ...summary(row, p),
+  body: p.body,
+});
+
+// The database requires a path and a title on every shared note. Tags are kept for personal notes only.
+function sharedFields(row: NoteRow): Fields {
+  if (row.path === null || row.title === null) {
+    throw new Error("A shared note has no path or title");
+  }
+  return { path: row.path, title: row.title, tags: [] };
+}
+
+const aadOf = (row: NoteRow, revision: number) => ({
+  ownerId: String(row.owner_id),
+  noteId: row.id,
+  revision,
+});
+
+/**
+ * A revision's text. The database holds a personal revision as ciphertext
+ * only, opened here under the key, and a shared one as a body only.
+ */
+function textOf(
+  row: NoteRow,
+  revision: number,
+  r: StoredText,
+  dek: Buffer | undefined,
+): Promise<PersonalPayload> | PersonalPayload {
+  if (row.scope === "personal") {
+    if (dek === undefined) throw new NotFoundError();
+    if (r.ciphertext === null || r.nonce === null) throw new DecryptError();
+    return openNote(dek, aadOf(row, revision), {
+      ciphertext: Buffer.from(r.ciphertext),
+      nonce: Buffer.from(r.nonce),
+    });
+  }
+  if (r.body === null) throw new Error("A shared revision has no body");
+  return { ...sharedFields(row), body: r.body };
+}
+
+async function readText(
+  trx: Tx,
+  row: NoteRow,
+  revision: number,
+  dek: Buffer | undefined,
+): Promise<PersonalPayload> {
+  const r = await trx
+    .selectFrom("app.note_revisions")
+    .select(["body", "ciphertext", "nonce"])
+    .where("note_id", "=", row.id)
+    .where("revision", "=", revision)
+    .executeTakeFirstOrThrow();
+  return textOf(row, revision, r, dek);
+}
 
 const revisionView = (r: {
   revision: number;
@@ -158,7 +245,7 @@ function normalizePath(raw: string): string {
   return path;
 }
 
-/** UTF-8 bytes, which is also the revision's stored size. */
+/** UTF-8 bytes, which is also a shared revision's stored size. */
 function sizeOf(body: string): number {
   const size = Buffer.byteLength(body, "utf8");
   if (size > MAX_BODY_BYTES) throw new TooLargeError();
@@ -199,13 +286,119 @@ const insertRevision = (
     .values({ note_id: noteId, revision, author_id: actor.userId, body, size })
     .execute();
 
+/** Seals `p` to the note, its owner and `revision`. The stored size is the ciphertext's. */
+async function insertSealed(
+  trx: Tx,
+  actor: Actor,
+  row: NoteRow,
+  revision: number,
+  dek: Buffer,
+  p: PersonalPayload,
+): Promise<void> {
+  const { ciphertext, nonce } = await sealNote(dek, aadOf(row, revision), p);
+  await trx
+    .insertInto("app.note_revisions")
+    .values({
+      note_id: row.id,
+      revision,
+      author_id: actor.userId,
+      ciphertext,
+      nonce,
+      size: ciphertext.length,
+    })
+    .execute();
+}
+
+/** A personal list or create without a key: locked, or never set up. */
+async function keyMissing(trx: Tx, ownerId: string): Promise<never> {
+  throw (await hasUserKey(trx, ownerId))
+    ? new LockedError()
+    : new NotConfiguredError();
+}
+
+// A page bounds memory: one head can be 1 MiB of ciphertext and as much again opened.
+const PAGE = 20;
+
+/**
+ * The owner's live notes with their head revision opened, newest first, at
+ * most `limit`, a page at a time. It does not decide: every caller does.
+ */
+export async function* personalHeads(
+  trx: Tx,
+  ownerId: string,
+  dek: Buffer,
+  limit?: number,
+): AsyncGenerator<{ row: NoteRow; text: PersonalPayload }> {
+  let ids = trx
+    .selectFrom("app.notes")
+    .select("id")
+    .where("scope", "=", "personal")
+    .where("owner_id", "=", ownerId)
+    .where("deleted_at", "is", null)
+    .orderBy("updated_at", "desc")
+    .orderBy("id");
+  if (limit !== undefined) ids = ids.limit(limit);
+  const order = (await ids.execute()).map((r) => r.id);
+  for (let i = 0; i < order.length; i += PAGE) {
+    const page = order.slice(i, i + PAGE);
+    const rows = await trx
+      .selectFrom("app.notes")
+      .innerJoin("app.note_revisions", (j) =>
+        j
+          .onRef("app.note_revisions.note_id", "=", "app.notes.id")
+          .onRef("app.note_revisions.revision", "=", "app.notes.head_revision"),
+      )
+      .select([...NOTE_COLUMNS, "body", "ciphertext", "nonce"])
+      .where("id", "in", page)
+      .where("deleted_at", "is", null)
+      .execute();
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    for (const id of page) {
+      const r = byId.get(id);
+      // Deleted, or saved without its revision yet, since the ids were read.
+      if (r === undefined) continue;
+      yield { row: r, text: await textOf(r, r.head_revision, r, dek) };
+    }
+  }
+}
+
+// Arbitrary, distinct from the audit and migration lock keys.
+const PERSONAL_LOCK = 7_301_016;
+
+/**
+ * Refuses `path` when another of the owner's notes has it. The lock, held to
+ * commit, makes one personal path write per owner at a time, since no index
+ * can see an encrypted path.
+ */
+async function claimPath(
+  trx: Tx,
+  ownerId: string,
+  dek: Buffer,
+  path: string,
+  self?: string,
+): Promise<void> {
+  await sql`select pg_advisory_xact_lock(${PERSONAL_LOCK}, hashtext(${ownerId}))`.execute(
+    trx,
+  );
+  for await (const { row, text } of personalHeads(trx, ownerId, dek)) {
+    if (text.path === path && row.id !== self) throw new PathTakenError();
+  }
+}
+
 export async function listNotes(
   trx: Tx,
   actor: Actor,
   target: Target,
+  dek?: Buffer,
 ): Promise<NoteSummary[]> {
-  if (target.scope === "personal" || !decide(actor, "read", target)) {
-    throw new NotFoundError();
+  if (!decide(actor, "read", target)) throw new NotFoundError();
+  if (target.scope === "personal") {
+    if (dek === undefined) return keyMissing(trx, target.ownerId);
+    const notes: NoteSummary[] = [];
+    for await (const { row, text } of personalHeads(trx, target.ownerId, dek)) {
+      notes.push(summary(row, text));
+    }
+    return notes.sort((a, b) => (a.path < b.path ? -1 : 1));
   }
   const rows = await trx
     .selectFrom("app.notes")
@@ -219,25 +412,21 @@ export async function listNotes(
     .where("deleted_at", "is", null)
     .orderBy("path")
     .execute();
-  return rows.map(summary);
+  return rows.map((r) => summary(r, sharedFields(r)));
 }
 
 export async function getNote(
   trx: Tx,
   actor: Actor,
   id: string,
+  dek?: Buffer,
 ): Promise<NoteView> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
   }
-  const head = await trx
-    .selectFrom("app.note_revisions")
-    .select("body")
-    .where("note_id", "=", id)
-    .where("revision", "=", row.head_revision)
-    .executeTakeFirstOrThrow();
-  return { ...summary(row), body: head.body ?? "" };
+  const key = requireKey(row, dek);
+  return view(row, await readText(trx, row, row.head_revision, key));
 }
 
 export async function createNote(
@@ -245,11 +434,14 @@ export async function createNote(
   actor: Actor,
   target: Target,
   input: { path: string; title: string; body: string; tags?: string[] },
+  dek?: Buffer,
 ): Promise<NoteView> {
-  if (target.scope === "personal" || !decide(actor, "read", target)) {
-    throw new NotFoundError();
-  }
+  if (!decide(actor, "read", target)) throw new NotFoundError();
   if (!decide(actor, "write", target)) throw new ForbiddenError();
+  if (target.scope === "personal") {
+    if (dek === undefined) return keyMissing(trx, target.ownerId);
+    return createPersonal(trx, actor, target.ownerId, dek, input);
+  }
   const path = normalizePath(input.path);
   const size = sizeOf(input.body);
   const row = await trx
@@ -266,7 +458,38 @@ export async function createNote(
     .executeTakeFirstOrThrow()
     .catch(pathTaken);
   await insertRevision(trx, actor, row.id, 1, input.body, size);
-  return { ...summary(row), body: input.body };
+  return view(row, { ...sharedFields(row), body: input.body });
+}
+
+// The id is made here, not by the database, because the ciphertext is bound to it.
+async function createPersonal(
+  trx: Tx,
+  actor: Actor,
+  ownerId: string,
+  dek: Buffer,
+  input: { path: string; title: string; body: string; tags?: string[] },
+): Promise<NoteView> {
+  const text = {
+    path: normalizePath(input.path),
+    title: input.title,
+    tags: input.tags ?? [],
+    body: input.body,
+  };
+  sizeOf(text.body);
+  await claimPath(trx, ownerId, dek, text.path);
+  const row = await trx
+    .insertInto("app.notes")
+    .values({
+      id: randomUUID(),
+      scope: "personal",
+      owner_id: ownerId,
+      tier: "standard",
+      head_revision: 1,
+    })
+    .returning(NOTE_COLUMNS)
+    .executeTakeFirstOrThrow();
+  await insertSealed(trx, actor, row, 1, dek, text);
+  return view(row, text);
 }
 
 /**
@@ -285,11 +508,13 @@ export async function updateNote(
     body: string;
     tags?: string[];
   },
+  dek?: Buffer,
 ): Promise<NoteView> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
   }
+  const key = requireKey(row, dek);
   if (!decide(actor, "write", targetOf(row))) throw new ForbiddenError();
   const path = input.path === undefined ? undefined : normalizePath(input.path);
   const size = sizeOf(input.body);
@@ -299,10 +524,12 @@ export async function updateNote(
     .set({
       head_revision: revision,
       updated_at: sql`now()`,
-      ...(path !== undefined && { path }),
-      ...(input.title !== undefined && { title: input.title }),
-      // A SET expression reads the old row, so an omitted title is the stored one.
-      search: searchOf(input.title ?? sql.ref("title"), input.body),
+      ...(key === undefined && {
+        ...(path !== undefined && { path }),
+        ...(input.title !== undefined && { title: input.title }),
+        // A SET expression reads the old row, so an omitted title is the stored one.
+        search: searchOf(input.title ?? sql.ref("title"), input.body),
+      }),
     })
     .where("id", "=", id)
     .where("head_revision", "=", input.baseRevision)
@@ -311,10 +538,25 @@ export async function updateNote(
     .executeTakeFirst()
     .catch(pathTaken);
   if (moved === undefined) {
-    throw new StaleRevisionError(await getNote(trx, actor, id));
+    throw new StaleRevisionError(await getNote(trx, actor, id, key));
   }
-  await insertRevision(trx, actor, id, revision, input.body, size);
-  return { ...summary(moved), body: input.body };
+  if (key === undefined) {
+    await insertRevision(trx, actor, id, revision, input.body, size);
+    return view(moved, { ...sharedFields(moved), body: input.body });
+  }
+  // Omitted fields are the base revision's, which the head was until the update above.
+  const base = await readText(trx, moved, input.baseRevision, key);
+  const text = {
+    path: path ?? base.path,
+    title: input.title ?? base.title,
+    tags: input.tags ?? base.tags,
+    body: input.body,
+  };
+  if (text.path !== base.path) {
+    await claimPath(trx, String(moved.owner_id), key, text.path, id);
+  }
+  await insertSealed(trx, actor, moved, revision, key, text);
+  return view(moved, text);
 }
 
 /** Sets deleted_at. The revisions stay, and the database refuses a restore. */
@@ -322,11 +564,13 @@ export async function deleteNote(
   trx: Tx,
   actor: Actor,
   id: string,
+  dek?: Buffer,
 ): Promise<void> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
   }
+  requireKey(row, dek);
   if (!decide(actor, "write", targetOf(row))) throw new ForbiddenError();
   await trx
     .updateTable("app.notes")
@@ -340,11 +584,13 @@ export async function listRevisions(
   trx: Tx,
   actor: Actor,
   id: string,
+  dek?: Buffer,
 ): Promise<RevisionView[]> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
   }
+  requireKey(row, dek);
   const rows = await trx
     .selectFrom("app.note_revisions")
     .select(REVISION_COLUMNS)
@@ -359,17 +605,22 @@ export async function getRevision(
   actor: Actor,
   id: string,
   revision: number,
+  dek?: Buffer,
 ): Promise<RevisionView & { body: string }> {
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
   }
+  const key = requireKey(row, dek);
   const r = await trx
     .selectFrom("app.note_revisions")
-    .select([...REVISION_COLUMNS, "body"])
+    .select([...REVISION_COLUMNS, "body", "ciphertext", "nonce"])
     .where("note_id", "=", id)
     .where("revision", "=", revision)
     .executeTakeFirst();
   if (r === undefined) throw new NotFoundError();
-  return { ...revisionView(r), body: r.body ?? "" };
+  return {
+    ...revisionView(r),
+    body: (await textOf(row, revision, r, key)).body,
+  };
 }

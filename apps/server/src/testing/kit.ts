@@ -1,9 +1,14 @@
+import { createHash, randomBytes } from "node:crypto";
 import {
   type Actor,
+  type Caller,
   type Config,
   createAuditSink,
+  createUnlockStore,
   type KeyBus,
+  sealVerifier,
   sql,
+  type UnlockStore,
   withSystem,
 } from "@aios/core";
 import {
@@ -19,6 +24,7 @@ import { type Auth, createAuth } from "../auth/auth.js";
 import type { Mailer } from "../auth/mail.js";
 import type { ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
+import { callerOf as sessionCaller } from "../http/routes/personal.js";
 import type { AppEnv } from "../http/session.js";
 import { authMigrationsFor } from "../migrate-all.js";
 
@@ -55,7 +61,10 @@ export type Kit = {
   /** Feeds `deps.now` only. Better Auth and audit timestamps use the real clock. */
   clock: FakeClock;
   log: { lines: string[]; text(): string };
+  /** Records each drop, then passes it to `unlock`. */
   keyBus: KeyBus & { droppedSessions: string[]; droppedUsers: string[] };
+  /** The real store, on `clock`. */
+  unlock: UnlockStore;
   app: Hono<AppEnv>;
   /** Through `app`, with the user's cookies and a same-origin `Origin`; `null` sends none. */
   request(
@@ -128,7 +137,7 @@ export function signIn(
 
 export type BareDeps = Pick<
   Kit,
-  "deps" | "auth" | "clock" | "log" | "keyBus" | "mail"
+  "deps" | "auth" | "clock" | "log" | "keyBus" | "unlock" | "mail"
 >;
 
 /** `ServerDeps` with a recording log, a fake clock and a key bus, and no users or organization. */
@@ -150,6 +159,10 @@ export function makeBareDeps(
     },
   };
 
+  const unlock = createUnlockStore({
+    idleSeconds: config.personalIdleSeconds,
+    now: clock.now,
+  });
   const droppedSessions: string[] = [];
   const droppedUsers: string[] = [];
   const keyBus: Kit["keyBus"] = {
@@ -157,9 +170,11 @@ export function makeBareDeps(
     droppedUsers,
     dropSession: (id) => {
       droppedSessions.push(id);
+      unlock.dropSession(id);
     },
     dropUser: (id) => {
       droppedUsers.push(id);
+      unlock.dropUser(id);
     },
   };
 
@@ -194,6 +209,7 @@ export function makeBareDeps(
     db: ctx.db,
     auth,
     keyBus,
+    unlock,
     audit,
     ...withMail,
     now: clock.now,
@@ -205,6 +221,7 @@ export function makeBareDeps(
     clock,
     log: { lines, text: () => lines.join("\n") },
     keyBus,
+    unlock,
     mail,
   };
 }
@@ -368,6 +385,98 @@ export async function makeKit(
     teams,
     organizationId,
   };
+}
+
+let memberSeq = 0;
+
+/** A new member, with no global admin role unless `globalAdmin`, as an invited one has. Tests that change membership use these, so the kit's users stay as they are. */
+export async function newMember(
+  kit: Kit,
+  role: Actor["orgRole"],
+  globalAdmin = false,
+): Promise<TestUser> {
+  memberSeq += 1;
+  const email = `fresh-${memberSeq}@example.com`;
+  const password = `fresh-secret-${memberSeq}-xx`;
+  const { user } = await kit.auth.api.createUser({
+    body: {
+      email,
+      password,
+      name: `fresh ${memberSeq}`,
+      ...(globalAdmin && { role: "admin" as const }),
+    },
+  });
+  const member = await kit.auth.api.addMember({
+    body: { userId: user.id, role, organizationId: kit.organizationId },
+  });
+  if (member === null) throw new Error("kit: no member row");
+  const headers = await signIn(kit, email, password);
+  const session = await kit.auth.api.getSession({ headers });
+  if (session === null) throw new Error("kit: no session");
+  return {
+    id: user.id,
+    email,
+    password,
+    headers,
+    memberId: member.id,
+    actor: {
+      userId: user.id,
+      sessionId: session.session.id,
+      orgRole: role,
+      teamIds: [],
+    },
+  };
+}
+
+/** Whose key a session holds in `kit.unlock`. */
+export const callerOf = (user: Pick<TestUser, "actor">): Caller =>
+  sessionCaller(user.actor);
+
+/**
+ * A setup body for `dek` at the Argon2id floor. The server stores the client's
+ * wraps without opening them, so random bytes stand in for them.
+ */
+export async function personalSetupBody(dek: Buffer) {
+  const b64 = (b: Buffer) => b.toString("base64");
+  const { verifier, verifierNonce } = await sealVerifier(dek);
+  return {
+    clientWrappedDek: b64(randomBytes(60)),
+    kdfSalt: b64(randomBytes(16)),
+    kdfParams: { memoryKiB: 19456, iterations: 2, parallelism: 1 },
+    verifier: b64(verifier),
+    verifierNonce: b64(verifierNonce),
+    recovery: Array.from({ length: 8 }, () => ({
+      wrappedDek: b64(randomBytes(60)),
+      proofHash: b64(createHash("sha256").update(randomBytes(32)).digest()),
+    })),
+  };
+}
+
+/** Sets up `user`'s personal space over HTTP and returns its new data key. */
+export async function setupPersonal(
+  kit: Kit,
+  user: Pick<TestUser, "headers">,
+): Promise<{ dek: Buffer }> {
+  const dek = randomBytes(32);
+  const r = await kit.request(
+    user,
+    "POST",
+    "/api/personal/setup",
+    await personalSetupBody(dek),
+  );
+  if (r.status !== 204) throw new Error(`kit: setup failed: ${r.status}`);
+  return { dek };
+}
+
+export async function unlockAs(
+  kit: Kit,
+  user: Pick<TestUser, "headers">,
+  dek: Buffer,
+): Promise<void> {
+  const r = await kit.request(user, "POST", "/api/personal/unlock", {
+    dek: dek.toString("base64"),
+  });
+  if (r.status !== 204) throw new Error(`kit: unlock failed: ${r.status}`);
 }
 
 function parseOrgRole(role: string): Actor["orgRole"] {

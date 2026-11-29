@@ -203,6 +203,13 @@ export async function takeRecoveryWrap(
   return wrap;
 }
 
+/** Whether the user has set up a personal key. False too when the caller may not see the row. */
+export async function hasUserKey(trx: Tx, userId: string): Promise<boolean> {
+  const r = await sql`
+    select 1 from app.user_keys where user_id = ${userId}`.execute(trx);
+  return r.rows.length > 0;
+}
+
 export async function remainingRecoveryCodes(
   trx: Tx,
   userId: string,

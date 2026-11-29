@@ -13,7 +13,7 @@ forEachServerEngine("search route", (get) => {
   };
   const search = async (
     kit: Kit,
-    user: Kit["users"]["bob"] | null,
+    user: Pick<Kit["users"]["bob"], "headers"> | null,
     q: string,
   ) => {
     const r = await kit.request(
@@ -66,6 +66,16 @@ forEachServerEngine("search route", (get) => {
     }
     const r = await kit.request(kit.users.bob, "GET", "/api/search");
     expect([r.status, await r.json()]).toEqual([200, { shared: [] }]);
+  });
+
+  it("a signed-in non-member's search is 403 NOT_A_MEMBER", async () => {
+    const kit = get();
+    expect(await search(kit, kit.users.mallory, "pelicanmist")).toEqual({
+      status: 403,
+      body: {
+        error: { code: "NOT_A_MEMBER", message: "You are not a member" },
+      },
+    });
   });
 
   it("an anonymous search is 401", async () => {
