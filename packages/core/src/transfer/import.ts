@@ -84,18 +84,36 @@ function splitFrontMatter(body: string): { block?: string[]; rest: string } {
 /**
  * `title` from a `title: scalar` line. Every other line is skipped, and so is
  * a title whose value starts an anchor, alias, tag, block scalar or flow
- * collection, or continues on an indented line. Matching outer quotes are
- * dropped; nothing is unescaped.
+ * collection, opens a quote it does not close, or continues on the next
+ * indented line past any blank ones. A flow collection a line leaves open
+ * voids the block. Matching outer quotes are dropped; nothing is unescaped.
  */
 function frontMatterTitle(block: string[]): string | undefined {
   let title: string | undefined;
-  for (const [i, line] of block.entries()) {
+  // The last title line's value, until the next line that is not blank shows it does not continue.
+  let pending: string | undefined;
+  for (const line of block) {
+    if (/^[ \t]*$/.test(line)) continue;
+    // An open flow runs on to later lines, so a `title:` among them is not a key.
+    if (
+      /^(?:[^:#]*:|[ \t]*-)[ \t]+[[{]/.test(line) &&
+      !/[\]}]$/.test(line.trimEnd())
+    ) {
+      return undefined;
+    }
+    if (/^[ \t]/.test(line)) {
+      pending = undefined;
+      continue;
+    }
+    title = pending ?? title;
+    pending = undefined;
     const v = /^title:[ \t]+(\S(?:.*\S)?)[ \t]*$/.exec(line)?.[1];
     if (v === undefined || /^[&*!|>[{]/.test(v)) continue;
-    if (/^[ \t]/.test(block[i + 1] ?? "")) continue;
-    title = /^(".*"|'.*')$/.test(v) ? v.slice(1, -1) : v;
+    const quoted = /^(".*"|'.*')$/.test(v);
+    if (/^["']/.test(v) && !quoted) continue;
+    pending = quoted ? v.slice(1, -1) : v;
   }
-  return title;
+  return pending ?? title;
 }
 
 // A UTF-16 cut that does not split a surrogate pair.

@@ -207,6 +207,18 @@ describe("planImport", () => {
     expect(titleOf("---\ntitle: Hello\n  world\n---\n# Other")).toBe("Other");
   });
 
+  it.each([
+    ["an unclosed flow sequence", "aliases: [a,\ntitle: x]"],
+    ["an unclosed flow map", "a: {b: 1,\ntitle: x}"],
+    ["a quote that closes on a later line", 'title: "Hello\nworld"'],
+    ["a continuation after a blank line", "title: Hello\n\n  world"],
+  ])(
+    "front matter with %s gives no title, and the heading is used",
+    (_, fm) => {
+      expect(titleOf(`---\n${fm}\n---\n# Other`)).toBe("Other");
+    },
+  );
+
   it("a front matter line it cannot read is skipped, and the title is kept", () => {
     expect(titleOf("---\ntitle: Hello\ntags:\n- a\n---\n# Other")).toBe(
       "Hello",

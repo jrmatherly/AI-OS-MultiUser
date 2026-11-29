@@ -610,10 +610,31 @@ export async function updateNote(
 
 /**
  * Each of an owner's personal notes, by id, with its path at the head revision
- * it was read at. One import keeps it across its batches, and only while
+ * and nonce it was read at. One import keeps it across its batches, and only while
  * every batch that filled it has committed.
  */
-export type PathCache = Map<string, { path: string; revision: number }>;
+export type PathCache = Map<
+  string,
+  { path: string; revision: number; nonce: Uint8Array | null }
+>;
+
+/**
+ * Live notes with their head revision's nonce. A batch that rolled back can
+ * leave a revision number another writer then reuses, but not its nonce.
+ */
+const headNonces = (trx: Tx) =>
+  trx
+    .selectFrom("app.notes")
+    .innerJoin("app.note_revisions", (j) =>
+      j
+        .onRef("app.note_revisions.note_id", "=", "app.notes.id")
+        .onRef("app.note_revisions.revision", "=", "app.notes.head_revision"),
+    )
+    .select(["id", "head_revision", "nonce"])
+    .where("deleted_at", "is", null);
+
+const sameNonce = (a: Uint8Array | null, b: Uint8Array | null | undefined) =>
+  a !== null && b != null && Buffer.compare(a, b) === 0;
 
 /**
  * Brings `paths` to the owner's live notes, under the personal lock the
@@ -626,20 +647,24 @@ async function refreshPaths(
   dek: Buffer,
   paths: PathCache,
 ): Promise<void> {
-  const live = await trx
-    .selectFrom("app.notes")
-    .select(["id", "head_revision"])
+  const live = await headNonces(trx)
     .where("scope", "=", "personal")
     .where("owner_id", "=", ownerId)
-    .where("deleted_at", "is", null)
     .execute();
-  const heads = new Map(live.map((r) => [r.id, r.head_revision]));
+  const heads = new Map(live.map((r) => [r.id, r]));
   for (const [id, p] of paths) {
-    if (heads.get(id) !== p.revision) paths.delete(id);
+    const head = heads.get(id);
+    if (head?.head_revision !== p.revision || !sameNonce(p.nonce, head.nonce)) {
+      paths.delete(id);
+    }
   }
   const missing = live.filter((r) => !paths.has(r.id)).map((r) => r.id);
   for await (const { row, text } of openHeads(trx, missing, dek)) {
-    paths.set(row.id, { path: text.path, revision: row.head_revision });
+    paths.set(row.id, {
+      path: text.path,
+      revision: row.head_revision,
+      nonce: heads.get(row.id)?.nonce ?? null,
+    });
   }
 }
 
@@ -692,6 +717,7 @@ export async function saveByPath(
       heads.set(String(r.path), { id: r.id, revision: r.head_revision });
     }
   }
+  const written = new Map<string, string>();
   for (const n of notes) {
     const path = normalizePath(n.path);
     const head = heads.get(path);
@@ -719,8 +745,17 @@ export async function saveByPath(
       counts.created += 1;
     }
     heads.set(path, { id: saved.id, revision: saved.revision });
-    if (key !== undefined) {
-      paths.set(saved.id, { path, revision: saved.revision });
+    written.set(saved.id, path);
+  }
+  if (key !== undefined) {
+    for (const r of await headNonces(trx)
+      .where("id", "in", [...written.keys()])
+      .execute()) {
+      paths.set(r.id, {
+        path: written.get(r.id) as string,
+        revision: r.head_revision,
+        nonce: r.nonce,
+      });
     }
   }
   return counts;

@@ -246,6 +246,8 @@ forEachEngine(
       const out = await exportOf(alice, team("tc"));
       expect(out.count).toBe(1);
       expect(filesOf(out.zip)).toEqual({ "kept.md": "second" });
+      // The first local header's method: 0 is stored, not compressed.
+      expect([out.zip[8], out.zip[9]]).toEqual([0, 0]);
     });
 
     it("an export past 5,000 notes or 50 MiB is refused", async () => {
@@ -344,6 +346,50 @@ forEachEngine(
       expect(opened.count).toBe(2);
       const body = await as(alice, (trx) => getNote(trx, alice, b.id, dek));
       expect([body.path, body.body]).toEqual(["q/b2.md", "v"]);
+    });
+
+    it("a path cache reused after its batch rolled back saves each path to the note there", async () => {
+      const paths: PathCache = new Map();
+      const batch = (trx: Tx, names: string[]) =>
+        runImport(
+          trx,
+          alice,
+          mine,
+          planImport(names.map((p) => file(p, `at ${p}`))),
+          dek,
+          paths,
+        );
+      await as(alice, (trx) => batch(trx, ["r/p.md"]));
+      const [x] = (
+        await as(alice, (trx) => listNotes(trx, alice, mine, dek))
+      ).filter((n) => n.path === "r/p.md");
+      if (x === undefined) throw new Error("not saved");
+      // Revises x to revision 2 and rolls back, leaving that revision in the cache.
+      await expect(
+        as(alice, async (trx) => {
+          await batch(trx, ["r/p.md"]);
+          throw new Error("roll back");
+        }),
+      ).rejects.toThrow("roll back");
+      // Another writer saves x's revision 2 at a different path.
+      await as(alice, (trx) =>
+        updateNote(
+          trx,
+          alice,
+          x.id,
+          { baseRevision: 1, path: "r/q.md", body: "moved" },
+          dek,
+        ),
+      );
+      expect(
+        await as(alice, (trx) => batch(trx, ["r/p.md", "r/q.md"])),
+      ).toEqual({ created: 1, revised: 1 });
+      const live = (
+        await as(alice, (trx) => listNotes(trx, alice, mine, dek))
+      ).filter((n) => n.path.startsWith("r/"));
+      expect(live.map((n) => n.path).sort()).toEqual(["r/p.md", "r/q.md"]);
+      const moved = await as(alice, (trx) => getNote(trx, alice, x.id, dek));
+      expect([moved.path, moved.body]).toEqual(["r/q.md", "at r/q.md"]);
     });
 
     it("an export of a scope holding a 1 MiB heading built to backtrack is quick", async () => {
