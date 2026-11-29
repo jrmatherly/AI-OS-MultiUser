@@ -131,15 +131,14 @@ export async function appendAudit(
   checkTeamRow(data);
   // One writer at a time, so seq order is commit order and each row sees its predecessor.
   await sql`select pg_advisory_xact_lock(${LOCK_KEY})`.execute(trx);
-  const next = await sql<{ seq: string; head: Uint8Array | null }>`
-    select nextval('app.audit_log_seq_seq')::text as seq, app.audit_head() as head`.execute(
-    trx,
-  );
-  const r = next.rows[0];
-  if (r === undefined) throw new Error("audit: no sequence value");
-  const prev = r.head ?? GENESIS;
+  // The database refuses any other seq or prev_hash.
+  const head = (
+    await sql<{ seq: string; hash: Uint8Array }>`
+      select seq::text as seq, hash from app.audit_head()`.execute(trx)
+  ).rows[0];
+  const prev = head?.hash ?? GENESIS;
   const row: AuditRow = {
-    seq: Number(r.seq),
+    seq: head === undefined ? 1 : Number(head.seq) + 1,
     at: new Date(),
     type: event.type,
     actorId: event.actorId ?? null,

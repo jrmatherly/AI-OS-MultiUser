@@ -334,6 +334,21 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     expect(r?.rows).toEqual([{ note_id: note.alice }]);
   });
 
+  it("a revision's body and size cannot change", async () => {
+    for (const set of [
+      sql`body = 'plain', ciphertext = null, nonce = null, size = 999`,
+      sql`size = 2`,
+    ]) {
+      await expect(
+        rolledBack(u.alice, (trx) =>
+          sql`update app.note_revisions set ${set} where note_id = ${note.alice}`.execute(
+            trx,
+          ),
+        ),
+      ).rejects.toThrow(/cannot change/);
+    }
+  });
+
   it("revision 0 and a negative size are refused", async () => {
     for (const [revision, size] of [
       [0, 1],

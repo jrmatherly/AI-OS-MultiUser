@@ -6,7 +6,7 @@ import { sql, type Transaction } from "kysely";
 const statements = [
   sql`
     create table app.audit_log (
-      seq bigserial primary key,
+      seq bigint primary key,
       at timestamptz not null,
       type text not null,
       actor_id text,
@@ -25,23 +25,30 @@ const statements = [
     using ((select app.org_roles()) && array['owner', 'admin']
       or app.in_team(data->>'teamId'))`,
   // An append chains onto the newest row, which the read policy may hide from
-  // the appender. This returns only that row's hash, and aios_owner bypasses
-  // row-level security.
+  // the appender. This returns only that row's seq and hash, or no row, and
+  // aios_owner bypasses row-level security.
   sql`
-    create function app.audit_head() returns bytea
+    create function app.audit_head() returns table (seq bigint, hash bytea)
     language sql stable security definer set search_path = ''
-    as $$ select hash from app.audit_log order by seq desc limit 1 $$`,
+    as $$ select a.seq, a.hash from app.audit_log a order by a.seq desc limit 1 $$`,
   sql`revoke execute on function app.audit_head() from public`,
   sql`grant execute on function app.audit_head() to aios_app`,
-  // appendAudit holds a lock, so the head is stable here. The unique index
-  // refuses a second row on the same head that slips past without the lock.
-  // The zero bytes are GENESIS in audit.ts.
+  // A row takes the next seq after the head and the head's hash, so no insert
+  // can leave a head the next append cannot follow. appendAudit holds a lock,
+  // so the head is stable here; the primary key and the unique index refuse a
+  // second row on the same head that skips the lock. The zero bytes are
+  // GENESIS in audit.ts.
   sql`
     create function app.audit_chains() returns trigger
     language plpgsql security invoker set search_path = ''
-    as $$ begin
-      if new.prev_hash is distinct from
-        coalesce(app.audit_head(), decode(repeat('00', 32), 'hex')) then
+    as $$ declare
+      head_seq bigint;
+      head_hash bytea;
+    begin
+      select h.seq, h.hash into head_seq, head_hash from app.audit_head() h;
+      if (head_seq is not null and new.seq is distinct from head_seq + 1)
+        or new.prev_hash is distinct from
+          coalesce(head_hash, decode(repeat('00', 32), 'hex')) then
         raise exception 'An audit row must chain onto the head of the log';
       end if;
       return new;
@@ -50,8 +57,6 @@ const statements = [
     create trigger audit_chains before insert on app.audit_log
     for each row execute function app.audit_chains()`,
   sql`grant select, insert on app.audit_log to aios_app`,
-  // The application draws seq itself, because the hash covers it.
-  sql`grant usage on sequence app.audit_log_seq_seq to aios_app`,
 ];
 
 export async function up(trx: Transaction<unknown>): Promise<void> {

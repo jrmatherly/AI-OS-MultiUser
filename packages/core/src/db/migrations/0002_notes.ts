@@ -98,8 +98,10 @@ const statements = [
       if new.note_id is distinct from old.note_id
         or new.revision is distinct from old.revision
         or new.author_id is distinct from old.author_id
-        or new.created_at is distinct from old.created_at then
-        raise exception 'A revision''s note, number, author and time cannot change';
+        or new.created_at is distinct from old.created_at
+        or new.body is distinct from old.body
+        or new.size is distinct from old.size then
+        raise exception 'A revision''s note, number, author, time, body and size cannot change';
       end if;
       return new;
     end $$`,

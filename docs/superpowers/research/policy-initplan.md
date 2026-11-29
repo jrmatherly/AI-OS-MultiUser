@@ -1,6 +1,6 @@
 # Policy functions as an InitPlan: measurement
 
-Date: 2026-11-29. Task 12b, step 4. Ran it: every number below came from the script at the end of this page.
+Date: 2026-11-29. Task 12b, step 4. Ran it: the numbers below came from the script at the end of this page, except the independent re-run, which a reviewer made with the same method.
 
 ## Question
 
@@ -8,18 +8,24 @@ The row-level security policies of migrations 0002 and 0004 called `app.current_
 
 ## Result
 
-Kept. The plan moved each call to an `InitPlan`, and every median dropped by more than its run-to-run spread.
+Kept, on the strength of the notes reads and the admin's audit read. In every run the plan moved each call to an `InitPlan`, and those three reads dropped from 95-210 ms to 3-5 ms, far beyond any spread.
 
-| Reader | Query | Before: median (spread) | After: median (spread) |
-|---|---|---|---|
-| member, role `member` | `select count(*) from app.notes` | 94.994 ms (3.791) | 3.530 ms (0.798) |
-| admin, role `admin` | `select count(*) from app.notes` | 124.905 ms (20.535) | 3.404 ms (0.085) |
-| member, role `member` | `select count(*) from app.audit_log` | 1491.748 ms (211.207) | 1261.603 ms (103.651) |
-| admin, role `admin` | `select count(*) from app.audit_log` | 192.409 ms (7.223) | 4.694 ms (0.077) |
+The member's audit read gained little, and the gain is noisy between sessions. In run 1 of the independent re-run it dropped by less than the spread. That read is dominated by the per-row `app.in_team(data->>'teamId')` call, which takes a column and which this task leaves as it is.
 
-Execution time from `explain (analyze, buffers)`, one warm-up run and then five, median and spread (largest minus smallest) of the five. Before and after ran in one session with the same settings and the same rows, with the policies changed by `alter policy` in between.
+Medians in ms, spread (largest minus smallest of five runs) in brackets:
 
-Raw runs, in milliseconds:
+| Reader | Query | Run A (first) | Run B (script as below) | Independent re-run |
+|---|---|---|---|---|
+| member, role `member` | `count(*)` on `app.notes` | 94.994 (3.791) → 3.530 (0.798) | 105.348 (26.048) → 3.937 (0.252) | 103.0 (6.0) → 3.29 (0.12) |
+| admin, role `admin` | `count(*)` on `app.notes` | 124.905 (20.535) → 3.404 (0.085) | 103.534 (11.939) → 3.783 (0.182) | 103.1 (5.1) → 3.38 (0.16) |
+| admin, role `admin` | `count(*)` on `app.audit_log` | 192.409 (7.223) → 4.694 (0.077) | 206.352 (27.148) → 5.204 (0.469) | 193.7 (12.6) → 4.65 (0.22) |
+| member, role `member` | `count(*)` on `app.audit_log` | 1491.748 (211.207) → 1261.603 (103.651) | 1583.057 (159.706) → 1288.749 (137.896) | run 1: 1529.8 (231) → 1411.1 (269); run 2: 1586.8 (51) → 1239.2 (21) |
+
+Each figure is the execution time of one `count(*)` over 50,000 cached rows inside `explain (analyze, buffers)`, after one warm-up run, on stub auth tables, in a laptop container. They are not a production workload. Before and after ran in one session with the same settings and rows, with the policies set by `alter policy` in between.
+
+Run A was made before the migrations held the rewrite, so its "before" was the migration's own text. Run B is the script below, which sets both policy texts itself, so it measures the same pair at any commit.
+
+Raw runs of Run A, in ms:
 
 | Reader, table | Before | After |
 |---|---|---|
@@ -28,7 +34,14 @@ Raw runs, in milliseconds:
 | admin, notes | 134.070, 124.905, 113.535, 122.716, 125.150 | 3.381, 3.417, 3.419, 3.404, 3.334 |
 | admin, audit_log | 197.413, 193.947, 192.409, 190.198, 190.190 | 4.721, 4.694, 4.671, 4.644, 4.696 |
 
-A second run on a fresh database, migrated with the rewritten 0002 and 0004 as committed, planned all four queries with an `InitPlan`: member notes 4.035 ms (0.172), member audit_log 1300.778 ms (162.089), admin notes 3.332 ms (0.026), admin audit_log 4.644 ms (0.113).
+Raw runs of Run B, in ms:
+
+| Reader, table | Before | After |
+|---|---|---|
+| member, notes | 111.198, 128.338, 105.348, 105.102, 102.290 | 4.044, 3.792, 3.937, 3.934, 4.017 |
+| member, audit_log | 1655.198, 1583.057, 1690.558, 1547.556, 1530.852 | 1268.444, 1270.493, 1288.749, 1406.340, 1335.871 |
+| admin, notes | 102.033, 102.608, 113.972, 108.891, 103.534 | 3.811, 3.629, 3.783, 3.711, 3.804 |
+| admin, audit_log | 185.605, 210.323, 191.909, 212.753, 206.352 | 5.204, 5.321, 5.087, 4.967, 5.436 |
 
 ## Where the function sits in the plan
 
@@ -37,29 +50,30 @@ A second run on a fresh database, migrated with the rewritten 0002 and 0004 as c
 
 ## What limits the number
 
-- It measures per-row function overhead, not a production workload: 50,000 rows, all in shared buffers, on a laptop container. Measured on this machine only: PostgreSQL 18.7 (Debian, aarch64) in a local `postgres:18` container on an Apple M3 Pro.
+- It measures per-row function overhead in one `count(*)`, not a production workload: 50,000 rows, all in shared buffers, on a laptop container. Runs A and B were measured on one machine only: PostgreSQL 18.7 (Debian, aarch64) in a local `postgres:18` container on an Apple M3 Pro.
 - Schema `auth` held the core test stubs, with no index on `auth.member`. Better Auth's real tables have other indexes, so the per-call cost before the rewrite would differ. The rewrite removes the calls, so the direction holds.
-- A member who is not an admin still pays about 25 µs per audit row after the rewrite. That cost is `app.in_team(data->>'teamId')`, which takes a column and stays in the row filter as the brief says. The member's audit read dropped only by the share `app.org_roles()` had (230 ms, larger than the 211 ms spread before and the 104 ms after). Closing the rest needs a different policy shape, such as the reader's team ids computed once and compared with `= any(...)`. Not done here.
+- A member who is not an admin still pays about 25 µs per audit row after the rewrite. That cost is `app.in_team(data->>'teamId')`, which stays in the row filter. The member's audit read drops only by the share `app.org_roles()` had, which is small against the run-to-run noise. Closing the rest needs a different policy shape, such as the reader's team ids computed once and compared with `= any(...)`. Not done here.
 - Every audit row in the seed had empty `data`, so no row was team-visible and the member's count was 0.
 
 ## Commands
 
-Run from the repository root after `pnpm --filter @aios/core build`, against the test server's superuser URL. The script creates a database named `policy_initplan_<uuid>`, migrates it with `migrate` from `@aios/core` and the core stub auth tables, seeds as `aios_owner`, measures as `aios_app` with `app.user_id` set to a member, and drops the database in `finally`.
+Run from the repository root after `pnpm --filter @aios/core build`, against the test server's superuser URL. The script creates a database named `policy_initplan_<uuid>`, migrates it with `migrate` from `@aios/core` and the core stub auth tables, seeds as `aios_owner`, sets the policies to their pre-Task-12b text, measures as `aios_app` with `app.user_id` set to a member and then an admin, sets the policies to the scalar-subquery text, measures again, and drops the database in `finally`. The `alter policy` statements run inside that throwaway database only.
 
 ```sh
 node measure.mjs "$PWD" postgres://postgres:test@localhost:54329/postgres > measure.json
 ```
 
-The seed, as `aios_owner` (the audit rows through the head check, each chaining onto the last):
+The seed, as `aios_owner` (the audit rows through the head check, each at the next seq and chaining onto the last):
 
 ```sql
 insert into app.notes (scope, path, title, head_revision)
   select 'org', 'n' || g || '.md', 'N', 1 from generate_series(1, 50000) g;
-do $$ declare h bytea; begin
+do $$ declare s bigint; h bytea; begin
   for i in 1..50000 loop
-    h := coalesce(app.audit_head(), decode(repeat('00', 32), 'hex'));
+    select a.seq, a.hash into s, h from app.audit_head() a;
+    h := coalesce(h, decode(repeat('00', 32), 'hex'));
     insert into app.audit_log (seq, at, type, data, prev_hash, hash)
-    values (nextval('app.audit_log_seq_seq'), now(), 'import', '{}', h, sha256(h));
+    values (coalesce(s, 0) + 1, now(), 'import', '{}', h, sha256(h));
   end loop; end $$;
 analyze app.notes;
 analyze app.audit_log;
@@ -67,7 +81,7 @@ analyze app.audit_log;
 
 ## Plans
 
-One run of each, from the first measurement.
+One run of each, from Run A.
 
 ### Before, member user, app.notes
 
@@ -226,11 +240,12 @@ try {
   await q(`set role aios_owner`);
   await q(`insert into app.notes (scope, path, title, head_revision)
     select 'org', 'n' || g || '.md', 'N', 1 from generate_series(1, 50000) g`);
-  await q(`do $$ declare h bytea; begin
+  await q(`do $$ declare s bigint; h bytea; begin
     for i in 1..50000 loop
-      h := coalesce(app.audit_head(), decode(repeat('00', 32), 'hex'));
+      select a.seq, a.hash into s, h from app.audit_head() a;
+      h := coalesce(h, decode(repeat('00', 32), 'hex'));
       insert into app.audit_log (seq, at, type, data, prev_hash, hash)
-      values (nextval('app.audit_log_seq_seq'), now(), 'import', '{}', h, sha256(h));
+      values (coalesce(s, 0) + 1, now(), 'import', '{}', h, sha256(h));
     end loop; end $$`);
   await q(`analyze app.notes`);
   await q(`analyze app.audit_log`);
@@ -268,20 +283,29 @@ try {
     out[label] = result;
   };
 
+  // The policies as the migrations wrote them before Task 12b (`call` bare)
+  // and after it (`call` in a scalar subquery). Both are set here, so the
+  // script measures the same pair whatever the built migrations hold.
+  const setPolicies = async (call) => {
+    const uid = call("app.current_user_id()");
+    const roles = call("app.org_roles()");
+    await q("set role aios_owner");
+    for (const s of [
+      `alter policy org_read on app.notes using (scope = 'org' and ${call("app.is_member()")})`,
+      `alter policy org_insert on app.notes with check (scope = 'org' and ${roles} && array['owner', 'admin', 'editor'])`,
+      `alter policy org_update on app.notes using (scope = 'org' and ${roles} && array['owner', 'admin', 'editor'])`,
+      `alter policy personal_read on app.notes using (scope = 'personal' and owner_id = ${uid})`,
+      `alter policy personal_insert on app.notes with check (scope = 'personal' and owner_id = ${uid})`,
+      `alter policy personal_update on app.notes using (scope = 'personal' and owner_id = ${uid})`,
+      `alter policy audit_read on app.audit_log using (${roles} && array['owner', 'admin'] or app.in_team(data->>'teamId'))`,
+    ])
+      await q(s);
+    await q("reset role");
+  };
+
+  await setPolicies((f) => f);
   await measure("before");
-  // Owner-made, as the migrations do; the same session runs both sets.
-  await q("set role aios_owner");
-  for (const s of [
-    `alter policy org_read on app.notes using (scope = 'org' and (select app.is_member()))`,
-    `alter policy org_insert on app.notes with check (scope = 'org' and (select app.org_roles()) && array['owner', 'admin', 'editor'])`,
-    `alter policy org_update on app.notes using (scope = 'org' and (select app.org_roles()) && array['owner', 'admin', 'editor'])`,
-    `alter policy personal_read on app.notes using (scope = 'personal' and owner_id = (select app.current_user_id()))`,
-    `alter policy personal_insert on app.notes with check (scope = 'personal' and owner_id = (select app.current_user_id()))`,
-    `alter policy personal_update on app.notes using (scope = 'personal' and owner_id = (select app.current_user_id()))`,
-    `alter policy audit_read on app.audit_log using ((select app.org_roles()) && array['owner', 'admin'] or app.in_team(data->>'teamId'))`,
-  ])
-    await q(s);
-  await q("reset role");
+  await setPolicies((f) => `(select ${f})`);
   await measure("after");
   await c.end();
 } finally {

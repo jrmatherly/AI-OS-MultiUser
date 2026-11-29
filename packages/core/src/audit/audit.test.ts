@@ -34,6 +34,35 @@ forEachEngine(
   "audit log",
   (ctx) => {
     const verify = () => withUser(ctx.db, "ann", verifyAuditChain);
+    const whole = async () => {
+      const r = await verify();
+      if (!r.ok) throw new Error("chain broken before the test");
+      return r;
+    };
+    // Read as the owner, so it does not depend on app.audit_head().
+    const head = async () => {
+      const r = await asOwner(
+        ctx.db,
+        sql<{ seq: string; hash: Uint8Array }>`
+          select seq::text as seq, hash from app.audit_log
+          order by audit_log.seq desc limit 1`,
+      );
+      const h = r.rows[0];
+      if (h === undefined) throw new Error("empty log");
+      return h;
+    };
+    const rawInsert = (seq: bigint, prev: Uint8Array) =>
+      asRawApp(
+        ctx.db,
+        sql`
+          insert into app.audit_log (seq, at, type, prev_hash, hash)
+          values (${seq.toString()}::bigint, now(), 'import', ${prev}, ${randomBytes(32)})`,
+      );
+    // After a refused insert, the next append still lands and chains.
+    const appendStillWorks = async (before: { count: number }) => {
+      await withSystem(ctx.db, (trx) => appendAudit(trx, { type: "import" }));
+      expect(await verify()).toEqual({ ok: true, count: before.count + 1 });
+    };
 
     it("the first append on an empty log is accepted", async () => {
       await withSystem(ctx.db, (trx) =>
@@ -42,7 +71,8 @@ forEachEngine(
       expect(await verify()).toEqual({ ok: true, count: 1 });
     });
 
-    it("the chain verifies after three appends", async () => {
+    it("two appends in one transaction keep the chain whole", async () => {
+      const before = await whole();
       await withSystem(ctx.db, async (trx) => {
         await appendAudit(trx, {
           type: "invite.created",
@@ -51,7 +81,7 @@ forEachEngine(
         });
         await appendAudit(trx, { type: "sign-in", actorId: "carol" });
       });
-      expect(await verify()).toEqual({ ok: true, count: 3 });
+      expect(await verify()).toEqual({ ok: true, count: before.count + 2 });
     });
 
     it("an invitation row's log line leaves out the invitation id, and the stored row keeps it", async () => {
@@ -166,18 +196,30 @@ forEachEngine(
     });
 
     it("a row that does not chain onto the head is refused", async () => {
-      const before = await verify();
-      if (!before.ok) throw new Error("chain broken before the test");
+      const before = await whole();
+      const h = await head();
       await expect(
-        asRawApp(
-          ctx.db,
-          sql`
-            insert into app.audit_log (seq, at, type, prev_hash, hash)
-            values (nextval('app.audit_log_seq_seq'), now(), 'import',
-              ${randomBytes(32)}, ${randomBytes(32)})`,
-        ),
+        rawInsert(BigInt(h.seq) + 1n, randomBytes(32)),
       ).rejects.toThrow(/chain onto the head/);
       expect(await verify()).toEqual(before);
+      await appendStillWorks(before);
+    });
+
+    it("a row below the head is refused, even with the head's hash", async () => {
+      const before = await whole();
+      await expect(rawInsert(0n, (await head()).hash)).rejects.toThrow(
+        /chain onto the head/,
+      );
+      await appendStillWorks(before);
+    });
+
+    it("a row far above the head is refused, even with the head's hash", async () => {
+      const before = await whole();
+      const h = await head();
+      await expect(
+        rawInsert(BigInt(h.seq) + 1_000_000_000_000n, h.hash),
+      ).rejects.toThrow(/chain onto the head/);
+      await appendStillWorks(before);
     });
 
     it("two rows cannot share a previous hash", async () => {
@@ -188,8 +230,9 @@ forEachEngine(
           ctx.db,
           sql`
             insert into app.audit_log (seq, at, type, prev_hash, hash)
-            select nextval('app.audit_log_seq_seq'), now(), 'import', h.head, h.head
-            from (select app.audit_head() as head) h, generate_series(1, 2)`,
+            select h.seq + g, now(), 'import', h.hash, h.hash
+            from (select seq, hash from app.audit_log order by seq desc limit 1) h,
+              generate_series(1, 2) g`,
         ),
       ).rejects.toThrow(/audit_log_prev_hash_key/);
     });

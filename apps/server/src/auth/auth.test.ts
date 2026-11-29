@@ -426,7 +426,6 @@ forEachEngine(
           note_revisions: write,
           bootstrap_state: ["SELECT", "UPDATE"],
           audit_log: ["INSERT", "SELECT"],
-          audit_log_seq_seq: ["USAGE"],
         },
       });
     });
