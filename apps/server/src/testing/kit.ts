@@ -211,7 +211,7 @@ export async function makeKit(
     string
   >;
 
-  // Organization creation closes when bootstrap completes, so it comes first.
+  // Organization creation is always closed to session callers; this server-side call is how bootstrap makes it.
   const org = await auth.api.createOrganization({
     body: { name: "Example", slug: "example", userId: ids.owner },
   });

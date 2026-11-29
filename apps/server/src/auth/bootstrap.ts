@@ -2,7 +2,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendAudit, sql, withSystem } from "@aios/core";
 import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
-import { bootstrapDone, MIN_PASSWORD_LENGTH } from "./auth.js";
+import {
+  bootstrapDone,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from "./auth.js";
 
 const TOKEN_TTL_MS = 60 * 60_000;
 
@@ -48,7 +52,10 @@ const hashOf = (token: string) =>
 /** The first field that fails, or undefined. */
 function invalidField(admin: Admin): keyof Admin | undefined {
   if (!z.email().safeParse(admin.email.toLowerCase()).success) return "email";
-  if (admin.password.length < MIN_PASSWORD_LENGTH) return "password";
+  const { length } = admin.password;
+  if (length < MIN_PASSWORD_LENGTH || length > MAX_PASSWORD_LENGTH) {
+    return "password";
+  }
   if (admin.name.trim() === "") return "name";
   if (admin.organizationName.trim() === "") return "organizationName";
   return undefined;
@@ -218,8 +225,11 @@ async function finish(
   };
   try {
     await once();
-  } catch {
-    // Start-up recovery covers a second failure.
+  } catch (e) {
+    // The name only: a message could carry values. Start-up recovery covers a second failure.
+    deps.log(
+      `warning: finishing bootstrap failed (${e instanceof Error ? e.name : "unknown"}); retrying once`,
+    );
     await once();
   }
 }

@@ -214,6 +214,36 @@ fresh(
 );
 
 fresh(
+  "a password over the maximum is refused and the token is still usable",
+  async (b) => {
+    const token = await tokenOf(b);
+    await expect(
+      completeWithToken(b.deps, { ...ADMIN, token, password: "p".repeat(129) }),
+    ).rejects.toMatchObject({ code: "INVALID", field: "password" });
+    await completeWithToken(b.deps, {
+      ...ADMIN,
+      token,
+      password: "p".repeat(128),
+    });
+    expect(await bootstrapDone(b.deps.db)).toBe(true);
+  },
+);
+
+fresh(
+  "an over-long deploy-time password fails start-up naming the variable and creating no user",
+  async (b) => {
+    const failed = await prepareBootstrap(b.deps).catch((e: unknown) => e);
+    expect(failed).toMatchObject({ code: "INVALID" });
+    const message = failed instanceof Error ? failed.message : "";
+    expect(message).toContain("BOOTSTRAP_ADMIN_PASSWORD");
+    expect(message).not.toContain("q".repeat(129));
+    expect(await countUsers(b)).toBe(0);
+    expect(await bootstrapDone(b.deps.db)).toBe(false);
+  },
+  { bootstrap: { email: DEPLOY.email, password: "q".repeat(129) } },
+);
+
+fresh(
   "bootstrap completes with password sign-in turned off",
   async (b) => {
     await completeWithToken(b.deps, { token: await tokenOf(b), ...ADMIN });
