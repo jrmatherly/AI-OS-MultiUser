@@ -183,6 +183,38 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     expect(r.rows).toEqual([]);
   });
 
+  it("alice's delete of her t1 note affects 0 rows and keeps its revisions", async () => {
+    const r = await as(
+      u.alice,
+      sql`delete from app.notes where id = ${note.t1} returning id`,
+    );
+    expect(r.rows).toEqual([]);
+    const left = await asOwner(
+      ctx.db,
+      sql<{
+        n: number;
+      }>`select count(*)::int as n from app.note_revisions where note_id = ${note.t1}`,
+    );
+    expect(left.rows).toEqual([{ n: 1 }]);
+  });
+
+  it("alice's delete of her own personal note affects 0 rows", async () => {
+    const r = await as(
+      u.alice,
+      sql`delete from app.notes where id = ${note.alice} returning id`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+
+  it("alice can soft-delete her t1 note", async () => {
+    const r = await rolledBack(u.alice, (trx) =>
+      sql`update app.notes set deleted_at = now() where id = ${note.t1} returning id`.execute(
+        trx,
+      ),
+    );
+    expect(r?.rows).toEqual([{ id: note.t1 }]);
+  });
+
   it("bob cannot read alice's revisions by note id", async () => {
     const r = await as(
       u.bob,

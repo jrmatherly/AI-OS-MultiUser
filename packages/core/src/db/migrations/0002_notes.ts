@@ -90,19 +90,35 @@ const statements = [
   sql`alter table app.notes force row level security`,
   sql`alter table app.note_revisions enable row level security`,
   sql`alter table app.note_revisions force row level security`,
-  // Permissive policies, so a row passes if any one does. A "for all" policy
-  // also grants select, which is harmless: each writer here is also a reader.
+  // Permissive policies, so a row passes if any one does. There is no delete
+  // policy: a delete affects 0 rows, so revisions cannot be removed by cascade.
+  // Notes are soft-deleted through deleted_at.
   sql`
     create policy org_read on app.notes for select
     using (scope = 'org' and app.is_member())`,
   sql`
-    create policy org_write on app.notes for all
+    create policy org_insert on app.notes for insert
+    with check (scope = 'org' and app.org_roles() && array['owner', 'admin', 'editor'])`,
+  sql`
+    create policy org_update on app.notes for update
     using (scope = 'org' and app.org_roles() && array['owner', 'admin', 'editor'])`,
   sql`
-    create policy team_all on app.notes for all
+    create policy team_read on app.notes for select
     using (scope = 'team' and app.in_team(team_id))`,
   sql`
-    create policy personal_all on app.notes for all
+    create policy team_insert on app.notes for insert
+    with check (scope = 'team' and app.in_team(team_id))`,
+  sql`
+    create policy team_update on app.notes for update
+    using (scope = 'team' and app.in_team(team_id))`,
+  sql`
+    create policy personal_read on app.notes for select
+    using (scope = 'personal' and owner_id = app.current_user_id())`,
+  sql`
+    create policy personal_insert on app.notes for insert
+    with check (scope = 'personal' and owner_id = app.current_user_id())`,
+  sql`
+    create policy personal_update on app.notes for update
     using (scope = 'personal' and owner_id = app.current_user_id())`,
   // The subquery on app.notes runs under its policies, so a revision is visible
   // exactly when its note is.
