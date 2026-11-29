@@ -43,7 +43,10 @@ function asApp<T>(
     });
 }
 
-/** Test helper: runs `query` as `aios_owner`. Exported through `@aios/core/testing` only. */
+/**
+ * Runs `query` as `aios_owner`, which bypasses row-level security. Exported
+ * through `@aios/core/testing` only; in production code only `verifyAuditChain` uses it.
+ */
 export function asOwner<T>(
   db: Db,
   query: RawBuilder<T>,

@@ -1,0 +1,135 @@
+import { expect, it, vi } from "vitest";
+import { withSystem, withUser } from "../db/tx.js";
+import {
+  asOwner,
+  forEachEngine,
+  sql,
+  stubAuthTables,
+} from "../testing/index.js";
+import {
+  appendAudit,
+  createAuditSink,
+  listAudit,
+  verifyAuditChain,
+} from "./audit.js";
+
+// Carol is a member in team t1. Ann is an organization admin in no team.
+const seedAuth = async () => [
+  ...(await stubAuthTables()),
+  `insert into auth."user" (id, email) values
+     ('carol', 'carol@example.com'), ('ann', 'ann@example.com')`,
+  `insert into auth.member (id, "organizationId", "userId", role) values
+     ('m-carol', 'o1', 'carol', 'member'), ('m-ann', 'o1', 'ann', 'admin')`,
+  `insert into auth.team (id, "organizationId", name) values
+     ('t1', 'o1', 'Team 1'), ('t2', 'o1', 'Team 2')`,
+  `insert into auth."teamMember" (id, "teamId", "userId") values
+     ('tm-carol', 't1', 'carol')`,
+];
+
+forEachEngine(
+  "audit log",
+  (ctx) => {
+    it("the chain verifies after three appends", async () => {
+      await withSystem(ctx.db, async (trx) => {
+        await appendAudit(trx, { type: "bootstrap.completed", actorId: "ann" });
+        await appendAudit(trx, {
+          type: "invite.created",
+          actorId: "ann",
+          data: { role: "member", nested: { b: 1, a: [2, { d: 3, c: 4 }] } },
+        });
+        await appendAudit(trx, { type: "sign-in", actorId: "carol" });
+      });
+      expect(await verifyAuditChain(ctx.db)).toEqual({ ok: true, count: 3 });
+    });
+
+    it("an edited row breaks the chain at that row", async () => {
+      await asOwner(
+        ctx.db,
+        sql`update app.audit_log set data = data || '{"role": "owner"}' where seq = 2`,
+      );
+      try {
+        expect(await verifyAuditChain(ctx.db)).toEqual({
+          ok: false,
+          brokenAt: 2,
+        });
+      } finally {
+        await asOwner(
+          ctx.db,
+          sql`update app.audit_log set data = data || '{"role": "member"}' where seq = 2`,
+        );
+      }
+    });
+
+    it("the application role cannot update or delete", async () => {
+      await expect(
+        withSystem(ctx.db, (trx) =>
+          sql`update app.audit_log set type = 'export'`.execute(trx),
+        ),
+      ).rejects.toThrow(/permission denied/);
+      await expect(
+        withSystem(ctx.db, (trx) =>
+          sql`delete from app.audit_log`.execute(trx),
+        ),
+      ).rejects.toThrow(/permission denied/);
+    });
+
+    it("a member sees their own team's events and no others", async () => {
+      await withSystem(ctx.db, async (trx) => {
+        for (const teamId of ["t1", "t2"]) {
+          await appendAudit(trx, {
+            type: "team.member-added",
+            actorId: "ann",
+            subjectId: "carol",
+            data: { teamId },
+          });
+        }
+      });
+      const rows = await withUser(ctx.db, "carol", (trx) => listAudit(trx, {}));
+      expect(rows.map((r) => [r.type, r.data.teamId])).toEqual([
+        ["team.member-added", "t1"],
+      ]);
+    });
+
+    it("an organization admin sees every row", async () => {
+      const all = await asOwner(
+        ctx.db,
+        sql<{
+          seq: string;
+        }>`select seq::text from app.audit_log order by audit_log.seq`,
+      );
+      const rows = await withUser(ctx.db, "ann", (trx) =>
+        listAudit(trx, { limit: 1000 }),
+      );
+      expect(rows.map((r) => r.seq)).toEqual(
+        all.rows.map((r) => Number(r.seq)),
+      );
+      expect(rows.length).toBeGreaterThan(0);
+    });
+
+    it("twenty concurrent appends keep one unbroken chain", async () => {
+      const before = await verifyAuditChain(ctx.db);
+      if (!before.ok) throw new Error("chain broken before the test");
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) =>
+          withSystem(ctx.db, (trx) =>
+            appendAudit(trx, { type: "import", data: { i } }),
+          ),
+        ),
+      );
+      expect(await verifyAuditChain(ctx.db)).toEqual({
+        ok: true,
+        count: before.count + 20,
+      });
+    });
+
+    it("each append writes one JSON line", async () => {
+      const log = vi.fn();
+      await createAuditSink(ctx.db, log)({ type: "sign-in", actorId: "carol" });
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(log.mock.calls[0]?.[0])).toMatchObject({
+        type: "sign-in",
+      });
+    });
+  },
+  { authMigrations: seedAuth },
+);

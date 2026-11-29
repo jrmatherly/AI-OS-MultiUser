@@ -1,5 +1,15 @@
 export const VERSION = "0.1.0";
 
+export {
+  type AuditEvent,
+  type AuditRow,
+  type AuditSink,
+  type AuditType,
+  appendAudit,
+  createAuditSink,
+  listAudit,
+  verifyAuditChain,
+} from "./audit/audit.js";
 export { type Config, loadConfig } from "./config/config.js";
 export { ConfigError, isLocalhost, readEnv } from "./config/env.js";
 export { type OidcProvider, parseProviders } from "./config/providers.js";

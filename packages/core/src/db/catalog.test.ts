@@ -9,12 +9,14 @@ forEachEngine(
   (ctx) => {
     const all = ["DELETE", "INSERT", "SELECT", "UPDATE"];
     catalogSuite(ctx, {
-      definerFunctions: [],
+      definerFunctions: ["audit_head"],
       views: [],
       appGrants: {
         notes: all,
         note_revisions: all,
         bootstrap_state: ["SELECT", "UPDATE"],
+        audit_log: ["INSERT", "SELECT"],
+        audit_log_seq_seq: ["USAGE"],
       },
     });
   },

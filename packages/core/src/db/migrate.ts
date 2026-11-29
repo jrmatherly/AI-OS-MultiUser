@@ -5,6 +5,7 @@ import { type Db, handlesOf, openDatabase } from "./connect.js";
 import * as schemas from "./migrations/0001_schemas.js";
 import * as notes from "./migrations/0002_notes.js";
 import * as bootstrapState from "./migrations/0003_bootstrap_state.js";
+import * as auditLog from "./migrations/0004_audit_log.js";
 
 type Migration = [
   name: string,
@@ -16,6 +17,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0001_schemas", schemas.up],
   ["0002_notes", notes.up],
   ["0003_bootstrap_state", bootstrapState.up],
+  ["0004_audit_log", auditLog.up],
 ];
 
 const LOCK_KEY = 7_301_001;
