@@ -11,7 +11,13 @@ import {
 import { getMigrations } from "better-auth/db/migration";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { authMigrationsFor, migrateAll } from "../migrate-all.js";
-import { type Auth, createAuth } from "./auth.js";
+import {
+  type Auth,
+  createAuth,
+  FIND_MANY_LIMIT,
+  INVITATION_LIMIT,
+  MEMBERSHIP_LIMIT,
+} from "./auth.js";
 
 // Only the schema matters for migrations, and it does not depend on the engine.
 const config: Config = {
@@ -186,6 +192,17 @@ forEachEngine(
 
     it("creating the organization creates no team", () => {
       expect(teamsAfterOrg).toBe(0);
+    });
+
+    it("the organization's member and invitation limits are ours, not Better Auth's 100", () => {
+      const org = auth.options.plugins.find((p) => p.id === "organization");
+      expect(org?.options).toMatchObject({
+        membershipLimit: MEMBERSHIP_LIMIT,
+        invitationLimit: INVITATION_LIMIT,
+      });
+      expect(auth.options.advanced?.database?.defaultFindManyLimit).toBe(
+        FIND_MANY_LIMIT,
+      );
     });
 
     it("open sign-up is refused", async () => {

@@ -46,11 +46,21 @@ const USER_CHANGES = new Set([
   "/admin/ban-user",
 ]);
 
-/** Password changes enforce it, but `/admin/create-user` does not, so its callers check it themselves. */
+/**
+ * Better Auth's server-side user creation does not enforce the minimum, and
+ * enforces the maximum only inside its own call. Callers check both up front,
+ * so a refusal never follows a step that spent something (a bootstrap token,
+ * an invitation).
+ */
 export const MIN_PASSWORD_LENGTH = 12;
-
-/** `/admin/create-user` refuses a longer one only once creation has begun, so its callers check it first. */
 export const MAX_PASSWORD_LENGTH = 128;
+
+// Better Auth's defaults are 100 each, which would stop an organization at 100
+// people or 100 open invitations.
+export const MEMBERSHIP_LIMIT = 100_000;
+export const INVITATION_LIMIT = 1_000;
+/** A findMany with no limit returns at most this; Better Auth's default is 100. */
+export const FIND_MANY_LIMIT = 100_000;
 
 export async function bootstrapDone(db: Db): Promise<boolean> {
   const r = await withSystem(db, (trx) =>
@@ -145,6 +155,9 @@ export function createAuth(deps: {
     advanced: {
       ipAddress: { ipAddressHeaders: [config.clientIpHeader] },
       useSecureCookies: !isLocalhost(config.publicUrl),
+      // Otherwise listing teams or pending invitations stops at 100 rows, and
+      // removeTeam leaves a removed team on the 101st invitation.
+      database: { defaultFindManyLimit: FIND_MANY_LIMIT },
       // Mail goes out without being awaited, so its time cannot tell whether an
       // account exists. Better Auth logs a failed send.
       backgroundTasks: {
@@ -205,6 +218,8 @@ export function createAuth(deps: {
         // A team grants team-scope knowledge, so the creator joins none by default.
         teams: { enabled: true, defaultTeam: { enabled: false } },
         organizationLimit: 1,
+        membershipLimit: MEMBERSHIP_LIMIT,
+        invitationLimit: INVITATION_LIMIT,
         disableOrganizationDeletion: true,
         invitationExpiresIn: 604800,
         requireEmailVerificationOnInvitation: false,

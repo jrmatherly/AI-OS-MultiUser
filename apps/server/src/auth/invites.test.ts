@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { createServer, type Socket } from "node:net";
+import { expect, it, vi } from "vitest";
 import {
   countUsersWithEmail,
   expireInvitation,
@@ -11,6 +12,7 @@ import {
 import {
   acceptInviteWithPassword,
   createInvite,
+  InviteError,
   readInvite,
 } from "./invites.js";
 import { createMailer } from "./mail.js";
@@ -316,6 +318,66 @@ forEachServerEngine("invitations without SMTP", (get) => {
     await accept(kit, id);
     expect(await orgRoleOf(kit, email)).toBe("member");
   });
+  it("three simultaneous accepts of one link give one success and two INVALID", async () => {
+    const kit = get();
+    const email = "race@example.com";
+    const { id } = await createInvite(kit.deps, kit.users.admin, {
+      email,
+      role: "editor",
+    });
+    const results = await Promise.allSettled([
+      accept(kit, id),
+      accept(kit, id),
+      accept(kit, id),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const reasons = results.flatMap((r) =>
+      r.status === "rejected" ? [r.reason] : [],
+    );
+    expect(reasons).toHaveLength(2);
+    for (const reason of reasons) {
+      expect(reason).toBeInstanceOf(InviteError);
+      expect(reason).toMatchObject({ code: "INVALID" });
+    }
+    expect(await countUsersWithEmail(kit, email)).toBe(1);
+    expect(await orgRoleOf(kit, email)).toBe("editor");
+  });
+
+  it("a failed cleanup step does not hide the original error or skip the next step", async () => {
+    const kit = get();
+    const email = "cleanup-fails@example.com";
+    const { id } = await createInvite(kit.deps, kit.users.admin, {
+      email,
+      role: "member",
+    });
+    const { internalAdapter } = await kit.auth.$context;
+    const spy = vi
+      .spyOn(internalAdapter, "deleteUser")
+      .mockRejectedValueOnce(new TypeError("delete: down"));
+    const deps = {
+      ...kit.deps,
+      audit: async () => {
+        throw new Error("audit: down");
+      },
+    };
+    try {
+      await expect(
+        acceptInviteWithPassword(deps, {
+          id,
+          name: "Invitee",
+          password: PASSWORD,
+        }),
+      ).rejects.toThrow("audit: down");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(kit.log.lines).toContain(
+      "warning: invitation cleanup failed: TypeError",
+    );
+    expect(kit.log.text()).not.toContain("delete: down");
+    // The status revert still ran after the delete failed.
+    expect(await readInvite(kit.deps, id)).not.toBeNull();
+  });
 });
 
 forEachServerEngine(
@@ -420,4 +482,29 @@ it("createMailer's errors do not carry the SMTP password", async () => {
   expect(
     JSON.stringify(error, Object.getOwnPropertyNames(error)),
   ).not.toContain("smtp-password-xyz");
+});
+
+it("createMailer gives up on a host that accepts and never speaks", async () => {
+  const sockets: Socket[] = [];
+  const server = createServer((socket) => {
+    sockets.push(socket);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port =
+    typeof address === "object" && address !== null ? address.port : 0;
+  const mailer = createMailer(
+    { url: `smtp://127.0.0.1:${port}`, from: "aios@example.com" },
+    200,
+  );
+  const started = Date.now();
+  try {
+    await expect(
+      mailer.send({ to: "x@example.com", subject: "s", text: "t" }),
+    ).rejects.toBeInstanceOf(Error);
+    expect(Date.now() - started).toBeLessThan(200 + 1_500);
+  } finally {
+    for (const s of sockets) s.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

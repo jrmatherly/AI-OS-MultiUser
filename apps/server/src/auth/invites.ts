@@ -163,20 +163,29 @@ export async function acceptInviteWithPassword(
   const { email } = invitation;
   // The cleanup below deletes by the id createUser returns, so it can only ever
   // remove the account made here; an existing one is never touched.
-  const existing = await (await adapterOf(deps)).count({
-    model: "user",
-    where: [{ field: "email", value: email }],
-  });
-  if (existing > 0) throw new InviteError("INVALID");
+  const adapter = await adapterOf(deps);
+  const emailTaken = async () =>
+    (await adapter.count({
+      model: "user",
+      where: [{ field: "email", value: email }],
+    })) > 0;
+  if (await emailTaken()) throw new InviteError("INVALID");
 
-  const { user } = await deps.auth.api.createUser({
-    body: {
-      email,
-      password,
-      name,
-      data: { emailVerified: invitation.mailed === true },
-    },
-  });
+  let user: { id: string };
+  try {
+    ({ user } = await deps.auth.api.createUser({
+      body: {
+        email,
+        password,
+        name,
+        data: { emailVerified: invitation.mailed === true },
+      },
+    }));
+  } catch (e) {
+    // A concurrent accept of the same link won; its error names the constraint.
+    if (await emailTaken()) throw new InviteError("INVALID");
+    throw e;
+  }
   let accepted = false;
   try {
     const signedIn = await deps.auth.api.signInEmail({
@@ -198,18 +207,35 @@ export async function acceptInviteWithPassword(
     return mergeSetCookies(signedIn.headers, acceptedCall.headers);
   } catch (e) {
     // Its sessions, accounts, member and team rows go with it.
-    const { adapter, internalAdapter } = await deps.auth.$context;
-    await internalAdapter.deleteUser(user.id);
+    await cleanUp(deps, async () =>
+      (await deps.auth.$context).internalAdapter.deleteUser(user.id),
+    );
     if (accepted) {
-      await adapter.update({
-        model: "invitation",
-        where: [
-          { field: "id", value: invitation.id },
-          { field: "status", value: "accepted" },
-        ],
-        update: { status: "pending" },
-      });
+      await cleanUp(deps, () =>
+        adapter.update({
+          model: "invitation",
+          where: [
+            { field: "id", value: invitation.id },
+            { field: "status", value: "accepted" },
+          ],
+          update: { status: "pending" },
+        }),
+      );
     }
     throw e;
+  }
+}
+
+/** Runs one cleanup step; a failure is logged by name and never replaces the caller's error. */
+async function cleanUp(
+  deps: ServerDeps,
+  step: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await step();
+  } catch (c) {
+    deps.log(
+      `warning: invitation cleanup failed: ${c instanceof Error ? c.name : "unknown error"}`,
+    );
   }
 }
