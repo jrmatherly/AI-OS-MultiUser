@@ -46,6 +46,40 @@ forEachEngine(
       expect(await verify()).toEqual({ ok: true, count: 3 });
     });
 
+    it("an invitation row's log line leaves out the invitation id, and the stored row keeps it", async () => {
+      const lines: string[] = [];
+      const sink = createAuditSink(ctx.db, (l) => {
+        lines.push(l);
+      });
+      await sink({
+        type: "invite.created",
+        actorId: "ann",
+        subjectId: "inv-bearer-1",
+      });
+      await sink({
+        type: "invite.accepted",
+        actorId: "carol",
+        subjectId: "inv-bearer-1",
+      });
+      await sink({
+        type: "member.removed",
+        actorId: "ann",
+        subjectId: "carol",
+      });
+      expect(lines.join("\n")).not.toContain("inv-bearer-1");
+      expect(lines.map((l) => JSON.parse(l).subjectId)).toEqual([
+        undefined,
+        undefined,
+        "carol",
+      ]);
+      const stored = await asOwner(
+        ctx.db,
+        sql<{ subject_id: string }>`
+          select subject_id from app.audit_log where subject_id = 'inv-bearer-1'`,
+      );
+      expect(stored.rows).toHaveLength(2);
+    });
+
     it("an edited row breaks the chain at that row", async () => {
       await asOwner(
         ctx.db,

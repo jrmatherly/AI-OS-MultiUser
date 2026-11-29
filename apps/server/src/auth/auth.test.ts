@@ -341,11 +341,11 @@ forEachEngine(
 
     it("an administrator changing a user's email calls keyBus.dropUser", async () => {
       const user = await newUser("judy");
-      const r = await post("/admin/update-user", adminH, {
-        userId: user.id,
-        data: { email: "judy2@example.com" },
+      // Closed over HTTP, so the server-side call.
+      await auth.api.adminUpdateUser({
+        body: { userId: user.id, data: { email: "judy2@example.com" } },
+        headers: adminH,
       });
-      expect(r.status).toBe(200);
       expect(keyBus.dropUser).toHaveBeenCalledWith(user.id);
     });
 

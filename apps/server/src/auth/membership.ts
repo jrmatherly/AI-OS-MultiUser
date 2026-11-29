@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Actor } from "@aios/core";
 import type { ServerDeps } from "../deps.js";
+import { reservedForOwner } from "./access.js";
 
 export class MembershipError extends Error {
   constructor(readonly code: "FORBIDDEN" | "NOT_FOUND" | "LAST_OWNER") {
@@ -40,17 +41,11 @@ async function targetOf(
   }
   const target = await memberOf(deps, userId);
   if (target === null) throw new MembershipError("NOT_FOUND");
-  // An admin acts on members and editors only. One who reset an admin or a
-  // global admin could sign in as them, and from there reach the owner.
   if (!callerRoles.includes("owner")) {
     const user = await (await contextOf(deps)).adapter.findOne<{
       role: string | null;
     }>({ model: "user", where: [{ field: "id", value: userId }] });
-    const globalRoles = user?.role?.split(",") ?? [];
-    if (
-      rolesOf(target).some((r) => r === "owner" || r === "admin") ||
-      globalRoles.includes("admin")
-    ) {
+    if (reservedForOwner(target.role, user?.role)) {
       throw new MembershipError("FORBIDDEN");
     }
   }

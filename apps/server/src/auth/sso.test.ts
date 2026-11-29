@@ -3,7 +3,6 @@ import { forEachEngine } from "@aios/core/testing";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { authMigrationsFor } from "../migrate-all.js";
 import {
-  auditRows,
   type BareDeps,
   countUsers,
   countUsersWithEmail,
@@ -12,6 +11,7 @@ import {
   makeKit,
   orgRoleOf,
   schemaConfig,
+  storedAuditRows,
 } from "../testing/kit.js";
 import {
   MOCK_CLIENT,
@@ -335,7 +335,7 @@ withIdp(
         where: [{ field: "email", value: "invited-audit@example.com" }],
       });
       expect(
-        auditRows(kit, "invite.accepted")
+        (await storedAuditRows(kit, "invite.accepted"))
           .filter((a) => a.subjectId === id)
           .map((a) => [a.actorId, a.data]),
       ).toEqual([[user?.id, { teamId: kit.teams.t2, role: "member" }]]);

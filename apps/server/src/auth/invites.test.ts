@@ -1,7 +1,6 @@
 import { createServer, type Socket } from "node:net";
 import { expect, it, vi } from "vitest";
 import {
-  auditRows,
   countUsersWithEmail,
   expireInvitation,
   findUser,
@@ -9,6 +8,7 @@ import {
   type Kit,
   orgRoleOf,
   signIn,
+  storedAuditRows,
 } from "../testing/kit.js";
 import {
   acceptInviteWithPassword,
@@ -139,11 +139,11 @@ forEachServerEngine("invitations without SMTP", (get) => {
     });
     await accept(kit, a.id);
     await accept(kit, b.id);
-    const created = auditRows(kit, "invite.created").filter((r) =>
+    const created = (await storedAuditRows(kit, "invite.created")).filter((r) =>
       [a.id, b.id].includes(r.subjectId ?? ""),
     );
-    const accepted = auditRows(kit, "invite.accepted").filter((r) =>
-      [a.id, b.id].includes(r.subjectId ?? ""),
+    const accepted = (await storedAuditRows(kit, "invite.accepted")).filter(
+      (r) => [a.id, b.id].includes(r.subjectId ?? ""),
     );
     expect(created.map((r) => [r.actorId, r.subjectId, r.data])).toEqual([
       [kit.users.admin.id, a.id, { role: "member" }],

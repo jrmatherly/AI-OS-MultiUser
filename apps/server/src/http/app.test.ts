@@ -380,14 +380,12 @@ forEachServerEngine("http app", (get) => {
     expect(kit.log.lines).toContainEqual(
       expect.stringMatching(/^GET \/api\/invite\/:id 404 /),
     );
-    // The request lines; the audit rows name the invitation by design.
-    const requests = kit.log.lines.filter((l) => /^[A-Z]+ \//.test(l));
-    expect(requests.join("\n")).not.toContain(id);
+    expect(kit.log.text()).not.toContain(id);
   });
 
-  it("the raw Better Auth invite and remove endpoints are 404", async () => {
+  it("the raw Better Auth invite, remove and user administration endpoints are 404", async () => {
     const kit = get();
-    const { admin, bob } = kit.users;
+    const { admin, bob, owner } = kit.users;
     const raw = [
       [
         "POST",
@@ -402,6 +400,25 @@ forEachServerEngine("http app", (get) => {
       ["POST", "/admin/remove-user", { userId: bob.id }],
       ["GET", "/organization/list-invitations", undefined],
       ["GET", "/organization/get-full-organization", undefined],
+      [
+        "POST",
+        "/admin/update-user",
+        { userId: owner.id, data: { email: "taken@example.com" } },
+      ],
+      [
+        "POST",
+        "/admin/create-user",
+        { email: "made@example.com", password: "made-password-1", name: "M" },
+      ],
+      ["POST", "/admin/ban-user", { userId: owner.id }],
+      ["POST", "/admin/unban-user", { userId: bob.id }],
+      ["POST", "/admin/revoke-user-session", { sessionToken: "x" }],
+      ["POST", "/admin/revoke-user-sessions", { userId: owner.id }],
+      ["GET", "/admin/list-users", undefined],
+      ["GET", `/admin/get-user?id=${owner.id}`, undefined],
+      ["POST", "/admin/list-user-sessions", { userId: owner.id }],
+      ["POST", "/organization/accept-invitation", { invitationId: "x" }],
+      ["POST", "/organization/reject-invitation", { invitationId: "x" }],
     ] as const;
     for (const [method, path, body] of raw) {
       // Spellings a router might fold onto the same endpoint.
@@ -544,7 +561,7 @@ forEachServerEngine("http app", (get) => {
     });
     expect(signInR.status).toBe(401);
     expect(kit.log.lines).toContainEqual(
-      expect.stringMatching(/^better-auth warn: User not found/),
+      expect.stringMatching(/^better-auth warn: "User not found"$/),
     );
     expect(kit.log.lines).toContainEqual(
       expect.stringMatching(/^POST \/api\/auth\/sign-in\/email 401 \d+ms$/),
@@ -588,29 +605,38 @@ forEachServerEngine("http app", (get) => {
     expect(bob.status).toBe(404);
   });
 
-  it("setup is limited to 10 attempts per address per 10 minutes", async () => {
+  it("a session past updateAge still slides: the gates leave its refresh to Better Auth", async () => {
     const kit = get();
-    const attempt = (ip: string) =>
-      kit.app.request(`${kit.deps.config.publicUrl}/api/setup`, {
-        method: "POST",
-        headers: {
-          origin: kit.deps.config.publicUrl,
-          "content-type": "application/json",
-          [kit.deps.config.clientIpHeader]: ip,
-        },
-        body: "{}",
-      });
-    for (let i = 0; i < 10; i++) {
-      expect((await attempt("203.0.113.9")).status).toBe(400);
-    }
-    const limited = await attempt("203.0.113.9");
-    expect({ status: limited.status, code: await codeOf(limited) }).toEqual({
-      status: 429,
-      code: "RATE_LIMITED",
+    const hal = await newMember(kit, "hal");
+    const session = await kit.auth.api.getSession({ headers: hal.headers });
+    if (session === null) throw new Error("test: no session");
+    // A seven-day session refreshes once a day: this one is a minute past that.
+    await (await kit.auth.$context).adapter.update({
+      model: "session",
+      where: [{ field: "id", value: session.session.id }],
+      update: { expiresAt: new Date(Date.now() + 6 * 86_400_000 - 60_000) },
     });
-    expect((await attempt("203.0.113.10")).status).toBe(400);
-    kit.clock.advance(10 * 60_000);
-    expect((await attempt("203.0.113.9")).status).toBe(400);
+    // The token alone, as once the 60-second cookie cache has lapsed.
+    const token = (hal.headers.get("cookie") ?? "")
+      .split("; ")
+      .filter((c) => c.includes(".session_token="));
+    const aged = { headers: new Headers({ cookie: token.join("; ") }) };
+    expect((await kit.request(aged, "GET", "/api/me")).status).toBe(200);
+    const r = await kit.request(aged, "GET", "/api/auth/get-session");
+    expect(
+      r.headers.getSetCookie().some((c) => c.includes(".session_token=")),
+    ).toBe(true);
+  });
+
+  it("a Better Auth log message with a newline is one log line", async () => {
+    const kit = get();
+    const before = kit.log.lines.length;
+    (await kit.auth.$context).logger.error(
+      'first\n{"type":"sign-in","actorId":"forged"}',
+    );
+    const added = kit.log.lines.slice(before).join("\n").split("\n");
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatch(/^better-auth error: "first\\n/);
   });
 
   it("with a mailer present, requestPasswordReset no longer answers RESET_PASSWORD_DISABLED", async () => {

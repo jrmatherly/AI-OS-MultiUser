@@ -364,6 +364,74 @@ forEachServerEngine("member removal and administrator reset", (get) => {
     ).toHaveLength(0);
   });
 
+  it("an administrator cannot demote a peer administrator, so cannot reset them after", async () => {
+    const kit = get();
+    const caller = await newMember(kit, "admin");
+    const peer = await newMember(kit, "admin");
+    await expect(
+      kit.auth.api.updateMemberRole({
+        body: { memberId: peer.memberId, role: "member" },
+        headers: caller.headers,
+      }),
+    ).rejects.toMatchObject({ status: "FORBIDDEN" });
+    expect(await orgRoleOf(kit, peer.email)).toBe("admin");
+    await expect(
+      adminResetPassword(kit.deps, caller, peer.id),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(
+      auditRows(kit, "member.role-changed").filter(
+        (r) => r.subjectId === peer.id,
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("an administrator cannot change the role of a member who holds the global admin role", async () => {
+    const kit = get();
+    const caller = await newMember(kit, "admin");
+    const target = await newMember(kit, "member", true);
+    await expect(
+      kit.auth.api.updateMemberRole({
+        body: { memberId: target.memberId, role: "editor" },
+        headers: caller.headers,
+      }),
+    ).rejects.toMatchObject({ status: "FORBIDDEN" });
+    expect(await orgRoleOf(kit, target.email)).toBe("member");
+    expect(
+      auditRows(kit, "member.role-changed").filter(
+        (r) => r.subjectId === target.id,
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("an owner can change a peer administrator's role and a global administrator's", async () => {
+    const kit = get();
+    const peer = await newMember(kit, "admin");
+    const globalAdmin = await newMember(kit, "member", true);
+    for (const [m, role] of [
+      [peer, "member"],
+      [globalAdmin, "editor"],
+    ] as const) {
+      await kit.auth.api.updateMemberRole({
+        body: { memberId: m.memberId, role },
+        headers: kit.users.owner.headers,
+      });
+      expect(await orgRoleOf(kit, m.email)).toBe(role);
+    }
+  });
+
+  it("an administrator can still change a member to editor and to admin", async () => {
+    const kit = get();
+    const caller = await newMember(kit, "admin");
+    const m = await newMember(kit, "member");
+    for (const role of ["editor", "admin"] as const) {
+      await kit.auth.api.updateMemberRole({
+        body: { memberId: m.memberId, role },
+        headers: caller.headers,
+      });
+      expect(await orgRoleOf(kit, m.email)).toBe(role);
+    }
+  });
+
   it("an administrator cannot raise a member to owner, and an editor or member cannot change any role", async () => {
     const kit = get();
     const m = await newMember(kit, "member");

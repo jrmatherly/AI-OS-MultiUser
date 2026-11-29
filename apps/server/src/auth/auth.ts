@@ -8,13 +8,20 @@ import {
 } from "@aios/core";
 import { betterAuth, getCurrentAdapter } from "better-auth";
 import {
+  APIError,
   createAuthMiddleware,
   getSessionFromCtx,
   isAPIError,
 } from "better-auth/api";
 import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
-import { adminAc, adminRoles, orgAc, orgRoles } from "./access.js";
+import {
+  adminAc,
+  adminRoles,
+  orgAc,
+  orgRoles,
+  reservedForOwner,
+} from "./access.js";
 import type { Mailer } from "./mail.js";
 import { buildSso, type SsoAuth } from "./sso-rules.js";
 
@@ -162,12 +169,18 @@ export function createAuth(deps: {
     });
   };
   const auth = betterAuth({
-    // Its messages only: an argument can be an error carrying database text or a value.
+    // Its messages only: an argument can be an error carrying database text or
+    // a value. A message is quoted, so a request value in it with a newline
+    // cannot forge a second line.
     ...(log && {
       logger: {
-        log: (level, message, ...args) =>
+        log: (level, message: unknown, ...args) =>
           log(
-            `better-auth ${level}: ${message}${args
+            `better-auth ${level}: ${
+              typeof message === "string"
+                ? JSON.stringify(message)
+                : (message?.constructor?.name ?? typeof message)
+            }${args
               .filter((a) => a instanceof Error)
               .map((a) => ` (${a.name})`)
               .join("")}`,
@@ -250,22 +263,37 @@ export function createAuth(deps: {
         },
       },
     },
-    // Closed over HTTP only: auth.api calls still reach them. After the two
-    // impersonation paths, the wrappers in invites.ts and membership.ts
-    // replace the next four with their checks and audit. Deleting a team would
-    // leave its notes readable by nobody. Only bootstrap grants the global
-    // admin role. The two reads would show any member every invitation.
+    // Closed over HTTP only: auth.api calls still reach them. The wrappers in
+    // invites.ts and membership.ts replace invite-member, remove-member,
+    // set-user-password and remove-user with their checks and audit, and
+    // acceptInviteWithPassword and single sign-on replace accepting. No
+    // /admin/* path stays open: the global admin role, which the bootstrap
+    // owner keeps after a demotion, must not change, ban, unban, create, sign
+    // out or list accounts outside those wrappers. Deleting a team would leave
+    // its notes readable by nobody. The two organization reads would show any
+    // member every invitation.
     disabledPaths: [
       "/admin/impersonate-user",
       "/admin/stop-impersonating",
-      "/organization/invite-member",
-      "/organization/remove-member",
       "/admin/set-user-password",
       "/admin/remove-user",
-      "/organization/remove-team",
       "/admin/set-role",
+      "/admin/update-user",
+      "/admin/create-user",
+      "/admin/ban-user",
+      "/admin/unban-user",
+      "/admin/revoke-user-session",
+      "/admin/revoke-user-sessions",
+      "/admin/list-users",
+      "/admin/get-user",
+      "/admin/list-user-sessions",
+      "/organization/invite-member",
+      "/organization/remove-member",
+      "/organization/remove-team",
       "/organization/list-invitations",
       "/organization/get-full-organization",
+      "/organization/accept-invitation",
+      "/organization/reject-invitation",
     ],
     databaseHooks: {
       session: {
@@ -304,11 +332,34 @@ export function createAuth(deps: {
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== ROLE_CHANGE) return;
-        // The after-hook audits the change and cannot see the role it replaced.
-        const member = await ctx.context.adapter.findOne<{ role: string }>({
+        const { adapter } = ctx.context;
+        const member = await adapter.findOne<{ role: string; userId: string }>({
           model: "member",
           where: [{ field: "id", value: String(ctx.body?.memberId) }],
         });
+        const callerId = (await getSessionFromCtx(ctx))?.user.id;
+        // Better Auth guards only owners here, so an admin could demote a peer
+        // admin and then reset their password. The endpoint refuses the rest.
+        if (member !== null && callerId !== undefined) {
+          const caller = await adapter.findOne<{ role: string }>({
+            model: "member",
+            where: [{ field: "userId", value: callerId }],
+          });
+          const target = await adapter.findOne<{ role: string | null }>({
+            model: "user",
+            where: [{ field: "id", value: member.userId }],
+          });
+          if (
+            !(caller?.role.split(",").includes("owner") ?? false) &&
+            reservedForOwner(member.role, target?.role)
+          ) {
+            throw new APIError("FORBIDDEN", {
+              code: "YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER",
+              message: "Only an owner may change this member's role",
+            });
+          }
+        }
+        // The after-hook audits the change and cannot see the role it replaced.
         return { context: { previousRole: member?.role } };
       }),
       after: createAuthMiddleware(async (ctx) => {

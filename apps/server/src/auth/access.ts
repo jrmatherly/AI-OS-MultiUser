@@ -29,6 +29,18 @@ export const orgRoles = {
   member: orgAc.newRole({ ...memberAc.statements, notes: ["read"] }),
 };
 
+/**
+ * A member only an owner may act on: an owner, an admin, or a holder of the
+ * global admin role. An admin who could change, reset or remove one could
+ * sign in as them, and from there reach the owner.
+ */
+export const reservedForOwner = (
+  memberRole: string,
+  userRole: string | null | undefined,
+) =>
+  memberRole.split(",").some((r) => r === "owner" || r === "admin") ||
+  (userRole ?? "").split(",").includes("admin");
+
 /** User roles for the admin plugin. */
 export const adminAc = createAccessControl(userStatements);
 

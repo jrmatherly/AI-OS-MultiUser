@@ -23,7 +23,9 @@ const ROLE_ORDER = ["owner", "admin", "editor", "member"] as const;
 const readSession = (deps: ServerDeps, headers: Headers, fresh: boolean) =>
   deps.auth.api.getSession({
     headers,
-    query: { disableCookieCache: fresh },
+    // The refreshed cookie would be dropped here, so Better Auth's own
+    // handler is left to slide the session.
+    query: { disableCookieCache: fresh, disableRefresh: true },
   });
 
 const unauthenticated = () =>

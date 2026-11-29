@@ -5,7 +5,12 @@ import {
   sql,
   withSystem,
 } from "@aios/core";
-import { type EngineCtx, forEachEngine } from "@aios/core/testing";
+import {
+  asOwner,
+  type EngineCtx,
+  forEachEngine,
+  sql as ownerSql,
+} from "@aios/core/testing";
 import type { User } from "better-auth";
 import type { Hono } from "hono";
 import { beforeAll } from "vitest";
@@ -455,6 +460,25 @@ export const auditRows = (kit: Pick<Kit, "log">, type: string) =>
         },
     )
     .filter((r) => r.type === type);
+
+/** The stored audit rows of a type, oldest first: the log line leaves some fields out. */
+export async function storedAuditRows(kit: Pick<Kit, "deps">, type: string) {
+  const r = await asOwner(
+    kit.deps.db,
+    ownerSql<{
+      actor_id: string | null;
+      subject_id: string | null;
+      data: string;
+    }>`
+      select actor_id, subject_id, data::text as data from app.audit_log
+      where type = ${type} order by seq`,
+  );
+  return r.rows.map((row) => ({
+    actorId: row.actor_id,
+    subjectId: row.subject_id,
+    data: JSON.parse(row.data) as Record<string, unknown>,
+  }));
+}
 
 /** Better Auth checks expiry against the real clock, so the kit's clock cannot. */
 export async function expireInvitation(kit: Kit, id: string): Promise<void> {
