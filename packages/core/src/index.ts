@@ -26,4 +26,23 @@ export {
   withSystem,
   withUser,
 } from "./db/tx.js";
+export {
+  createNote,
+  deleteNote,
+  ForbiddenError,
+  getNote,
+  getRevision,
+  InvalidPathError,
+  listNotes,
+  listRevisions,
+  type NoteSummary,
+  type NoteView,
+  NotFoundError,
+  PathTakenError,
+  type RevisionView,
+  StaleRevisionError,
+  TooLargeError,
+  updateNote,
+} from "./notes/repo.js";
 export type { Actor } from "./policy/actor.js";
+export { decide, type Target } from "./policy/policy.js";

@@ -1,4 +1,5 @@
 import {
+  type Kysely,
   type QueryResult,
   type RawBuilder,
   sql,
@@ -48,12 +49,20 @@ export function asOwner<T>(
   db: Db,
   query: RawBuilder<T>,
 ): Promise<QueryResult<T>> {
+  return withOwnerTx(db, (trx) => query.execute(trx));
+}
+
+/** Test support: a transaction as `aios_owner`, where row-level security is bypassed. Exported through `@aios/core/testing` only. */
+export function withOwnerTx<T>(
+  db: Db,
+  fn: (trx: Tx) => Promise<T>,
+): Promise<T> {
   const { owner } = handlesOf(db);
   if (owner === undefined)
-    throw new Error("asOwner needs MIGRATE_DATABASE_URL");
-  return owner.transaction().execute(async (trx) => {
+    throw new Error("withOwnerTx needs MIGRATE_DATABASE_URL");
+  return (owner as Kysely<AppSchema>).transaction().execute(async (trx) => {
     await sql`set local role aios_owner`.execute(trx);
-    return query.execute(trx);
+    return fn(trx);
   });
 }
 

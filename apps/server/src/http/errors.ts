@@ -1,3 +1,12 @@
+import {
+  ForbiddenError,
+  InvalidPathError,
+  type NoteView,
+  NotFoundError,
+  PathTakenError,
+  StaleRevisionError,
+  TooLargeError,
+} from "@aios/core";
 import { isAPIError } from "better-auth/api";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
@@ -5,7 +14,11 @@ import { BootstrapError } from "../auth/bootstrap.js";
 import { InviteError } from "../auth/invites.js";
 import { MembershipError } from "../auth/membership.js";
 
-export type ErrorBody = { error: { code: string; message: string } };
+/** `current` is the note as it stands, on STALE_REVISION only. */
+export type ErrorBody = {
+  error: { code: string; message: string };
+  current?: NoteView;
+};
 
 /** An error whose code and message are fixed, so they may reach the client. */
 export class HttpError extends Error {
@@ -68,6 +81,20 @@ const BOOTSTRAP_STATUS: Record<BootstrapError["code"], ContentfulStatusCode> = {
   INVALID: 400,
 };
 
+// NOT_FOUND's body is the same as an unknown route's, so a hidden note looks like no note.
+const NOTE_ERRORS: [
+  abstract new (...args: never[]) => Error,
+  ContentfulStatusCode,
+  string,
+][] = [
+  [NotFoundError, 404, "NOT_FOUND"],
+  [ForbiddenError, 403, "FORBIDDEN"],
+  [StaleRevisionError, 409, "STALE_REVISION"],
+  [TooLargeError, 413, "NOTE_TOO_LARGE"],
+  [PathTakenError, 409, "PATH_TAKEN"],
+  [InvalidPathError, 400, "INVALID_PATH"],
+];
+
 /** The Better Auth refusals a wrapper can pass on. Their messages are ours. */
 const BETTER_AUTH: Record<string, [ContentfulStatusCode, string, string]> = {
   // Also what a retry answers when createInvite failed after Better Auth made the invitation.
@@ -107,6 +134,17 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
   }
   if (e instanceof BootstrapError) {
     return [BOOTSTRAP_STATUS[e.code], body(e.code, e.message)];
+  }
+  // The note errors' messages are fixed in core and carry no database text.
+  const note = NOTE_ERRORS.find(([type]) => e instanceof type);
+  if (note !== undefined && e instanceof Error) {
+    const [, status, code] = note;
+    return [
+      status,
+      e instanceof StaleRevisionError
+        ? { ...body(code, e.message), current: e.current }
+        : body(code, e.message),
+    ];
   }
   if (isAPIError(e)) {
     const known = BETTER_AUTH[String(e.body?.code)];

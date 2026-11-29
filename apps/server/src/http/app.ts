@@ -6,6 +6,7 @@ import { adminRoutes } from "./routes/admin.js";
 import { healthRoutes } from "./routes/health.js";
 import { inviteRoutes } from "./routes/invite.js";
 import { meRoutes } from "./routes/me.js";
+import { noteRoutes } from "./routes/notes.js";
 import { setupRoutes } from "./routes/setup.js";
 import { type AppEnv, sessionGate } from "./session.js";
 
@@ -60,6 +61,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", inviteRoutes(deps));
   app.route("/", meRoutes(deps));
   app.route("/", adminRoutes(deps));
+  app.route("/", noteRoutes(deps));
 
   app.notFound((c) =>
     c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404),
