@@ -177,7 +177,8 @@ export function createAuth(deps: {
         disableOrganizationDeletion: true,
         invitationExpiresIn: 604800,
         requireEmailVerificationOnInvitation: false,
-        allowUserToCreateOrganization: async () => !(await bootstrapDone(db)),
+        // The only organization is created server-side by bootstrap.
+        allowUserToCreateOrganization: false,
       }),
       admin({
         ac: adminAc,

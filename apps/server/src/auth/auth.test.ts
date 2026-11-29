@@ -83,11 +83,10 @@ forEachEngine(
     let seeded: ReturnType<RlsSeed> | undefined;
     const seed: RlsSeed = () => {
       seeded ??= (async () => {
-        await newUser("admin", "admin");
-        adminH = await signIn("admin@example.com");
+        const admin = await newUser("admin", "admin");
+        // Server-side, as bootstrap does: no session caller may create one.
         const org = await auth.api.createOrganization({
-          body: { name: "Example", slug: "example" },
-          headers: adminH,
+          body: { name: "Example", slug: "example", userId: admin.id },
         });
         teamsAfterOrg = await (await auth.$context).adapter.count({
           model: "team",

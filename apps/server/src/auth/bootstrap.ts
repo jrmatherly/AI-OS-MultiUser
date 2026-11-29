@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendAudit, sql, withSystem } from "@aios/core";
 import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
-import { MIN_PASSWORD_LENGTH } from "./auth.js";
+import { bootstrapDone, MIN_PASSWORD_LENGTH } from "./auth.js";
 
 const TOKEN_TTL_MS = 60 * 60_000;
 
@@ -61,15 +61,7 @@ function invalidField(admin: Admin): keyof Admin | undefined {
 export async function prepareBootstrap(
   deps: ServerDeps,
 ): Promise<{ token?: string }> {
-  const state = await withSystem(deps.db, (trx) =>
-    sql<{ done: boolean; claimed: boolean }>`
-      select completed_at is not null as done, claimed_at is not null as claimed
-      from app.bootstrap_state where id = 1`.execute(trx),
-  );
-  const row = state.rows[0];
-  if (row === undefined) throw new Error("bootstrap: no state row");
-
-  if (row.done) {
+  if (await bootstrapDone(deps.db)) {
     if (deps.config.bootstrap !== undefined) {
       deps.log(
         "warning: bootstrap is complete; unset BOOTSTRAP_ADMIN_PASSWORD and BOOTSTRAP_ADMIN_EMAIL",
@@ -78,7 +70,13 @@ export async function prepareBootstrap(
     return {};
   }
 
-  if (row.claimed) {
+  const state = await withSystem(deps.db, (trx) =>
+    sql<{ claimed: boolean }>`
+      select claimed_at is not null as claimed from app.bootstrap_state where id = 1`.execute(
+      trx,
+    ),
+  );
+  if (state.rows[0]?.claimed) {
     const users = await (await deps.auth.$context).adapter.count({
       model: "user",
     });
@@ -188,7 +186,7 @@ function createOrganizationFor(
   name: string,
 ): Promise<unknown> {
   // With userId and no session, Better Auth skips allowUserToCreateOrganization
-  // and makes that user the owner, so nothing else may call it so after completion.
+  // and makes that user the owner. Only bootstrap may call it so.
   return deps.auth.api.createOrganization({
     body: { name, slug: slugOf(name), userId },
   });
@@ -252,23 +250,24 @@ async function recover(deps: ServerDeps): Promise<void> {
   if (org === undefined) {
     await createOrganizationFor(deps, admin.id, DEFAULT_ORGANIZATION_NAME);
   } else {
-    const member = await adapter.findOne<{ id: string; role: string }>({
+    const members = await adapter.findMany<{ userId: string; role: string }>({
       model: "member",
-      where: [
-        { field: "userId", value: admin.id },
-        { field: "organizationId", value: org.id },
-      ],
+      where: [{ field: "organizationId", value: org.id }],
     });
-    if (member === null) {
+    const owners = members.filter((m) => m.role.split(",").includes("owner"));
+    if (owners.length === 0 && !members.some((m) => m.userId === admin.id)) {
       await deps.auth.api.addMember({
         body: { userId: admin.id, role: "owner", organizationId: org.id },
       });
-    } else if (!member.role.split(",").includes("owner")) {
-      await adapter.update({
-        model: "member",
-        where: [{ field: "id", value: member.id }],
-        update: { role: `${member.role},owner` },
-      });
+    } else if (
+      owners.length === 0 ||
+      owners.some((o) => o.userId !== admin.id)
+    ) {
+      // Someone else may hold the deployment's only organization: do not hand it over.
+      deps.log(
+        "warning: bootstrap was interrupted and the organization is not owned by the administrator alone; it cannot be finished",
+      );
+      return;
     }
   }
 

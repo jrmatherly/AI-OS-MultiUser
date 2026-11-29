@@ -298,23 +298,78 @@ fresh(
   },
 );
 
+/** An organization created for another user, as no crash of bootstrap would leave it. */
+const foreignOrganization = async (b: BareDeps) => {
+  const { user: other } = await b.auth.api.createUser({
+    body: { email: "other@example.com", password: ADMIN.password, name: "O" },
+  });
+  const org = await b.auth.api.createOrganization({
+    body: { name: "Example", slug: "example", userId: other.id },
+  });
+  if (!org) throw new Error("test: no organization");
+  return { otherId: other.id, organizationId: org.id };
+};
+
 fresh(
-  "recovery makes the administrator the owner of an existing organization",
+  "recovery makes the administrator the owner of an organization with no owner",
   async (b) => {
     const userId = await crashAfterUser(b);
-    const { user: other } = await b.auth.api.createUser({
-      body: { email: "other@example.com", password: ADMIN.password, name: "O" },
-    });
-    await b.auth.api.createOrganization({
-      body: { name: "Example", slug: "example", userId: other.id },
+    const { otherId } = await foreignOrganization(b);
+    const { adapter } = await b.auth.$context;
+    await adapter.deleteMany({
+      model: "member",
+      where: [{ field: "userId", value: otherId }],
     });
     await prepareBootstrap(b.deps);
     expect(await bootstrapDone(b.deps.db)).toBe(true);
-    const { adapter } = await b.auth.$context;
     expect(await adapter.count({ model: "organization" })).toBe(1);
-    expect(await members(b)).toContainEqual(
+    expect(await members(b)).toEqual([
       expect.objectContaining({ userId, role: "owner" }),
-    );
+    ]);
+  },
+);
+
+fresh(
+  "recovery does not finish when another user owns the organization",
+  async (b) => {
+    const userId = await crashAfterUser(b);
+    const { otherId } = await foreignOrganization(b);
+    expect(await prepareBootstrap(b.deps)).toEqual({});
+    expect(await bootstrapDone(b.deps.db)).toBe(false);
+    expect(await members(b)).toEqual([
+      expect.objectContaining({ userId: otherId, role: "owner" }),
+    ]);
+    expect((await members(b)).some((m) => m.userId === userId)).toBe(false);
+    expect(b.log.lines).toEqual([expect.stringMatching(/owned/)]);
+    expect(b.log.text()).not.toContain("@example.com");
+  },
+);
+
+fresh(
+  "a signed-in user cannot create an organization before bootstrap completes",
+  async (b) => {
+    await b.auth.api.createUser({
+      body: { email: ADMIN.email, password: ADMIN.password, name: ADMIN.name },
+    });
+    const r = await b.auth.api.signInEmail({
+      body: { email: ADMIN.email, password: ADMIN.password },
+      returnHeaders: true,
+    });
+    const cookie = r.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    expect(await bootstrapDone(b.deps.db)).toBe(false);
+    await expect(
+      b.auth.api.createOrganization({
+        body: { name: "Mine", slug: "mine" },
+        headers: new Headers({ cookie }),
+      }),
+    ).rejects.toMatchObject({
+      body: { code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_ORGANIZATION" },
+    });
+    const { adapter } = await b.auth.$context;
+    expect(await adapter.count({ model: "organization" })).toBe(0);
   },
 );
 
