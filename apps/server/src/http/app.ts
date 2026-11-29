@@ -1,4 +1,7 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { MAX_IMPORT_BYTES } from "@aios/core";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ServerDeps } from "../deps.js";
@@ -19,6 +22,7 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // Path segments that are bearer secrets: anyone holding the link may use it.
 const SECRET_SEGMENTS: [RegExp, string][] = [
   [/^\/api\/invite\/[^/]+/, "/api/invite/:id"],
+  [/^\/invite\/[^/]+/, "/invite/:id"],
   [/^\/api\/auth\/reset-password\/[^/]+/, "/api/auth/reset-password/:token"],
 ];
 
@@ -28,9 +32,28 @@ const logPath = (path: string) =>
 // Personal notes and keys pass through these. Set after the handler, so an error answer carries it too.
 const NO_STORE = /^\/api\/(notes|personal|search|import|export)(\/|$)/;
 
+// The built web UI: apps/web/dist, from src/http or dist/http.
+const WEB_ROOT = fileURLToPath(new URL("../../../web/dist/", import.meta.url));
+
+// Images only from this server, which also closes a route for leaking data through an image address.
+const SECURITY_HEADERS = {
+  "content-security-policy":
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+};
+
 export function createApp(deps: ServerDeps): Hono<AppEnv> {
   const origin = new URL(deps.config.publicUrl).origin;
   const app = new Hono<AppEnv>();
+
+  // On every response, so no HTML answer can miss them.
+  app.use(async (c, next) => {
+    await next();
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      c.header(name, value);
+    }
+  });
 
   // Method, path, status and duration: never a body, a query string or a header.
   app.use(async (c, next) => {
@@ -94,6 +117,19 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
   app.route("/", personalRoutes(deps));
   app.route("/", searchRoutes(deps));
   app.route("/", transferRoutes(deps));
+
+  // Every other path gets the single-page app, which routes on the client.
+  // Without a build (the server's own tests) they fall through to 404.
+  if (existsSync(WEB_ROOT)) {
+    for (const serve of [
+      serveStatic({ root: WEB_ROOT }),
+      serveStatic({ root: WEB_ROOT, path: "index.html" }),
+    ]) {
+      app.get("*", (c, next) =>
+        c.req.path.startsWith("/api/") ? next() : serve(c, next),
+      );
+    }
+  }
 
   app.notFound((c) =>
     c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404),

@@ -388,6 +388,8 @@ forEachServerEngine("http app", (get) => {
       },
     );
     const { id } = (await created.json()) as { id: string };
+    // The link's page, which the web UI serves.
+    await kit.request(null, "GET", `/invite/${id}`);
     const read = await kit.request(null, "GET", `/api/invite/${id}`);
     expect(await read.json()).toEqual({
       email: "accepts@example.com",

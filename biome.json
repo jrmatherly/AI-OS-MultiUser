@@ -35,6 +35,16 @@
   },
   "overrides": [
     {
+      "includes": ["apps/web/e2e/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noEmptyPattern": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/core/src/db/**", "packages/core/src/testing/**"],
       "linter": {
         "rules": {

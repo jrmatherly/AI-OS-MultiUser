@@ -1,0 +1,141 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { createWriteStream } from "node:fs";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BOOTSTRAP_ADMIN, seed } from "./seed";
+
+export const PORTS = {
+  main: 8787,
+  mailFails: 8788,
+  bootstrap: 8789,
+  control: 8790,
+};
+
+const MAIN_JS = fileURLToPath(
+  new URL("../../server/dist/main.js", import.meta.url),
+);
+
+// Test-only values. The pepper is 32 zero bytes, the same as the kit's.
+const BASE_ENV = {
+  BETTER_AUTH_SECRETS: "1:test-only-secret-not-for-deployment-0123456789",
+  PERSONAL_KEY_PEPPER: Buffer.alloc(32).toString("base64"),
+  // Discovery runs only when someone signs in through one, so no provider needs to exist.
+  AUTH_OIDC_PROVIDERS: JSON.stringify(
+    ["one", "two"].map((n) => ({
+      id: `idp-${n}`,
+      label: `Identity provider ${n}`,
+      issuer: `https://idp-${n}.example.com`,
+      clientId: "aios",
+      clientSecret: "test-only-client-secret",
+      domains: [`${n}.example.com`],
+      join: "invite",
+    })),
+  ),
+};
+
+type Server = { stop(): Promise<void> };
+
+async function waitReady(
+  url: string,
+  child: ChildProcess,
+  log: string,
+): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`server exited with ${child.exitCode}; see ${log}`);
+    }
+    try {
+      if ((await fetch(`${url}/readyz`)).ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`server at ${url} not ready in 60 s; see ${log}`);
+}
+
+/** The built server on `port`, with only these variables: a DATABASE_URL in the caller's environment would switch it to PostgreSQL. */
+async function start(
+  name: string,
+  port: number,
+  pgliteDir: string,
+  extra: Record<string, string> = {},
+): Promise<Server> {
+  const url = `http://localhost:${port}`;
+  const log = `${pgliteDir}.${name}.log`;
+  const out = createWriteStream(log, { flags: "a" });
+  const child = spawn(process.execPath, [MAIN_JS], {
+    env: {
+      PATH: process.env.PATH,
+      ...BASE_ENV,
+      PORT: String(port),
+      PUBLIC_URL: url,
+      PGLITE_DIR: pgliteDir,
+      ...extra,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout?.pipe(out);
+  child.stderr?.pipe(out);
+  await waitReady(url, child, log);
+  return {
+    stop: () =>
+      new Promise((resolve) => {
+        if (child.exitCode !== null) return resolve();
+        child.once("exit", () => resolve());
+        child.kill("SIGTERM");
+      }),
+  };
+}
+
+export default async function globalSetup() {
+  const dir = await mkdtemp(join(tmpdir(), "aios-e2e-"));
+  await seed(dir);
+  const mainDb = join(dir, "db");
+  // PGlite opens a directory from one process only, so the second server gets a copy.
+  await cp(mainDb, join(dir, "db-mail-fails"), { recursive: true });
+
+  let main = await start("main", PORTS.main, mainDb);
+  const others = await Promise.all([
+    start("mail-fails", PORTS.mailFails, join(dir, "db-mail-fails"), {
+      SMTP_URL: "smtp://127.0.0.1:1",
+      SMTP_FROM: "aios@example.com",
+    }),
+    start("bootstrap", PORTS.bootstrap, join(dir, "db-bootstrap"), {
+      BOOTSTRAP_ADMIN_EMAIL: BOOTSTRAP_ADMIN.email,
+      BOOTSTRAP_ADMIN_PASSWORD: BOOTSTRAP_ADMIN.password,
+    }),
+  ]);
+
+  // restartServer() in a worker posts here: the servers belong to this process.
+  const control = createServer((req, res) => {
+    if (req.method !== "POST" || req.url !== "/restart") {
+      res.writeHead(404).end();
+      return;
+    }
+    void main
+      .stop()
+      .then(() => start("main", PORTS.main, mainDb))
+      .then(
+        (s) => {
+          main = s;
+          res.writeHead(204).end();
+        },
+        (e: unknown) => {
+          res.writeHead(500).end(String(e));
+        },
+      );
+  });
+  await new Promise<void>((r) => control.listen(PORTS.control, "127.0.0.1", r));
+
+  process.env.E2E_SEED = join(dir, "seed.json");
+  process.env.E2E_CONTROL = `http://127.0.0.1:${PORTS.control}`;
+
+  return async () => {
+    control.close();
+    await Promise.all([main.stop(), ...others.map((s) => s.stop())]);
+    await rm(dir, { recursive: true, force: true });
+  };
+}

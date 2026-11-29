@@ -6,6 +6,8 @@ import {
   createAuditSink,
   createUnlockStore,
   type KeyBus,
+  migrate,
+  openDatabase,
   sealVerifier,
   sql,
   type UnlockStore,
@@ -483,6 +485,14 @@ function parseOrgRole(role: string): Actor["orgRole"] {
   const found = ORG_ROLES.find((r) => r === role);
   if (found === undefined) throw new Error(`kit: unexpected org role ${role}`);
   return found;
+}
+
+/** A migrated database for `makeKit` outside Vitest, as the browser tests' seed builds one. */
+export async function openMigrated(config: Config): Promise<EngineCtx> {
+  // Opened first, so migrate shares this PGlite instance.
+  const db = await openDatabase(config);
+  await migrate(config, { authMigrations: authMigrationsFor(config) });
+  return { db, config };
 }
 
 /** Registers `body` per engine, with a fresh database and kit for each. */
