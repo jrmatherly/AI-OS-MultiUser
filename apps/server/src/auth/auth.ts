@@ -46,6 +46,9 @@ const USER_CHANGES = new Set([
   "/admin/ban-user",
 ]);
 
+/** Password changes enforce it, but `/admin/create-user` does not, so its callers check it themselves. */
+export const MIN_PASSWORD_LENGTH = 12;
+
 export async function bootstrapDone(db: Db): Promise<boolean> {
   const r = await withSystem(db, (trx) =>
     sql<{ done: boolean }>`
@@ -96,7 +99,7 @@ export function createAuth(deps: {
     emailAndPassword: {
       enabled: config.passwordLogin,
       disableSignUp: true,
-      minPasswordLength: 12,
+      minPasswordLength: MIN_PASSWORD_LENGTH,
       revokeSessionsOnPasswordReset: true,
     },
     user: {

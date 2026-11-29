@@ -1,24 +1,37 @@
 import { createHash, randomBytes } from "node:crypto";
 import { appendAudit, sql, withSystem } from "@aios/core";
+import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
+import { MIN_PASSWORD_LENGTH } from "./auth.js";
 
 const TOKEN_TTL_MS = 60 * 60_000;
+
+const DEFAULT_ORGANIZATION_NAME = "Organization";
 
 // The deploy-time variables carry only an email and a password.
 const DEPLOY_NAMES = {
   name: "Administrator",
-  organizationName: "Organization",
+  organizationName: DEFAULT_ORGANIZATION_NAME,
+};
+const DEPLOY_VARIABLES: Record<string, string> = {
+  email: "BOOTSTRAP_ADMIN_EMAIL",
+  password: "BOOTSTRAP_ADMIN_PASSWORD",
 };
 
 const MESSAGES = {
   DONE: "Bootstrap is already complete",
   BAD_TOKEN: "The bootstrap token is not valid",
   EXPIRED: "The bootstrap token has expired",
+  INVALID: "Bootstrap input is not valid",
 } as const;
 
 export class BootstrapError extends Error {
-  constructor(readonly code: keyof typeof MESSAGES) {
-    super(MESSAGES[code]);
+  /** For `INVALID`, the field or variable that failed; never its value. */
+  constructor(
+    readonly code: keyof typeof MESSAGES,
+    readonly field?: string,
+  ) {
+    super(field === undefined ? MESSAGES[code] : `${MESSAGES[code]}: ${field}`);
   }
 }
 
@@ -32,9 +45,18 @@ type Admin = {
 const hashOf = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 
+/** The first field that fails, or undefined. */
+function invalidField(admin: Admin): keyof Admin | undefined {
+  if (!z.email().safeParse(admin.email.toLowerCase()).success) return "email";
+  if (admin.password.length < MIN_PASSWORD_LENGTH) return "password";
+  if (admin.name.trim() === "") return "name";
+  if (admin.organizationName.trim() === "") return "organizationName";
+  return undefined;
+}
+
 /**
  * Runs at start-up. Returns a token for the caller to print once, or none when
- * bootstrap is complete or the deploy-time variables just completed it.
+ * bootstrap is complete, was just finished, or cannot go on.
  */
 export async function prepareBootstrap(
   deps: ServerDeps,
@@ -61,18 +83,28 @@ export async function prepareBootstrap(
       model: "user",
     });
     if (users > 0) {
-      deps.log(
-        "warning: bootstrap was claimed and a user exists, but it never completed",
-      );
+      await recover(deps);
       return {};
     }
-    // A crash between claim and createUser left nothing behind but the claim.
+    // shortcut: assumes one server process; two starting in the seconds between
+    // claim and user creation could each bootstrap. Upgrade with a second replica.
     await withSystem(deps.db, (trx) =>
       sql`
         update app.bootstrap_state set claimed_at = null
         where id = 1 and completed_at is null`.execute(trx),
     );
     deps.log("warning: cleared an unfinished bootstrap claim");
+  }
+
+  const deploy =
+    deps.config.bootstrap === undefined
+      ? undefined
+      : { ...deps.config.bootstrap, ...DEPLOY_NAMES };
+  if (deploy !== undefined) {
+    const field = invalidField(deploy);
+    if (field !== undefined) {
+      throw new BootstrapError("INVALID", DEPLOY_VARIABLES[field] ?? field);
+    }
   }
 
   const token = randomBytes(32).toString("base64url");
@@ -85,28 +117,29 @@ export async function prepareBootstrap(
       returning 1`.execute(trx),
   );
   if (issued.rows.length === 0) return {};
-
-  const deploy = deps.config.bootstrap;
   if (deploy === undefined) return { token };
-  await complete(deps, token, { ...deploy, ...DEPLOY_NAMES }, true);
+
+  await claim(deps, token);
+  const userId = await act(deps, deploy, true);
+  await finish(deps, userId, { method: "deploy" });
   return {};
 }
 
-export function completeWithToken(
+/** Claim, act, finish: Better Auth cannot run inside an application transaction. */
+export async function completeWithToken(
   deps: ServerDeps,
   input: Admin & { token: string },
 ): Promise<void> {
   const { token, ...admin } = input;
-  return complete(deps, token, admin, false);
+  // Before the claim, so a bad form does not use up the token.
+  const field = invalidField(admin);
+  if (field !== undefined) throw new BootstrapError("INVALID", field);
+  await claim(deps, token);
+  const userId = await act(deps, admin, false);
+  await finish(deps, userId, { method: "token" });
 }
 
-/** Claim, act, complete: Better Auth cannot run inside an application transaction. */
-async function complete(
-  deps: ServerDeps,
-  token: string,
-  admin: Admin,
-  mustChangePassword: boolean,
-): Promise<void> {
+async function claim(deps: ServerDeps, token: string): Promise<void> {
   const tokenHash = hashOf(token);
   const now = new Date(deps.now());
   // One atomic statement, so of two concurrent claims only one gets the row.
@@ -117,21 +150,26 @@ async function complete(
         and token_hash = ${tokenHash} and token_expires_at > ${now}
       returning 1`.execute(trx),
   );
-  if (claimed.rows.length === 0) {
-    const r = await withSystem(deps.db, (trx) =>
-      sql<{ done: boolean; expired: boolean }>`
-        select completed_at is not null as done,
-          coalesce(token_hash = ${tokenHash} and token_expires_at <= ${now}, false) as expired
-        from app.bootstrap_state where id = 1`.execute(trx),
-    );
-    const row = r.rows[0];
-    throw new BootstrapError(
-      row?.done ? "DONE" : row?.expired ? "EXPIRED" : "BAD_TOKEN",
-    );
-  }
+  if (claimed.rows.length > 0) return;
+  const r = await withSystem(deps.db, (trx) =>
+    sql<{ done: boolean; expired: boolean }>`
+      select completed_at is not null as done,
+        coalesce(token_hash = ${tokenHash} and token_expires_at <= ${now}, false) as expired
+      from app.bootstrap_state where id = 1`.execute(trx),
+  );
+  const row = r.rows[0];
+  throw new BootstrapError(
+    row?.done ? "DONE" : row?.expired ? "EXPIRED" : "BAD_TOKEN",
+  );
+}
 
-  const { api } = deps.auth;
-  const { user } = await api.createUser({
+/** Creates the administrator and the organization it owns. Returns the user's id. */
+async function act(
+  deps: ServerDeps,
+  admin: Admin,
+  mustChangePassword: boolean,
+): Promise<string> {
+  const { user } = await deps.auth.api.createUser({
     body: {
       email: admin.email,
       password: admin.password,
@@ -140,43 +178,102 @@ async function complete(
       data: { mustChangePassword },
     },
   });
-  const signedIn = await api.signInEmail({
-    body: { email: admin.email, password: admin.password },
-    returnHeaders: true,
-  });
-  const cookie = signedIn.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .join("; ");
-  // The session's creator becomes the organization's owner.
-  await api.createOrganization({
-    body: {
-      name: admin.organizationName,
-      slug: slugOf(admin.organizationName),
-    },
-    headers: new Headers({ cookie }),
-  });
+  await createOrganizationFor(deps, user.id, admin.organizationName);
+  return user.id;
+}
 
-  let line: string | undefined;
-  await withSystem(deps.db, async (trx) => {
-    const done = await sql`
-      update app.bootstrap_state set completed_at = now()
-      where id = 1 and completed_at is null returning 1`.execute(trx);
-    if (done.rows.length === 0) throw new BootstrapError("DONE");
-    await appendAudit(
-      trx,
-      {
-        type: "bootstrap.completed",
-        subjectId: user.id,
-        data: { method: mustChangePassword ? "deploy" : "token" },
-      },
-      (l) => {
-        line = l;
-      },
-    );
+function createOrganizationFor(
+  deps: ServerDeps,
+  userId: string,
+  name: string,
+): Promise<unknown> {
+  // With userId and no session, Better Auth skips allowUserToCreateOrganization
+  // and makes that user the owner, so nothing else may call it so after completion.
+  return deps.auth.api.createOrganization({
+    body: { name, slug: slugOf(name), userId },
   });
-  // After commit, as the audit sink does.
-  if (line !== undefined) deps.log(line);
+}
+
+/** Sets completed_at and appends the audit row in one transaction, retried once. */
+async function finish(
+  deps: ServerDeps,
+  userId: string,
+  data: Record<string, unknown>,
+): Promise<void> {
+  const once = async () => {
+    let line: string | undefined;
+    await withSystem(deps.db, async (trx) => {
+      const done = await sql`
+        update app.bootstrap_state set completed_at = now()
+        where id = 1 and completed_at is null returning 1`.execute(trx);
+      if (done.rows.length === 0) throw new BootstrapError("DONE");
+      await appendAudit(
+        trx,
+        { type: "bootstrap.completed", subjectId: userId, data },
+        (l) => {
+          line = l;
+        },
+      );
+    });
+    // After commit, as the audit sink does.
+    if (line !== undefined) deps.log(line);
+  };
+  try {
+    await once();
+  } catch {
+    // Start-up recovery covers a second failure.
+    await once();
+  }
+}
+
+/**
+ * Claimed, not completed, and users exist: a crash after the user was created.
+ * Finishes for the oldest global admin, creating no user and no token.
+ */
+async function recover(deps: ServerDeps): Promise<void> {
+  const { adapter } = await deps.auth.$context;
+  const users = await adapter.findMany<{ id: string; role: string | null }>({
+    model: "user",
+    sortBy: { field: "createdAt", direction: "asc" },
+  });
+  const admin = users.find((u) => (u.role ?? "").split(",").includes("admin"));
+  if (admin === undefined) {
+    deps.log(
+      "warning: bootstrap was interrupted and no user has the admin role; it cannot be finished",
+    );
+    return;
+  }
+
+  const [org] = await adapter.findMany<{ id: string }>({
+    model: "organization",
+    sortBy: { field: "createdAt", direction: "asc" },
+    limit: 1,
+  });
+  if (org === undefined) {
+    await createOrganizationFor(deps, admin.id, DEFAULT_ORGANIZATION_NAME);
+  } else {
+    const member = await adapter.findOne<{ id: string; role: string }>({
+      model: "member",
+      where: [
+        { field: "userId", value: admin.id },
+        { field: "organizationId", value: org.id },
+      ],
+    });
+    if (member === null) {
+      await deps.auth.api.addMember({
+        body: { userId: admin.id, role: "owner", organizationId: org.id },
+      });
+    } else if (!member.role.split(",").includes("owner")) {
+      await adapter.update({
+        model: "member",
+        where: [{ field: "id", value: member.id }],
+        update: { role: `${member.role},owner` },
+      });
+    }
+  }
+
+  await finish(deps, admin.id, { recovered: true });
+  deps.log("warning: finished an interrupted bootstrap");
 }
 
 function slugOf(name: string): string {

@@ -175,42 +175,196 @@ fresh("the token is never written through the log", async (b) => {
   }
 });
 
-// Crash windows the start-up recovery does not cover: what each leaves behind.
 fresh(
-  "a crash after the user is created leaves bootstrap open and issues no token",
+  "a short password is refused and the token is still usable",
   async (b) => {
-    await tokenOf(b);
-    await claimWithoutCompleting(b);
-    await b.auth.api.createUser({
-      body: {
-        email: ADMIN.email,
-        password: ADMIN.password,
-        name: ADMIN.name,
-        role: "admin",
-      },
-    });
-    expect(await prepareBootstrap(b.deps)).toEqual({});
-    expect(await bootstrapDone(b.deps.db)).toBe(false);
+    const token = await tokenOf(b);
+    await expect(
+      completeWithToken(b.deps, { ...ADMIN, token, password: "abc" }),
+    ).rejects.toMatchObject({ code: "INVALID" });
+    await completeWithToken(b.deps, { ...ADMIN, token });
+    expect(await bootstrapDone(b.deps.db)).toBe(true);
   },
 );
 
 fresh(
-  "a crash after the organization is created leaves bootstrap open and issues no token",
+  "an empty organization name is refused and the token is still usable",
+  async (b) => {
+    const token = await tokenOf(b);
+    await expect(
+      completeWithToken(b.deps, { ...ADMIN, token, organizationName: "  " }),
+    ).rejects.toMatchObject({ code: "INVALID" });
+    await completeWithToken(b.deps, { ...ADMIN, token });
+    expect(await bootstrapDone(b.deps.db)).toBe(true);
+  },
+);
+
+fresh(
+  "a weak deploy-time password fails start-up without creating a user",
+  async (b) => {
+    const failed = await prepareBootstrap(b.deps).catch((e: unknown) => e);
+    expect(failed).toMatchObject({ code: "INVALID" });
+    const message = failed instanceof Error ? failed.message : "";
+    expect(message).toContain("BOOTSTRAP_ADMIN_PASSWORD");
+    expect(message).not.toContain("tiny-pw");
+    expect(await countUsers(b)).toBe(0);
+    expect(await bootstrapDone(b.deps.db)).toBe(false);
+  },
+  { bootstrap: { email: DEPLOY.email, password: "tiny-pw" } },
+);
+
+fresh(
+  "bootstrap completes with password sign-in turned off",
+  async (b) => {
+    await completeWithToken(b.deps, { token: await tokenOf(b), ...ADMIN });
+    expect(await bootstrapDone(b.deps.db)).toBe(true);
+    const user = await findUser(b, ADMIN.email);
+    expect(await members(b)).toEqual([
+      expect.objectContaining({ userId: user?.id, role: "owner" }),
+    ]);
+  },
+  {
+    passwordLogin: false,
+    oidcProviders: [
+      {
+        id: "idp",
+        issuer: "https://idp.example.com",
+        clientId: "client",
+        clientSecret: "secret",
+        domains: ["example.com"],
+        join: "invite",
+        defaultRole: "member",
+        trusted: false,
+        label: "IdP",
+      },
+    ],
+  },
+);
+
+fresh("bootstrap leaves no session behind", async (b) => {
+  await completeWithToken(b.deps, { token: await tokenOf(b), ...ADMIN });
+  const { adapter } = await b.auth.$context;
+  expect(await adapter.count({ model: "session" })).toBe(0);
+});
+
+// The crash windows after the claim: start-up finishes what was started.
+const crashAfterUser = async (b: BareDeps) => {
+  await tokenOf(b);
+  await claimWithoutCompleting(b);
+  const { user } = await b.auth.api.createUser({
+    body: {
+      email: ADMIN.email,
+      password: ADMIN.password,
+      name: ADMIN.name,
+      role: "admin",
+    },
+  });
+  return user.id;
+};
+
+const crashAfterOrganization = async (b: BareDeps) => {
+  const userId = await crashAfterUser(b);
+  await b.auth.api.createOrganization({
+    body: { name: "Example", slug: "example", userId },
+  });
+  return userId;
+};
+
+fresh(
+  "a crash after the user is created is finished at start-up",
+  async (b) => {
+    const userId = await crashAfterUser(b);
+    expect(await prepareBootstrap(b.deps)).toEqual({});
+    expect(await bootstrapDone(b.deps.db)).toBe(true);
+    expect(await members(b)).toEqual([
+      expect.objectContaining({ userId, role: "owner" }),
+    ]);
+    expect(b.log.lines.some((l) => /"recovered":true/.test(l))).toBe(true);
+    expect(b.log.text()).not.toContain(ADMIN.email);
+  },
+);
+
+fresh(
+  "a crash after the organization is created is finished at start-up",
+  async (b) => {
+    const userId = await crashAfterOrganization(b);
+    expect(await prepareBootstrap(b.deps)).toEqual({});
+    expect(await bootstrapDone(b.deps.db)).toBe(true);
+    const { adapter } = await b.auth.$context;
+    expect(await adapter.count({ model: "organization" })).toBe(1);
+    expect(await members(b)).toEqual([
+      expect.objectContaining({ userId, role: "owner" }),
+    ]);
+  },
+);
+
+fresh(
+  "recovery makes the administrator the owner of an existing organization",
+  async (b) => {
+    const userId = await crashAfterUser(b);
+    const { user: other } = await b.auth.api.createUser({
+      body: { email: "other@example.com", password: ADMIN.password, name: "O" },
+    });
+    await b.auth.api.createOrganization({
+      body: { name: "Example", slug: "example", userId: other.id },
+    });
+    await prepareBootstrap(b.deps);
+    expect(await bootstrapDone(b.deps.db)).toBe(true);
+    const { adapter } = await b.auth.$context;
+    expect(await adapter.count({ model: "organization" })).toBe(1);
+    expect(await members(b)).toContainEqual(
+      expect.objectContaining({ userId, role: "owner" }),
+    );
+  },
+);
+
+fresh(
+  "after an interrupted bootstrap is finished a second organization is refused",
+  async (b) => {
+    await crashAfterOrganization(b);
+    await prepareBootstrap(b.deps);
+    await b.auth.api.createUser({
+      body: { email: "later@example.com", password: ADMIN.password, name: "L" },
+    });
+    const r = await b.auth.api.signInEmail({
+      body: { email: "later@example.com", password: ADMIN.password },
+      returnHeaders: true,
+    });
+    const cookie = r.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    await expect(
+      b.auth.api.createOrganization({
+        body: { name: "Second", slug: "second" },
+        headers: new Headers({ cookie }),
+      }),
+    ).rejects.toMatchObject({
+      body: { code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_ORGANIZATION" },
+    });
+  },
+);
+
+fresh("recovery creates no second administrator", async (b) => {
+  await crashAfterOrganization(b);
+  const before = await countUsers(b);
+  await prepareBootstrap(b.deps);
+  expect(await countUsers(b)).toBe(before);
+  const { adapter } = await b.auth.$context;
+  const users = await adapter.findMany<{ role: string }>({ model: "user" });
+  expect(users.filter((u) => u.role === "admin")).toHaveLength(1);
+});
+
+fresh(
+  "an interrupted bootstrap with no administrator is left alone",
   async (b) => {
     await tokenOf(b);
     await claimWithoutCompleting(b);
-    const { user } = await b.auth.api.createUser({
-      body: {
-        email: ADMIN.email,
-        password: ADMIN.password,
-        name: ADMIN.name,
-        role: "admin",
-      },
-    });
-    await b.auth.api.createOrganization({
-      body: { name: "Example", slug: "example", userId: user.id },
+    await b.auth.api.createUser({
+      body: { email: "plain@example.com", password: ADMIN.password, name: "P" },
     });
     expect(await prepareBootstrap(b.deps)).toEqual({});
     expect(await bootstrapDone(b.deps.db)).toBe(false);
+    expect(b.log.lines).toEqual([expect.stringMatching(/admin/i)]);
   },
 );
