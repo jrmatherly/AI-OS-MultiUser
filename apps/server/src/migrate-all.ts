@@ -1,4 +1,4 @@
-import { type Config, type Db, migrate, runAuthStatements } from "@aios/core";
+import { type Config, type Db, migrate } from "@aios/core";
 import { getMigrations } from "better-auth/db/migration";
 import { createAuth } from "./auth/auth.js";
 
@@ -29,7 +29,9 @@ export function authStatements(compiled: string): string[] {
 }
 
 /** Better Auth's own migrations, for `migrate` to run as aios_auth. */
-export function authMigrationsFor(config: Config): (db: Db) => Promise<void> {
+export function authMigrationsFor(
+  config: Config,
+): (db: Db) => Promise<string[]> {
   return async (db) => {
     const auth = createAuth({
       config,
@@ -39,7 +41,7 @@ export function authMigrationsFor(config: Config): (db: Db) => Promise<void> {
     });
     // Leaves its Kysely open: the dialect's pool or instance belongs to `db`.
     const { compileMigrations } = await getMigrations(auth.options);
-    await runAuthStatements(db, authStatements(await compileMigrations()));
+    return authStatements(await compileMigrations());
   };
 }
 

@@ -22,7 +22,7 @@ const LOCK_KEY = 7_301_001;
 
 export async function migrate(
   config: Config,
-  opts: { authMigrations?: (db: Db) => Promise<void> } = {},
+  opts: { authMigrations?: (db: Db) => Promise<string[]> } = {},
 ): Promise<void> {
   const db = await openDatabase(config);
   try {
@@ -68,11 +68,14 @@ async function apply(
   });
 }
 
-/** Grants on schema auth and Better Auth's migrations, all as aios_auth. */
+/**
+ * Grants on schema auth and Better Auth's migrations, all as aios_auth.
+ * `authMigrations` returns the DDL; it is run here, in one transaction.
+ */
 async function asAuth(
   db: Db,
   conn: Kysely<unknown>,
-  authMigrations: ((db: Db) => Promise<void>) | undefined,
+  authMigrations: ((db: Db) => Promise<string[]>) | undefined,
 ): Promise<void> {
   // PGlite has one session, so the role is set on it. On PostgreSQL authDialect
   // already connects as aios_auth.
@@ -82,7 +85,10 @@ async function asAuth(
     const auth = new Kysely<unknown>({ dialect: db.authDialect });
     await sql`grant usage on schema auth to aios_owner, aios_app`.execute(auth);
     if (authMigrations === undefined) return;
-    await authMigrations(db);
+    const statements = await authMigrations(db);
+    await auth.transaction().execute(async (trx) => {
+      for (const s of statements) await sql.raw(s).execute(trx);
+    });
     // PostgreSQL checks a SQL function's body as its creator, and aios_owner
     // creates the policy functions that read these. The grant option lets its
     // migrations pass the same read to aios_app.
@@ -92,20 +98,4 @@ async function asAuth(
   } finally {
     if (db.engine === "pglite") await sql`reset role`.execute(conn);
   }
-}
-
-/**
- * For Better Auth's migrations only: runs DDL statements on `db.authDialect` in
- * one transaction. Called from `authMigrations`, so it runs as aios_auth.
- */
-export async function runAuthStatements(
-  db: Db,
-  statements: string[],
-): Promise<void> {
-  if (statements.length === 0) return;
-  // Not destroyed: the dialect's pool or instance belongs to `db`.
-  const auth = new Kysely<unknown>({ dialect: db.authDialect });
-  await auth.transaction().execute(async (trx) => {
-    for (const s of statements) await sql.raw(s).execute(trx);
-  });
 }

@@ -4,7 +4,7 @@ export { type Config, loadConfig } from "./config/config.js";
 export { ConfigError, isLocalhost, readEnv } from "./config/env.js";
 export { type OidcProvider, parseProviders } from "./config/providers.js";
 export { type Db, openDatabase } from "./db/connect.js";
-export { migrate, runAuthStatements } from "./db/migrate.js";
+export { migrate } from "./db/migrate.js";
 export {
   type Dialect,
   type QueryResult,

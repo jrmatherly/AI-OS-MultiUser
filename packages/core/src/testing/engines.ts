@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { Kysely, sql } from "kysely";
 import pg from "pg";
 import { afterAll, beforeAll, describe } from "vitest";
 import type { Config } from "../config/config.js";
@@ -7,7 +6,7 @@ import { type Db, openDatabase } from "../db/connect.js";
 import { migrate } from "../db/migrate.js";
 
 export type EngineCtx = { db: Db; config: Config; ownerUrl?: string };
-type Opts = { authMigrations?: (db: Db) => Promise<void> };
+type Opts = { authMigrations?: (db: Db) => Promise<string[]> };
 
 const testConfig = {
   publicUrl: "http://localhost:8787",
@@ -145,18 +144,14 @@ async function asSuperuser(url: string, statements: string[]): Promise<void> {
 }
 
 /**
- * Creates, as aios_auth, the parts of Better Auth's tables that later SQL reads.
- * Core suites pass it as `authMigrations`; migrate sets the role on PGlite.
+ * The parts of Better Auth's tables that later SQL reads. Core suites pass it
+ * as `authMigrations`, and migrate runs it as aios_auth.
  */
-export async function stubAuthTables(db: Db): Promise<void> {
-  // Not destroyed: the dialect's pool or instance belongs to `db`.
-  const auth = new Kysely<unknown>({ dialect: db.authDialect });
-  for (const table of [
-    sql`create table if not exists auth."user" (id text primary key, email text)`,
-    sql`create table if not exists auth.member (id text primary key, "organizationId" text, "userId" text, role text)`,
-    sql`create table if not exists auth.team (id text primary key, "organizationId" text, name text)`,
-    sql`create table if not exists auth."teamMember" (id text primary key, "teamId" text, "userId" text)`,
-  ]) {
-    await table.execute(auth);
-  }
+export async function stubAuthTables(): Promise<string[]> {
+  return [
+    `create table if not exists auth."user" (id text primary key, email text)`,
+    `create table if not exists auth.member (id text primary key, "organizationId" text, "userId" text, role text)`,
+    `create table if not exists auth.team (id text primary key, "organizationId" text, name text)`,
+    `create table if not exists auth."teamMember" (id text primary key, "teamId" text, "userId" text)`,
+  ];
 }

@@ -157,8 +157,9 @@ export function createAuth(deps: {
         // until sendResetPassword is configured; drop the user from onPasswordReset then.
         // The hook sees the raw request body, so only admin paths, whose
         // endpoints check the caller's permission, may name the user there.
+        // String() is what their z.coerce.string() does, so ["id"] names "id".
         const userId = ctx.path.startsWith("/admin/")
-          ? ctx.body?.userId
+          ? String(ctx.body?.userId)
           : (returned.user?.id ?? (await getSessionFromCtx(ctx))?.user.id);
         if (typeof userId === "string") keyBus.dropUser(userId);
       }),

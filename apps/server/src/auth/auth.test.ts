@@ -289,6 +289,28 @@ forEachEngine(
       expect(keyBus.dropUser).toHaveBeenCalledWith(user.id);
     });
 
+    it("an administrator setting a password with userId sent as an array still drops that user's key", async () => {
+      const r = await post("/admin/set-user-password", adminH, {
+        userId: [u.bob],
+        newPassword: "another-long-password",
+      });
+      expect(r.status).toBe(200);
+      expect(keyBus.dropUser.mock.calls.flat()).toContain(u.bob);
+    });
+
+    it("aios_auth owns the real auth tables", async () => {
+      const r = await asOwner(
+        ctx.db,
+        sql<{ name: string; owner: string }>`
+          select c.relname as name, r.rolname as owner from pg_class c
+          join pg_namespace n on n.oid = c.relnamespace
+          join pg_roles r on r.oid = c.relowner
+          where n.nspname = 'auth' and c.relkind = 'r' order by 1`,
+      );
+      expect(r.rows.length).toBeGreaterThan(0);
+      expect(r.rows.filter((row) => row.owner !== "aios_auth")).toEqual([]);
+    });
+
     it("an administrator changing a user's email calls keyBus.dropUser", async () => {
       const user = await newUser("judy");
       const r = await post("/admin/update-user", adminH, {
