@@ -97,6 +97,11 @@ forEachEngine(
       ]);
     });
 
+    it("a word only in the title is found straight after create", async () => {
+      const n = await create(org, "a plain body", "Pangolinhat");
+      expect(await ids(bob, "pangolinhat")).toEqual([n.id]);
+    });
+
     it("an updated note is found by its new text and not its old", async () => {
       const n = await create(org, "old tapirsong", "Gnuwhistle");
       await as(alice, (trx) =>
@@ -106,7 +111,9 @@ forEachEngine(
         }),
       );
       expect(await ids(bob, "tapirsong")).toEqual([]);
-      expect(await ids(bob, "quokkadawn")).toEqual([n.id]);
+      expect(await search(bob, "quokkadawn")).toMatchObject([
+        { id: n.id, snippet: `new ${START}quokkadawn${STOP}` },
+      ]);
       // The update left the title out, so the stored title stays searchable.
       expect(await ids(bob, "gnuwhistle")).toEqual([n.id]);
       await as(alice, (trx) =>
@@ -122,6 +129,7 @@ forEachEngine(
 
     it("a deleted note is not found", async () => {
       const n = await create(org, "doomed narwhalpie");
+      expect(await ids(alice, "narwhalpie")).toEqual([n.id]);
       await as(alice, (trx) => deleteNote(trx, alice, n.id));
       expect(await ids(alice, "narwhalpie")).toEqual([]);
     });
@@ -162,7 +170,7 @@ forEachEngine(
       expect(await search(alice, "koalabeam -nothere")).toHaveLength(1);
     });
 
-    it("a 1 MiB body of distinct short words saves, and only its first 200,000 characters are searched", async () => {
+    it("a 1 MiB body of distinct short words saves, and only its first 100,000 characters are searched", async () => {
       // Indexed whole, these words make a tsvector over its 1 MiB limit.
       let body = "earlyrhino ";
       for (let i = 0; body.length < 1_048_000; i++)
@@ -171,7 +179,33 @@ forEachEngine(
       const n = await create(org, body);
       expect(await ids(alice, "earlyrhino")).toEqual([n.id]);
       expect(await ids(alice, "laterhino")).toEqual([]);
-    });
+    }, 30_000);
+
+    // Hyphenated pairs of distinct parts: each part is indexed alone and inside
+    // its compound. 255 4-byte or 340 3-byte letters keep a compound under the
+    // 2047-byte lexeme limit, so none is dropped.
+    for (const [name, base, range, len] of [
+      ["255 4-byte letters", 0x20000, 0xa6d0, 255],
+      ["340 CJK letters", 0x4e00, 0x5000, 340],
+      ["2 CJK letters", 0x4e00, 0x5000, 2],
+    ] as const) {
+      it(`a body of hyphenated words with parts of ${name} saves at 199,000 characters`, async () => {
+        const cp = (i: number) => String.fromCodePoint(base + (i % range));
+        const part = (k: number) => {
+          let s = cp(k) + cp(Math.floor(k / range));
+          for (let j = 2; j < len; j++) s += cp(k + j);
+          return s;
+        };
+        let body = "";
+        let chars = 0;
+        for (let k = 0; chars < 199_000; k += 2) {
+          body += `${part(k)}-${part(k + 1)} `;
+          chars += 2 * len + 2;
+        }
+        expect(Buffer.byteLength(body)).toBeLessThan(1_048_576);
+        await create(org, body);
+      }, 30_000);
+    }
 
     it("hits come best first, and limit defaults to 20 within 1 to 50", async () => {
       const once = await create(org, "crowbloom");

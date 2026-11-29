@@ -179,8 +179,9 @@ const pathTaken = (e: unknown): never => {
 
 // shortcut: only the first SEARCH_CHARS characters are searchable, until long notes are indexed in parts.
 // A tsvector holds under 1 MiB of lexemes and positions, which a 1 MiB body of distinct
-// short words exceeds. Text costs it at most 4.5 bytes a character, so this many fits.
-export const SEARCH_CHARS = 200_000;
+// short words exceeds. A hyphenated word is indexed whole and by part, so a character
+// can cost near 8 bytes, and this many leaves margin under the 1,048,575-byte limit.
+export const SEARCH_CHARS = 100_000;
 
 const searchOf = (title: string | RawBuilder<unknown>, body: string) =>
   sql<string>`to_tsvector('simple', left(${title}::text || ' ' || ${body}::text, ${SEARCH_CHARS}))`;
