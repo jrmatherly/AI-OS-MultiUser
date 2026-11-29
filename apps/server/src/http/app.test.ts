@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { openDatabase, sql, withSystem } from "@aios/core";
-import { beforeAll, expect, it } from "vitest";
+import { type Db, openDatabase, sql, withSystem } from "@aios/core";
+import { beforeAll, describe, expect, it } from "vitest";
 import { buildDeps } from "../main.js";
 import {
   auditRows,
@@ -85,22 +85,28 @@ forEachServerEngine("http app", (get) => {
     }
   });
 
-  it("readyz is 503 when the database is closed", async () => {
-    const kit = get();
-    const { config } = kit.deps;
-    // A PGlite directory is shared per process, so a new one to close.
-    const db = await openDatabase(
-      config.engine === "pglite"
-        ? { ...config, pgliteDir: `memory://${randomUUID()}` }
-        : config,
-    );
-    // Kysely skips destroying a PostgreSQL pool it never opened.
-    if (config.engine === "postgres") {
-      await withSystem(db, (trx) => sql`select 1`.execute(trx));
-    }
-    await db.close();
-    const r = await createApp({ ...kit.deps, db }).request("/readyz");
-    expect(r.status).toBe(503);
+  describe("with a closed database", () => {
+    let db: Db;
+    // Opening a fresh PGlite is CPU-bound, so it runs under the hook timeout.
+    beforeAll(async () => {
+      const { config } = get().deps;
+      // A PGlite directory is shared per process, so a new one to close.
+      db = await openDatabase(
+        config.engine === "pglite"
+          ? { ...config, pgliteDir: `memory://${randomUUID()}` }
+          : config,
+      );
+      // Kysely skips destroying a PostgreSQL pool it never opened.
+      if (config.engine === "postgres") {
+        await withSystem(db, (trx) => sql`select 1`.execute(trx));
+      }
+      await db.close();
+    });
+
+    it("readyz is 503 when the database is closed", async () => {
+      const r = await createApp({ ...get().deps, db }).request("/readyz");
+      expect(r.status).toBe(503);
+    });
   });
 
   it("an anonymous request to /api/me is 401", async () => {
