@@ -49,6 +49,9 @@ const USER_CHANGES = new Set([
 /** Password changes enforce it, but `/admin/create-user` does not, so its callers check it themselves. */
 export const MIN_PASSWORD_LENGTH = 12;
 
+/** `/admin/create-user` refuses a longer one only once creation has begun, so its callers check it first. */
+export const MAX_PASSWORD_LENGTH = 128;
+
 export async function bootstrapDone(db: Db): Promise<boolean> {
   const r = await withSystem(db, (trx) =>
     sql<{ done: boolean }>`
@@ -82,7 +85,7 @@ export function createAuth(deps: {
   audit: AuditSink;
   mail?: Mailer;
 }) {
-  const { config, db, keyBus } = deps;
+  const { config, db, keyBus, mail } = deps;
   return betterAuth({
     baseURL: config.publicUrl,
     secrets: parseSecrets(config.authSecrets),
@@ -100,8 +103,30 @@ export function createAuth(deps: {
       enabled: config.passwordLogin,
       disableSignUp: true,
       minPasswordLength: MIN_PASSWORD_LENGTH,
+      maxPasswordLength: MAX_PASSWORD_LENGTH,
       revokeSessionsOnPasswordReset: true,
+      // Without a mailer, /request-password-reset answers RESET_PASSWORD_DISABLED.
+      ...(mail && {
+        sendResetPassword: ({ user, url }) =>
+          mail.send({
+            to: user.email,
+            subject: "Reset your password",
+            text: `Open this link to choose a new password:\n\n${url}\n\nIt expires in one hour.`,
+          }),
+        // The after-hook cannot name the user on /reset-password.
+        onPasswordReset: async ({ user }) => keyBus.dropUser(user.id),
+      }),
     },
+    ...(mail && {
+      emailVerification: {
+        sendVerificationEmail: ({ user, url }) =>
+          mail.send({
+            to: user.email,
+            subject: "Verify your email address",
+            text: `Open this link to verify your email address:\n\n${url}`,
+          }),
+      },
+    }),
     user: {
       additionalFields: {
         mustChangePassword: {
@@ -120,6 +145,13 @@ export function createAuth(deps: {
     advanced: {
       ipAddress: { ipAddressHeaders: [config.clientIpHeader] },
       useSecureCookies: !isLocalhost(config.publicUrl),
+      // Mail goes out without being awaited, so its time cannot tell whether an
+      // account exists. Better Auth logs a failed send.
+      backgroundTasks: {
+        handler: (p) => {
+          p.catch(() => {});
+        },
+      },
     },
     disabledPaths: ["/admin/impersonate-user", "/admin/stop-impersonating"],
     databaseHooks: {
@@ -155,11 +187,10 @@ export function createAuth(deps: {
           | { user?: { id?: unknown } }
           | undefined;
         if (returned === undefined || isAPIError(returned)) return;
-        // shortcut: /reset-password names no user here (its token is consumed and it
-        // returns { status: true }), so only its session deletions drop keys. Unreachable
-        // until sendResetPassword is configured; drop the user from onPasswordReset then.
-        // The hook sees the raw request body, so only admin paths, whose
-        // endpoints check the caller's permission, may name the user there.
+        // /reset-password names no user here (its token is consumed and it returns
+        // { status: true }), so onPasswordReset drops that user. The hook sees the
+        // raw request body, so only admin paths, whose endpoints check the
+        // caller's permission, may name the user there.
         // String() is what their z.coerce.string() does, so ["id"] names "id".
         const userId = ctx.path.startsWith("/admin/")
           ? String(ctx.body?.userId)
@@ -179,6 +210,21 @@ export function createAuth(deps: {
         requireEmailVerificationOnInvitation: false,
         // The only organization is created server-side by bootstrap.
         allowUserToCreateOrganization: false,
+        // sendInvitationEmail stays unset: createInvite mails the link itself, so a
+        // mail failure cannot fail the invitation. `mailed` records that it went,
+        // for acceptance to mark the email verified.
+        schema: {
+          invitation: {
+            additionalFields: {
+              mailed: {
+                type: "boolean",
+                required: false,
+                defaultValue: false,
+                input: false,
+              },
+            },
+          },
+        },
       }),
       admin({
         ac: adminAc,
