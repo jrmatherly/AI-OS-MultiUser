@@ -33,11 +33,11 @@ const statements = [
     as $$ select a.seq, a.hash from app.audit_log a order by a.seq desc limit 1 $$`,
   sql`revoke execute on function app.audit_head() from public`,
   sql`grant execute on function app.audit_head() to aios_app`,
-  // A row takes the next seq after the head and the head's hash, so no insert
-  // can leave a head the next append cannot follow. appendAudit holds a lock,
-  // so the head is stable here; the primary key and the unique index refuse a
-  // second row on the same head that skips the lock. The zero bytes are
-  // GENESIS in audit.ts.
+  // A row takes the next seq after the head (1 on an empty log) and the head's
+  // hash, so no insert can leave a head the next append cannot follow.
+  // appendAudit holds a lock, so the head is stable here; the primary key and
+  // the unique index refuse a second row on the same head that skips the lock.
+  // The zero bytes are GENESIS in audit.ts.
   sql`
     create function app.audit_chains() returns trigger
     language plpgsql security invoker set search_path = ''
@@ -46,7 +46,7 @@ const statements = [
       head_hash bytea;
     begin
       select h.seq, h.hash into head_seq, head_hash from app.audit_head() h;
-      if (head_seq is not null and new.seq is distinct from head_seq + 1)
+      if new.seq is distinct from coalesce(head_seq, 0) + 1
         or new.prev_hash is distinct from
           coalesce(head_hash, decode(repeat('00', 32), 'hex')) then
         raise exception 'An audit row must chain onto the head of the log';

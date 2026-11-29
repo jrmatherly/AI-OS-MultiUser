@@ -64,10 +64,14 @@ forEachEngine(
       expect(await verify()).toEqual({ ok: true, count: before.count + 1 });
     };
 
-    it("the first append on an empty log is accepted", async () => {
+    it("on an empty log a row at seq 5 is refused and the first append gets seq 1", async () => {
+      await expect(rawInsert(5n, Buffer.alloc(32))).rejects.toThrow(
+        /chain onto the head/,
+      );
       await withSystem(ctx.db, (trx) =>
         appendAudit(trx, { type: "bootstrap.completed", actorId: "ann" }),
       );
+      expect((await head()).seq).toBe("1");
       expect(await verify()).toEqual({ ok: true, count: 1 });
     });
 
