@@ -1,0 +1,12 @@
+{
+  "name": "better-auth-prototype",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@better-auth/sso": "1.7.28",
+    "@electric-sql/pglite": "0.6.0",
+    "better-auth": "1.7.28",
+    "jose": "*",
+    "kysely": "0.29.9"
+  }
+}

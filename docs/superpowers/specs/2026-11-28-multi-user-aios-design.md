@@ -1,0 +1,334 @@
+# Multi-user AIOS: design
+
+Date: 2026-11-28. Status: draft for owner approval.
+
+## Intent
+
+Turn the AIS-OS kit from a folder of Markdown that one person's coding agent reads into a product an organization can deploy. Everyone draws on company-wide knowledge (policies, HR, branding). Each team adds its own. Each person keeps a private space. Sign-in decides who gets what.
+
+The kit's own test still applies: while you are away from your desk, the system observes a real event and produces an output that is faster and more accurate than you would produce yourself.
+
+Why now: the kit has no place to enforce any of this. Whoever holds the files can read all of them.
+
+## Goals
+
+- Three knowledge scopes with enforced access: organization, team, personal.
+- Sign-in and membership through Better Auth.
+- One server that ships as a container (Docker, Kubernetes) and runs embedded in a desktop app.
+- Three ways in: a web UI, a desktop app for macOS and Windows, and a connector for a person's own AI client.
+- A standalone desktop mode with no server deployment, for one user on one machine.
+- A built-in assistant that needs no setup from staff, running the kit's skills.
+- Onboarding that installs and configures dependencies for the user wherever it can, and walks them through what it cannot.
+
+## Non-goals
+
+- Several organizations in one deployment. One deployment serves one organization.
+- A fully offline assistant. The assistant needs a Claude model through a key or an organization's server.
+- A mobile app.
+- Real-time collaborative editing.
+- The standalone assistant on Windows or on Intel Macs in the first releases.
+- Rebuilding the 3D brain as a product view. It stays a kit skill for now.
+
+## Anti-goals
+
+These would make the product a failure even if it works.
+
+- A setup so involved that staff do not adopt it.
+- A personal space that an administrator can read through the app, an impersonated session, the database or a backup.
+- An assistant that a planted instruction in a shared note can use to move one person's private notes somewhere others can read.
+- Two codebases, one for the server and one for standalone, that drift apart.
+
+## Constraints
+
+Each is verified at the source named, unless marked.
+
+- Users may not sign in with their own Claude account inside a third-party product without Anthropic's approval (Agent SDK overview). The organization holds the model key, or a user brings their own.
+- The Claude Agent SDK cannot route to non-Claude models (Claude Code gateway page).
+- Skill steps that run shell commands are safe only inside an isolation boundary, with the model key held outside it (Agent SDK secure-deployment guide, as reported by research).
+- Better Auth authenticates and stores membership. It does not guard application data. Our code checks scope on every read and write (Better Auth organization docs, as reported).
+- Electron's built-in passkey support does not provide the PRF extension that turns a passkey into an encryption key, and synced passkeys have reported PRF mismatches between devices (Electron docs and an Apple developer forum thread, as reported). A passphrase is the dependable unlock method.
+- OpenShell supports Kubernetes and Apple Silicon. It refuses Intel Macs, and it has no supported route on Windows today (its installer and support matrix, checked directly).
+- Hosted AI clients such as claude.ai and ChatGPT call from the vendor's cloud and cannot reach a private-network server without a public endpoint or a tunnel (as reported).
+
+## Approaches considered
+
+**A. Assistant first.** The server runs the assistant per signed-in user. Staff open the app and chat. This is the zero-setup experience, and the largest build. Nothing ships until sandboxing, key handling and the chat UI all work.
+
+**B. Connector only.** The server holds knowledge and permissions and exposes them to people's own AI clients. Small build. It fails the main goal, because a person without a coding agent has nothing to open.
+
+**C. Layered. Chosen by the owner.** Build the knowledge and permission core first, then the connector, the desktop app and the assistant on top of the same permission layer. It reaches the same product as A, proves the shared hard part first, and gives engineers something usable early.
+
+## Owner decisions
+
+| Topic | Decision |
+|---|---|
+| Sign-in | Better Auth |
+| Deployment | Container for Docker and Kubernetes, plus packaged macOS and Windows apps |
+| Standalone | The desktop app runs the same server embedded, for one user |
+| Container runtime | Podman, never Docker Desktop, to avoid licence concerns |
+| Intel Macs | Unsupported for the standalone assistant, stated as a known caveat |
+| Windows | Virtualization, with its admin step and restart, is a stated requirement where a sandbox is needed |
+| Standalone model access | Both: the user's own key, or connect to the organization's server |
+| First administrator | A one-time token, or bootstrap from environment variables or secrets at deploy |
+| Personal space | Encrypted so administrators cannot read it. Unlockable by the user, plus an optional vault that nothing server-side can read |
+| Recovery | A per-deployment setting. Default is user-held recovery codes. An organization may turn on escrow |
+| Background access | An opt-in Automation folder per user. Other personal notes are read only while the user is unlocked |
+| Background runs | Finish on next unlock. "Keep unlocked" and "approve from phone" are named later options |
+| Desktop assistant | Mac first, using OpenShell. Windows later |
+| Sign-in methods | Flexible: any OpenID Connect provider, several at once, plus email and password with invite links. SMTP for mail. All configurable at deploy time through environment variables or secrets |
+| Connector and personal notes | Not at first, yes long-term. Build so it can be added after its own design round |
+
+## Calls made in this design
+
+The owner did not decide these. Each is open to correction.
+
+- **Stack:** TypeScript throughout. pnpm workspaces with turbo. Hono on Node for the server. Kysely for queries and migrations. A Vite single-page app for the web UI. Electron for the desktop shell.
+- **Database:** PostgreSQL in the container and PGlite, an embedded Postgres, in standalone. One SQL dialect and one migration path. Research ran Better Auth with organizations, teams, SSO, SCIM, passkeys and the MCP plugin on PGlite, including three forced kills mid-write.
+- **Where knowledge lives:** rows in the database, with Markdown import and export. Files on disk cannot enforce per-user scope for a multi-user server.
+- **One organization per deployment:** organization creation is closed after bootstrap.
+- **Unlock method:** a passphrase is primary. Passkey unlock is offered only where it is proven to work.
+- **Tool versions for developers and CI:** pinned with mise. End users never install mise. The desktop app downloads release files itself and verifies checksums.
+- **"Keep unlocked" window, if built later:** capped at 24 hours, and administrators can lower it.
+- **Automation folder recovery:** follows the deployment's recovery setting.
+
+## Architecture
+
+### Repository layout
+
+The kit's existing files stay where they are. New code sits beside them.
+
+```
+apps/server      the server: HTTP API, auth, MCP endpoint, scheduler
+apps/web         the web UI, a single-page app the server serves
+apps/desktop     the Electron shell (phase 3)
+packages/core    scopes, policy, encryption, data access, shared types
+packages/skills  the kit's six skills, packaged for seeding (phase 2)
+deploy/          container image, compose file, Helm chart
+```
+
+`.claude/skills/` remains the authoring source for skills. `packages/skills` is built from it.
+
+The workspace lists its packages by name, not by an `apps/*` pattern. The kit's `/3d-brain` skill scaffolds its own app into `apps/3d-brain/`, and a pattern would sweep that in.
+
+### Scopes and who may do what
+
+| Scope | Read | Write |
+|---|---|---|
+| Organization | Every member | Members holding the organization editor permission |
+| Team | Members of that team | Members of that team |
+| Personal | The owner, subject to the tier below | The owner, subject to the tier below |
+
+**Team scope is not private from administrators.** Administrators create teams and assign members, so an administrator can join a team and read it. Every membership change is written to the audit log and shown to that team's members. Only the personal space is protected from administrators.
+
+**Note shape.** A note is a path within its scope, a title, and a Markdown body. Text only, no attachments in the first releases. Every scope keeps revisions. A save carries the revision it was based on and is refused if that revision is stale.
+
+Personal notes carry a tier. The column exists from phase 1. Only Standard is built in phase 1.
+
+| Tier | Who can decrypt |
+|---|---|
+| Standard | The server, only while the owner is unlocked |
+| Automation | The server at any time, for that owner's scheduled runs |
+| Vault | Only the owner's device |
+
+### Enforcement
+
+Two layers, so a bug in one does not leak data.
+
+1. **Policy in code.** One function in `packages/core` decides every read and write from the verified user id and current membership. Nothing reads notes except through it. Membership is checked per request and never cached in a long-lived claim.
+2. **Row-level security in the database.** The application connects as a role that does not own the tables. Each transaction sets the user id with a transaction-local setting, and policies filter rows by scope and membership. Research confirmed this works in PGlite.
+
+Every note id lookup goes through both layers. Tests include denial cases for each scope.
+
+Rules that make the second layer real:
+
+- Row-level security is forced on every application table. The application role is not the owner and cannot bypass it. The owner role, used only for migrations and one purge function, is the single role that can.
+- Policies fail closed when the user id is unset or empty.
+- Every query runs inside a transaction, because a transaction-local setting has no effect outside one.
+- New tables are denied to the application role by default. A catalog test fails the build if any table lacks a forced policy.
+- No `SECURITY DEFINER` functions outside a short allowlist. Views run with the caller's rights.
+- PGlite runs as a superuser, which bypasses row-level security. Standalone mode switches to the restricted role before every transaction. Without that, tests would pass while testing nothing.
+
+**What the second layer does not cover.** Better Auth's tables hold membership, and the policies trust them. They live in a separate schema under a separate role, so the application role that reads notes cannot write membership. Row-level security guards reads against bugs in the policy code. It does not guard against a bug in the code that manages membership.
+
+### Sign-in and membership
+
+Better Auth, with plugins added as each phase needs them: organization with teams, admin and single sign-on in phase 1, the MCP plugin in phase 2, the Electron integration in phase 3, SAML, SCIM and passkeys in phase 4.
+
+Sign-in is flexible so that organizations of different kinds can adopt the product. A deployment turns on any mix of the methods below.
+
+- **Single sign-on.** Any OpenID Connect identity provider, and several at once. Nothing is specific to one vendor. Each provider has a setting for how its users join: everyone who signs in through it joins with a default role, or they still need an invitation.
+- **Email and password.** For organizations with no identity provider. Joining is by invitation. An administrator creates an invitation and gets a link to copy and send.
+- **Mail.** SMTP, optional. When configured, invitations, password resets and email verification are sent by mail. Without it, invitation links are copied by hand and a fresh install still works.
+- **Configured at deploy time.** Sign-in methods, identity providers and SMTP are all set through environment variables or mounted secrets, so a deployment comes up fully configured with no manual steps in the UI. In phase 1 these settings come from the deployment only. Letting an administrator add or change identity providers in the UI arrives in phase 4.
+- **Account linking.** A person who has both a password account and a single sign-on account with the same email is one user only when the provider is marked trusted and the email is verified. Otherwise the accounts stay separate.
+- **Bootstrap.** The first administrator comes from a one-time token printed at first start, or from environment variables or mounted secrets. There is no "first to sign up becomes admin", which caused a security bug in a comparable product.
+  - Completion is a persistent flag set atomically under a lock. It never reopens, even if every user is later deleted or the database is restored empty of users.
+  - The token is stored hashed and expires within an hour.
+  - A password supplied at deploy time must be changed at first sign-in. The server warns at every start while bootstrap variables are still set.
+- **Administrator powers.** Better Auth's default admin role can impersonate, set passwords and emails, and update arbitrary user fields. The design uses custom access control with no blanket admin list, and leaves out impersonation. Key material sits in our own table, out of reach of the admin plugin's user-update call.
+- **Impersonation.** Independently of the above, the personal-space unlock refuses any session marked as impersonated.
+- **Session checks.** Routes that touch personal space revalidate the session against the database on every request. Better Auth's cookie cache would otherwise keep a revoked session valid until the cache expires.
+- **Leaving.** Removing a member or deprovisioning revokes sessions, OAuth grants and any live assistant sandbox. SCIM deactivation alone deletes sessions only, so our code revokes the rest. The account is disabled, which also stops a removed member rejoining through an identity provider set to admit everyone. Its personal ciphertext is kept until an administrator explicitly purges it. An administrator can delete a departed member's notes and can never read them.
+- **Audit log.** The application writes its own. Phase 1 records sign-in, unlock, membership changes, invitations, import and export, and recovery use. Later phases add consent, token issue and revoke, skill publication and assistant tool calls. Better Auth's own audit log is part of a paid service.
+  - The application role may only insert. Entries are hash-chained. Each entry is also written as one structured log line, which is the phase 1 route to an external sink.
+  - This makes tampering evident. It does not make it impossible for someone who owns the database.
+
+### Personal-space encryption
+
+- Each user has a random data key. It encrypts their Standard-tier notes with AES-256-GCM, one random nonce per stored revision.
+- **What is encrypted.** The title, path, tags, links and body are all inside the ciphertext. The size, timestamps and number of revisions are visible to anyone with the database.
+- **Binding.** Each ciphertext is bound to its owner, note and revision as associated data, so swapping one note's ciphertext for another's, or rolling one back, fails to decrypt.
+- **Wrapping.** The data key is stored wrapped twice: under a key derived from the user's passphrase with Argon2id, in the browser or desktop app, and under a server key that comes from a mounted secret and is never stored in the database. A stolen database alone therefore cannot be attacked by guessing passphrases.
+- **Passphrase rules.** The client enforces a minimum strength. It also hard-codes a floor for the Argon2id parameters and refuses weaker ones, so a tampered server cannot downgrade them.
+- **Unlock.** The client derives the key, unwraps the data key, and sends it over TLS. The server holds it in memory and drops it at sign-out or after an idle timeout. A valid session alone never releases a key, because an administrator can reset a password and an identity provider administrator can sign in as any SSO user.
+  - Unlock state is keyed to the session, never the user. A second device or browser of the same user starts locked.
+  - The key is dropped on session revocation, ban, removal from the organization, and any password or email change.
+  - Unlock is refused on an origin that is not secure, except localhost.
+  - Routes that carry a key or personal plaintext are excluded from request logging and error reporting. Core dumps are off.
+- **Rotation.** Changing the passphrase rewraps the data key. A separate action creates a new data key and re-encrypts every note, for use after suspected exposure.
+- **The client does not keep the key.** After unlock sends it, the browser or desktop app discards it. Exporting, changing the passphrase and rotating each ask for the passphrase again.
+- **What this stops:** an administrator using the app, a password or email reset, an impersonated session, and anyone holding the database or a backup.
+- **A known weaker point.** An administrator who resets a user's password can sign in as that user and request the wrapped key, then try to guess the passphrase offline. The passphrase rules and the slow key derivation are what protect against this. The same reset cannot use up the user's recovery codes, because each code needs a proof only its holder can produce.
+- **What it does not stop:** someone who controls the server or the code it serves. This holds at any time, not only while the user is unlocked, because the web UI's code comes from the server and a modified copy could capture the passphrase at the next unlock. The same person controls the model key proxy, which sees any personal content the assistant sends to the model. The product says this plainly to users.
+- **Search.** Organization and team notes use Postgres full-text search. Personal notes have no plaintext index at rest. They are searched in memory while unlocked.
+- **Vault (phase 4).** Notes encrypted and decrypted only on the device. The server stores ciphertext and never receives the key. The assistant, server search and the connector cannot read them. The vault's guarantee holds only in the signed desktop app. In a browser, the server could serve code that leaks the key.
+- **Recovery.** A deployment setting, shown to each user before they write anything. Phase 1 has the default mode only, and the setting itself arrives with escrow in phase 4. Default: recovery codes held by the user. Each code is at least 128 bits, wraps the data key, works once, and is created before the user's first write. Optional, from phase 4: an escrow key split between two or more named custodians, with every use logged and visible to the user.
+
+Phase 1 runs the application server as a single replica, because unlock state lives in one process's memory. Running several replicas needs a design for sharing that state and is left open.
+
+### Connector
+
+A remote MCP endpoint over Streamable HTTP, with Better Auth's MCP plugin as the OAuth authorization server.
+
+- Scopes follow the knowledge scopes: organization read, team read, and write.
+- **Personal notes through the connector: not in the first releases, planned for later.** A connector token is not the session that unlocked the personal space, so it has no key. The owner wants this added once it has had its own design round. Two things are built now so that it can be:
+  - The personal read scope name is reserved, and the server refuses to grant it.
+  - Unlock state is held behind an interface that maps a caller to a key. Today the only caller is a web or desktop session. A linked connection can be added later as a second kind of caller without changing the code that reads notes.
+- Tokens are bound to our resource and their audience is checked. Dynamic client registration stays off. Clients identify themselves with client ID metadata documents, fetched only through the plugin's own transport.
+- Refresh token reuse is not tolerated. Better Auth's MCP plugin allows a 30-second reuse window by default, so the design sets it to zero. The JWT plugin's token route is disabled.
+- Membership is checked on every call. Holding a scope is not enough. Access tokens are verified locally, so this check is the only thing that stops a removed member's unexpired token, and it has its own test.
+- Writes through the connector record which client made them.
+- Skills reach clients as MCP prompts, and through a Claude Code plugin an organization can push with managed settings.
+
+### Web UI
+
+Browse, search, read and edit notes in each scope. Unlock the personal space. Manage teams, members and invitations.
+
+- **Rendering.** Rendered Markdown is sanitized, and the app sets a strict content security policy. Images load only from the server itself, which also closes a route for leaking data through an image address.
+- **Import.** The importer picks a scope they may write to. A path that already exists gets a new revision. The import rejects `..`, absolute paths and symbolic links, caps size, file count and depth, normalizes Unicode before checking for duplicates, parses front matter with a safe loader, and never fetches a remote address.
+- **Export.** A scope exports as a zip of Markdown. Exporting personal space needs the passphrase entered again and is written to the audit log. The server never writes the plaintext to disk. This matters because a script injected into a shared note would otherwise run as an unlocked reader and could export their whole personal space.
+
+### Desktop app
+
+One Electron app with two modes, chosen at first launch.
+
+- **Connect.** The user enters their organization's server address and signs in through the system browser. Tokens are stored with the operating system's secure storage, not in a plain file.
+- **Standalone.** The same server runs in an Electron utility process with PGlite. The window reaches it over a local socket or named pipe, not an open TCP port. The socket or pipe is restricted to the current user by operating system permissions and also requires a per-launch token. A local connector port for the user's own AI client is opt-in, bound to 127.0.0.1, with Origin and Host checks and a per-launch token.
+
+Electron hardening follows its security checklist: context isolation, sandboxed renderers, no Node integration, restricted navigation, and a custom protocol instead of file URLs. Builds are signed and notarized, and updates are signed.
+
+### Deployment
+
+A container image, a compose file for a single host, and a Helm chart. Liveness, readiness and startup endpoints. The database is PostgreSQL. Podman is the runtime for single-host installs, with no Docker fallback. The one-command start targets localhost. A real hostname is a documented next step.
+
+- **Secrets.** Mounted files are preferred. Environment variables are accepted, including for bootstrap, with the start-up warning described under sign-in.
+- **TLS.** The compose file includes a reverse proxy that terminates TLS, because unlock and browser cryptography need a secure origin. Localhost is the only exception.
+
+### Assistant
+
+The server runs the Claude Agent SDK per signed-in user and keeps the session, hooks and permission callbacks server-side. The `claude` process itself runs inside a sandbox, started through one small interface: start an isolated process, hand back its input and output, tear it down.
+
+| Target | Sandbox |
+|---|---|
+| Kubernetes | OpenShell, through its Helm chart |
+| macOS Apple Silicon, standalone | OpenShell with its lightweight virtual machine, no container runtime |
+| Windows, standalone | None yet. Windows uses the assistant through an organization's server |
+
+- **Model key.** Organization-held, set once by the administrator. It lives outside the sandbox and is injected into outbound requests. Anthropic's API, Bedrock, Vertex and Foundry are supported. In standalone mode the user may enter their own key, kept in the operating system's secure storage, or connect to an organization's server.
+- **Notes.** The sandbox reads and writes notes through the same policy layer as every other client, not through a mounted directory.
+- **Spend.** Per-user budgets and usage attribution are enforced at the key proxy.
+
+**Rules that prevent cross-scope leaks.** Shared notes are untrusted input, since anyone who can write them can plant instructions.
+
+- A run that has read personal content loses network access beyond the model, and loses writes to organization and team scopes, unless the user confirms each action.
+- Writes to a shared scope are shown as a diff for the user to approve.
+- A write into the Automation folder moves content to where the server can read it unattended. The assistant needs the same confirmation for that as a person moving a note there by hand.
+- Skills in a shared scope are code that every member's assistant will run. Publishing or changing one needs an approver permission, versions are pinned, and skills that run shell commands get no network by default.
+
+### Scheduled and background runs
+
+- A run reads organization knowledge, the user's team knowledge, and the user's Automation folder.
+- Any part that needs other personal notes is queued and completes when the user next unlocks.
+- A run that reads private content gets no network beyond the model, writes nothing to shared scopes, and delivers only to that user's private inbox.
+- Team membership is checked when each run starts, not when the schedule was created.
+- The Automation folder starts empty. Creating a first schedule offers a draft context card of priorities and preferences for the user to edit and save there. The folder is visually distinct, and moving a note in or out asks for confirmation and names who can then read it.
+- Deprovisioning destroys the user's Automation key and schedules.
+- The Automation key is wrapped by a server secret that is kept out of the database. Someone holding both a database backup and that secret can read Automation folders. The product says so where the folder is introduced.
+- In standalone mode the embedded server's scheduler runs while the computer is awake, with one catch-up run on wake.
+
+## Phases
+
+Each phase gets its own implementation plan, written when its turn comes.
+
+| # | Phase | Delivers | Done when |
+|---|---|---|---|
+| 1 | Knowledge core | Monorepo, server, Better Auth with organization, teams and invitations, OpenID Connect single sign-on, optional SMTP, deploy-time configuration, bootstrap, the data model with both enforcement layers, Standard-tier personal-space encryption with passphrase unlock and recovery codes, the web UI, Markdown import and export, the audit log, a container image and compose file | A fresh install reaches a working sign-in from one command. Every test in "Phase 1 tests" passes on both PostgreSQL and PGlite |
+| 2 | Connector | The MCP endpoint, OAuth through Better Auth, scopes, skills as prompts, the Claude Code plugin | Claude Code signs in and reads only what that user may read. A removed member's token stops working |
+| 3 | Desktop app | The Electron shell, connect mode, standalone mode on PGlite, signing and updates | The same test suite passes against PostgreSQL and PGlite. Standalone opens no TCP port by default |
+| 4 | Hardening | The Helm chart, SAML and SCIM, passkey sign-in, the escrow recovery mode, the vault | A Helm install passes its probes. The server never receives a vault key, shown by inspecting every request the desktop app sends |
+| 5 | Assistant | The sandbox interface, OpenShell on Kubernetes and Apple Silicon, the organization key proxy, the chat UI, the leak-prevention rules, skill approval, budgets | A planted instruction in a team note cannot move a personal note to a shared scope or the network |
+| 6 | Cadence | Schedules, the Automation folder, finish on next unlock, the private inbox | A morning brief runs with the user signed out and reads nothing outside its allowed set |
+
+**Later, named but not committed:** the standalone assistant on Windows through a hardened Podman container, "keep unlocked", approval from a phone or desktop, and running several server replicas.
+
+### Phase 1 tests
+
+The suite runs against PostgreSQL and PGlite from the first commit, so phase 3 inherits a passing standalone database.
+
+- **Row-level security alone.** With the policy code bypassed, query every table as another user, with the user id unset, with it empty, and outside a transaction. Expect zero rows each time.
+- **Catalog check.** Every application table has a forced policy. The application role owns nothing. `SECURITY DEFINER` functions and views match their allowlists.
+- **Canaries.** Plant a unique string in a personal note's title, path, tags, body and links. Search a database dump, the server logs and the audit log for each string and for the data key's bytes. Expect none.
+- **Unlock binding.** A second session of the same user stays locked. Revocation, ban, removal and an administrator password reset each lock the space on the next request. An impersonated session cannot unlock.
+- **Cross-team ids.** Request another team's note id through every route: read, revisions, search results, move, export, and as an import target. Expect refusal.
+- **Bootstrap.** Two bootstrap attempts at once create one administrator. Bootstrap after all users are deleted is refused.
+- **Ciphertext swap.** Put one note's ciphertext in another note's row. Expect decryption to fail.
+- **Hostile input.** A fixture set of path traversal and script injection cases, run in a real browser.
+
+## Needs its own design round later
+
+- **Personal notes through the connector.** The likely shape: while unlocked in the web UI or desktop app, the user links one connection for the current unlock. The open problems are how the user sees and ends that link, and that the client's other tools are outside our control.
+
+## Prototypes required before phase 5 is planned
+
+None of the assistant design has been run end to end. Each needs a pass before the plan depends on it.
+
+1. The Agent SDK's process running inside an OpenShell sandbox, driven through the TypeScript SDK's interactive exec. Pass: one full session with a skill that runs a shell command.
+2. The model key injected at the proxy while the sandbox holds only a placeholder. Pass: the model answers, and the key is absent from the sandbox's environment and memory.
+3. OpenShell's virtual machine driver on an Apple Silicon Mac, installed from release files with no Homebrew. Pass: a sandbox reaches ready.
+4. Notes served into the sandbox through the policy layer. Pass: a request for another user's note is refused.
+
+## Platform support
+
+| Platform | Knowledge, web UI, connector | Desktop app | Standalone assistant |
+|---|---|---|---|
+| Kubernetes or a container host | Yes | n/a | n/a, the assistant runs on the server |
+| macOS Apple Silicon | Yes | Yes | Yes, from phase 5 |
+| macOS Intel | Yes | Not recommended | Unsupported |
+| Windows 11 | Yes | Yes | Later. Needs virtualization enabled |
+
+## Open and unverified
+
+- OpenShell is pre-1.0 and at the CNCF's entry tier. Pin its release and match the SDK version to the gateway.
+- OpenShell's memory use per sandbox is not measured. Its virtual machine driver uses a fixed 2 GiB.
+- PGlite's behaviour on power loss is not verified. An open upstream change adds recovery for a corrupt write-ahead log, which points to a real failure mode. Standalone needs a backup and export habit.
+- The PGlite Kysely dialect declares support for an older PGlite than the one tested. It worked, with a forced install.
+- Passkey unlock is unproven in Electron on Windows and across synced devices.
+- How several server replicas would share unlock state.
+
+## Left to the builder
+
+- Table and column names, API routes, and component structure.
+- The Argon2id parameters, at or above OWASP's current minimum.
+- The exact Better Auth permission statements behind "organization editor" and "skill approver".
+- The idle timeout for an unlocked personal space, within a range an administrator can configure.
+- How the kit's existing Markdown is offered as a first import.

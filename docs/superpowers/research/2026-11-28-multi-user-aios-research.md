@@ -1,0 +1,170 @@
+# Multi-user AIOS: research record
+
+Date: 2026-11-28. This records what was found while designing the multi-user product, where each finding came from, and how far it was checked. The design is `../specs/2026-11-28-multi-user-aios-design.md`.
+
+Status words:
+
+- **Ran it:** a prototype or command produced the result.
+- **Checked at source:** the cited page or file was read directly for this claim.
+- **Reported:** a researcher read the source and reported it. Nobody re-read it.
+- **Not verified:** stated by a secondary source, or inferred.
+
+Versions and product behaviour change. Re-check anything here before a later phase depends on it.
+
+## Who runs the assistant
+
+| Finding | Source | Status |
+|---|---|---|
+| Third-party products may not offer claude.ai login or rate limits without Anthropic's approval | code.claude.com/docs/en/agent-sdk/overview | Checked at source |
+| Routing Claude Code to non-Claude models through a gateway is not supported | code.claude.com/docs/en/llm-gateway | Checked at source |
+| The Agent SDK starts a bundled `claude` process per session and needs about 1 GiB of memory per agent | code.claude.com/docs/en/agent-sdk/hosting | Reported |
+| The SDK loads `SKILL.md` skills from the file system | code.claude.com/docs/en/agent-sdk/skills | Reported |
+| The SDK authenticates with an Anthropic key, or Bedrock, Vertex or Foundry credentials | code.claude.com/docs/en/agent-sdk/overview | Reported |
+| Shell-running steps are safe only inside an isolation boundary with a credential-injecting proxy outside it | code.claude.com/docs/en/agent-sdk/secure-deployment | Reported |
+| Managed Agents is beta. Its self-hosted service needs an access request and lacks some features | platform.claude.com/docs/en/managed-agents/self-hosted | Reported |
+| The SDK's `spawnClaudeCodeProcess` option lets the host start the process elsewhere and speak to it over standard input and output | code.claude.com/docs/en/agent-sdk/typescript | Reported |
+
+## Connecting a person's own AI client
+
+| Finding | Source | Status |
+|---|---|---|
+| The MCP authorization spec requires protected resource metadata and OAuth 2.1. Client ID metadata documents are recommended and dynamic registration is deprecated | modelcontextprotocol.io/specification/latest/basic/authorization | Reported |
+| Hosted clients call from the vendor's cloud and need a public endpoint, an IP allowlist or a tunnel | support.claude.com/en/articles/11175166, help.openai.com/en/articles/12584461 | Reported |
+| A Claude Team or Enterprise owner can add a custom connector once, and members then connect and sign in | claude.com/docs/connectors/custom/add-unlisted | Reported |
+| Claude Code can have a server pushed through managed settings, leaving the user only a sign-in | code.claude.com/docs/en/managed-mcp | Reported |
+| MCP prompts appear as slash commands in Claude Code. Skills over MCP exists and is beta there | code.claude.com/docs/en/mcp | Reported |
+
+## Better Auth
+
+Versions: `better-auth` 1.7.28, `@better-auth/sso` 1.7.28, on PGlite 0.6.0 through Kysely 0.29.9's built-in dialect. The prototype is in `better-auth-prototype/`. Run it with `npm install` then `node run.mjs`.
+
+| Finding | Status |
+|---|---|
+| Organization, teams, SSO, SCIM, passkey, JWT and the MCP plugin all migrate and run on PGlite | Ran it |
+| `schemaName: "auth"` puts every Better Auth table in that schema on PGlite | Ran it |
+| `database.transaction: true` is required. Without it every SSO sign-in that uses `resolveUser` fails | Ran it |
+| `disableSignUp: true` blocks sign-up over HTTP and through `auth.api` | Ran it |
+| `createInvitation` works with no mail sender configured | Ran it |
+| An invitation can be accepted with no mail transport | Ran it |
+| A custom admin role without the impersonate permission refuses impersonation, and `disabledPaths` returns 404 for the route | Ran it |
+| `removeMember` does not end the removed member's sessions | Ran it |
+| After `revokeUserSessions`, `getSession` still returns the user from the cookie cache. `disableCookieCache: true` returns null | Ran it |
+| `banUser` revokes that user's sessions | Ran it |
+| A `session.delete.after` database hook fires on `revokeUserSessions`, `banUser` and password change | Ran it |
+| `allowUserToCreateOrganization` returning false refuses a second organization | Ran it |
+| An SSO provider with a join rule written in `resolveUser` and `provisionUser` admits or refuses users as intended, against a mock provider | Ran it |
+| SSO users arrive with `emailVerified: false` | Ran it |
+| `defaultSSO` providers cannot be edited through the runtime provider API | Reported, from /docs/plugins/sso |
+| The admin plugin's default role can impersonate, set passwords and emails, and update arbitrary fields | Reported, from /docs/plugins/admin |
+| The MCP plugin defaults `refreshTokenReuseInterval` to 30 seconds | Reported, from /docs/plugins/mcp |
+| The Electron integration signs in through the system browser with a custom scheme and PKCE, and stores sessions in a file by default | Reported, from /docs/integrations/electron |
+| Audit logs and self-service SSO onboarding belong to Better Auth's paid Infrastructure service | Reported |
+
+Where the Better Auth skills disagree with the installed 1.7.28 package, the package is right:
+
+- `getInvitationURL` does not exist.
+- The organization plugin's lifecycle hooks key is `organizationHooks`, not `hooks`.
+- Custom rate-limit storage uses `consume`, not `get` and `set`.
+
+Not verified: real identity providers, PostgreSQL in a container, the reset-by-mail flow, and whether an email change is visible to a hook.
+
+## Database
+
+| Finding | Status |
+|---|---|
+| PGlite 0.6.0 reports PostgreSQL 19.0, creates a database in about 0.8 s and reopens in about 46 ms | Ran it |
+| Three forced kills mid-write lost no committed row | Ran it |
+| Row-level security with a transaction-local role and setting filters rows on PGlite and resets after commit | Ran it |
+| A `tsvector` GIN index and pgvector both work on PGlite | Ran it |
+| PGlite and `node:sqlite` run inside Electron 45.5 with no native rebuild | Ran it |
+| Hono serving Better Auth and an MCP Streamable HTTP endpoint runs inside an Electron utility process | Ran it |
+| PGlite is one connection shared between callers | Reported |
+| An open upstream change adds recovery for a corrupt write-ahead log in PGlite's Node file system | Reported |
+| Behaviour on power loss | Not verified |
+
+PostgreSQL 18.7, in a throwaway container, with `postgres-18-checks.sql`:
+
+| Finding | Status |
+|---|---|
+| Forced row-level security binds the table owner. An owner without `BYPASSRLS` inserts nothing and sees nothing | Ran it |
+| An owner with `BYPASSRLS` inserts fixtures and `pg_dump` returns every row | Ran it |
+| PostgreSQL validates a SQL function's body as its creator, so the owner needs `USAGE` on schema `auth` to create the policy functions | Ran it |
+| The application role sees only permitted rows, sees none with the setting empty or unset, and cannot write the membership table | Ran it |
+| A member role stored as `editor,admin` is honoured by an array-overlap test | Ran it |
+| A unique index with `nulls not distinct` refuses two organization notes with one path | Ran it |
+| A `security definer` function owned by the `BYPASSRLS` owner purges a departed member's rows, and refuses a non-administrator and a current member | Ran it |
+| Update and delete on the audit table are refused for the application role | Ran it |
+| The `postgres:18` image declares its volume at `/var/lib/postgresql` | Ran it |
+
+On PGlite, from the plan review (`plan-review-scripts/`):
+
+| Finding | Status |
+|---|---|
+| A Better Auth call made inside an open application transaction hangs, because Kysely's PGlite driver locks the whole instance | Ran it |
+| An administrator's `setUserPassword` ends no session and fires no session hook | Ran it |
+| `removeMember` takes a member id or email, not a user id | Ran it |
+| `hasPermission` needs an active organization on the session | Ran it |
+| `/change-email` is off by default, and there is no `setUserEmail` | Ran it |
+| `hash-wasm` Argon2id at 64 MiB and 3 iterations takes about 0.1 s in Chromium, and needs `'wasm-unsafe-eval'` in the content security policy | Ran it |
+
+## Sandboxing the assistant
+
+OpenShell, at `github.com/ai-openshell/openshell`, release 0.1.10.
+
+| Finding | Source | Status |
+|---|---|---|
+| Intel macOS is refused by the installer | `install.sh` | Checked at source |
+| The support matrix lists Linux as supported, macOS with Docker Desktop as supported, Windows with WSL 2 and Docker Desktop as experimental, and native Windows on a separate branch | `docs/about/support-matrix.mdx` | Checked at source |
+| Release files exist for Apple Silicon for the gateway, the VM driver and the command-line tool, with checksums | GitHub release 0.1.10 | Checked at source |
+| Kubernetes needs a network plugin that enforces NetworkPolicy and a kernel with Landlock ABI 3. No privileged pods | `docs/kubernetes/setup.mdx` | Reported |
+| The model key lives in a provider and is substituted at the proxy. The sandbox sees a placeholder | `docs/how-it-works/inference.mdx` | Reported |
+| The Podman driver covers rootless Podman on Linux, and its code also handles `podman machine` on macOS, though the matrix does not list that | `crates/openshell-driver-podman` | Reported |
+| The lightweight VM driver needs no container runtime and uses a fixed 2 vCPU and 2 GiB | `docs/how-it-works/sandboxes/runtimes.mdx` | Reported |
+| The TypeScript SDK drives an external gateway and has no file-transfer call | `ai-openshell/sdk-typescript` | Reported |
+| It is Apache-2.0, a CNCF Sandbox project, with weekly releases since 2026-09-25 | cncf.io/projects/openshell | Reported |
+| An open bug leaves Windows WSL 2 sandboxes never ready | issue 3880 | Reported |
+| No part of the assistant design was run end to end | | Not verified |
+
+Podman on the desktop:
+
+| Finding | Source | Status |
+|---|---|---|
+| Podman 6 installs on Windows 11 per user without admin rights. Enabling WSL 2 or Hyper-V needs admin and a restart | Podman and Microsoft docs | Reported |
+| Podman's default WSL machine mounts every Windows drive inside it | `podman-machine-init` docs | Reported |
+| The WSL kernel is built with Landlock | `microsoft/WSL2-Linux-Kernel` config | Reported |
+| Docker Desktop needs a paid subscription above 250 staff or 10 million dollars in revenue | docs.docker.com/subscription/desktop-license | Reported |
+
+## Encrypting the personal space
+
+| Finding | Source | Status |
+|---|---|---|
+| Electron's built-in passkey support ignores the PRF extension | electronjs.org/docs/latest/api/app | Reported |
+| 2026 reports show the same synced passkey giving different PRF outputs on an iPhone and a Mac | developer.apple.com/forums/thread/822523 | Reported |
+| Bitwarden and 1Password give SSO users device keys with an organization recovery path | bitwarden.com/help/about-trusted-devices, 1Password security design | Reported |
+| Microsoft's Double Key Encryption loses search and Copilot on protected content | learn.microsoft.com/en-us/purview/double-key-encryption | Reported |
+| Apple's Advanced Data Protection grants web access for one hour after approval on a trusted device | support.apple.com/en-us/102651 | Reported |
+| In Node 24, a zero-filled `Buffer` no longer appears in a heap snapshot, but a hex string copy of a key does | A script | Ran it |
+| No design stops someone who controls the server or the code it serves | Reasoning | |
+
+## Packaging and prior art
+
+| Finding | Source | Status |
+|---|---|---|
+| Electron's utility process runs a Node server on the runtime Electron already ships | electronjs.org/docs/latest/api/utility-process | Reported |
+| "First sign-up becomes admin" caused a bootstrap race in Open WebUI | docs.openwebui.com/security/accepted-risks/first-run-bootstrap-window | Reported |
+| Outline requires an external identity provider and has no local passwords | docs.getoutline.com | Reported |
+| No product found scopes knowledge as organization, team and personal the way this design does | Survey of six products | Reported |
+
+## Threat model
+
+The findings that changed the design, from a review of the first draft:
+
+- The web UI's code comes from the server, so whoever controls the server could capture a passphrase.
+- Row-level security trusts the membership tables, so those need their own schema and role.
+- A stolen session could read personal notes while a key was held, so unlock is bound to one session.
+- A stolen database could be attacked by guessing passphrases, so the key is also wrapped under a server secret.
+- An assistant that reads private notes and shared notes and can write or reach the network can be turned against its user by a planted instruction. Source: simonwillison.net/2025/Jun/16/the-lethal-trifecta.
+
+## Decisions the research did not settle
+
+These were the owner's and are recorded in the design under "Owner decisions".
