@@ -235,6 +235,71 @@ withIdp(
       expect(await orgRoleOf(get(), "casey@example.com")).toBe("member");
     });
 
+    it("an untrusted auto-join provider that does not verify an in-domain email is refused and creates no account", async () => {
+      const r = await login("untrusted", {
+        sub: "auto-4",
+        email: "squat@example.com",
+        name: "Squat",
+        emailVerified: false,
+      });
+      expect(location(r)).toMatch(/error=EMAIL_NOT_VERIFIED/);
+      expect(await countUsersWithEmail(get(), "squat@example.com")).toBe(0);
+    });
+
+    it("an untrusted auto-join provider that sends no email_verified claim is refused", async () => {
+      const r = await login("untrusted", {
+        sub: "auto-5",
+        email: "squat-noclaim@example.com",
+        name: "Squat",
+        emailVerified: null,
+      });
+      expect(location(r)).toMatch(/error=EMAIL_NOT_VERIFIED/);
+      expect(
+        await countUsersWithEmail(get(), "squat-noclaim@example.com"),
+      ).toBe(0);
+    });
+
+    it("an untrusted auto-join provider refuses an unverified address outside its domains as DOMAIN_NOT_ALLOWED", async () => {
+      const r = await login("untrusted", {
+        sub: "auto-6",
+        email: "guest2@other.test",
+        name: "Guest",
+        emailVerified: false,
+      });
+      expect(location(r)).toMatch(/error=DOMAIN_NOT_ALLOWED/);
+    });
+
+    it("an untrusted auto-join provider that verified the email admits the user", async () => {
+      const r = await login("untrusted", {
+        sub: "auto-7",
+        email: "verified@example.com",
+        name: "Verified",
+        emailVerified: true,
+      });
+      expect(location(r)).toBe(APP);
+      expect(await orgRoleOf(get(), "verified@example.com")).toBe("member");
+    });
+
+    it("a trusted auto-join provider admits a user whose email it did not verify", async () => {
+      const r = await login("auto", {
+        sub: "auto-8",
+        email: "trusted-unverified@example.com",
+        name: "Trusted",
+        emailVerified: false,
+      });
+      expect(location(r)).toBe(APP);
+      expect(await orgRoleOf(get(), "trusted-unverified@example.com")).toBe(
+        "member",
+      );
+    });
+
+    it("an existing member signs in again through an untrusted provider that does not verify the email", async () => {
+      const user = { sub: "auto-9", email: "again@example.com", name: "Again" };
+      expect(location(await login("untrusted", user))).toBe(APP);
+      const r = await login("untrusted", { ...user, emailVerified: false });
+      expect(location(r)).toBe(APP);
+    });
+
     it("an account another provider made is not linked by a trusted provider", async () => {
       const kit = get();
       const victim = "victim@example.com";
@@ -242,7 +307,6 @@ withIdp(
         sub: "attacker",
         email: victim,
         name: "Victim",
-        emailVerified: false,
       });
       expect(location(first)).toBe(APP);
       const r = await login("auto", {

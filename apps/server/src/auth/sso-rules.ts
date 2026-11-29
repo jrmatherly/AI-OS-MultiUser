@@ -160,17 +160,19 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       }
 
       const member = user === null ? null : await memberOf(database, user.id);
-      if (member === null && p.join === "invite") {
-        if ((await pendingInvitationFor(database, email)) === undefined) {
+      if (member === null) {
+        if (
+          p.join === "invite" &&
+          (await pendingInvitationFor(database, email)) === undefined
+        ) {
           return reject("INVITATION_REQUIRED");
         }
-        // An invitation names an address; only a provider trusted with it, or
-        // one that verified it, may claim it.
+        // An invited address may be on any domain; an auto-join one may not.
+        if (p.join === "auto" && !inDomains)
+          return reject("DOMAIN_NOT_ALLOWED");
+        // Joining claims the address, so only a provider trusted with it, or
+        // one that verified it, may.
         if (!p.trusted && !emailVerified) return reject("EMAIL_NOT_VERIFIED");
-      }
-      // An invited address may be on any domain; an auto-join one may not.
-      if (member === null && p.join === "auto" && !inDomains) {
-        return reject("DOMAIN_NOT_ALLOWED");
       }
       return link
         ? { action: "link", userId: user.id, profile: "preserve" }
