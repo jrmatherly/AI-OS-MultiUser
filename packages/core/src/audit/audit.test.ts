@@ -7,6 +7,8 @@ import {
   stubAuthTables,
 } from "../testing/index.js";
 import {
+  AuditDataError,
+  AuditNotAllowedError,
   appendAudit,
   createAuditSink,
   listAudit,
@@ -29,6 +31,8 @@ const seedAuth = async () => [
 forEachEngine(
   "audit log",
   (ctx) => {
+    const verify = () => withUser(ctx.db, "ann", verifyAuditChain);
+
     it("the chain verifies after three appends", async () => {
       await withSystem(ctx.db, async (trx) => {
         await appendAudit(trx, { type: "bootstrap.completed", actorId: "ann" });
@@ -39,7 +43,7 @@ forEachEngine(
         });
         await appendAudit(trx, { type: "sign-in", actorId: "carol" });
       });
-      expect(await verifyAuditChain(ctx.db)).toEqual({ ok: true, count: 3 });
+      expect(await verify()).toEqual({ ok: true, count: 3 });
     });
 
     it("an edited row breaks the chain at that row", async () => {
@@ -48,7 +52,7 @@ forEachEngine(
         sql`update app.audit_log set data = data || '{"role": "owner"}' where seq = 2`,
       );
       try {
-        expect(await verifyAuditChain(ctx.db)).toEqual({
+        expect(await verify()).toEqual({
           ok: false,
           brokenAt: 2,
         });
@@ -58,6 +62,65 @@ forEachEngine(
           sql`update app.audit_log set data = data || '{"role": "member"}' where seq = 2`,
         );
       }
+    });
+
+    it("a prev_hash-only edit breaks the chain at that row", async () => {
+      const old = await asOwner(
+        ctx.db,
+        sql<{
+          h: string;
+        }>`select encode(prev_hash, 'hex') as h from app.audit_log where seq = 2`,
+      );
+      await asOwner(
+        ctx.db,
+        sql`update app.audit_log set prev_hash = ${Buffer.alloc(32)} where seq = 2`,
+      );
+      try {
+        expect(await verify()).toEqual({ ok: false, brokenAt: 2 });
+      } finally {
+        await asOwner(
+          ctx.db,
+          sql`update app.audit_log set prev_hash = decode(${old.rows[0]?.h}, 'hex') where seq = 2`,
+        );
+      }
+    });
+
+    it("a non-administrator is refused before any chain is computed", async () => {
+      await expect(
+        withUser(ctx.db, "carol", verifyAuditChain),
+      ).rejects.toBeInstanceOf(AuditNotAllowedError);
+    });
+
+    it("the system context is refused", async () => {
+      await expect(withSystem(ctx.db, verifyAuditChain)).rejects.toBeInstanceOf(
+        AuditNotAllowedError,
+      );
+    });
+
+    it("a team-visible row with an email is rejected and nothing is appended", async () => {
+      const before = await verify();
+      const append = withSystem(ctx.db, (trx) =>
+        appendAudit(trx, {
+          type: "invite.created",
+          data: { teamId: "t1", email: "x@example.com" },
+        }),
+      );
+      await expect(append).rejects.toBeInstanceOf(AuditDataError);
+      await expect(append).rejects.toThrow(/"email"/);
+      await expect(append).rejects.not.toThrow(/x@example\.com/);
+      expect(await verify()).toEqual(before);
+    });
+
+    it("a team-visible row with allowed keys is appended", async () => {
+      const before = await verify();
+      if (!before.ok) throw new Error("chain broken before the test");
+      await withSystem(ctx.db, (trx) =>
+        appendAudit(trx, {
+          type: "member.role-changed",
+          data: { teamId: "t2", oldRole: "member", newRole: "admin", count: 1 },
+        }),
+      );
+      expect(await verify()).toEqual({ ok: true, count: before.count + 1 });
     });
 
     it("the application role cannot update or delete", async () => {
@@ -84,7 +147,9 @@ forEachEngine(
           });
         }
       });
-      const rows = await withUser(ctx.db, "carol", (trx) => listAudit(trx, {}));
+      const rows = await withUser(ctx.db, "carol", (trx) =>
+        listAudit(trx, { limit: 200 }),
+      );
       expect(rows.map((r) => [r.type, r.data.teamId])).toEqual([
         ["team.member-added", "t1"],
       ]);
@@ -98,7 +163,7 @@ forEachEngine(
         }>`select seq::text from app.audit_log order by audit_log.seq`,
       );
       const rows = await withUser(ctx.db, "ann", (trx) =>
-        listAudit(trx, { limit: 1000 }),
+        listAudit(trx, { limit: 200 }),
       );
       expect(rows.map((r) => r.seq)).toEqual(
         all.rows.map((r) => Number(r.seq)),
@@ -107,7 +172,7 @@ forEachEngine(
     });
 
     it("twenty concurrent appends keep one unbroken chain", async () => {
-      const before = await verifyAuditChain(ctx.db);
+      const before = await verify();
       if (!before.ok) throw new Error("chain broken before the test");
       await Promise.all(
         Array.from({ length: 20 }, (_, i) =>
@@ -116,7 +181,7 @@ forEachEngine(
           ),
         ),
       );
-      expect(await verifyAuditChain(ctx.db)).toEqual({
+      expect(await verify()).toEqual({
         ok: true,
         count: before.count + 20,
       });
@@ -129,6 +194,36 @@ forEachEngine(
       expect(JSON.parse(log.mock.calls[0]?.[0])).toMatchObject({
         type: "sign-in",
       });
+    });
+
+    it("a failed sink append writes no log line", async () => {
+      const log = vi.fn();
+      await expect(
+        createAuditSink(
+          ctx.db,
+          log,
+        )({
+          type: "invite.created",
+          data: { teamId: "t1", email: "x@example.com" },
+        }),
+      ).rejects.toBeInstanceOf(AuditDataError);
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    it("listAudit clamps limit to 1..200 and a negative after to 0", async () => {
+      await withSystem(ctx.db, async (trx) => {
+        for (let i = 0; i < 200; i++) {
+          await appendAudit(trx, { type: "export", data: { i } });
+        }
+      });
+      const list = (opts: { after?: number; limit?: number }) =>
+        withUser(ctx.db, "ann", (trx) => listAudit(trx, opts));
+      expect((await list({ limit: 0 })).map((r) => r.seq)).toEqual([1]);
+      expect((await list({ limit: 201 })).length).toBe(200);
+      expect((await list({ after: -5, limit: 1 })).map((r) => r.seq)).toEqual([
+        1,
+      ]);
+      expect((await list({})).length).toBe(50);
     });
   },
   { authMigrations: seedAuth },

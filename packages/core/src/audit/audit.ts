@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db/connect.js";
-import { asOwner, sql, type Tx, withSystem } from "../db/tx.js";
+import { sql, type Tx, withSystem } from "../db/tx.js";
 
 const AUDIT_TYPES = [
   "sign-in",
@@ -24,8 +24,8 @@ const AUDIT_TYPES = [
 export type AuditType = (typeof AUDIT_TYPES)[number];
 
 /**
- * `data` never holds note content, a key, a passphrase, a token, or an invited
- * person's email in a row that carries `teamId`, since team members read those rows.
+ * Team members read every field of a row that carries `data.teamId`, so such a
+ * row may hold only the keys in TEAM_KEYS, each a string or a number.
  */
 export type AuditEvent = {
   type: AuditType;
@@ -47,6 +47,37 @@ export type AuditRow = {
 export type AuditSink = (
   event: Omit<AuditEvent, "type"> & { type: string },
 ) => Promise<void>;
+
+/** `verifyAuditChain` was called by someone who is not an organization owner or admin. */
+export class AuditNotAllowedError extends Error {}
+
+/** A team-visible row carried a key or value it may not. The message names the key, never the value. */
+export class AuditDataError extends Error {}
+
+const TEAM_KEYS = new Set([
+  "teamId",
+  "role",
+  "oldRole",
+  "newRole",
+  "method",
+  "count",
+]);
+
+function checkTeamRow(data: Record<string, unknown>): void {
+  if (!("teamId" in data)) return;
+  for (const [k, v] of Object.entries(data)) {
+    if (!TEAM_KEYS.has(k)) {
+      throw new AuditDataError(
+        `audit: key "${k}" is not allowed in a team row`,
+      );
+    }
+    if (typeof v !== "string" && typeof v !== "number") {
+      throw new AuditDataError(
+        `audit: key "${k}" must be a string or a number in a team row`,
+      );
+    }
+  }
+}
 
 const GENESIS = Buffer.alloc(32);
 // Arbitrary, distinct from migrate's lock key.
@@ -82,11 +113,22 @@ function hashRow(prev: Uint8Array, row: AuditRow): Buffer {
     .digest();
 }
 
+/**
+ * Appends inside the caller's transaction and writes the row to `log` before
+ * that transaction commits. It takes a lock every audit write shares until
+ * commit, so append last in the transaction. `actorId` comes from the session,
+ * never from a request body.
+ */
 export async function appendAudit(
   trx: Tx,
   event: AuditEvent,
   log?: (line: string) => void,
 ): Promise<void> {
+  // The round trip through JSON is what jsonb keeps, so the hash matches a later read.
+  const data: Record<string, unknown> = JSON.parse(
+    JSON.stringify(event.data ?? {}),
+  );
+  checkTeamRow(data);
   // One writer at a time, so seq order is commit order and each row sees its predecessor.
   await sql`select pg_advisory_xact_lock(${LOCK_KEY})`.execute(trx);
   const next = await sql<{ seq: string; head: Uint8Array | null }>`
@@ -96,14 +138,13 @@ export async function appendAudit(
   const r = next.rows[0];
   if (r === undefined) throw new Error("audit: no sequence value");
   const prev = r.head ?? GENESIS;
-  // The round trip through JSON is what jsonb keeps, so the hash matches a later read.
   const row: AuditRow = {
     seq: Number(r.seq),
     at: new Date(),
     type: event.type,
     actorId: event.actorId ?? null,
     subjectId: event.subjectId ?? null,
-    data: JSON.parse(JSON.stringify(event.data ?? {})),
+    data,
   };
   const hash = hashRow(prev, row);
   await sql`
@@ -126,7 +167,14 @@ export function createAuditSink(
   return async (event) => {
     const { type } = event;
     if (!isAuditType(type)) throw new Error(`Unknown audit type: ${type}`);
-    await withSystem(db, (trx) => appendAudit(trx, { ...event, type }, log));
+    let line: string | undefined;
+    await withSystem(db, (trx) =>
+      appendAudit(trx, { ...event, type }, (l) => {
+        line = l;
+      }),
+    );
+    // After commit, so a rolled-back append leaves no line.
+    if (line !== undefined) log(line);
   };
 }
 
@@ -158,26 +206,36 @@ const toRow = (s: Stored): AuditRow => ({
   data: JSON.parse(s.data),
 });
 
-/** The rows the caller may read, oldest first, after `after`. */
+/** The rows the caller may read, oldest first, after `after`; `limit` is 1 to 200, default 50. */
 export async function listAudit(
   trx: Tx,
   opts: { after?: number; limit?: number },
 ): Promise<AuditRow[]> {
+  const after = Math.max(0, Math.trunc(opts.after ?? 0));
+  const limit = Math.min(200, Math.max(1, Math.trunc(opts.limit ?? 50)));
   const r = await sql<Stored>`
-    select ${columns} from app.audit_log where seq > ${opts.after ?? 0}
-    order by audit_log.seq limit ${opts.limit ?? 100}`.execute(trx);
+    select ${columns} from app.audit_log where seq > ${after}
+    order by audit_log.seq limit ${limit}`.execute(trx);
   return r.rows.map(toRow);
 }
 
-/** Reads every row as aios_owner and recomputes the chain. */
+/**
+ * Recomputes the chain in the caller's transaction. Only an organization owner
+ * or admin sees every row, so anyone else is refused rather than shown a false break.
+ */
 export async function verifyAuditChain(
-  db: Db,
+  trx: Tx,
 ): Promise<{ ok: true; count: number } | { ok: false; brokenAt: number }> {
+  const admin = await sql<{ ok: boolean | null }>`
+    select app.org_roles() && array['owner', 'admin'] as ok`.execute(trx);
+  if (admin.rows[0]?.ok !== true) {
+    throw new AuditNotAllowedError(
+      "Only an administrator can verify the audit log",
+    );
+  }
   // shortcut: reads the whole log in one query, page by seq once it outgrows memory.
-  const r = await asOwner(
-    db,
-    sql<Stored>`select ${columns} from app.audit_log order by audit_log.seq`,
-  );
+  const r = await sql<Stored>`
+    select ${columns} from app.audit_log order by audit_log.seq`.execute(trx);
   let prev: Uint8Array = GENESIS;
   for (const s of r.rows) {
     const row = toRow(s);

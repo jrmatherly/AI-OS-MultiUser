@@ -1,7 +1,9 @@
 export const VERSION = "0.1.0";
 
 export {
+  AuditDataError,
   type AuditEvent,
+  AuditNotAllowedError,
   type AuditRow,
   type AuditSink,
   type AuditType,
