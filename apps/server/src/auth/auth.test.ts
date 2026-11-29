@@ -8,8 +8,9 @@ import {
   rlsSuite,
   sql,
 } from "@aios/core/testing";
+import { getMigrations } from "better-auth/db/migration";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { authMigrationsFor } from "../migrate-all.js";
+import { authMigrationsFor, migrateAll } from "../migrate-all.js";
 import { type Auth, createAuth } from "./auth.js";
 
 // Only the schema matters for migrations, and it does not depend on the engine.
@@ -310,6 +311,32 @@ forEachEngine(
         }),
       ).rejects.toMatchObject({ status: "BAD_REQUEST" });
       expect(keyBus.dropUser).not.toHaveBeenCalled();
+    });
+
+    it("a successful change-password drops the caller, not a userId in the body", async () => {
+      const lena = await newUser("lena");
+      const r = await post(
+        "/change-password",
+        await signIn("lena@example.com"),
+        {
+          currentPassword: PASSWORD,
+          newPassword: "another-long-password",
+          userId: u.bob,
+        },
+      );
+      expect(r.status).toBe(200);
+      const dropped = keyBus.dropUser.mock.calls.flat();
+      expect(dropped).toContain(lena.id);
+      expect(dropped).not.toContain(u.bob);
+    });
+
+    it("a second migrate leaves Better Auth nothing to do", async () => {
+      await migrateAll(ctx.config);
+      const m = await getMigrations(auth.options);
+      expect({ created: m.toBeCreated, added: m.toBeAdded }).toEqual({
+        created: [],
+        added: [],
+      });
     });
 
     describe("row-level security", () => rlsSuite(ctx, seed));

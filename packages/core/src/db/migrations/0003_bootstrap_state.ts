@@ -1,7 +1,9 @@
 import { sql, type Transaction } from "kysely";
 
 // Runs as aios_owner. One row that says whether the first administrator has
-// been set up. It holds no user data, so every aios_app caller may read it.
+// been set up. It holds no user data, so every aios_app caller may read it,
+// but only the system context may change it: a user who reset completed_at
+// would reopen organization creation.
 const statements = [
   sql`
     create table app.bootstrap_state (
@@ -15,8 +17,12 @@ const statements = [
   sql`alter table app.bootstrap_state enable row level security`,
   sql`alter table app.bootstrap_state force row level security`,
   sql`
-    create policy bootstrap_all on app.bootstrap_state for all to aios_app
-    using (true) with check (true)`,
+    create policy bootstrap_read on app.bootstrap_state for select to aios_app
+    using (true)`,
+  sql`
+    create policy bootstrap_update on app.bootstrap_state for update to aios_app
+    using (app.current_user_id() is null)
+    with check (app.current_user_id() is null)`,
   sql`grant select, update on app.bootstrap_state to aios_app`,
 ];
 

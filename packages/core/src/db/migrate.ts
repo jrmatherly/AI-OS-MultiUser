@@ -74,11 +74,6 @@ async function asAuth(
   conn: Kysely<unknown>,
   authMigrations: ((db: Db) => Promise<void>) | undefined,
 ): Promise<void> {
-  // Better Auth's migrations open with `create schema if not exists auth`, and
-  // PostgreSQL checks CREATE on the database before it sees that the schema
-  // exists. So aios_auth holds CREATE for this step only. conn is the database
-  // owner: aios_owner on PostgreSQL, the superuser on PGlite.
-  await onDatabase(conn, "grant create on database %I to aios_auth");
   // PGlite has one session, so the role is set on it. On PostgreSQL authDialect
   // already connects as aios_auth.
   if (db.engine === "pglite") await sql`set role aios_auth`.execute(conn);
@@ -96,14 +91,21 @@ async function asAuth(
       to aios_owner with grant option`.execute(auth);
   } finally {
     if (db.engine === "pglite") await sql`reset role`.execute(conn);
-    await onDatabase(conn, "revoke create on database %I from aios_auth");
   }
 }
 
-/** Runs a statement whose one `%I` is the current database's name. */
-async function onDatabase(conn: Kysely<unknown>, statement: string) {
-  await sql`
-    do $$ begin
-      execute format(${sql.lit(statement)}, current_database());
-    end $$`.execute(conn);
+/**
+ * For Better Auth's migrations only: runs DDL statements on `db.authDialect` in
+ * one transaction. Called from `authMigrations`, so it runs as aios_auth.
+ */
+export async function runAuthStatements(
+  db: Db,
+  statements: string[],
+): Promise<void> {
+  if (statements.length === 0) return;
+  // Not destroyed: the dialect's pool or instance belongs to `db`.
+  const auth = new Kysely<unknown>({ dialect: db.authDialect });
+  await auth.transaction().execute(async (trx) => {
+    for (const s of statements) await sql.raw(s).execute(trx);
+  });
 }

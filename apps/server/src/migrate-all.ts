@@ -1,6 +1,32 @@
-import { type Config, type Db, migrate } from "@aios/core";
+import { type Config, type Db, migrate, runAuthStatements } from "@aios/core";
 import { getMigrations } from "better-auth/db/migration";
 import { createAuth } from "./auth/auth.js";
+
+const CREATE_AUTH_SCHEMA = 'create schema if not exists "auth"';
+// What Better Auth 1.7.28 emits for schema auth. Anything else stops the
+// migration, so an upgrade that changes the shape is read before it runs.
+const EXPECTED =
+  /^(create table "auth"\.|alter table "auth"\.|create (unique )?index "[^"]+" on "auth"\.)/;
+
+/**
+ * Better Auth's statements, minus the `create schema` it opens with.
+ * PostgreSQL checks CREATE on the database before it sees that schema auth
+ * exists, and aios_auth holds no such grant. A superuser makes the schema.
+ */
+export function authStatements(compiled: string): string[] {
+  // compileMigrations joins statements with ";\n\n" and ends with ";".
+  if (!compiled.endsWith(";")) throw new Error("Unexpected auth migration SQL");
+  const body = compiled.slice(0, -1);
+  const statements = body === "" ? [] : body.split(";\n\n");
+  if (statements[0] === CREATE_AUTH_SCHEMA) statements.shift();
+  for (const s of statements) {
+    // compile() drops parameters, and a ";" means the split went wrong.
+    if (!EXPECTED.test(s) || s.includes(";") || /\$\d/.test(s)) {
+      throw new Error(`Unexpected auth migration statement: ${s.slice(0, 80)}`);
+    }
+  }
+  return statements;
+}
 
 /** Better Auth's own migrations, for `migrate` to run as aios_auth. */
 export function authMigrationsFor(config: Config): (db: Db) => Promise<void> {
@@ -12,7 +38,8 @@ export function authMigrationsFor(config: Config): (db: Db) => Promise<void> {
       audit: async () => {},
     });
     // Leaves its Kysely open: the dialect's pool or instance belongs to `db`.
-    await (await getMigrations(auth.options)).runMigrations();
+    const { compileMigrations } = await getMigrations(auth.options);
+    await runAuthStatements(db, authStatements(await compileMigrations()));
   };
 }
 

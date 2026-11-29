@@ -29,11 +29,17 @@ export type AuditSink = (event: {
   data?: Record<string, unknown>;
 }) => Promise<void>;
 
-/** Endpoints that change a user's password, email or standing. The user's keys go with them. */
+/**
+ * Endpoints that change a user's password, email or standing. The user's keys
+ * go with them. `/change-email` and `/delete-user` are off by default; they are
+ * listed so that turning one on cannot skip the drop. A handler that returns a
+ * Response, or redirects, never reaches the drop, so a path that does is not covered.
+ */
 const USER_CHANGES = new Set([
   "/change-password",
   "/reset-password",
   "/change-email",
+  "/delete-user",
   "/admin/set-user-password",
   "/admin/update-user",
   "/admin/remove-user",
@@ -116,7 +122,9 @@ export function createAuth(deps: {
     databaseHooks: {
       session: {
         create: {
-          // So hasPermission works without an organizationId.
+          // So hasPermission works without an organizationId. Every session
+          // gets it, members or not, so it is no proof of membership: that is
+          // always read from the member row.
           before: async (session, ctx) => {
             if (ctx === null) return;
             // The current adapter, because a session can be created inside
@@ -124,6 +132,7 @@ export function createAuth(deps: {
             const adapter = await getCurrentAdapter(ctx.context.adapter);
             const [org] = await adapter.findMany<{ id: string }>({
               model: "organization",
+              sortBy: { field: "createdAt", direction: "asc" },
               limit: 1,
             });
             if (org === undefined) return;
@@ -146,10 +155,11 @@ export function createAuth(deps: {
         // shortcut: /reset-password names no user here (its token is consumed and it
         // returns { status: true }), so only its session deletions drop keys. Unreachable
         // until sendResetPassword is configured; drop the user from onPasswordReset then.
-        const userId =
-          ctx.body?.userId ??
-          returned.user?.id ??
-          (await getSessionFromCtx(ctx))?.user.id;
+        // The hook sees the raw request body, so only admin paths, whose
+        // endpoints check the caller's permission, may name the user there.
+        const userId = ctx.path.startsWith("/admin/")
+          ? ctx.body?.userId
+          : (returned.user?.id ?? (await getSessionFromCtx(ctx))?.user.id);
         if (typeof userId === "string") keyBus.dropUser(userId);
       }),
     },

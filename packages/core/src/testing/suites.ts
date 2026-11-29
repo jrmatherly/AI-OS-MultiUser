@@ -382,6 +382,37 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     );
     expect(r?.rows).toEqual([{ id }]);
   });
+
+  const completedAt = async () =>
+    (
+      await asOwner(
+        ctx.db,
+        sql<{
+          at: Date | null;
+        }>`select completed_at as at from app.bootstrap_state where id = 1`,
+      )
+    ).rows[0]?.at;
+
+  it("a signed-in user context cannot update bootstrap_state", async () => {
+    const before = await completedAt();
+    const r = await as(
+      u.alice,
+      sql`
+        update app.bootstrap_state set completed_at = null, claimed_at = null
+        where id = 1 returning id`,
+    );
+    expect(r.rows).toEqual([]);
+    expect(await completedAt()).toEqual(before);
+  });
+
+  it("the system context can update bootstrap_state", async () => {
+    const r = await withSystem(ctx.db, (trx) =>
+      sql`
+        update app.bootstrap_state set claimed_at = claimed_at
+        where id = 1 returning id`.execute(trx),
+    );
+    expect(r.rows).toEqual([{ id: 1 }]);
+  });
 }
 
 /** Catalog rules that keep row-level security from being bypassed by new objects. */
@@ -426,6 +457,14 @@ export function catalogSuite(
       "auth.teamMember SELECT",
     ];
     expect(r.rows.map((row) => row.g).sort()).toEqual(expected.sort());
+  });
+
+  it("aios_auth cannot create schemas in the database", async () => {
+    const r = await asOwner(
+      ctx.db,
+      sql`select has_database_privilege('aios_auth', current_database(), 'CREATE') as create`,
+    );
+    expect(r.rows).toEqual([{ create: false }]);
   });
 
   it("aios_app has no BYPASSRLS and is not superuser", async () => {
