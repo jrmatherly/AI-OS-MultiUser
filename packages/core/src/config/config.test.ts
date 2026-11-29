@@ -1,0 +1,54 @@
+import { expect, test } from "vitest";
+import { loadConfig } from "./config.js";
+import { ConfigError } from "./env.js";
+
+const base = {
+  PUBLIC_URL: "https://notes.example.com",
+  DATABASE_URL: "postgres://aios_app@db.example.com/aios",
+  BETTER_AUTH_SECRETS: "1:0123456789abcdef0123456789abcdef",
+  PERSONAL_KEY_PEPPER: Buffer.alloc(32, 7).toString("base64"),
+};
+
+test("rejects a pepper that is not 32 bytes", () => {
+  expect(() => loadConfig({ ...base, PERSONAL_KEY_PEPPER: "AAAA" })).toThrow(
+    ConfigError,
+  );
+});
+
+test("rejects idle seconds outside 60..3600", () => {
+  expect(() => loadConfig({ ...base, PERSONAL_IDLE_SECONDS: "30" })).toThrow(
+    ConfigError,
+  );
+  expect(() =>
+    loadConfig({ ...base, PERSONAL_IDLE_SECONDS: "60" }),
+  ).not.toThrow();
+  expect(() =>
+    loadConfig({ ...base, PERSONAL_IDLE_SECONDS: "3600" }),
+  ).not.toThrow();
+});
+
+test("rejects a non-https PUBLIC_URL unless it is localhost", () => {
+  expect(() =>
+    loadConfig({ ...base, PUBLIC_URL: "http://notes.example.com" }),
+  ).toThrow(ConfigError);
+  expect(() =>
+    loadConfig({ ...base, PUBLIC_URL: "http://localhost:8787" }),
+  ).not.toThrow();
+});
+
+test("no sign-in method is an error", () => {
+  expect(() => loadConfig({ ...base, AUTH_PASSWORD_LOGIN: "false" })).toThrow(
+    /no sign-in method/,
+  );
+});
+
+test("an error message names the variable and never its value", () => {
+  let message = "";
+  try {
+    loadConfig({ ...base, PERSONAL_KEY_PEPPER: "AAAA" });
+  } catch (error) {
+    message = (error as Error).message;
+  }
+  expect(message).toContain("PERSONAL_KEY_PEPPER");
+  expect(message).not.toContain("AAAA");
+});
