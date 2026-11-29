@@ -1,6 +1,7 @@
 import { createServer, type Socket } from "node:net";
 import { expect, it, vi } from "vitest";
 import {
+  auditRows,
   countUsersWithEmail,
   expireInvitation,
   findUser,
@@ -30,20 +31,6 @@ const cookieOf = (setCookies: Headers) =>
 
 const accept = (kit: Kit, id: string, password = PASSWORD) =>
   acceptInviteWithPassword(kit.deps, { id, name: "Invitee", password });
-
-/** The audit rows the sink wrote to the log, of the given type. */
-const auditRows = (kit: Kit, type: string) =>
-  kit.log.lines
-    .map(
-      (l) =>
-        JSON.parse(l) as {
-          type: string;
-          actorId: string | null;
-          subjectId: string | null;
-          data: Record<string, unknown>;
-        },
-    )
-    .filter((r) => r.type === type);
 
 forEachServerEngine("invitations without SMTP", (get) => {
   it("without SMTP an invitation returns a link and is not mailed", async () => {

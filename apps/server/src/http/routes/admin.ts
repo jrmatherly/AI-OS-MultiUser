@@ -1,0 +1,131 @@
+import {
+  AuditNotAllowedError,
+  listAudit,
+  verifyAuditChain,
+  withUser,
+} from "@aios/core";
+import { Hono } from "hono";
+import { z } from "zod";
+import { createInvite } from "../../auth/invites.js";
+import { adminResetPassword, removeMember } from "../../auth/membership.js";
+import type { ServerDeps } from "../../deps.js";
+import { HttpError, readBody } from "../errors.js";
+import {
+  type AppEnv,
+  requireAdmin,
+  requireFreshSession,
+  requireMember,
+} from "../session.js";
+
+const inviteBody = z.object({
+  email: z.string(),
+  role: z.enum(["member", "editor", "admin"]),
+  teamId: z.string().optional(),
+});
+
+// Bearer links and temporary passwords stay out of every cache.
+const NO_STORE = { "cache-control": "no-store" };
+
+/** A non-negative integer query value, the default when absent, else 400. */
+function intParam(
+  raw: string | undefined,
+  name: string,
+  min: number,
+  max: number,
+): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = /^\d{1,15}$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(n >= min && n <= max)) {
+    throw new HttpError(
+      400,
+      "INVALID_INPUT",
+      `${name} must be a whole number from ${min} to ${max}`,
+    );
+  }
+  return n;
+}
+
+/** Member administration and the audit log. The administration routes read a fresh session. */
+export function adminRoutes(deps: ServerDeps) {
+  return new Hono<AppEnv>()
+    .use("/api/admin/*", requireFreshSession(deps), requireAdmin)
+    .post("/api/admin/invites", async (c) => {
+      const input = await readBody(c, inviteBody);
+      const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
+      return c.json(await createInvite(deps, caller, input), 201, NO_STORE);
+    })
+    .get("/api/admin/invites", async (c) => {
+      const rows = await (await deps.auth.$context).adapter.findMany<{
+        id: string;
+        email: string;
+        role: string;
+        teamId?: string | null;
+        expiresAt: Date;
+        mailed: boolean | null;
+      }>({
+        model: "invitation",
+        where: [{ field: "status", value: "pending" }],
+        sortBy: { field: "createdAt", direction: "asc" },
+      });
+      // The real clock, as Better Auth's own expiry check uses.
+      const now = new Date();
+      const invites = rows
+        .filter((i) => new Date(i.expiresAt) > now)
+        .map((i) => ({
+          id: i.id,
+          email: i.email,
+          role: i.role,
+          teamId: i.teamId ?? null,
+          expiresAt: new Date(i.expiresAt).toISOString(),
+          mailed: i.mailed === true,
+          link: `${deps.config.publicUrl}/invite/${i.id}`,
+        }));
+      return c.json({ invites }, 200, NO_STORE);
+    })
+    .delete("/api/admin/members/:userId", async (c) => {
+      const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
+      await removeMember(deps, caller, c.req.param("userId"));
+      return c.body(null, 204);
+    })
+    .post("/api/admin/users/:userId/reset-password", async (c) => {
+      const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
+      const result = await adminResetPassword(
+        deps,
+        caller,
+        c.req.param("userId"),
+      );
+      return c.json(result, 200, NO_STORE);
+    })
+    .get("/api/audit", requireMember(deps), async (c) => {
+      const after = intParam(
+        c.req.query("after"),
+        "after",
+        0,
+        Number.MAX_SAFE_INTEGER,
+      );
+      const limit = intParam(c.req.query("limit"), "limit", 1, 200);
+      // The select policy decides which rows this member sees.
+      const rows = await withUser(deps.db, c.get("actor").userId, (trx) =>
+        listAudit(trx, { after, limit }),
+      );
+      return c.json({ rows });
+    })
+    .get(
+      "/api/audit/verify",
+      requireFreshSession(deps),
+      requireAdmin,
+      async (c) => {
+        try {
+          return c.json(
+            await withUser(deps.db, c.get("actor").userId, verifyAuditChain),
+          );
+        } catch (e) {
+          // The database's own role check: the route is not there for anyone else.
+          if (e instanceof AuditNotAllowedError) {
+            throw new HttpError(404, "NOT_FOUND", "Not found");
+          }
+          throw e;
+        }
+      },
+    );
+}

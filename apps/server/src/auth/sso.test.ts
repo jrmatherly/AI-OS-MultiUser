@@ -3,6 +3,7 @@ import { forEachEngine } from "@aios/core/testing";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { authMigrationsFor } from "../migrate-all.js";
 import {
+  auditRows,
   type BareDeps,
   countUsers,
   countUsersWithEmail,
@@ -83,19 +84,6 @@ async function accountsOf(kit: Pick<Kit, "auth">, userId: string) {
     refreshToken: string | null;
   }>({ model: "account", where: [{ field: "userId", value: userId }] });
 }
-
-const auditRows = (kit: Kit, type: string) =>
-  kit.log.lines
-    .map(
-      (l) =>
-        JSON.parse(l) as {
-          type: string;
-          actorId: string | null;
-          subjectId: string | null;
-          data: Record<string, unknown>;
-        },
-    )
-    .filter((r) => r.type === type);
 
 withIdp(
   "single sign-on",

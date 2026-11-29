@@ -1,0 +1,636 @@
+import { randomUUID } from "node:crypto";
+import { openDatabase, sql, withSystem } from "@aios/core";
+import { beforeAll, expect, it } from "vitest";
+import { buildDeps } from "../main.js";
+import {
+  auditRows,
+  forEachServerEngine,
+  type Kit,
+  signIn,
+} from "../testing/kit.js";
+import { createApp } from "./app.js";
+import { requireFreshSession, requireMember } from "./session.js";
+
+type Signed = { id: string; email: string; password: string; headers: Headers };
+
+const INTERNAL = {
+  error: { code: "INTERNAL", message: "Something went wrong" },
+};
+
+/** A member made for one test, so the kit's users stay as they are. */
+async function newMember(
+  kit: Kit,
+  name: string,
+  role: "member" | "editor" = "member",
+): Promise<Signed> {
+  const email = `${name}@example.com`;
+  const password = `${name}-password-1`;
+  const { user } = await kit.auth.api.createUser({
+    body: { email, password, name },
+  });
+  await kit.auth.api.addMember({
+    body: { userId: user.id, role, organizationId: kit.organizationId },
+  });
+  return {
+    id: user.id,
+    email,
+    password,
+    headers: await signIn(kit, email, password),
+  };
+}
+
+/** The request cookie a response's set-cookie headers make. */
+const cookieOf = (r: Response) =>
+  new Headers({
+    cookie: r.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; "),
+  });
+
+const codeOf = async (r: Response) =>
+  ((await r.json()) as { error: { code: string } }).error.code;
+
+forEachServerEngine("http app", (get) => {
+  // Test-only routes, mounted before the first request builds the router.
+  beforeAll(() => {
+    const { app, deps } = get();
+    app.get("/api/test/fresh", requireFreshSession(deps), (c) =>
+      c.json({ ok: true }),
+    );
+    app.get("/api/test/cached", requireMember(deps), (c) =>
+      c.json({ ok: true }),
+    );
+    // A route added after createApp, for the password-change hold.
+    app.get("/api/test/later", requireMember(deps), (c) =>
+      c.json({ ok: true }),
+    );
+    app.get("/api/test/db-error", async () => {
+      await withSystem(deps.db, (trx) =>
+        sql`select * from app.no_such_table_marker`.execute(trx),
+      );
+      return new Response("unreachable");
+    });
+  });
+
+  it("health endpoints answer 200", async () => {
+    const kit = get();
+    for (const path of ["/healthz", "/startupz", "/readyz"]) {
+      const r = await kit.request(null, "GET", path);
+      expect({ path, status: r.status, body: await r.json() }).toEqual({
+        path,
+        status: 200,
+        body: { ok: true },
+      });
+    }
+  });
+
+  it("readyz is 503 when the database is closed", async () => {
+    const kit = get();
+    const { config } = kit.deps;
+    // A PGlite directory is shared per process, so a new one to close.
+    const db = await openDatabase(
+      config.engine === "pglite"
+        ? { ...config, pgliteDir: `memory://${randomUUID()}` }
+        : config,
+    );
+    // Kysely skips destroying a PostgreSQL pool it never opened.
+    if (config.engine === "postgres") {
+      await withSystem(db, (trx) => sql`select 1`.execute(trx));
+    }
+    await db.close();
+    const r = await createApp({ ...kit.deps, db }).request("/readyz");
+    expect(r.status).toBe(503);
+  });
+
+  it("an anonymous request to /api/me is 401", async () => {
+    const r = await get().request(null, "GET", "/api/me");
+    expect(r.status).toBe(401);
+    expect(await codeOf(r)).toBe("UNAUTHENTICATED");
+  });
+
+  it("a signed-in non-member is 403 NOT_A_MEMBER", async () => {
+    const kit = get();
+    const r = await kit.request(kit.users.mallory, "GET", "/api/me");
+    expect(r.status).toBe(403);
+    expect(await codeOf(r)).toBe("NOT_A_MEMBER");
+  });
+
+  it("requireFreshSession rejects a revoked session that the cookie cache still accepts", async () => {
+    const kit = get();
+    const dave = await newMember(kit, "dave");
+    expect((await kit.request(dave, "GET", "/api/test/fresh")).status).toBe(
+      200,
+    );
+    await kit.auth.api.revokeUserSessions({
+      body: { userId: dave.id },
+      headers: kit.users.admin.headers,
+    });
+    expect((await kit.request(dave, "GET", "/api/test/cached")).status).toBe(
+      200,
+    );
+    expect((await kit.request(dave, "GET", "/api/test/fresh")).status).toBe(
+      401,
+    );
+  });
+
+  it("requireFreshSession rejects a session with impersonatedBy set", async () => {
+    const kit = get();
+    const ed = await newMember(kit, "ed");
+    const session = await kit.auth.api.getSession({ headers: ed.headers });
+    if (session === null) throw new Error("test: no session");
+    await (await kit.auth.$context).adapter.update({
+      model: "session",
+      where: [{ field: "id", value: session.session.id }],
+      update: { impersonatedBy: kit.users.admin.id },
+    });
+    expect((await kit.request(ed, "GET", "/api/test/fresh")).status).toBe(401);
+  });
+
+  it("a member removed from t1 loses t1 on the next request with the same cookie", async () => {
+    const kit = get();
+    const erin = await newMember(kit, "erin");
+    const admin = kit.users.admin.headers;
+    await kit.auth.api.addTeamMember({
+      body: { teamId: kit.teams.t1, userId: erin.id },
+      headers: admin,
+    });
+    const teams = async () =>
+      (
+        (await (await kit.request(erin, "GET", "/api/me")).json()) as {
+          teams: { id: string }[];
+        }
+      ).teams.map((t) => t.id);
+    expect(await teams()).toEqual([kit.teams.t1]);
+    await kit.auth.api.removeTeamMember({
+      body: { teamId: kit.teams.t1, userId: erin.id },
+      headers: admin,
+    });
+    expect(await teams()).toEqual([]);
+  });
+
+  it("a user who must change their password is held at 403 PASSWORD_CHANGE_REQUIRED", async () => {
+    const kit = get();
+    const frank = await newMember(kit, "frank");
+    const reset = await kit.request(
+      kit.users.admin,
+      "POST",
+      `/api/admin/users/${frank.id}/reset-password`,
+    );
+    expect(reset.status).toBe(200);
+    expect(reset.headers.get("cache-control")).toBe("no-store");
+    const { temporaryPassword } = (await reset.json()) as {
+      temporaryPassword: string;
+    };
+    const held = { headers: await signIn(kit, frank.email, temporaryPassword) };
+
+    const me = await kit.request(held, "GET", "/api/me");
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ mustChangePassword: true });
+    for (const path of ["/api/admin/invites", "/api/test/later"]) {
+      const r = await kit.request(held, "GET", path);
+      expect({ path, status: r.status, code: await codeOf(r) }).toEqual({
+        path,
+        status: 403,
+        code: "PASSWORD_CHANGE_REQUIRED",
+      });
+    }
+
+    const changed = await kit.request(
+      held,
+      "POST",
+      "/api/auth/change-password",
+      {
+        currentPassword: temporaryPassword,
+        newPassword: "frank-new-password-1",
+      },
+    );
+    expect(changed.status).toBe(200);
+    // Same cookie: the cached session still says the flag is set.
+    expect((await kit.request(held, "GET", "/api/test/later")).status).toBe(
+      200,
+    );
+    // A member, no longer held, is told the admin route is not there.
+    expect((await kit.request(held, "GET", "/api/admin/invites")).status).toBe(
+      404,
+    );
+    expect(
+      await (await kit.request(held, "GET", "/api/me")).json(),
+    ).toMatchObject({ mustChangePassword: false });
+  });
+
+  it("a POST from another origin is refused", async () => {
+    const kit = get();
+    for (const origin of ["https://evil.example", undefined]) {
+      const r = await kit.app.request(
+        `${kit.deps.config.publicUrl}/api/admin/invites`,
+        {
+          method: "POST",
+          headers: {
+            cookie: kit.users.admin.headers.get("cookie") ?? "",
+            "content-type": "application/json",
+            ...(origin && { origin }),
+          },
+          body: JSON.stringify({ email: "evil@example.com", role: "member" }),
+        },
+      );
+      expect({ origin, status: r.status, code: await codeOf(r) }).toEqual({
+        origin,
+        status: 403,
+        code: "BAD_ORIGIN",
+      });
+    }
+  });
+
+  it("the sign-in options list password and each provider", async () => {
+    const kit = get();
+    const provider = (id: string, label: string) => ({
+      id,
+      label,
+      issuer: `https://${id}.example.com`,
+      clientId: "client",
+      clientSecret: "secret-not-sent",
+      domains: ["example.com"],
+      join: "invite" as const,
+      defaultRole: "member" as const,
+      trusted: false,
+    });
+    const config = {
+      ...kit.deps.config,
+      oidcProviders: [
+        provider("entra", "Microsoft"),
+        provider("kc", "Keycloak"),
+      ],
+    };
+    const r = await createApp({ ...kit.deps, config }).request(
+      "/api/sign-in-options",
+    );
+    expect(await r.json()).toEqual({
+      password: true,
+      providers: [
+        { id: "entra", label: "Microsoft" },
+        { id: "kc", label: "Keycloak" },
+      ],
+    });
+  });
+
+  it("an administrator creates an invitation over HTTP and a member gets 404", async () => {
+    const kit = get();
+    const created = await kit.request(
+      kit.users.admin,
+      "POST",
+      "/api/admin/invites",
+      {
+        email: "http-invitee@example.com",
+        role: "member",
+      },
+    );
+    expect(created.status).toBe(201);
+    const { id, link } = (await created.json()) as { id: string; link: string };
+    expect(link).toBe(`${kit.deps.config.publicUrl}/invite/${id}`);
+
+    const list = await kit.request(
+      kit.users.admin,
+      "GET",
+      "/api/admin/invites",
+    );
+    const { invites } = (await list.json()) as { invites: { id: string }[] };
+    expect(invites.map((i) => i.id)).toContain(id);
+
+    for (const method of ["GET", "POST"]) {
+      const body =
+        method === "POST"
+          ? { email: "by-bob@example.com", role: "member" }
+          : undefined;
+      const r = await kit.request(
+        kit.users.bob,
+        method,
+        "/api/admin/invites",
+        body,
+      );
+      expect({ method, status: r.status }).toEqual({ method, status: 404 });
+    }
+  });
+
+  it("inviting the same address twice answers ALREADY_INVITED, and an unknown team TEAM_NOT_FOUND", async () => {
+    const kit = get();
+    const invite = (body: object) =>
+      kit.request(kit.users.admin, "POST", "/api/admin/invites", body);
+    const body = { email: "twice@example.com", role: "member" };
+    expect((await invite(body)).status).toBe(201);
+    const again = await invite(body);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({
+      error: {
+        code: "ALREADY_INVITED",
+        message:
+          "This address already has an invitation. Cancel it and invite again for a new link.",
+      },
+    });
+    const noTeam = await invite({
+      email: "no-team@example.com",
+      role: "member",
+      teamId: "no-such-team",
+    });
+    expect({ status: noTeam.status, code: await codeOf(noTeam) }).toEqual({
+      status: 400,
+      code: "TEAM_NOT_FOUND",
+    });
+    const badRole = await invite({
+      email: "owner2@example.com",
+      role: "owner",
+    });
+    expect({ status: badRole.status, code: await codeOf(badRole) }).toEqual({
+      status: 400,
+      code: "INVALID_INPUT",
+    });
+  });
+
+  it("an invitation is read and accepted over HTTP, and its id stays out of the log", async () => {
+    const kit = get();
+    const created = await kit.request(
+      kit.users.admin,
+      "POST",
+      "/api/admin/invites",
+      {
+        email: "accepts@example.com",
+        role: "editor",
+      },
+    );
+    const { id } = (await created.json()) as { id: string };
+    const read = await kit.request(null, "GET", `/api/invite/${id}`);
+    expect(await read.json()).toEqual({
+      email: "accepts@example.com",
+      organizationName: "Example",
+    });
+    const accepted = await kit.request(null, "POST", `/api/invite/${id}`, {
+      name: "Accepts",
+      password: "accepts-password-1",
+    });
+    expect(accepted.status).toBe(200);
+    const me = await kit.request(
+      { headers: cookieOf(accepted) },
+      "GET",
+      "/api/me",
+    );
+    expect(await me.json()).toMatchObject({ orgRole: "editor" });
+    expect((await kit.request(null, "GET", `/api/invite/${id}`)).status).toBe(
+      404,
+    );
+    expect(kit.log.lines).toContainEqual(
+      expect.stringMatching(/^GET \/api\/invite\/:id 404 /),
+    );
+    // The request lines; the audit rows name the invitation by design.
+    const requests = kit.log.lines.filter((l) => /^[A-Z]+ \//.test(l));
+    expect(requests.join("\n")).not.toContain(id);
+  });
+
+  it("the raw Better Auth invite and remove endpoints are 404", async () => {
+    const kit = get();
+    const { admin, bob } = kit.users;
+    const raw = [
+      [
+        "POST",
+        "/organization/invite-member",
+        { email: "raw@example.com", role: "member" },
+      ],
+      [
+        "POST",
+        "/organization/remove-member",
+        { memberIdOrEmail: bob.memberId },
+      ],
+      ["POST", "/admin/remove-user", { userId: bob.id }],
+      ["GET", "/organization/list-invitations", undefined],
+      ["GET", "/organization/get-full-organization", undefined],
+    ] as const;
+    for (const [method, path, body] of raw) {
+      // Spellings a router might fold onto the same endpoint.
+      for (const spelling of [
+        path,
+        `${path}/`,
+        `/${path}`,
+        path.replace("-", "%2D"),
+        path.toUpperCase(),
+      ]) {
+        const r = await kit.request(
+          admin,
+          method,
+          `/api/auth${spelling}`,
+          body,
+        );
+        expect({ spelling, status: r.status }).toEqual({
+          spelling,
+          status: 404,
+        });
+      }
+    }
+    expect(
+      await (await kit.auth.$context).adapter.findOne({
+        model: "member",
+        where: [{ field: "id", value: bob.memberId }],
+      }),
+    ).not.toBeNull();
+  });
+
+  it("an administrator cannot set a password or a global role through Better Auth", async () => {
+    const kit = get();
+    const { admin, owner } = kit.users;
+    const setPassword = await kit.request(
+      admin,
+      "POST",
+      "/api/auth/admin/set-user-password",
+      { userId: owner.id, newPassword: "taken-over-password" },
+    );
+    expect(setPassword.status).toBe(404);
+    await expect(
+      signIn(kit, owner.email, owner.password),
+    ).resolves.toBeDefined();
+    const setRole = await kit.request(
+      admin,
+      "POST",
+      "/api/auth/admin/set-role",
+      {
+        userId: kit.users.bob.id,
+        role: "admin",
+      },
+    );
+    expect(setRole.status).toBe(404);
+  });
+
+  it("the raw Better Auth team deletion endpoint is 404 and the team still exists", async () => {
+    const kit = get();
+    const r = await kit.request(
+      kit.users.owner,
+      "POST",
+      "/api/auth/organization/remove-team",
+      { teamId: kit.teams.t2 },
+    );
+    expect(r.status).toBe(404);
+    expect(
+      await (await kit.auth.$context).adapter.findOne({
+        model: "team",
+        where: [{ field: "id", value: kit.teams.t2 }],
+      }),
+    ).not.toBeNull();
+  });
+
+  it("an administrator removes a member over HTTP and that member's next request is 401", async () => {
+    const kit = get();
+    const gina = await newMember(kit, "gina");
+    expect((await kit.request(gina, "GET", "/api/me")).status).toBe(200);
+    const r = await kit.request(
+      kit.users.admin,
+      "DELETE",
+      `/api/admin/members/${gina.id}`,
+    );
+    expect(r.status).toBe(204);
+    expect((await kit.request(gina, "GET", "/api/me")).status).toBe(401);
+  });
+
+  it("an administrator removing the owner is 403 FORBIDDEN", async () => {
+    const kit = get();
+    const r = await kit.request(
+      kit.users.admin,
+      "DELETE",
+      `/api/admin/members/${kit.users.owner.id}`,
+    );
+    expect({ status: r.status, code: await codeOf(r) }).toEqual({
+      status: 403,
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("a sign-in is audited with its method and no token", async () => {
+    const kit = get();
+    const { alice } = kit.users;
+    const r = await kit.request(null, "POST", "/api/auth/sign-in/email", {
+      email: alice.email,
+      password: alice.password,
+    });
+    expect(r.status).toBe(200);
+    const { token } = (await r.json()) as { token: string };
+    const rows = auditRows(kit, "sign-in").filter(
+      (row) => row.actorId === alice.id,
+    );
+    expect(rows.at(-1)?.data).toEqual({ method: "password" });
+    expect(JSON.stringify(rows)).not.toContain(token);
+    expect(JSON.stringify(rows)).not.toContain(alice.email);
+    expect(kit.log.text()).not.toContain(token);
+  });
+
+  it("an unexpected error returns 500 INTERNAL and no database text", async () => {
+    const kit = get();
+    const r = await kit.request(kit.users.alice, "GET", "/api/test/db-error");
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual(INTERNAL);
+    expect(kit.log.text()).not.toContain("no_such_table_marker");
+  });
+
+  it("the log records no body", async () => {
+    const kit = get();
+    const marker = "body-marker-7f3a9c";
+    const setup = await kit.request(null, "POST", "/api/setup", {
+      token: marker,
+      email: `${marker}@example.com`,
+      password: `${marker}-password`,
+      name: marker,
+      organizationName: marker,
+    });
+    expect(setup.status).toBe(409);
+    // A Better Auth error, which its logger reports through deps.log.
+    const signInR = await kit.request(null, "POST", "/api/auth/sign-in/email", {
+      email: `${marker}@example.com`,
+      password: `${marker}-password`,
+    });
+    expect(signInR.status).toBe(401);
+    expect(kit.log.lines).toContainEqual(
+      expect.stringMatching(/^better-auth warn: User not found/),
+    );
+    expect(kit.log.lines).toContainEqual(
+      expect.stringMatching(/^POST \/api\/auth\/sign-in\/email 401 \d+ms$/),
+    );
+    expect(kit.log.text()).not.toContain(marker);
+  });
+
+  it("the audit log answers 400 for a bad after or limit, and lists for a member", async () => {
+    const kit = get();
+    for (const query of [
+      "after=-1",
+      "after=x",
+      "limit=0",
+      "limit=201",
+      "limit=1.5",
+    ]) {
+      const r = await kit.request(kit.users.bob, "GET", `/api/audit?${query}`);
+      expect({ query, status: r.status }).toEqual({ query, status: 400 });
+    }
+    const all = await kit.request(kit.users.admin, "GET", "/api/audit?limit=2");
+    const { rows } = (await all.json()) as { rows: { seq: number }[] };
+    expect(rows.map((row) => row.seq)).toEqual([1, 2]);
+    const after = await kit.request(
+      kit.users.admin,
+      "GET",
+      "/api/audit?after=1&limit=1",
+    );
+    expect(
+      ((await after.json()) as { rows: { seq: number }[] }).rows,
+    ).toMatchObject([{ seq: 2 }]);
+    // A plain member outside every team sees no organization-wide row.
+    const bob = await kit.request(kit.users.bob, "GET", "/api/audit");
+    expect(bob.status).toBe(200);
+  });
+
+  it("verifying the audit chain is for an administrator; anyone else gets 404", async () => {
+    const kit = get();
+    const ok = await kit.request(kit.users.owner, "GET", "/api/audit/verify");
+    expect(await ok.json()).toMatchObject({ ok: true });
+    const bob = await kit.request(kit.users.bob, "GET", "/api/audit/verify");
+    expect(bob.status).toBe(404);
+  });
+
+  it("setup is limited to 10 attempts per address per 10 minutes", async () => {
+    const kit = get();
+    const attempt = (ip: string) =>
+      kit.app.request(`${kit.deps.config.publicUrl}/api/setup`, {
+        method: "POST",
+        headers: {
+          origin: kit.deps.config.publicUrl,
+          "content-type": "application/json",
+          [kit.deps.config.clientIpHeader]: ip,
+        },
+        body: "{}",
+      });
+    for (let i = 0; i < 10; i++) {
+      expect((await attempt("203.0.113.9")).status).toBe(400);
+    }
+    const limited = await attempt("203.0.113.9");
+    expect({ status: limited.status, code: await codeOf(limited) }).toEqual({
+      status: 429,
+      code: "RATE_LIMITED",
+    });
+    expect((await attempt("203.0.113.10")).status).toBe(400);
+    kit.clock.advance(10 * 60_000);
+    expect((await attempt("203.0.113.9")).status).toBe(400);
+  });
+
+  it("with a mailer present, requestPasswordReset no longer answers RESET_PASSWORD_DISABLED", async () => {
+    const kit = get();
+    const body = { email: kit.users.bob.email };
+    await expect(
+      kit.auth.api.requestPasswordReset({ body }),
+    ).rejects.toMatchObject({ body: { code: "RESET_PASSWORD_DISABLED" } });
+    // main.ts's wiring, with a mail server that refuses; the send is not awaited.
+    const deps = buildDeps(
+      {
+        ...kit.deps.config,
+        smtp: { url: "smtp://127.0.0.1:9", from: "aios@example.com" },
+      },
+      kit.deps.db,
+      () => {},
+    );
+    expect(deps.mail).toBeDefined();
+    await expect(
+      deps.auth.api.requestPasswordReset({ body }),
+    ).resolves.toMatchObject({ status: true });
+  });
+});

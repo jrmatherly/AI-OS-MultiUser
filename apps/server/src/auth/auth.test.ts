@@ -306,20 +306,23 @@ forEachEngine(
 
     it("an administrator setting a user's password calls keyBus.dropUser", async () => {
       const user = await newUser("ivan");
-      const r = await post("/admin/set-user-password", adminH, {
-        userId: user.id,
-        newPassword: "another-long-password",
+      // Closed over HTTP, so the server-side call.
+      await auth.api.setUserPassword({
+        body: { userId: user.id, newPassword: "another-long-password" },
+        headers: adminH,
       });
-      expect(r.status).toBe(200);
       expect(keyBus.dropUser).toHaveBeenCalledWith(user.id);
     });
 
     it("an administrator setting a password with userId sent as an array still drops that user's key", async () => {
-      const r = await post("/admin/set-user-password", adminH, {
-        userId: [u.bob],
-        newPassword: "another-long-password",
+      await auth.api.setUserPassword({
+        // What a raw request body could carry.
+        body: {
+          userId: [u.bob] as unknown as string,
+          newPassword: "another-long-password",
+        },
+        headers: adminH,
       });
-      expect(r.status).toBe(200);
       expect(keyBus.dropUser.mock.calls.flat()).toContain(u.bob);
     });
 

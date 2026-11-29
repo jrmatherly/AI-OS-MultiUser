@@ -1,0 +1,28 @@
+import { Hono } from "hono";
+import type { ServerDeps } from "../../deps.js";
+import { type AppEnv, requireMember } from "../session.js";
+
+export function meRoutes(deps: ServerDeps) {
+  return new Hono<AppEnv>().get("/api/me", requireMember(deps), async (c) => {
+    const { teamIds, orgRole } = c.get("actor");
+    const session = c.get("session");
+    if (session === null) throw new Error("me: no session after requireMember");
+    const { id, email, name, mustChangePassword } = session.user;
+    const teams =
+      teamIds.length === 0
+        ? []
+        : await (await deps.auth.$context).adapter.findMany<{
+            id: string;
+            name: string;
+          }>({
+            model: "team",
+            where: [{ field: "id", value: teamIds, operator: "in" }],
+          });
+    return c.json({
+      user: { id, email, name },
+      orgRole,
+      teams: teams.map((t) => ({ id: t.id, name: t.name })),
+      mustChangePassword: mustChangePassword === true,
+    });
+  });
+}

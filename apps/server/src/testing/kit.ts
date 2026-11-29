@@ -7,10 +7,13 @@ import {
 } from "@aios/core";
 import { type EngineCtx, forEachEngine } from "@aios/core/testing";
 import type { User } from "better-auth";
+import type { Hono } from "hono";
 import { beforeAll } from "vitest";
 import { type Auth, createAuth, type KeyBus } from "../auth/auth.js";
 import type { Mailer } from "../auth/mail.js";
 import type { ServerDeps } from "../deps.js";
+import { createApp } from "../http/app.js";
+import type { AppEnv } from "../http/session.js";
 import { authMigrationsFor } from "../migrate-all.js";
 
 export type TestUser = {
@@ -47,6 +50,14 @@ export type Kit = {
   clock: FakeClock;
   log: { lines: string[]; text(): string };
   keyBus: KeyBus & { droppedSessions: string[]; droppedUsers: string[] };
+  app: Hono<AppEnv>;
+  /** Through `app`, with the user's cookies and a same-origin `Origin`; `null` sends none. */
+  request(
+    user: Pick<TestUser, "headers"> | null,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<Response>;
   /** Wired to nothing without `withMail: true`, so an empty `sent` proves nothing then. */
   mail: Mailer & {
     sent: { to: string; subject: string; text: string }[];
@@ -164,7 +175,14 @@ export function makeBareDeps(
 
   const audit = createAuditSink(ctx.db, log);
   const withMail = overrides.withMail === true ? { mail } : {};
-  const auth = createAuth({ config, db: ctx.db, keyBus, audit, ...withMail });
+  const auth = createAuth({
+    config,
+    db: ctx.db,
+    keyBus,
+    audit,
+    log,
+    ...withMail,
+  });
   const deps: ServerDeps = {
     config,
     db: ctx.db,
@@ -316,8 +334,23 @@ export async function makeKit(
     return { ...user, actor: { ...base, orgRole: null }, memberId: null };
   };
 
+  const app = createApp(bare.deps);
+  const request: Kit["request"] = async (user, method, path, body) => {
+    const headers = new Headers({ origin: bare.deps.config.publicUrl });
+    const cookie = user?.headers.get("cookie");
+    if (cookie) headers.set("cookie", cookie);
+    if (body !== undefined) headers.set("content-type", "application/json");
+    return app.request(`${bare.deps.config.publicUrl}${path}`, {
+      method,
+      headers,
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+  };
+
   return {
     ...bare,
+    app,
+    request,
     users: {
       owner: await member("owner"),
       admin: await member("admin"),
@@ -407,6 +440,21 @@ export async function countUsersWithEmail(
     where: [{ field: "email", value: email }],
   });
 }
+
+/** The audit rows the sink wrote to the log, of the given type. Other lines are skipped. */
+export const auditRows = (kit: Pick<Kit, "log">, type: string) =>
+  kit.log.lines
+    .filter((l) => l.startsWith("{"))
+    .map(
+      (l) =>
+        JSON.parse(l) as {
+          type: string;
+          actorId: string | null;
+          subjectId: string | null;
+          data: Record<string, unknown>;
+        },
+    )
+    .filter((r) => r.type === type);
 
 /** Better Auth checks expiry against the real clock, so the kit's clock cannot. */
 export async function expireInvitation(kit: Kit, id: string): Promise<void> {

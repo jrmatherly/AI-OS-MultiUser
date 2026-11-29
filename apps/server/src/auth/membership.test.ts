@@ -1,6 +1,7 @@
 import type { Actor } from "@aios/core";
 import { expect, it, vi } from "vitest";
 import {
+  auditRows,
   findUser,
   forEachServerEngine,
   type Kit,
@@ -58,19 +59,6 @@ async function newMember(
     },
   };
 }
-
-const auditRows = (kit: Kit, type: string) =>
-  kit.log.lines
-    .map(
-      (l) =>
-        JSON.parse(l) as {
-          type: string;
-          actorId: string | null;
-          subjectId: string | null;
-          data: Record<string, unknown>;
-        },
-    )
-    .filter((r) => r.type === type);
 
 const noSession = async (kit: Kit, headers: Headers) =>
   (await kit.auth.api.getSession({

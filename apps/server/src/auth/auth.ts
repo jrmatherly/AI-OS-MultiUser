@@ -97,6 +97,21 @@ export const INVITATION_LIMIT = 1_000;
 /** A findMany with no limit returns at most this; Better Auth's default is 100. */
 export const FIND_MANY_LIMIT = 100_000;
 
+/** How a session began, for the sign-in audit: no token, no email. */
+function signInMethod(
+  path: string | undefined,
+  params: Record<string, unknown> | undefined,
+): Record<string, string> {
+  if (path === "/sign-in/email") return { method: "password" };
+  if (path?.startsWith("/sso/callback")) {
+    const providerId = params?.providerId;
+    return typeof providerId === "string"
+      ? { method: "sso", providerId }
+      : { method: "sso" };
+  }
+  return { method: path ?? "server" };
+}
+
 export async function bootstrapDone(db: Db): Promise<boolean> {
   const r = await withSystem(db, (trx) =>
     sql<{ done: boolean }>`
@@ -129,9 +144,36 @@ export function createAuth(deps: {
   keyBus: KeyBus;
   audit: AuditSink;
   mail?: Mailer;
+  log?: (line: string) => void;
 }) {
-  const { config, db, keyBus, mail } = deps;
+  const { config, db, keyBus, mail, log } = deps;
+  // Called only during a request, after the instance exists.
+  const self = (): {
+    $context: Promise<{
+      internalAdapter: {
+        updateUser(id: string, data: Record<string, unknown>): Promise<unknown>;
+      };
+    }>;
+  } => auth;
+  /** A password the user chose ends the hold that a reset or bootstrap set. */
+  const passwordChosen = async (userId: string) => {
+    await (await self().$context).internalAdapter.updateUser(userId, {
+      mustChangePassword: false,
+    });
+  };
   const auth = betterAuth({
+    // Its messages only: an argument can be an error carrying database text or a value.
+    ...(log && {
+      logger: {
+        log: (level, message, ...args) =>
+          log(
+            `better-auth ${level}: ${message}${args
+              .filter((a) => a instanceof Error)
+              .map((a) => ` (${a.name})`)
+              .join("")}`,
+          ),
+      },
+    }),
     baseURL: config.publicUrl,
     secrets: parseSecrets(config.authSecrets),
     trustedOrigins: [
@@ -159,7 +201,10 @@ export function createAuth(deps: {
             text: `Open this link to choose a new password:\n\n${url}\n\nIt expires in one hour.`,
           }),
         // The after-hook cannot name the user on /reset-password.
-        onPasswordReset: async ({ user }) => keyBus.dropUser(user.id),
+        onPasswordReset: async ({ user }) => {
+          keyBus.dropUser(user.id);
+          await passwordChosen(user.id);
+        },
       }),
     },
     ...(mail && {
@@ -205,7 +250,23 @@ export function createAuth(deps: {
         },
       },
     },
-    disabledPaths: ["/admin/impersonate-user", "/admin/stop-impersonating"],
+    // Closed over HTTP only: auth.api calls still reach them. After the two
+    // impersonation paths, the wrappers in invites.ts and membership.ts
+    // replace the next four with their checks and audit. Deleting a team would
+    // leave its notes readable by nobody. Only bootstrap grants the global
+    // admin role. The two reads would show any member every invitation.
+    disabledPaths: [
+      "/admin/impersonate-user",
+      "/admin/stop-impersonating",
+      "/organization/invite-member",
+      "/organization/remove-member",
+      "/admin/set-user-password",
+      "/admin/remove-user",
+      "/organization/remove-team",
+      "/admin/set-role",
+      "/organization/list-invitations",
+      "/organization/get-full-organization",
+    ],
     databaseHooks: {
       session: {
         create: {
@@ -224,6 +285,15 @@ export function createAuth(deps: {
             });
             if (org === undefined) return;
             return { data: { ...session, activeOrganizationId: org.id } };
+          },
+          // After commit. Single sign-on makes the session before provisionUser,
+          // so a sign-in that provisioning then refuses is still recorded.
+          after: async (session, ctx) => {
+            await deps.audit({
+              type: "sign-in",
+              actorId: session.userId,
+              data: signInMethod(ctx?.path, ctx?.params),
+            });
           },
         },
         delete: {
@@ -263,7 +333,9 @@ export function createAuth(deps: {
         const userId = ctx.path.startsWith("/admin/")
           ? String(ctx.body?.userId)
           : (returned.user?.id ?? (await getSessionFromCtx(ctx))?.user.id);
-        if (typeof userId === "string") keyBus.dropUser(userId);
+        if (typeof userId !== "string") return;
+        keyBus.dropUser(userId);
+        if (ctx.path === "/change-password") await passwordChosen(userId);
       }),
     },
     plugins: [
