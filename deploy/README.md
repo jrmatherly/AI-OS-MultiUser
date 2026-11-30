@@ -254,7 +254,7 @@ Consequences:
 
 ## Mail
 
-Tested against Mailpit 1.34 over STARTTLS with a user and password: delivery, the invitation link arriving intact, and a refused recipient or sender reported as a failed send (from the test suite). Implicit TLS (`smtps://`) and a real mail relay are not run. Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations, password-reset links and email verification. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
+Tested against Mailpit 1.34 over STARTTLS with a user and password: delivery, the invitation link arriving intact, and a refused recipient or sender reported as a failed send (from the test suite). Implicit TLS (`smtps://`) and a real mail relay are not run. Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations and password-reset links. Nothing sends a verification email: an invitation verifies the address, and the endpoint that would send one on request is disabled. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
 
 - Use `smtps://host:465` or `smtp://host:587`. With `smtp://` the app requires STARTTLS and sends nothing, neither the password nor the mail, to a server that does not offer it (from the test suite).
 - A relay with no TLS, on this host or a network you trust, needs `?requireTLS=false` on the URL. The password and every mail, invitation and reset links included, then cross that network unencrypted.
@@ -418,7 +418,7 @@ These are deliberate limits of this release. Tell your users the ones that affec
 - What remains:
   - Anyone who knows an email can block sign-in for that account from new browsers for the 10-minute window, again and again. The owner's known browsers keep working. A completed password reset clears the block. The sign-in page says there may have been too many attempts, whatever the cause, so it does not reveal a lock.
   - The per-address ceiling still blocks everyone who shares an address. By default every client shares one (see **Client addresses**), so a flood above 30 requests in 10 seconds blocks password sign-in for everyone for up to 10 seconds. With real client addresses it blocks only the flooding address and whoever shares it.
-- Other per-address limits are still shared when the address is: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`), and the request for a new verification email (3 per minute).
+- Other per-address limits are still shared when the address is: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`).
 - The personal space's own limiter is keyed by user, so it is not affected (inferred: read in the code).
 
 **Readiness.** `/readyz` answers `503` within 5 seconds when the database stops answering a new connection. When the database stalls on a connection the app already holds, `/readyz` hangs instead (from review: no answer in 40 seconds). Give any readiness probe its own timeout. The compose health check does not catch either case, since it calls `/healthz`.

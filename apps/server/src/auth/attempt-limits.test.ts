@@ -307,6 +307,19 @@ forEachServerEngine(
       expect(checks() - before).toBe(10);
     });
 
+    it("send-verification-email, which mails on anyone's request, is not reachable over HTTP", async () => {
+      const kit = get();
+      const before = kit.mail.sent.length;
+      const r = await post(
+        kit,
+        "/send-verification-email",
+        { email: kit.users.alice.email },
+        { address: newAddress() },
+      );
+      expect(r.status).toBe(404);
+      expect(kit.mail.sent.length).toBe(before);
+    });
+
     it("verify-password, which checks a password, is not reachable over HTTP", async () => {
       const kit = get();
       user = await newMember(kit, "member");
@@ -392,8 +405,6 @@ forEachServerEngine("sign-in flood ceiling", (get) => {
     "/sign-in/social": "no social provider is configured",
     "/change-email":
       "the web app does not call it; give it a ceiling with the screen that does",
-    "/send-verification-email":
-      "it mails any address it is given, so it needs a per-email limit before a looser ceiling; the web app does not call it",
   };
   const tight = (path: string) =>
     ["/sign-in", "/sign-up", "/change-password", "/change-email"].some((p) =>
