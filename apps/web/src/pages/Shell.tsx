@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate, useOutletContext } from "react-router";
+import {
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useOutletContext,
+} from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 
 /** `/api/me`. Membership and teams are read from the database on every call, never from the session. */
@@ -10,12 +16,18 @@ export type Me = {
   mustChangePassword: boolean;
 };
 
+export const isAdmin = (me: Me) =>
+  me.orgRole === "owner" || me.orgRole === "admin";
+
 /** The navigation frame for a signed-in member. Pages inside it read `Me` with `useMe()`. */
 export function Shell() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // On every navigation, so a removed member's next move signs them out.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname is the trigger, not an input
   useEffect(() => {
     api<Me>("/api/me").then(
       (m) =>
@@ -27,7 +39,7 @@ export function Shell() {
           ? navigate("/sign-in", { replace: true })
           : setError(errorMessage(e)),
     );
-  }, [navigate]);
+  }, [navigate, pathname]);
 
   async function signOut() {
     try {
@@ -49,7 +61,6 @@ export function Shell() {
       </main>
     );
   }
-  const admin = me.orgRole === "owner" || me.orgRole === "admin";
   return (
     <>
       <header className="top">
@@ -69,10 +80,20 @@ export function Shell() {
             <li>
               <NavLink to="/search">Search</NavLink>
             </li>
-            {admin && (
-              <li>
-                <NavLink to="/admin">Administration</NavLink>
-              </li>
+            {isAdmin(me) && (
+              <>
+                <li>
+                  <NavLink to="/members">Members</NavLink>
+                </li>
+                <li>
+                  <NavLink to="/teams" end>
+                    Teams
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink to="/audit">Audit log</NavLink>
+                </li>
+              </>
             )}
           </ul>
         </nav>

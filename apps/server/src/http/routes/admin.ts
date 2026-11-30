@@ -84,6 +84,50 @@ export function adminRoutes(deps: ServerDeps) {
         }));
       return c.json({ invites }, 200, NO_STORE);
     })
+    .get("/api/admin/members", async (c) => {
+      // list-members has no teams, list-team-members refuses an admin outside the
+      // team, and nothing lists the removed members a purge is for.
+      const { adapter } = await deps.auth.$context;
+      type User = { id: string; name: string; email: string };
+      const rows = await adapter.findMany<{ userId: string; role: string }>({
+        model: "member",
+        sortBy: { field: "createdAt", direction: "asc" },
+      });
+      const teamRows = await adapter.findMany<{
+        userId: string;
+        teamId: string;
+      }>({ model: "teamMember" });
+      const users = await adapter.findMany<User>({
+        model: "user",
+        where: [
+          { field: "id", value: rows.map((m) => m.userId), operator: "in" },
+        ],
+      });
+      // Only removeMember bans: the ban endpoints are closed.
+      const banned = await adapter.findMany<User>({
+        model: "user",
+        where: [{ field: "banned", value: true }],
+      });
+      const memberIds = new Set(rows.map((m) => m.userId));
+      const person = ({ id, name, email }: User) => ({ id, name, email });
+      const byId = new Map(users.map((u) => [u.id, u]));
+      return c.json({
+        members: rows.flatMap((m) => {
+          const u = byId.get(m.userId);
+          if (u === undefined) return [];
+          return [
+            {
+              ...person(u),
+              role: m.role,
+              teamIds: teamRows
+                .filter((t) => t.userId === m.userId)
+                .map((t) => t.teamId),
+            },
+          ];
+        }),
+        removed: banned.filter((u) => !memberIds.has(u.id)).map(person),
+      });
+    })
     .delete("/api/admin/members/:userId", async (c) => {
       const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
       await removeMember(deps, caller, c.req.param("userId"));

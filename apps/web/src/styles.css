@@ -339,3 +339,58 @@ ol.codes {
   font-size: 1.05rem;
   line-height: 1.8;
 }
+
+ul.people,
+ul.activity {
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+ul.people li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+ul.people .name {
+  font-weight: 600;
+}
+
+ul.people .meta {
+  flex: 1 1 12rem;
+}
+
+ul.activity li {
+  padding: 0.375rem 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+select {
+  font: inherit;
+  font-weight: normal;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+p.secret {
+  display: grid;
+  gap: 0.25rem;
+  font-weight: 600;
+}
+
+p.secret code {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-weight: normal;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { auditLine } from "./Audit";
+import type { AuditRow } from "./Teams";
+
+const directory = {
+  members: [
+    {
+      id: "u-admin",
+      name: "admin",
+      email: "a@example.com",
+      role: "admin",
+      teamIds: [],
+    },
+    {
+      id: "u-bob",
+      name: "bob",
+      email: "b@example.com",
+      role: "member",
+      teamIds: [],
+    },
+  ],
+  removed: [{ id: "u-gone", name: "gone", email: "g@example.com" }],
+  teams: [{ id: "t-1", name: "t1" }],
+};
+
+const row = (r: Partial<AuditRow>): AuditRow => ({
+  seq: 7,
+  at: "2026-11-29T10:00:00.000Z",
+  type: "sign-in",
+  actorId: "u-admin",
+  subjectId: null,
+  data: {},
+  ...r,
+});
+
+describe("an audit line", () => {
+  it("names people and teams and shows the listed fields", () => {
+    const line = auditLine(
+      row({
+        type: "team.member-added",
+        subjectId: "u-bob",
+        data: { teamId: "t-1" },
+      }),
+      directory,
+    );
+    expect(line).toMatch(
+      /^#7 · .+ · Added a team member · by admin · bob · team t1$/,
+    );
+  });
+
+  it("shows nothing of a personal event's data, not even a count", () => {
+    const line = auditLine(
+      row({
+        type: "personal.purged",
+        subjectId: "u-gone",
+        data: { count: 3, index: 2, wrappedDek: "AAAA", proof: "BBBB" },
+      }),
+      directory,
+    );
+    expect(line).toMatch(
+      /Deleted a removed member's personal notes · by admin · gone$/,
+    );
+    const personalImport = auditLine(
+      row({ type: "import", data: { scope: "personal", created: 4 } }),
+      directory,
+    );
+    expect(personalImport).toMatch(/Imported notes · by admin$/);
+  });
+
+  it("shows a field only by name, so an unknown key never shows", () => {
+    const line = auditLine(
+      row({ data: { method: "password", slot: 5, key: "c2VjcmV0" } }),
+      directory,
+    );
+    expect(line).toMatch(/Signed in · by admin · method password$/);
+  });
+
+  it("never shows an invitation's id, the bearer part of its link", () => {
+    const line = auditLine(
+      row({
+        type: "invite.created",
+        subjectId: "invite-bearer-id",
+        data: { role: "member" },
+      }),
+      directory,
+    );
+    expect(line).not.toContain("invite-bearer-id");
+    expect(line).toMatch(/Created an invitation · by admin · role member$/);
+  });
+});

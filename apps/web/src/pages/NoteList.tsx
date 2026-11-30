@@ -14,6 +14,7 @@ import { Relock } from "../personal";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
 import { useMe } from "./Shell";
+import { TeamActivity } from "./Teams";
 
 /** The notes of the space the route names. */
 export function NoteList() {
@@ -77,6 +78,7 @@ export function NoteList() {
           ))}
         </ul>
       )}
+      {scope.scope === "team" && <TeamActivity teamId={scope.teamId} />}
     </main>
   );
 }

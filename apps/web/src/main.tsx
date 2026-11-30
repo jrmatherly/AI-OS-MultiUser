@@ -1,8 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
+import { Audit } from "./pages/Audit";
 import { ChangePassword } from "./pages/ChangePassword";
 import { Invite } from "./pages/Invite";
+import { Members } from "./pages/Members";
 import { NoteEdit, NoteNew } from "./pages/NoteEdit";
 import { NoteList } from "./pages/NoteList";
 import { NoteView } from "./pages/NoteView";
@@ -13,6 +15,7 @@ import { Search } from "./pages/Search";
 import { Setup } from "./pages/Setup";
 import { Home, Shell } from "./pages/Shell";
 import { SignIn } from "./pages/SignIn";
+import { Teams } from "./pages/Teams";
 import { Transfer } from "./pages/Transfer";
 import "./styles.css";
 
@@ -42,6 +45,9 @@ const router = createBrowserRouter([
       { path: "/notes/:id", element: <NoteView /> },
       { path: "/notes/:id/edit", element: <NoteEdit /> },
       { path: "/search", element: <Search /> },
+      { path: "/members", element: <Members /> },
+      { path: "/teams", element: <Teams /> },
+      { path: "/audit", element: <Audit /> },
       {
         // Setup and unlock come before any page here, so its notes are under it too.
         path: "/personal",
