@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { parseClientHosts } from "./clients.js";
+import {
+  type OAuthClientConfig,
+  parseClientHosts,
+  parseClients,
+} from "./clients.js";
 import { ConfigError, isSecureUrl, readEnv } from "./env.js";
 import { type OidcProvider, parseProviders } from "./providers.js";
 
@@ -20,6 +24,8 @@ export type Config = {
   clientIpHeader: string;
   /** Hosts whose client metadata documents may identify a connector client. */
   oauthClientHosts: string[];
+  /** Public clients registered from configuration, seeded at start-up. */
+  oauthClients: OAuthClientConfig[];
   /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
   connectTimeoutMs?: number;
 };
@@ -47,6 +53,7 @@ const schema = z.object({
   PERSONAL_IDLE_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   CLIENT_IP_HEADER: z.string().default("x-real-ip"),
   AUTH_OAUTH_CLIENT_HOSTS: z.string().optional(),
+  AUTH_OAUTH_CLIENTS: z.string().optional(),
 });
 
 // Under the compose healthcheck's 10 s, and long past a healthy connect.
@@ -115,6 +122,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     personalIdleSeconds: v.PERSONAL_IDLE_SECONDS,
     clientIpHeader: v.CLIENT_IP_HEADER,
     oauthClientHosts: parseClientHosts(v.AUTH_OAUTH_CLIENT_HOSTS),
+    oauthClients: parseClients(v.AUTH_OAUTH_CLIENTS),
     connectTimeoutMs: CONNECT_TIMEOUT_MS,
   };
 }

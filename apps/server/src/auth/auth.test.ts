@@ -30,6 +30,7 @@ const config: Config = {
   personalIdleSeconds: 900,
   clientIpHeader: "x-real-ip",
   oauthClientHosts: ["client.test"],
+  oauthClients: [],
 };
 
 const PASSWORD = "a-long-test-password";

@@ -114,6 +114,13 @@ Phase 2's Task 2, 2026-11-30: scratch tests through `createApp`, with the kit se
 | The `/oauth2/consent` request writes the `oauthConsent` row and then issues the code. Only that endpoint and `/oauth2/authorize` read consents, so a global `hooks.after` on `/oauth2/consent` deletes the row and the code still exchanges, on both engines. Kept until the exchange, a consent whose code was never exchanged let the next authorize, `prompt=none` included, return a code with no page | Ran it, and read in `consentEndpoint` and `authorizeEndpoint` in `@better-auth/oauth-provider` 1.7.28 |
 | `POST /api/auth/oauth2/token` with no `Origin` header and no cookie passes Better Auth's origin check and answers 200 | Ran it |
 
+Phase 2's Task 3, 2026-11-30: a scratch test through `createApp` on PGlite 0.6.0 and on PostgreSQL in the test container.
+
+| Finding | Status |
+|---|---|
+| A client written with the adapter at start-up, with no session, works: an `oauthClient` row (`clientId: "cursor"`, `tokenEndpointAuthMethod: "none"`, `requirePKCE: true`, the two grants, the four scopes) and an `oauthClientResource` row whose `resourceId` is `MCP_RESOURCE` itself complete authorize, consent and token. The access token's `aud` is `MCP_RESOURCE` and its `client_id` is `cursor`, on both engines | Ran it |
+| The link row `cimd()` writes for a metadata-document client also carries the resource identifier as `resourceId`, not the `oauthResource` row's id. `cimd()` leaves `requirePKCE` and `applicationType` null | Ran it |
+
 ## Database
 
 | Finding | Status |

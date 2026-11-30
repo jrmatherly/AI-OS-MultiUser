@@ -1,7 +1,17 @@
+import type { OAuthClientConfig } from "@aios/core";
 import { expect, it } from "vitest";
 import { forEachServerEngine, type Kit } from "../testing/kit.js";
-import { connect, refresh, testClient } from "../testing/oauth.js";
-import { pruneDelistedClients } from "./clients.js";
+import {
+  authorize,
+  claimsOf,
+  codeOf,
+  connect,
+  refresh,
+  type TestClient,
+  testClient,
+} from "../testing/oauth.js";
+import { pruneDelistedClients, seedClients } from "./clients.js";
+import { MCP_RESOURCE } from "./resource.js";
 
 const READ = ["notes:org:read", "offline_access"];
 
@@ -53,5 +63,121 @@ forEachServerEngine("start-up pruning of delisted client hosts", (kit) => {
 
     const { response } = await connect(kit(), client, kit().users.alice, READ);
     expect(response.status).toBe(200);
+  });
+});
+
+const CURSOR: OAuthClientConfig = {
+  id: "cursor",
+  name: "Cursor",
+  redirectUris: ["http://localhost:8787/callback"],
+};
+
+const seed = (kit: Kit, clients: OAuthClientConfig[]) =>
+  seedClients({
+    ...kit.deps,
+    config: { ...kit.deps.config, oauthClients: clients },
+  });
+
+const asClient = (c: OAuthClientConfig, redirectUri = c.redirectUris[0]) => ({
+  clientId: c.id,
+  redirectUri: redirectUri ?? "",
+});
+
+/** No code, and no redirect back to the client. */
+const expectRefused = async (kit: Kit, client: TestClient) => {
+  const r = await authorize(kit, client, kit.users.alice, READ);
+  const location = r.headers.get("location") ?? "";
+  expect(codeOf(location)).toBeNull();
+  expect(location.startsWith(client.redirectUri)).toBe(false);
+};
+
+forEachServerEngine("clients from deployment configuration", (kit) => {
+  it("a seeded client completes authorize and token", async () => {
+    await seed(kit(), [CURSOR]);
+    const { response, accessToken } = await connect(
+      kit(),
+      asClient(CURSOR),
+      kit().users.alice,
+      READ,
+    );
+    expect(response.status).toBe(200);
+    expect(claimsOf(accessToken).aud).toBe(MCP_RESOURCE(kit().deps.config));
+    expect(claimsOf(accessToken).client_id).toBe("cursor");
+  });
+
+  it("seeding twice makes one row", async () => {
+    await seed(kit(), [CURSOR]);
+    await seed(kit(), [CURSOR]);
+    expect(await count(kit(), "oauthClient", "clientId", "cursor")).toBe(1);
+    expect(
+      await count(kit(), "oauthClientResource", "clientId", "cursor"),
+    ).toBe(1);
+  });
+
+  it("a client removed from configuration is disabled and its authorize is refused", async () => {
+    await seed(kit(), [CURSOR]);
+    await seed(kit(), []);
+    const row = await (await kit().auth.$context).adapter.findOne<{
+      disabled: boolean;
+    }>({
+      model: "oauthClient",
+      where: [{ field: "clientId", value: "cursor" }],
+    });
+    expect(row?.disabled).toBe(true);
+    await expectRefused(kit(), asClient(CURSOR));
+  });
+
+  it("a client removed from configuration loses its grants", async () => {
+    await seed(kit(), [CURSOR]);
+    const client = asClient(CURSOR);
+    const { refreshToken } = await connect(
+      kit(),
+      client,
+      kit().users.alice,
+      READ,
+    );
+    await seed(kit(), []);
+    expect((await refresh(kit(), client, refreshToken ?? "")).status).not.toBe(
+      200,
+    );
+    // Listed again, it starts with no connections.
+    await seed(kit(), [CURSOR]);
+    expect((await refresh(kit(), client, refreshToken ?? "")).status).not.toBe(
+      200,
+    );
+  });
+
+  it("a changed redirect list replaces the old one", async () => {
+    await seed(kit(), [CURSOR]);
+    const moved = { ...CURSOR, redirectUris: ["http://127.0.0.1:9999/cb"] };
+    await seed(kit(), [moved]);
+    await expectRefused(kit(), asClient(CURSOR));
+    const { response } = await connect(
+      kit(),
+      asClient(moved),
+      kit().users.alice,
+      READ,
+    );
+    expect(response.status).toBe(200);
+  });
+
+  it("seeding leaves a metadata-document client alone", async () => {
+    const client = testClient(kit());
+    const { refreshToken } = await connect(
+      kit(),
+      client,
+      kit().users.alice,
+      READ,
+    );
+    await seed(kit(), []);
+    expect(await count(kit(), "oauthClient", "clientId", client.clientId)).toBe(
+      1,
+    );
+    expect((await refresh(kit(), client, refreshToken ?? "")).status).toBe(200);
+  });
+
+  it("an unknown client id that is not a URL is refused at authorize", async () => {
+    await seed(kit(), [CURSOR]);
+    await expectRefused(kit(), asClient({ ...CURSOR, id: "unknown-client" }));
   });
 });

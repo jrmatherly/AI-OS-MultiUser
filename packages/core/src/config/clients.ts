@@ -1,4 +1,5 @@
-import { ConfigError } from "./env.js";
+import { z } from "zod";
+import { ConfigError, isSecureUrl } from "./env.js";
 
 /**
  * `AUTH_OAUTH_CLIENT_HOSTS`: the hosts whose metadata documents may identify
@@ -31,4 +32,47 @@ export function parseClientHosts(value: string | undefined): string[] {
     }
   }
   return hosts;
+}
+
+export type OAuthClientConfig = {
+  id: string;
+  name: string;
+  redirectUris: string[];
+};
+
+const clientSchema = z.object({
+  // No colon, so an id never parses as a URL and never meets a metadata-document client.
+  id: z.string().regex(/^[a-z0-9-]{3,64}$/),
+  name: z.string().min(1),
+  // https anywhere, http only on localhost, 127.0.0.1 or [::1].
+  redirectUris: z.array(z.string().refine(isSecureUrl)).min(1).max(5),
+});
+
+/**
+ * `AUTH_OAUTH_CLIENTS`: public clients registered from configuration, for a
+ * client that cannot use a metadata document or a server that cannot fetch
+ * one. A JSON array. Unset lists none.
+ */
+export function parseClients(json: string | undefined): OAuthClientConfig[] {
+  if (json === undefined) return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw new ConfigError("AUTH_OAUTH_CLIENTS is not valid JSON");
+  }
+  const result = z.array(clientSchema).safeParse(raw);
+  if (!result.success) {
+    const fields = result.error.issues.map(
+      (i) =>
+        `AUTH_OAUTH_CLIENTS${i.path.map((p) => `[${String(p)}]`).join("")}`,
+    );
+    throw new ConfigError(`Invalid ${[...new Set(fields)].join(", ")}`);
+  }
+  const ids = result.data.map((c) => c.id);
+  const duplicate = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (duplicate !== undefined) {
+    throw new ConfigError(`AUTH_OAUTH_CLIENTS has duplicate id "${duplicate}"`);
+  }
+  return result.data;
 }

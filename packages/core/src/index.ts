@@ -13,7 +13,11 @@ export {
   listAudit,
   verifyAuditChain,
 } from "./audit/audit.js";
-export { parseClientHosts } from "./config/clients.js";
+export {
+  type OAuthClientConfig,
+  parseClientHosts,
+  parseClients,
+} from "./config/clients.js";
 export { type Config, loadConfig } from "./config/config.js";
 export { ConfigError, isLocalhost, readEnv } from "./config/env.js";
 export { type OidcProvider, parseProviders } from "./config/providers.js";

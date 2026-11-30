@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseClientHosts } from "./clients.js";
+import { parseClientHosts, parseClients } from "./clients.js";
 import { ConfigError } from "./env.js";
 
 test("unset lists claude.ai only", () => {
@@ -27,4 +27,39 @@ test.each([
 ])("%j is refused, naming the variable", (value) => {
   expect(() => parseClientHosts(value)).toThrow(ConfigError);
   expect(() => parseClientHosts(value)).toThrow(/AUTH_OAUTH_CLIENT_HOSTS/);
+});
+
+const CURSOR = {
+  id: "cursor",
+  name: "Cursor",
+  redirectUris: ["http://localhost:8787/callback"],
+};
+
+test("parses one client", () => {
+  expect(parseClients(JSON.stringify([CURSOR]))).toEqual([CURSOR]);
+});
+
+test.each([
+  ["an id that is a URL", [{ ...CURSOR, id: "https://example.com/c.json" }]],
+  ["a duplicate id", [CURSOR, { ...CURSOR, name: "Other" }]],
+  [
+    "a plain-http redirect on another host",
+    [{ ...CURSOR, redirectUris: ["http://example.com/callback"] }],
+  ],
+  [
+    "six redirects",
+    [
+      {
+        ...CURSOR,
+        redirectUris: [1, 2, 3, 4, 5, 6].map(
+          (n) => `http://127.0.0.1:${n}/callback`,
+        ),
+      },
+    ],
+  ],
+  ["an empty redirect list", [{ ...CURSOR, redirectUris: [] }]],
+])("rejects %s", (_, clients) => {
+  const json = JSON.stringify(clients);
+  expect(() => parseClients(json)).toThrow(ConfigError);
+  expect(() => parseClients(json)).toThrow(/AUTH_OAUTH_CLIENTS/);
 });

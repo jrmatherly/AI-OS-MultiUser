@@ -98,6 +98,7 @@ export const schemaConfig: Config = {
   personalIdleSeconds: 900,
   clientIpHeader: "x-real-ip",
   oauthClientHosts: ["client.test"],
+  oauthClients: [],
 };
 
 // Fourteen characters each.
