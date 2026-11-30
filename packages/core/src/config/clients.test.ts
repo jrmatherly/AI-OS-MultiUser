@@ -13,15 +13,18 @@ test("lists each host, trimmed and lower-cased", () => {
   ]);
 });
 
-test("an empty value lists none", () => {
-  expect(parseClientHosts("")).toEqual([]);
+test.each(["none", " None "])("%j lists none", (value) => {
+  expect(parseClientHosts(value)).toEqual([]);
 });
 
 test.each([
   "https://a.example.com",
   "a.example.com/metadata.json",
   "a.example.com, b.example.com/x",
-])("%s is refused, naming the variable", (value) => {
+  "none, a.example.com",
+  "",
+  " , ",
+])("%j is refused, naming the variable", (value) => {
   expect(() => parseClientHosts(value)).toThrow(ConfigError);
   expect(() => parseClientHosts(value)).toThrow(/AUTH_OAUTH_CLIENT_HOSTS/);
 });

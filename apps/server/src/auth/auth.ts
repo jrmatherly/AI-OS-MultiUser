@@ -22,6 +22,7 @@ import { admin } from "better-auth/plugins/admin";
 import { jwt } from "better-auth/plugins/jwt";
 import { organization } from "better-auth/plugins/organization";
 import { z } from "zod";
+import { isListedClientUrl } from "../connector/clients.js";
 import { MCP_RESOURCE, SCOPES } from "../connector/resource.js";
 import { standingOf } from "../connector/standing.js";
 import {
@@ -649,7 +650,7 @@ export function createAuth(deps: {
       }),
       cimd({
         isMetadataDocumentUrlAllowed: (url) =>
-          config.oauthClientHosts.includes(new URL(url).hostname),
+          isListedClientUrl(url, config.oauthClientHosts),
         fetchClientMetadataResource:
           deps.fetchClientMetadata ?? fetchClientMetadataResource,
         metadataProfile: "mcp-2026-07-28",

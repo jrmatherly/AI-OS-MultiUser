@@ -24,6 +24,7 @@
 - **Scopes.** Exactly `offline_access`, `notes:org:read`, `notes:team:read`, `notes:write`. `notes:personal:read` is reserved: it is never in the `scopes` option, so an authorize request naming it answers `invalid_scope` (run against the package). No `openid`, `profile` or `email` unless Task 1 shows the provider refuses to start without `openid`.
 - **Dynamic client registration stays off.** `allowDynamicClientRegistration` is never set.
 - **Only listed hosts may identify a client.** A metadata-document `client_id` is accepted only when its host is in `config.oauthClientHosts`. Without this, anyone who can reach the server could make it fetch any address and store a client row, before signing in.
+  - A delisted host's stored clients and their grants are removed at start-up (`pruneDelistedClients`), since the list changes only with a restart.
 - **Every authorization asks.** No consent is kept after its code is exchanged. A stored consent would let any program on the person's computer get a code for an already-approved client with no page shown, because loopback redirects match on any port.
 - **Refresh reuse is not tolerated:** `refreshTokenReuseInterval: 0`.
 - **Lifetimes.** `accessTokenExpiresIn: 300`. Access tokens are JWTs and cannot be revoked, so five minutes bounds a token the membership check somehow missed. `refreshTokenExpiresIn` and `codeExpiresIn` keep their defaults (30 days, 10 minutes).
@@ -141,7 +142,7 @@ Tests (`provider.test.ts`, `forEachServerEngine`):
 **Interfaces:**
 - Consumes: `MCP_RESOURCE`, `SCOPES`, `RESERVED_SCOPE`; `makeKit`, `Kit`, `TestUser`, `signIn` from the kit.
 - Produces:
-  - `parseClientHosts(value: string | undefined): string[]` and `Config.oauthClientHosts: string[]`, from `AUTH_OAUTH_CLIENT_HOSTS` (comma-separated host names). Default `["claude.ai"]`, the one host whose document has been read. An empty string means none.
+  - `parseClientHosts(value: string | undefined): string[]` and `Config.oauthClientHosts: string[]`, from `AUTH_OAUTH_CLIENT_HOSTS` (comma-separated host names). Default `["claude.ai"]`, the one host whose document has been read. An empty value keeps the default, `none` means no hosts, and a blank list (`" , "`) throws.
   - `standingOf(deps: Pick<ServerDeps, "auth">, userId: string): Promise<{ orgRole: Actor["orgRole"]; teamIds: string[] } | null>`: null when the user has no member row, is banned, or has `mustChangePassword`. Reads through `getCurrentAdapter`, so it is safe inside a Better Auth callback on PGlite.
   - `memberGate` keeps its behaviour and reads role and teams through the same queries (extract them, do not change what a session sees: a session user held for a password change is still handled by `sessionGate`).
   - `connectorRoutes(deps: ServerDeps): Hono<AppEnv>`, mounted in `createApp` before the static files.
@@ -162,7 +163,7 @@ Decisions:
 - `connectorRoutes` passes `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-protected-resource/mcp` and `GET /.well-known/oauth-authorization-server/api/auth` to `deps.auth.handler(c.req.raw)`. Better Auth serves them from its request hook, and the existing mount at `/api/auth/*` does not reach those paths.
 
 Tests (`authorize.test.ts`, both engines; `clients.test.ts` in core):
-- `parseClientHosts`: `undefined` gives `["claude.ai"]`; `"a.example.com, b.example.com"` gives both, trimmed and lower-cased; `""` gives `[]`; a value with a scheme or a path throws `ConfigError` naming `AUTH_OAUTH_CLIENT_HOSTS`.
+- `parseClientHosts`: `undefined` gives `["claude.ai"]`; `"a.example.com, b.example.com"` gives both, trimmed and lower-cased; `"none"` gives `[]`; `""` and `" , "` throw; a value with a scheme or a path throws `ConfigError` naming `AUTH_OAUTH_CLIENT_HOSTS`.
 - `a member connects and gets a token for this resource`: `connect` as `alice` with `["notes:org:read","offline_access"]` answers 200; the access token decodes to `aud` equal to `MCP_RESOURCE`, `sub` equal to her id, `client_id` `https://client.test/metadata.json`, `scope` `"notes:org:read offline_access"`, and `exp - iat` of 300.
 - `the reserved scope is refused`: authorize with `notes:personal:read` redirects with `error=invalid_scope`, and no code is issued.
 - `a granted subset is what the token carries`: request the three note scopes, grant only `notes:org:read`: the token's scope is `notes:org:read`.
