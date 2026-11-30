@@ -334,6 +334,8 @@ export function PersonalUnlock(props: {
                 const next = await newKek(
                   chosenPassphrase(form, me.user.email),
                 );
+                // Guarded from before the take: leaving while it runs would spend the code too.
+                setUnsaved(true);
                 let dek: Bytes;
                 try {
                   dek = await openWithCode(
@@ -341,6 +343,7 @@ export function PersonalUnlock(props: {
                     me.user.id,
                   );
                 } catch (e) {
+                  setUnsaved(false);
                   // The take may have spent the code, so the count shown may be stale.
                   props.reload();
                   throw e;
@@ -350,7 +353,6 @@ export function PersonalUnlock(props: {
                   return;
                 }
                 recovered.current = dek;
-                setUnsaved(true);
                 await finish(next);
               }}
             >
