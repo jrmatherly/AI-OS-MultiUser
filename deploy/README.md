@@ -137,7 +137,7 @@ Not run here: a public certificate, ports 80 and 443, and any name outside `.loc
 **Before you open the stack to a network:**
 
 - Under rootless Podman, which this stack uses on macOS, Windows and Linux, the app sees every client at one address by default. See **Client addresses** for why and for the settings that change it.
-- <!-- fu-c: confirm numbers against the code before release --> Sign-in is limited per account, and the per-address limit is a flood ceiling. See **Sign-in limits** under **Limits** for what a stranger can still do.
+- Sign-in is limited per account, and the per-address limit is a flood ceiling. See **Sign-in limits** under **Limits** for what a stranger can still do.
 - On macOS a port below 1024 binds on every interface, so a public name exposes the port to every network the Mac is on.
 
 ## Configuration
@@ -252,9 +252,10 @@ Consequences:
 
 ## Mail
 
-<!-- fu-a: update once the Mailpit tests land -->
+Tested against Mailpit 1.34 over STARTTLS with a user and password: delivery, the invitation link arriving intact, and a refused recipient or sender reported as a failed send (from the test suite). Implicit TLS (`smtps://`) and a real mail relay are not run. Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations, password-reset links and email verification. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
 
-Not run against this stack (inferred from the code). Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations, password-reset links and email verification. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
+- Use `smtps://host:465`, or `smtp://host:587?requireTLS=true`. A plain `smtp://` URL sends the password and the mail unencrypted when the server, or anyone between, does not offer STARTTLS (from the test suite).
+- A mail server with a private or self-signed certificate is refused. Give the app its certificate authority through `NODE_EXTRA_CA_CERTS`. Do not turn checking off with `tls.rejectUnauthorized=false`.
 
 ## Backups
 
@@ -405,19 +406,16 @@ These are deliberate limits of this release. Tell your users the ones that affec
 
 **Locking.** A restart of the app, or 15 idle minutes (`PERSONAL_IDLE_SECONDS`), locks every personal space. People unlock again with their passphrase.
 
-<!-- fu-c: confirm numbers against the code before release -->
-
 **Sign-in limits.**
 
-- Each account allows 10 failed password sign-ins per 10 minutes. The 11th attempt in that window gets the same answer as a wrong password, and the password is not checked. The window is fixed and there is no permanent lock. A successful sign-in clears the count. An email with no account behaves the same, so the answer does not reveal which emails exist.
+- Each account allows 10 password attempts per 10 minutes without a success. The 11th attempt in that window gets the same answer as a wrong password, and the password is not checked. The window is fixed and there is no permanent lock. A successful sign-in clears the count. Changing a password counts the current password the same way. An email with no account behaves the same, so the answer does not reveal which emails exist.
 - A browser that has signed in to an account before holds a signed device cookie for it. Its attempts are counted for that cookie alone, so the account's lock does not stop it. The cookie is locked only after its own 10 failures.
 - Each client address may send at most 30 sign-in requests per 10 seconds. This is a ceiling against floods, not the main limit.
 - Password reset allows 3 requests per hour for each email, with a ceiling of 30 requests per 60 seconds for each address. A refused request gets the same answer as an accepted one.
 - What remains:
   - Anyone who knows an email can block sign-in for that account from new browsers for the 10-minute window, again and again. The owner's known browsers keep working.
   - The per-address ceiling still blocks everyone who shares an address. By default every client shares one (see **Client addresses**), so a flood above 30 requests in 10 seconds blocks password sign-in for everyone for up to 10 seconds. With real client addresses it blocks only the flooding address and whoever shares it.
-- The built-in limit before this design counted any three sign-in requests in 10 seconds per address, right or wrong. With one shared address, three quick sign-ins by anyone blocked everyone for 10 seconds (from the acceptance run: `401 401 401`, then another client's right password got `429`, and `200` 11 seconds later).
-- Other per-address limits are still shared when the address is: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`).
+- Other per-address limits are still shared when the address is: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`), and the request for a new verification email (3 per minute).
 - The personal space's own limiter is keyed by user, so it is not affected (inferred: read in the code).
 
 **Readiness.** `/readyz` answers `503` within 5 seconds when the database stops answering a new connection. When the database stalls on a connection the app already holds, `/readyz` hangs instead (from review: no answer in 40 seconds). Give any readiness probe its own timeout. The compose health check does not catch either case, since it calls `/healthz`.
