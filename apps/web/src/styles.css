@@ -150,7 +150,10 @@ textarea {
   resize: vertical;
 }
 
-h1 {
+h1,
+h2,
+p[role="status"],
+p[role="alert"] {
   overflow-wrap: anywhere;
 }
 
@@ -358,6 +361,7 @@ ul.people li {
 
 ul.people .name {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 ul.people .meta {
@@ -370,7 +374,11 @@ ul.activity li {
   overflow-wrap: anywhere;
 }
 
+/* Otherwise it is as wide as its longest option, such as a long email. As a
+   grid item, it needs min-width too, or its content minimum beats max-width. */
 select {
+  min-width: 0;
+  max-width: 100%;
   font: inherit;
   font-weight: normal;
   padding: 0.5rem 0.75rem;

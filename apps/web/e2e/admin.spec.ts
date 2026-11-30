@@ -38,15 +38,21 @@ async function freshMember(
   admin: Page,
   browser: Browser,
   use: { baseURL?: string; extraHTTPHeaders?: Record<string, string> },
+  opts: {
+    role?: "member" | "editor";
+    teamId?: string;
+    email?: string;
+    name?: string;
+  } = {},
 ): Promise<Fresh> {
   freshSeq += 1;
   const tag = `${freshSeq}-${Math.random().toString(36).slice(2, 8)}`;
-  const email = `admin-spec-${tag}@example.com`;
-  const name = `Fresh ${tag}`;
+  const email = opts.email ?? `admin-spec-${tag}@example.com`;
+  const name = opts.name ?? `Fresh ${tag}`;
   const password = `fresh-secret-${tag}`;
   const origin = { origin: use.baseURL ?? "" };
   const invite = await admin.request.post("/api/admin/invites", {
-    data: { email, role: "member" },
+    data: { email, role: opts.role ?? "member", teamId: opts.teamId },
     headers: origin,
   });
   expect(invite.status(), "invite").toBe(201);
@@ -85,6 +91,53 @@ async function expectNowhere(
   expect(stored).not.toContain(secret);
   expect(consoleLines.filter((l) => l.includes(secret))).toEqual([]);
 }
+
+type AuditRow = {
+  seq: number;
+  at: string;
+  type: string;
+  actorId: string | null;
+  subjectId: string | null;
+  data: Record<string, unknown>;
+};
+
+/** `n` sign-in rows, numbered from 1. */
+const filler = (n: number): AuditRow[] =>
+  Array.from({ length: n }, (_, i) => ({
+    seq: i + 1,
+    at: new Date(0).toISOString(),
+    type: "sign-in",
+    actorId: null,
+    subjectId: null,
+    data: {},
+  }));
+
+/** Answers `/api/audit` from `rows`, paged as the server pages it. */
+const serveAudit = (page: Page, rows: AuditRow[]) =>
+  page.route(
+    (url) => url.pathname === "/api/audit",
+    (route) => {
+      const q = new URL(route.request().url()).searchParams;
+      const after = Number(q.get("after") ?? 0);
+      const limit = Number(q.get("limit") ?? 50);
+      return route.fulfill({
+        json: { rows: rows.filter((r) => r.seq > after).slice(0, limit) },
+      });
+    },
+  );
+
+const ownerId = async (page: Page) =>
+  (
+    (await (await page.request.get("/api/admin/members")).json()) as {
+      members: { id: string; role: string }[];
+    }
+  ).members.find((x) => x.role === "owner")?.id ?? "";
+
+/** Sends this page's requests for `pattern` about `from` to `to` instead. */
+const redirectUser = (page: Page, pattern: string, from: string, to: string) =>
+  page.route(pattern, (route) =>
+    route.continue({ url: route.request().url().replace(from, to) }),
+  );
 
 const consoleOf = (page: Page) => {
   const lines: string[] = [];
@@ -363,6 +416,7 @@ test("purging needs the typed confirmation and is refused for a current member",
   await expect(page.getByRole("alert")).toHaveText(
     "This user is still a member. Remove them first.",
   );
+  await expect(page.getByRole("alert")).toBeFocused();
   await page.unrouteAll();
 
   await purge.click();
@@ -372,17 +426,266 @@ test("purging needs the typed confirmation and is refused for a current member",
   );
 });
 
+test("joining t1 by invitation shows in t1's activity to carol and not to bob", async ({
+  page,
+  browser,
+  signInAs,
+  seedInfo,
+  baseURL,
+  extraHTTPHeaders,
+}) => {
+  await signInAs(page, "admin");
+  const m = await freshMember(
+    page,
+    browser,
+    { baseURL, extraHTTPHeaders },
+    { teamId: seedInfo.teams.t1 },
+  );
+  await m.close();
+  const context = await browser.newContext({ baseURL, extraHTTPHeaders });
+  const carol = await context.newPage();
+  await signInAs(carol, "carol");
+  await carol.goto(`/teams/${seedInfo.teams.t1}`);
+  await expect(
+    carol.getByRole("list", { name: "Membership activity" }),
+  ).toContainText(`${m.name} joined`);
+  const bob = await context.newPage();
+  await signInAs(bob, "bob");
+  await bob.goto(`/teams/${seedInfo.teams.t2}`);
+  const theirs = bob.getByRole("region", { name: "Membership activity" });
+  await expect(theirs).toBeVisible();
+  await expect(theirs).not.toContainText(m.name);
+  await context.close();
+});
+
+test("after a refused invitation, removal or reset, focus is on the alert", async ({
+  page,
+  browser,
+  signInAs,
+  seedInfo,
+  baseURL,
+  extraHTTPHeaders,
+}) => {
+  await signInAs(page, "admin");
+  const m = await freshMember(page, browser, { baseURL, extraHTTPHeaders });
+  await m.close();
+  const owner = await ownerId(page);
+  expect(owner).not.toBe("");
+
+  await page.goto("/members");
+  await page.getByLabel("Email").fill(seedInfo.users.bob.email);
+  await page.getByRole("button", { name: "Create invitation" }).click();
+  await expect(page.getByRole("alert")).toBeFocused();
+
+  // The same requests, aimed at the owner, get the server's refusal.
+  await redirectUser(page, "**/api/admin/members/*", m.id, owner);
+  await memberRow(page, m.email)
+    .getByRole("button", { name: "Remove" })
+    .click();
+  await page.getByRole("button", { name: `Remove ${m.name}` }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("alert")).toBeFocused();
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await redirectUser(page, "**/api/admin/users/*/reset-password", m.id, owner);
+  await memberRow(page, m.email)
+    .getByRole("button", { name: "Reset password" })
+    .click();
+  await page.getByRole("button", { name: "Reset password" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("alert")).toBeFocused();
+  await page.unrouteAll();
+});
+
+test('each "Show more" moves focus to the first new entry', async ({
+  page,
+  signInAs,
+}) => {
+  await signInAs(page, "admin");
+  await serveAudit(page, filler(410));
+  await page.goto("/audit");
+  const entries = page
+    .getByRole("list", { name: "Audit entries" })
+    .getByRole("listitem");
+  const more = page.getByRole("button", { name: "Show more" });
+  await expect(entries).toHaveCount(200);
+  await more.click();
+  await expect(entries).toHaveCount(400);
+  await expect(entries.nth(200)).toBeFocused();
+  await more.click();
+  await expect(entries).toHaveCount(410);
+  await expect(entries.nth(400)).toBeFocused();
+  await expect(more).toHaveCount(0);
+});
+
+test('a log of exactly 200 entries offers no "Show more"', async ({
+  page,
+  signInAs,
+}) => {
+  await signInAs(page, "admin");
+  await serveAudit(page, filler(200));
+  await page.goto("/audit");
+  await expect(
+    page.getByRole("list", { name: "Audit entries" }).getByRole("listitem"),
+  ).toHaveCount(200);
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+});
+
+test("a broken chain reads as broken at its entry", async ({
+  page,
+  signInAs,
+}) => {
+  await signInAs(page, "admin");
+  await page.route("**/api/audit/verify", (route) =>
+    route.fulfill({ json: { ok: false, brokenAt: 23 } }),
+  );
+  await page.goto("/audit");
+  await expect(page.getByRole("alert")).toHaveText("Log broken at entry 23.");
+  await expect(page.getByText("Log verified")).toHaveCount(0);
+});
+
+test("team activity finds a change beyond the first 200 audit rows", async ({
+  page,
+  signInAs,
+  seedInfo,
+}) => {
+  await signInAs(page, "carol");
+  const { members } = (await (
+    await page.request.get("/api/auth/organization/list-members")
+  ).json()) as { members: { user: { id: string; name: string } }[] };
+  const idOf = (name: string) =>
+    members.find((x) => x.user.name === name)?.user.id ?? null;
+  const rows = filler(250);
+  rows[229] = {
+    ...(rows[229] as AuditRow),
+    type: "team.member-added",
+    actorId: idOf("admin"),
+    subjectId: idOf("carol"),
+    data: { teamId: seedInfo.teams.t1 },
+  };
+  await serveAudit(page, rows);
+  await page.goto(`/teams/${seedInfo.teams.t1}`);
+  await expect(
+    page.getByRole("list", { name: "Membership activity" }),
+  ).toContainText("admin added carol");
+});
+
+test("an administration page the server answers 404 for shows Not found", async ({
+  page,
+  signInAs,
+}) => {
+  await signInAs(page, "admin");
+  await page.route("**/api/admin/members", (route) =>
+    route.fulfill({
+      status: 404,
+      json: { error: { code: "NOT_FOUND", message: "Not found" } },
+    }),
+  );
+  await page.goto("/members");
+  await expect(h1(page, "Not found")).toBeVisible();
+});
+
+test("a team name already in use is refused in words", async ({
+  page,
+  signInAs,
+}) => {
+  await signInAs(page, "admin");
+  await page.goto("/teams");
+  await expect(h1(page, "Teams")).toBeVisible();
+  await page.getByLabel("Team name").fill("t1");
+  await page.getByRole("button", { name: "Create team" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "A team named t1 already exists.",
+  );
+  await expect(page.getByRole("alert")).toBeFocused();
+  await expect(
+    page.getByRole("heading", { level: 2, name: "t1", exact: true }),
+  ).toHaveCount(1);
+});
+
+test("a removed editor's Save says their access ended and keeps the typed text", async ({
+  page,
+  browser,
+  signInAs,
+  baseURL,
+  extraHTTPHeaders,
+}) => {
+  await signInAs(page, "admin");
+  const m = await freshMember(
+    page,
+    browser,
+    { baseURL, extraHTTPHeaders },
+    { role: "editor" },
+  );
+  await m.page.goto("/org");
+  await m.page.getByRole("link", { name: "New note" }).click();
+  await m.page.getByLabel("Path").fill(`unsaved/${m.id}.md`);
+  await m.page.getByLabel("Title").fill("Unsaved");
+  await m.page.getByLabel("Body").fill("Text worth keeping.");
+  const removed = await page.request.delete(`/api/admin/members/${m.id}`, {
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(removed.status()).toBe(204);
+  await m.page.getByRole("button", { name: "Save" }).click();
+  await expect(m.page.getByRole("alert")).toHaveText(
+    "Your access to this organization has ended. Copy anything you typed before you leave this page.",
+  );
+  await expect(m.page.getByLabel("Body")).toHaveValue("Text worth keeping.");
+  await m.close();
+});
+
+const PHONE = {
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 3,
+  isMobile: true,
+  hasTouch: true,
+} as const;
+
+test.describe("at 390 pixels with long names", () => {
+  test.use(PHONE);
+
+  test("long names and emails cause no sideways scroll", async ({
+    page,
+    browser,
+    signInAs,
+    seedInfo,
+    baseURL,
+    extraHTTPHeaders,
+  }) => {
+    await signInAs(page, "admin");
+    const tag = Math.random().toString(36).slice(2, 8);
+    const m = await freshMember(
+      page,
+      browser,
+      { baseURL, extraHTTPHeaders },
+      {
+        email: `firstname.lastname.department.${tag}@subsidiary-group.example.com`,
+        name: `Unbroken${"x".repeat(80)}${tag}`,
+        teamId: seedInfo.teams.t1,
+      },
+    );
+    await m.close();
+    for (const [path, name] of [
+      ["/members", "Members"],
+      ["/teams", "Teams"],
+      ["/audit", "Audit log"],
+    ] as const) {
+      await page.goto(path);
+      await expect(h1(page, name)).toBeVisible();
+      await expect(page.getByRole("main")).toContainText(m.name);
+      expect(await page.evaluate(() => innerWidth), path).toBe(390);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        path,
+      ).toBe(390);
+    }
+  });
+});
+
 for (const [label, use] of [
   ["1366", { viewport: { width: 1366, height: 900 } }],
-  [
-    "390",
-    {
-      viewport: { width: 390, height: 844 },
-      deviceScaleFactor: 3,
-      isMobile: true,
-      hasTouch: true,
-    },
-  ],
+  ["390", PHONE],
 ] as const) {
   test.describe(`at ${label} pixels`, () => {
     test.use(use);

@@ -25,7 +25,7 @@ const inviteBody = z.object({
   teamId: z.string().optional(),
 });
 
-// Bearer links and temporary passwords stay out of every cache.
+// Bearer links, temporary passwords and everyone's email stay out of every cache.
 const NO_STORE = { "cache-control": "no-store" };
 
 /** A non-negative integer query value, the default when absent, else 400. */
@@ -111,22 +111,26 @@ export function adminRoutes(deps: ServerDeps) {
       const memberIds = new Set(rows.map((m) => m.userId));
       const person = ({ id, name, email }: User) => ({ id, name, email });
       const byId = new Map(users.map((u) => [u.id, u]));
-      return c.json({
-        members: rows.flatMap((m) => {
-          const u = byId.get(m.userId);
-          if (u === undefined) return [];
-          return [
-            {
-              ...person(u),
-              role: m.role,
-              teamIds: teamRows
-                .filter((t) => t.userId === m.userId)
-                .map((t) => t.teamId),
-            },
-          ];
-        }),
-        removed: banned.filter((u) => !memberIds.has(u.id)).map(person),
-      });
+      return c.json(
+        {
+          members: rows.flatMap((m) => {
+            const u = byId.get(m.userId);
+            if (u === undefined) return [];
+            return [
+              {
+                ...person(u),
+                role: m.role,
+                teamIds: teamRows
+                  .filter((t) => t.userId === m.userId)
+                  .map((t) => t.teamId),
+              },
+            ];
+          }),
+          removed: banned.filter((u) => !memberIds.has(u.id)).map(person),
+        },
+        200,
+        NO_STORE,
+      );
     })
     .delete("/api/admin/members/:userId", async (c) => {
       const caller = { actor: c.get("actor"), headers: c.req.raw.headers };

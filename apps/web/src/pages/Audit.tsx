@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "../api/client";
 import { Alerts, type Directory, useDirectory } from "./Members";
 import { NotFound } from "./NotFound";
@@ -43,12 +43,20 @@ const FIELDS: [string, string][] = [
   ["count", "files"],
 ];
 
+/** Names by id, built once per load of the directory rather than per line. */
+export type Names = {
+  people: Map<string, string>;
+  teams: Map<string, string>;
+};
+
+export const namesOf = (d: Directory): Names => ({
+  people: new Map([...d.members, ...d.removed].map((p) => [p.id, p.name])),
+  teams: new Map(d.teams.map((t) => [t.id, t.name])),
+});
+
 /** One line of plain text. Nothing about anyone's personal notes, not even a count. */
-export function auditLine(r: AuditRow, d: Directory): string {
-  const people = new Map(
-    [...d.members, ...d.removed].map((p) => [p.id, p.name]),
-  );
-  const who = (id: string) => people.get(id) ?? "unknown user";
+export function auditLine(r: AuditRow, names: Names): string {
+  const who = (id: string) => names.people.get(id) ?? "unknown user";
   const parts = [
     `#${r.seq}`,
     new Date(r.at).toLocaleString(),
@@ -68,9 +76,7 @@ export function auditLine(r: AuditRow, d: Directory): string {
       const v = r.data[key];
       if (typeof v !== "string" && typeof v !== "number") continue;
       const shown =
-        key === "teamId"
-          ? (d.teams.find((t) => t.id === v)?.name ?? "unknown team")
-          : v;
+        key === "teamId" ? (names.teams.get(String(v)) ?? "unknown team") : v;
       parts.push(`${label} ${shown}`);
     }
   }
@@ -85,14 +91,27 @@ export function Audit() {
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The first row a "Show more" added, which takes focus from its button.
+  const [firstNew, setFirstNew] = useState<number | null>(null);
+  const names = useMemo(
+    () => (directory === null ? null : namesOf(directory)),
+    [directory],
+  );
 
   const load = useCallback(async (after: number) => {
     setBusy(true);
     try {
       const { rows: page } = await auditPage(after);
+      const last = page.at(-1);
+      // A full page may be the last one; asking for one more row tells.
+      const next =
+        page.length === AUDIT_PAGE && last !== undefined
+          ? (await auditPage(last.seq, 1)).rows.length > 0
+          : false;
       // From the start replaces, so a repeated first load cannot double the list.
       setRows((seen) => (after === 0 ? page : [...seen, ...page]));
-      setMore(page.length === AUDIT_PAGE);
+      setMore(next);
+      if (after !== 0) setFirstNew(page[0]?.seq ?? null);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -124,11 +143,20 @@ export function Audit() {
         </p>
       )}
       <Alerts errors={[loadError, error]} />
-      {directory !== null && (
+      {names !== null && (
         <ul className="activity" aria-label="Audit entries">
-          {rows.map((r) => (
-            <li key={r.seq}>{auditLine(r, directory)}</li>
-          ))}
+          {rows.map((r) => {
+            const focus = r.seq === firstNew;
+            return (
+              <li
+                key={r.seq}
+                tabIndex={focus ? -1 : undefined}
+                ref={focus ? focusOnMount : undefined}
+              >
+                {auditLine(r, names)}
+              </li>
+            );
+          })}
         </ul>
       )}
       {more && last !== undefined && (

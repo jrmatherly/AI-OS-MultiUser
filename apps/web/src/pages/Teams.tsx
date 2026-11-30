@@ -17,7 +17,7 @@ type Screen =
 /** Creating teams and choosing their members. There is no deleting a team. */
 export function Teams() {
   const { directory, missing, error: loadError, reload } = useDirectory();
-  const { screen, shown, error, busy, go, act } = useScreens<Screen>({
+  const { screen, shown, error, busy, go, act, refuse } = useScreens<Screen>({
     kind: "list",
   });
   if (missing) return <NotFound />;
@@ -26,6 +26,12 @@ export function Teams() {
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const name = String(new FormData(e.currentTarget).get("name"));
+    const same = (t: Team) =>
+      t.name.trim().toLowerCase() === name.trim().toLowerCase();
+    // Better Auth accepts a second team of the same name.
+    if (directory?.teams.some(same)) {
+      return refuse(`A team named ${name} already exists.`);
+    }
     await act(async () => {
       await post("/api/auth/organization/create-team", { name });
       return { kind: "list", notice: `Created ${name}.` };
@@ -172,12 +178,14 @@ export type AuditRow = {
 
 export const AUDIT_PAGE = 200;
 
-export const auditPage = (after: number) =>
-  api<{ rows: AuditRow[] }>(`/api/audit?after=${after}&limit=${AUDIT_PAGE}`);
+export const auditPage = (after: number, limit = AUDIT_PAGE) =>
+  api<{ rows: AuditRow[] }>(`/api/audit?after=${after}&limit=${limit}`);
 
 const CHANGES: Record<string, string> = {
   "team.member-added": "added",
   "team.member-removed": "removed",
+  // The actor is the person who joined; the subject is no person.
+  "invite.accepted": "joined",
 };
 
 /** Who joined and left a team, newest first, for the team's own members. */
@@ -230,7 +238,8 @@ export function TeamActivity({ teamId }: { teamId: string }) {
           {rows.map((r) => (
             <li key={r.seq}>
               {new Date(r.at).toLocaleString()}: {name(r.actorId)}{" "}
-              {CHANGES[r.type]} {name(r.subjectId)}
+              {CHANGES[r.type]}
+              {r.type !== "invite.accepted" && ` ${name(r.subjectId)}`}
             </li>
           ))}
         </ul>

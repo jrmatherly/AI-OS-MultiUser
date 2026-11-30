@@ -16,6 +16,8 @@ type People = {
 const people = async (kit: Kit) => {
   const r = await kit.request(kit.users.admin, "GET", "/api/admin/members");
   expect(r.status).toBe(200);
+  // It carries every member's and removed person's email.
+  expect(r.headers.get("cache-control")).toBe("no-store");
   return (await r.json()) as People;
 };
 

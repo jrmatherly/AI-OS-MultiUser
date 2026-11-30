@@ -74,14 +74,21 @@ export function useScreens<S>(first: S) {
       setBusy(false);
     }
   };
-  return { screen, shown, error, busy, go, act };
+  return { screen, shown, error, busy, go, act, refuse: setError };
 }
 
+/** Each new alert takes focus, which a busy, disabled button would drop to the body. */
 export function Alerts({ errors }: { errors: (string | null)[] }) {
   return errors.map(
     (e) =>
       e !== null && (
-        <p key={e} role="alert" className="error">
+        <p
+          key={e}
+          role="alert"
+          className="error"
+          tabIndex={-1}
+          ref={focusOnMount}
+        >
           {e}
         </p>
       ),

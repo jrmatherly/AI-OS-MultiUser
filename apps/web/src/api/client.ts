@@ -64,9 +64,16 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return parse(await (await send(path, init)).text()) as T;
 }
 
-/** What to tell the user about a failed call. */
+/**
+ * What to tell the user about a failed call. A page that was open when its
+ * session ended (most often a removal) cannot sign back in, so it says so.
+ */
 export const errorMessage = (e: unknown) =>
-  e instanceof ApiError ? e.message : "The server could not be reached";
+  !(e instanceof ApiError)
+    ? "The server could not be reached"
+    : e.code === "UNAUTHENTICATED"
+      ? "Your access to this organization has ended. Copy anything you typed before you leave this page."
+      : e.message;
 
 /** A JSON POST. */
 export const post = <T>(path: string, data: unknown) =>
