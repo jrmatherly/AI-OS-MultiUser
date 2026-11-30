@@ -3,6 +3,12 @@
 	# The local CA stays inside the container; the host's trust store is never touched.
 	skip_install_trust
 	admin off
+	servers {
+		# TRUSTED_PROXIES from deploy/.env, empty by default, so no proxy is trusted and {client_ip} is the direct peer.
+		trusted_proxies static {$TRUSTED_PROXIES}
+		# X-Forwarded-For is read from the right, so a client cannot choose its address by sending a leftmost entry.
+		trusted_proxies_strict
+	}
 }
 
 # PUBLIC_URL from deploy/.env. For localhost and *.localhost Caddy issues its own certificate;
@@ -11,7 +17,7 @@
 	# No request body limit and no read timeout by default, which imports (50 MiB) and exports need.
 	reverse_proxy app:8787 {
 		# Set, never appended: the app trusts it as sent.
-		header_up X-Real-IP {remote_host}
-		# X-Forwarded-Proto needs no line: Caddy sets it and drops a client's value, as no proxy is trusted.
+		header_up X-Real-IP {client_ip}
+		# X-Forwarded-Proto needs no line: Caddy sets it, and drops a client's value unless the peer is a trusted proxy.
 	}
 }
