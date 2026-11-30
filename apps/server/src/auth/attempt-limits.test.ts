@@ -384,6 +384,54 @@ forEachServerEngine("sign-in flood ceiling", (get) => {
     expect(statuses[30]).toBe(429);
   });
 
+  // Better Auth limits these paths to 3 requests per window per address, and
+  // behind the bundled proxy one address can be everyone. Each needs a
+  // ceiling in rateLimit.customRules, or a line here saying why not.
+  const SHARED_TRIPWIRE: Record<string, string> = {
+    "/sign-up/email": "sign-up is disabled, so the path only refuses",
+    "/sign-in/social": "no social provider is configured",
+    "/change-email":
+      "the web app does not call it; give it a ceiling with the screen that does",
+    "/send-verification-email":
+      "it mails any address it is given, so it needs a per-email limit before a looser ceiling; the web app does not call it",
+  };
+  const tight = (path: string) =>
+    ["/sign-in", "/sign-up", "/change-password", "/change-email"].some((p) =>
+      path.startsWith(p),
+    ) ||
+    path.startsWith("/forget-password") ||
+    [
+      "/request-password-reset",
+      "/send-verification-email",
+      "/email-otp/send-verification-otp",
+      "/email-otp/request-password-reset",
+    ].includes(path);
+
+  it("no auth path lets four quick requests from one address block that address", async () => {
+    const kit = get();
+    const api = kit.auth.api as unknown as Record<string, { path?: string }>;
+    const paths = [
+      ...new Set(
+        Object.values(api)
+          .map((e) => e?.path)
+          .filter((p): p is string => typeof p === "string" && tight(p)),
+      ),
+    ];
+    expect(paths).toContain("/sign-in/email");
+    const blocked: Record<string, number[]> = {};
+    for (const path of paths) {
+      const address = newAddress();
+      const statuses: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        statuses.push((await post(kit, path, {}, { address })).status);
+      }
+      if (statuses.includes(429)) blocked[path] = statuses;
+    }
+    expect(Object.keys(blocked).sort()).toEqual(
+      Object.keys(SHARED_TRIPWIRE).sort(),
+    );
+  });
+
   it("four single sign-on starts in 10 seconds from one address are not rate limited", async () => {
     const kit = get();
     const address = newAddress();
