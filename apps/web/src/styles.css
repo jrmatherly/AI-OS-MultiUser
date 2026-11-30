@@ -181,7 +181,8 @@ a.button {
   margin-bottom: 0;
 }
 
-.path {
+.path,
+.meta {
   overflow-wrap: anywhere;
 }
 

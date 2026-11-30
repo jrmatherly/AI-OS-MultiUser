@@ -6,7 +6,7 @@ import { Invite } from "./pages/Invite";
 import { NoteEdit, NoteNew } from "./pages/NoteEdit";
 import { NoteList } from "./pages/NoteList";
 import { NoteView } from "./pages/NoteView";
-import { NotFound } from "./pages/NotFound";
+import { Crashed, NotFound } from "./pages/NotFound";
 import { Search } from "./pages/Search";
 import { Setup } from "./pages/Setup";
 import { Home, Shell } from "./pages/Shell";
@@ -28,6 +28,8 @@ const router = createBrowserRouter([
     path: "/",
     element: <Shell />,
     // A space's pages sit under its path, so the scope is a route parameter.
+    // Without this a page that throws shows React Router's own page, stack and all, and loses the navigation.
+    errorElement: <Crashed />,
     children: [
       { index: true, element: <Home /> },
       ...["/org", "/teams/:teamId"].flatMap((space) => [

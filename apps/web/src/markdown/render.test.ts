@@ -89,4 +89,33 @@ describe("renderMarkdown", () => {
     );
     expect(html).not.toContain("evil.example");
   });
+
+  test("a body the browser parses to no body element renders empty", () => {
+    expect(renderMarkdown("<frameset>")).toBe("");
+    expect(renderMarkdown("<!-- c --><frameset>")).toBe("");
+  });
+
+  test("an id cannot name a global or one of the page's own elements", () => {
+    expect(renderMarkdown('<a id="__x">x</a>')).not.toContain('id="__x"');
+  });
+
+  test("class, role and download are dropped, so a note cannot dress as the app", () => {
+    const html = renderMarkdown(
+      '<div class="alert" role="alert">x</div><a href="https://a.example/f" download>f</a>',
+    );
+    expect(html).not.toMatch(/class=|role=|download/);
+  });
+
+  test("a note's headings start one level below the page title", () => {
+    const html = renderMarkdown("# One\n\n###### Six");
+    expect(html).not.toContain("<h1");
+    expect(html).toContain("<h2");
+    expect(html).toContain("<h6");
+  });
+
+  test("a task list box says whether it is done", () => {
+    const html = renderMarkdown("- [ ] a\n- [x] b");
+    expect(html).toContain('aria-label="Not done"');
+    expect(html).toContain('aria-label="Done"');
+  });
 });

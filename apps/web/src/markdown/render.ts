@@ -11,7 +11,14 @@ const ALLOWED_URI = /^(?:https:|mailto:|(?![a-z][a-z\d+.-]*:)(?![\\/]{2}))/i;
  * a link's href survives, with rel set.
  */
 export function renderMarkdown(source: string): string {
-  const body = DOMPurify.sanitize(marked.parse(source, { async: false }), {
+  const html = marked.parse(source, {
+    async: false,
+    // The page's own title is the h1.
+    walkTokens: (t) => {
+      if (t.type === "heading") t.depth = Math.min(6, t.depth + 1);
+    },
+  });
+  const body = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: [
       "style",
@@ -23,13 +30,30 @@ export function renderMarkdown(source: string): string {
       "base",
       "link",
     ],
-    FORBID_ATTR: ["style", "src", "srcset", "poster", "background"],
+    // class and role would let a note dress as the app's own alerts and buttons.
+    FORBID_ATTR: [
+      "style",
+      "src",
+      "srcset",
+      "poster",
+      "background",
+      "class",
+      "role",
+      "download",
+    ],
+    // Prefixes id and name, so a note cannot shadow a global or an element the page labels by id.
+    SANITIZE_NAMED_PROPS: true,
     ALLOWED_URI_REGEXP: ALLOWED_URI,
     RETURN_DOM: true,
   });
+  // DOMPurify answers null when the parse has no body element, as with a leading <frameset>.
+  if (!body) return "";
   // The sanitized tree lives in DOMPurify's inert document, so nothing here fetches.
   for (const img of body.querySelectorAll("img")) {
     img.replaceWith(img.getAttribute("alt") ?? "");
+  }
+  for (const box of body.querySelectorAll("input")) {
+    box.setAttribute("aria-label", box.checked ? "Done" : "Not done");
   }
   for (const a of body.querySelectorAll("a")) {
     a.setAttribute("rel", "noopener noreferrer");

@@ -161,7 +161,10 @@ export function Transfer() {
                 {result.rejected.map((r, i) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: a duplicate's path repeats, and the list never reorders.
                   <li key={i}>
-                    <code>{r.path}</code>: {REASONS[r.reason] ?? r.reason}
+                    <code>{r.path}</code>:{" "}
+                    {Object.hasOwn(REASONS, r.reason)
+                      ? REASONS[r.reason]
+                      : r.reason}
                   </li>
                 ))}
               </ul>
