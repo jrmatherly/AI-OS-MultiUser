@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { asOwner, sql } from "@aios/core/testing";
+import { asOwner, sql, testEnv } from "@aios/core/testing";
 import { describe, expect, it } from "vitest";
 import {
   forEachServerEngine,
@@ -25,7 +25,7 @@ const codeOf = async (r: Response) =>
   ((await r.json()) as { error?: { code: string } }).error?.code;
 
 // pg_dump needs a real server, so this runs on PostgreSQL only.
-describe.skipIf(!process.env.TEST_PG_URL)("leak canary (PostgreSQL only)", () =>
+describe.skipIf(!testEnv("TEST_PG_URL"))("leak canary (PostgreSQL only)", () =>
   forEachServerEngine("leak canary", (get) => {
     it("no personal plaintext, key, proof or client wrap reaches the dump or the log", async (t) => {
       const kit = get();
@@ -183,7 +183,7 @@ describe.skipIf(!process.env.TEST_PG_URL)("leak canary (PostgreSQL only)", () =>
 
       // As the superuser, on this test's database: aios_owner cannot read
       // Better Auth's tables, and a backup holds them too.
-      const dumpUrl = new URL(process.env.TEST_PG_URL as string);
+      const dumpUrl = new URL(testEnv("TEST_PG_URL") as string);
       dumpUrl.pathname = new URL(
         kit.deps.config.migrateDatabaseUrl as string,
       ).pathname;

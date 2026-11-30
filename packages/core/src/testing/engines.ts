@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe } from "vitest";
 import type { Config } from "../config/config.js";
 import { type Db, openDatabase } from "../db/connect.js";
 import { migrate } from "../db/migrate.js";
+import { testEnv } from "./env.js";
 
 export type EngineCtx = { db: Db; config: Config; ownerUrl?: string };
 type Opts = { authMigrations?: (db: Db) => Promise<string[]> };
@@ -56,7 +57,7 @@ export function forEachEngine(
       body(ctx);
     });
 
-    const superUrl = process.env.TEST_PG_URL;
+    const superUrl = testEnv("TEST_PG_URL");
     if (!superUrl) {
       describe.skip("postgres (TEST_PG_URL not set)", () =>
         body({} as EngineCtx));

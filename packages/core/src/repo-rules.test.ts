@@ -1,0 +1,58 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { TEST_ENV } from "./testing/env.js";
+
+// Rules that span packages, so no one package's files show them.
+const root = join(import.meta.dirname, "../../..");
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+const packages = ["apps", "packages"].flatMap((dir) =>
+  readdirSync(join(root, dir), { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => `${dir}/${e.name}`),
+);
+
+function sources(dir: string): string[] {
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => {
+    const path = `${dir}/${e.name}`;
+    if (e.isDirectory()) return sources(path);
+    return /\.tsx?$/.test(e.name) ? [path] : [];
+  });
+}
+
+it("every package's vitest config builds on vitest.base.ts", () => {
+  const configs = packages
+    .map((p) => `${p}/vitest.config.ts`)
+    .filter((path) => {
+      try {
+        read(path);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  expect(configs.length).toBeGreaterThanOrEqual(3);
+  for (const path of configs) {
+    expect({ [path]: read(path).includes("vitest.base") }).toEqual({
+      [path]: true,
+    });
+  }
+});
+
+it("turbo passes CI and every variable that gates a test suite", () => {
+  const { env } = JSON.parse(read("turbo.json")).tasks.test as {
+    env: string[];
+  };
+  expect(env).toEqual(expect.arrayContaining(["CI", ...TEST_ENV]));
+});
+
+it("test variables are read through testEnv, which refuses to skip in CI", () => {
+  const direct = packages
+    .flatMap((p) => sources(`${p}/src`))
+    .filter((path) => path !== "packages/core/src/testing/env.ts")
+    .filter((path) =>
+      /process\.env\.TEST_|process\.env\[.TEST_/.test(read(path)),
+    );
+  expect(direct).toEqual([]);
+});
