@@ -70,6 +70,7 @@ export async function seedClients(
   const configured = deps.config.oauthClients;
   const rows = await adapter.findMany<ClientRow>({ model: "oauthClient" });
   const now = new Date();
+  const resource = MCP_RESOURCE(deps.config);
   for (const client of configured) {
     const where = [{ field: "clientId", value: client.id }];
     const fields = {
@@ -80,32 +81,43 @@ export async function seedClients(
     };
     if (rows.some((r) => r.clientId === client.id)) {
       await adapter.update({ model: "oauthClient", where, update: fields });
-      continue;
+    } else {
+      await adapter.create({
+        model: "oauthClient",
+        data: {
+          ...fields,
+          clientId: client.id,
+          tokenEndpointAuthMethod: "none",
+          applicationType: "native",
+          requirePKCE: true,
+          grantTypes: ["authorization_code", "refresh_token"],
+          responseTypes: ["code"],
+          scopes: [...SCOPES],
+          metadata: { seeded: true },
+          createdAt: now,
+        },
+      });
     }
-    await adapter.create({
-      model: "oauthClient",
-      data: {
-        ...fields,
-        clientId: client.id,
-        tokenEndpointAuthMethod: "none",
-        applicationType: "native",
-        requirePKCE: true,
-        grantTypes: ["authorization_code", "refresh_token"],
-        responseTypes: ["code"],
-        scopes: [...SCOPES],
-        metadata: { seeded: true },
-        createdAt: now,
-      },
-    });
-    // The provider matches links on the resource identifier, not the oauthResource row id.
-    await adapter.create({
+    // Checked on every start, so a changed PUBLIC_URL or a start-up that
+    // died between the two writes leaves no client linked to the wrong resource.
+    await adapter.deleteMany({
       model: "oauthClientResource",
-      data: {
-        clientId: client.id,
-        resourceId: MCP_RESOURCE(deps.config),
-        createdAt: now,
-      },
+      where: [
+        ...where,
+        { field: "resourceId", value: resource, operator: "ne" },
+      ],
     });
+    const linked = await adapter.count({
+      model: "oauthClientResource",
+      where: [...where, { field: "resourceId", value: resource }],
+    });
+    if (linked === 0) {
+      // The provider matches links on the resource identifier, not the oauthResource row id.
+      await adapter.create({
+        model: "oauthClientResource",
+        data: { clientId: client.id, resourceId: resource, createdAt: now },
+      });
+    }
   }
   const removed = rows.filter(
     (r) =>

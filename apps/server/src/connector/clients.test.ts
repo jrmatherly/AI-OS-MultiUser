@@ -83,12 +83,16 @@ const asClient = (c: OAuthClientConfig, redirectUri = c.redirectUris[0]) => ({
   redirectUri: redirectUri ?? "",
 });
 
-/** No code, and no redirect back to the client. */
-const expectRefused = async (kit: Kit, client: TestClient) => {
+/** Sent to the server's error page with `error`, not to consent or the client. */
+const expectRefused = async (kit: Kit, client: TestClient, error: string) => {
   const r = await authorize(kit, client, kit.users.alice, READ);
-  const location = r.headers.get("location") ?? "";
-  expect(codeOf(location)).toBeNull();
-  expect(location.startsWith(client.redirectUri)).toBe(false);
+  const location = new URL(r.headers.get("location") ?? "", "http://x");
+  expect(r.status).toBe(302);
+  expect(location.href.split("?")[0]).toBe(
+    `${kit.deps.config.publicUrl}/api/auth/error`,
+  );
+  expect(location.searchParams.get("error")).toBe(error);
+  expect(codeOf(location.href)).toBeNull();
 };
 
 forEachServerEngine("clients from deployment configuration", (kit) => {
@@ -124,7 +128,7 @@ forEachServerEngine("clients from deployment configuration", (kit) => {
       where: [{ field: "clientId", value: "cursor" }],
     });
     expect(row?.disabled).toBe(true);
-    await expectRefused(kit(), asClient(CURSOR));
+    await expectRefused(kit(), asClient(CURSOR), "client_disabled");
   });
 
   it("a client removed from configuration loses its grants", async () => {
@@ -151,10 +155,53 @@ forEachServerEngine("clients from deployment configuration", (kit) => {
     await seed(kit(), [CURSOR]);
     const moved = { ...CURSOR, redirectUris: ["http://127.0.0.1:9999/cb"] };
     await seed(kit(), [moved]);
-    await expectRefused(kit(), asClient(CURSOR));
+    await expectRefused(kit(), asClient(CURSOR), "invalid_redirect");
     const { response } = await connect(
       kit(),
       asClient(moved),
+      kit().users.alice,
+      READ,
+    );
+    expect(response.status).toBe(200);
+  });
+
+  it("a seeded client follows a changed public URL", async () => {
+    // The database is shared within this file, so each link test has its own client.
+    const client = { ...CURSOR, id: "moved" };
+    // The old deployment's resource row, which the link references.
+    const old = "https://old.example.com";
+    await (await kit().auth.$context).adapter.create({
+      model: "oauthResource",
+      data: { identifier: `${old}/mcp`, name: "old" },
+    });
+    await seedClients({
+      ...kit().deps,
+      config: { ...kit().deps.config, publicUrl: old, oauthClients: [client] },
+    });
+    await seed(kit(), [client]);
+    const { response } = await connect(
+      kit(),
+      asClient(client),
+      kit().users.alice,
+      READ,
+    );
+    expect(response.status).toBe(200);
+    expect(
+      await count(kit(), "oauthClientResource", "clientId", client.id),
+    ).toBe(1);
+  });
+
+  it("a seeded client that lost its resource link is repaired", async () => {
+    const client = { ...CURSOR, id: "unlinked" };
+    await seed(kit(), [client]);
+    await (await kit().auth.$context).adapter.deleteMany({
+      model: "oauthClientResource",
+      where: [{ field: "clientId", value: client.id }],
+    });
+    await seed(kit(), [client]);
+    const { response } = await connect(
+      kit(),
+      asClient(client),
       kit().users.alice,
       READ,
     );
@@ -178,6 +225,10 @@ forEachServerEngine("clients from deployment configuration", (kit) => {
 
   it("an unknown client id that is not a URL is refused at authorize", async () => {
     await seed(kit(), [CURSOR]);
-    await expectRefused(kit(), asClient({ ...CURSOR, id: "unknown-client" }));
+    await expectRefused(
+      kit(),
+      asClient({ ...CURSOR, id: "unknown-client" }),
+      "invalid_client",
+    );
   });
 });

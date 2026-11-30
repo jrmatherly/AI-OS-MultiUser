@@ -205,7 +205,7 @@ For a client that cannot use a metadata document (Cursor documents only dynamic 
 Decisions:
 - A configured client is public (`tokenEndpointAuthMethod` `none`), native, PKCE required, grants `authorization_code` and `refresh_token`, scopes `SCOPES`. No secret is ever configured: one in a desktop app's config file protects nothing.
 - `id`: 3 to 64 characters of `[a-z0-9-]`. It must not parse as a URL, so it can never collide with a metadata-document client.
-- `redirectUris`: each is `https://` on a public host, or `http://` on exactly `localhost`, `127.0.0.1` or `[::1]`. At most 5.
+- `redirectUris`: each is `https://` on any host, or `http://` on exactly `localhost`, `127.0.0.1` or `[::1]`. At most 5.
 - `adminCreateOAuthClient` needs a signed-in session, which start-up does not have. `seedClients` writes through the adapter: an `oauthClient` row, and an `oauthClientResource` row whose `resourceId` is the resource identifier itself, `MCP_RESOURCE(config)` (seen in a run), not the `oauthResource` row's id. **Spike first:** write one row pair this way and complete authorize and token against it. If the adapter route fails, stop and report: do not sign in a synthetic user.
 - `seedClients` converges: it creates a missing client, updates a changed name or redirect list, and sets `disabled: true` on a client it seeded before that is no longer configured. It never touches a row whose `clientDiscoveryId` is `cimd`. It marks its own rows with `metadata: { seeded: true }`.
 - Cursor's documented desktop redirect is `http://localhost:8787/callback`. Its web callback, `https://www.cursor.com/agents/mcp/oauth/callback`, is shared by every server Cursor talks to and is used by its cloud agents. `CONNECTOR.md` gives only the desktop one.

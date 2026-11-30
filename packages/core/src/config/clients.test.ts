@@ -39,6 +39,11 @@ test("parses one client", () => {
   expect(parseClients(JSON.stringify([CURSOR]))).toEqual([CURSOR]);
 });
 
+test("accepts an https redirect on a private host", () => {
+  const client = { ...CURSOR, redirectUris: ["https://192.168.0.1/cb"] };
+  expect(parseClients(JSON.stringify([client]))).toEqual([client]);
+});
+
 test.each([
   ["an id that is a URL", [{ ...CURSOR, id: "https://example.com/c.json" }]],
   ["a duplicate id", [CURSOR, { ...CURSOR, name: "Other" }]],
