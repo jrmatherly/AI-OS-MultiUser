@@ -1,4 +1,4 @@
-import type { Config, OidcProvider } from "@aios/core";
+import { type Config, inviteRef, type OidcProvider } from "@aios/core";
 import { forEachEngine } from "@aios/core/testing";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { authMigrationsFor } from "../migrate-all.js";
@@ -336,7 +336,7 @@ withIdp(
       });
       expect(
         (await storedAuditRows(kit, "invite.accepted"))
-          .filter((a) => a.subjectId === id)
+          .filter((a) => a.subjectId === inviteRef(id))
           .map((a) => [a.actorId, a.data]),
       ).toEqual([[user?.id, { teamId: kit.teams.t2, role: "member" }]]);
       const teams = await adapter.findMany<{ teamId: string }>({

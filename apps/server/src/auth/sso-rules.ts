@@ -1,4 +1,9 @@
-import type { AuditSink, Config, OidcProvider } from "@aios/core";
+import {
+  type AuditSink,
+  type Config,
+  inviteRef,
+  type OidcProvider,
+} from "@aios/core";
 import { sso } from "@better-auth/sso";
 import type { BetterAuthPlugin, DBTransactionAdapter } from "better-auth";
 
@@ -245,7 +250,7 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       await deps.audit({
         type: "invite.accepted",
         actorId: user.id,
-        subjectId: invitation.id,
+        subjectId: inviteRef(invitation.id),
         data: invitation.teamId
           ? { teamId: invitation.teamId, role: invitation.role }
           : { role: invitation.role },

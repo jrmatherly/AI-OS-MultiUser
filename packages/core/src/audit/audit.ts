@@ -45,6 +45,13 @@ export type AuditRow = {
   data: Record<string, unknown>;
 };
 
+/**
+ * The `subjectId` of every `invite.*` row. An invitation's id is the bearer part
+ * of its link and team members read these rows, so they hold this instead.
+ */
+export const inviteRef = (invitationId: string): string =>
+  createHash("sha256").update(invitationId).digest("hex").slice(0, 16);
+
 /** Takes `type` as a string, as Better Auth hooks hand it over, and rejects an unknown one. */
 export type AuditSink = (
   event: Omit<AuditEvent, "type"> & { type: string },

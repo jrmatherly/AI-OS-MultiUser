@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { buildDeps } from "../main.js";
 import {
   auditRows,
+  countUsersWithEmail,
   forEachServerEngine,
   type Kit,
   signIn,
@@ -416,6 +417,76 @@ forEachServerEngine("http app", (get) => {
       expect.stringMatching(/^GET \/api\/invite\/:id 404 /),
     );
     expect(kit.log.text()).not.toContain(id);
+  });
+
+  it("a team member's audit rows hold no invitation id, and their subject accepts nothing", async () => {
+    const kit = get();
+    const email = "team-admin-invitee@example.com";
+    const created = await kit.request(
+      kit.users.admin,
+      "POST",
+      "/api/admin/invites",
+      { email, role: "admin", teamId: kit.teams.t1 },
+    );
+    const { id } = (await created.json()) as { id: string };
+    type Row = {
+      seq: number;
+      type: string;
+      subjectId: string | null;
+      data: Record<string, unknown>;
+    };
+    const rows: Row[] = [];
+    let text = "";
+    for (let after = 0; ; ) {
+      const r = await kit.request(
+        kit.users.carol,
+        "GET",
+        `/api/audit?after=${after}&limit=200`,
+      );
+      expect(r.status).toBe(200);
+      const body = await r.text();
+      text += body;
+      const page = (JSON.parse(body) as { rows: Row[] }).rows;
+      rows.push(...page);
+      if (page.length < 200) break;
+      after = page[page.length - 1]?.seq ?? 0;
+    }
+    expect(text).not.toContain(id);
+    const row = rows
+      .filter(
+        (r) =>
+          r.type === "invite.created" &&
+          r.data.teamId === kit.teams.t1 &&
+          r.data.role === "admin",
+      )
+      .at(-1);
+    expect(row?.subjectId).toEqual(expect.any(String));
+    const taken = await kit.request(
+      null,
+      "POST",
+      `/api/invite/${row?.subjectId}`,
+      { name: "Taker", password: "taker-password-1" },
+    );
+    expect(taken.status).not.toBe(200);
+    expect(await countUsersWithEmail(kit, email)).toBe(0);
+  });
+
+  it("the raw Better Auth leave endpoint is 404 and the member stays", async () => {
+    const kit = get();
+    const leaver = await newMember(kit, "leaver");
+    const r = await kit.request(
+      leaver,
+      "POST",
+      "/api/auth/organization/leave",
+      { organizationId: kit.organizationId },
+    );
+    expect(r.status).toBe(404);
+    expect(
+      await (await kit.auth.$context).adapter.findOne({
+        model: "member",
+        where: [{ field: "userId", value: leaver.id }],
+      }),
+    ).not.toBeNull();
   });
 
   it("the raw Better Auth invite, remove and user administration endpoints are 404", async () => {

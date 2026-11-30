@@ -1,4 +1,4 @@
-import type { Actor } from "@aios/core";
+import { type Actor, inviteRef } from "@aios/core";
 import type { ServerDeps } from "../deps.js";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./auth.js";
 
@@ -84,7 +84,7 @@ export async function createInvite(
   await deps.audit({
     type: "invite.created",
     actorId: caller.actor.userId,
-    subjectId: id,
+    subjectId: inviteRef(id),
     data: auditData(input.role, input.teamId),
   });
   const link = `${deps.config.publicUrl}/invite/${id}`;
@@ -201,7 +201,7 @@ export async function acceptInviteWithPassword(
     await deps.audit({
       type: "invite.accepted",
       actorId: user.id,
-      subjectId: invitation.id,
+      subjectId: inviteRef(invitation.id),
       data: auditData(invitation.role, invitation.teamId),
     });
     return mergeSetCookies(signedIn.headers, acceptedCall.headers);

@@ -1,4 +1,5 @@
 import { createServer, type Socket } from "node:net";
+import { inviteRef } from "@aios/core";
 import { expect, it, vi } from "vitest";
 import {
   countUsersWithEmail,
@@ -139,27 +140,65 @@ forEachServerEngine("invitations without SMTP", (get) => {
     });
     await accept(kit, a.id);
     await accept(kit, b.id);
+    const refs = [inviteRef(a.id), inviteRef(b.id)];
     const created = (await storedAuditRows(kit, "invite.created")).filter((r) =>
-      [a.id, b.id].includes(r.subjectId ?? ""),
+      refs.includes(r.subjectId ?? ""),
     );
     const accepted = (await storedAuditRows(kit, "invite.accepted")).filter(
-      (r) => [a.id, b.id].includes(r.subjectId ?? ""),
+      (r) => refs.includes(r.subjectId ?? ""),
     );
     expect(created.map((r) => [r.actorId, r.subjectId, r.data])).toEqual([
-      [kit.users.admin.id, a.id, { role: "member" }],
-      [kit.users.admin.id, b.id, { teamId: kit.teams.t2, role: "editor" }],
+      [kit.users.admin.id, refs[0], { role: "member" }],
+      [kit.users.admin.id, refs[1], { teamId: kit.teams.t2, role: "editor" }],
     ]);
     const ids = [
       (await findUser(kit, plain))?.id,
       (await findUser(kit, team))?.id,
     ];
     expect(accepted.map((r) => [r.actorId, r.subjectId, r.data])).toEqual([
-      [ids[0], a.id, { role: "member" }],
-      [ids[1], b.id, { teamId: kit.teams.t2, role: "editor" }],
+      [ids[0], refs[0], { role: "member" }],
+      [ids[1], refs[1], { teamId: kit.teams.t2, role: "editor" }],
     ]);
     const text = JSON.stringify([...created, ...accepted]);
     expect(text).not.toContain(plain);
     expect(text).not.toContain(team);
+  });
+
+  it("an invitation's created and accepted rows share a subject that is not its id, and another invitation's differs", async () => {
+    const kit = get();
+    const a = await createInvite(kit.deps, kit.users.admin, {
+      email: "ref-a@example.com",
+      role: "member",
+      teamId: kit.teams.t1,
+    });
+    const b = await createInvite(kit.deps, kit.users.admin, {
+      email: "ref-b@example.com",
+      role: "member",
+    });
+    await accept(kit, a.id);
+    await accept(kit, b.id);
+    const created = await storedAuditRows(kit, "invite.created");
+    const accepted = await storedAuditRows(kit, "invite.accepted");
+    const subjectOf = async (email: string) => {
+      const userId = (await findUser(kit, email))?.id;
+      const rows = accepted.filter((r) => r.actorId === userId);
+      expect(rows).toHaveLength(1);
+      return rows[0]?.subjectId;
+    };
+    const refA = await subjectOf("ref-a@example.com");
+    const refB = await subjectOf("ref-b@example.com");
+    expect(refA).toMatch(/^[0-9a-f]{16}$/);
+    expect(refB).toMatch(/^[0-9a-f]{16}$/);
+    expect(refA).not.toBe(refB);
+    expect(
+      created.filter((r) => r.subjectId === refA).map((r) => r.data),
+    ).toEqual([{ teamId: kit.teams.t1, role: "member" }]);
+    expect(
+      created.filter((r) => r.subjectId === refB).map((r) => r.data),
+    ).toEqual([{ role: "member" }]);
+    const text = JSON.stringify([...created, ...accepted]);
+    expect(text).not.toContain(a.id);
+    expect(text).not.toContain(b.id);
   });
 
   it("without SMTP the new account's email is not verified", async () => {

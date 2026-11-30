@@ -267,7 +267,8 @@ export function createAuth(deps: {
     // owner keeps after a demotion, must not change, ban, unban, create, sign
     // out or list accounts outside those wrappers. Deleting a team would leave
     // its notes readable by nobody. The two organization reads would show any
-    // member every invitation.
+    // member every invitation. Leaving goes through removal, which bans, so
+    // the leaver's personal notes stay within an administrator's purge.
     disabledPaths: [
       "/admin/impersonate-user",
       "/admin/stop-impersonating",
@@ -290,6 +291,7 @@ export function createAuth(deps: {
       "/organization/get-full-organization",
       "/organization/accept-invitation",
       "/organization/reject-invitation",
+      "/organization/leave",
     ],
     databaseHooks: {
       session: {

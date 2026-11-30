@@ -9,6 +9,7 @@ export {
   type AuditType,
   appendAudit,
   createAuditSink,
+  inviteRef,
   listAudit,
   verifyAuditChain,
 } from "./audit/audit.js";
