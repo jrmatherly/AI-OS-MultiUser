@@ -10,7 +10,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@aios/core": "workspace:*",
     "dompurify": "3.5.0",
+    "hash-wasm": "4.13.0",
     "marked": "18.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
