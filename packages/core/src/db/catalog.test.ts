@@ -18,6 +18,7 @@ forEachEngine(
         audit_log: ["INSERT", "SELECT"],
         user_keys: write,
         recovery_codes: write,
+        attempt_counts: ["SELECT", "INSERT", "UPDATE", "DELETE"],
       },
     });
   },

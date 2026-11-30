@@ -16,6 +16,7 @@ import {
 } from "better-auth/api";
 import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
+import { z } from "zod";
 import {
   adminAc,
   adminRoles,
@@ -23,6 +24,15 @@ import {
   orgRoles,
   reservedForOwner,
 } from "./access.js";
+import {
+  ACCOUNT,
+  createAttemptLimits,
+  DEVICE,
+  DEVICE_COOKIE,
+  DEVICE_TTL_SECONDS,
+  RESET,
+  type Rule,
+} from "./attempt-limits.js";
 import type { Mailer } from "./mail.js";
 import { buildSso, type SsoAuth } from "./sso-rules.js";
 
@@ -51,6 +61,20 @@ const USER_CHANGES = new Set([
 ]);
 
 const ROLE_CHANGE = "/organization/update-member-role";
+
+/** The endpoints that check a password over HTTP, and the answer each gives a wrong one. */
+const WRONG_PASSWORD: Record<string, () => APIError> = {
+  "/sign-in/email": () =>
+    APIError.from("UNAUTHORIZED", {
+      code: "INVALID_EMAIL_OR_PASSWORD",
+      message: "Invalid email or password",
+    }),
+  "/change-password": () =>
+    APIError.from("BAD_REQUEST", {
+      code: "INVALID_PASSWORD",
+      message: "Invalid password",
+    }),
+};
 
 /**
  * The audit event for a successful team or role change, or undefined. The
@@ -148,8 +172,19 @@ export function createAuth(deps: {
   audit: AuditSink;
   mail?: Mailer;
   log?: (line: string) => void;
+  /** The attempt counters' clock. Better Auth itself uses the real one. */
+  now?: () => number;
 }) {
   const { config, db, keyBus, mail, log } = deps;
+  const secrets = parseSecrets(config.authSecrets);
+  const secureCookies = !isLocalhost(config.publicUrl);
+  const limits = createAttemptLimits({
+    db,
+    secret: secrets[0]?.value ?? "",
+    now: deps.now ?? Date.now,
+  });
+  /** Reset requests over their limit: the endpoint answers as usual and sends no mail. */
+  const throttledResets = new WeakSet<Request>();
   // Called only during a request, after the instance exists.
   const self = (): {
     $context: Promise<{
@@ -184,7 +219,7 @@ export function createAuth(deps: {
       },
     }),
     baseURL: config.publicUrl,
-    secrets: parseSecrets(config.authSecrets),
+    secrets,
     trustedOrigins: [
       config.publicUrl,
       ...config.oidcProviders.map((p) => new URL(p.issuer).origin),
@@ -203,12 +238,14 @@ export function createAuth(deps: {
       revokeSessionsOnPasswordReset: true,
       // Without a mailer, /request-password-reset answers RESET_PASSWORD_DISABLED.
       ...(mail && {
-        sendResetPassword: ({ user, url }) =>
-          mail.send({
+        sendResetPassword: async ({ user, url }, request) => {
+          if (request !== undefined && throttledResets.has(request)) return;
+          await mail.send({
             to: user.email,
             subject: "Reset your password",
             text: `Open this link to choose a new password:\n\n${url}\n\nIt expires in one hour.`,
-          }),
+          });
+        },
         // The after-hook cannot name the user on /reset-password.
         onPasswordReset: async ({ user }) => {
           keyBus.dropUser(user.id);
@@ -244,10 +281,20 @@ export function createAuth(deps: {
       updateAge: 86400,
       cookieCache: { enabled: true, maxAge: 60 },
     },
-    rateLimit: { enabled: true, storage: "database" },
+    // Keyed by address, which behind the bundled proxy can be one for every
+    // client, so only a flood ceiling here. The hooks limit per account.
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      customRules: {
+        "/sign-in/email": { window: 10, max: 30 },
+        "/change-password": { window: 10, max: 30 },
+        "/request-password-reset": { window: 60, max: 30 },
+      },
+    },
     advanced: {
       ipAddress: { ipAddressHeaders: [config.clientIpHeader] },
-      useSecureCookies: !isLocalhost(config.publicUrl),
+      useSecureCookies: secureCookies,
       // Otherwise listing teams or pending invitations stops at 100 rows, and
       // removeTeam leaves a removed team on the 101st invitation.
       database: { defaultFindManyLimit: FIND_MANY_LIMIT },
@@ -269,7 +316,10 @@ export function createAuth(deps: {
     // its notes readable by nobody. The two organization reads would show any
     // member every invitation. Leaving goes through removal, which bans, so
     // the leaver's personal notes stay within an administrator's purge.
+    // verify-password answers whether a password is right, outside the
+    // per-account limit, and nothing here uses it.
     disabledPaths: [
+      "/verify-password",
       "/admin/impersonate-user",
       "/admin/stop-impersonating",
       "/admin/set-user-password",
@@ -329,6 +379,57 @@ export function createAuth(deps: {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        const wrongPassword = WRONG_PASSWORD[ctx.path];
+        // A server-side call carries no request: acceptInviteWithPassword signs
+        // in with the password it has just set, under the invitation's email.
+        if (wrongPassword !== undefined && ctx.request !== undefined) {
+          const signIn = ctx.path === "/sign-in/email";
+          const email = signIn
+            ? ctx.body?.email
+            : (await getSessionFromCtx(ctx))?.user.email;
+          // The endpoint refuses these before any password check.
+          if (
+            typeof email !== "string" ||
+            !z.email().safeParse(email).success
+          ) {
+            return;
+          }
+          const account = limits.emailHash(email);
+          const device = limits.deviceId(
+            await ctx.getSignedCookie(DEVICE_COOKIE, ctx.context.secret),
+            account,
+          );
+          const [rule, id] =
+            device === null ? [ACCOUNT, account] : [DEVICE, device];
+          const count = await limits.consume(rule, id);
+          if (count <= rule.max) return { context: { attempt: { rule, id } } };
+          if (count === rule.max + 1 && rule === ACCOUNT) {
+            log?.(
+              `sign-in: account ${account.slice(0, 12)} refuses clients without its device cookie for 10 minutes`,
+            );
+          }
+          // As long as a wrong password's answer takes: that path hashes one.
+          const password = signIn
+            ? ctx.body?.password
+            : ctx.body?.currentPassword;
+          await ctx.context.password.hash(
+            String(password ?? "").slice(0, MAX_PASSWORD_LENGTH),
+          );
+          throw wrongPassword();
+        }
+        if (ctx.path === "/request-password-reset") {
+          const email = ctx.body?.email;
+          if (
+            ctx.request === undefined ||
+            typeof email !== "string" ||
+            !z.email().safeParse(email).success
+          ) {
+            return;
+          }
+          const count = await limits.consume(RESET, limits.emailHash(email));
+          if (count > RESET.max) throttledResets.add(ctx.request);
+          return;
+        }
         if (ctx.path !== ROLE_CHANGE) return;
         const { adapter } = ctx.context;
         const member = await adapter.findOne<{ role: string; userId: string }>({
@@ -366,6 +467,29 @@ export function createAuth(deps: {
           | { user?: { id?: unknown } }
           | undefined;
         if (returned === undefined || isAPIError(returned)) return;
+        // Clears only the counter this attempt was charged to: a sign-in from
+        // a known browser leaves an attacker's count on the account in place.
+        const { attempt } = ctx as { attempt?: { rule: Rule; id: string } };
+        if (attempt !== undefined) await limits.clear(attempt.rule, attempt.id);
+        if (ctx.path === "/sign-in/email") {
+          const email = (returned as { user?: { email?: unknown } }).user
+            ?.email;
+          if (typeof email === "string") {
+            await ctx.setSignedCookie(
+              DEVICE_COOKIE,
+              limits.newDevice(limits.emailHash(email)),
+              ctx.context.secret,
+              {
+                httpOnly: true,
+                sameSite: "lax",
+                secure: secureCookies,
+                path: "/",
+                maxAge: DEVICE_TTL_SECONDS,
+              },
+            );
+          }
+          return;
+        }
         const event = orgChange(ctx, returned);
         if (event !== undefined) {
           // organizationHooks would see the change but not who made it.

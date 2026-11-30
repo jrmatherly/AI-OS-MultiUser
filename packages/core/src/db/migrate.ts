@@ -8,6 +8,7 @@ import * as bootstrapState from "./migrations/0003_bootstrap_state.js";
 import * as auditLog from "./migrations/0004_audit_log.js";
 import * as userKeys from "./migrations/0005_user_keys.js";
 import * as purgePersonal from "./migrations/0006_purge_personal.js";
+import * as attemptCounts from "./migrations/0007_attempt_counts.js";
 
 type Migration = [
   name: string,
@@ -22,6 +23,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0004_audit_log", auditLog.up],
   ["0005_user_keys", userKeys.up],
   ["0006_purge_personal", purgePersonal.up],
+  ["0007_attempt_counts", attemptCounts.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

@@ -61,8 +61,16 @@ export type RecoveryCodesTable = {
   used_at: ColumnType<Date | null, Date | string | null, Date | string | null>;
 };
 
+/** `key` is `<kind>:<id>`, where the id is a keyed hash of an email or a device cookie's id. */
+export type AttemptCountsTable = {
+  key: string;
+  count: number;
+  expires_at: Timestamp;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type AppSchema = {
+  "app.attempt_counts": AttemptCountsTable;
   "app.notes": NotesTable;
   "app.note_revisions": NoteRevisionsTable;
   "app.user_keys": UserKeysTable;
