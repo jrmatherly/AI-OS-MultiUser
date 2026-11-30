@@ -629,7 +629,7 @@ test("a removed editor's Save says their access ended and keeps the typed text",
   expect(removed.status()).toBe(204);
   await m.page.getByRole("button", { name: "Save" }).click();
   await expect(m.page.getByRole("alert")).toHaveText(
-    "Your access to this organization has ended. Copy anything you typed before you leave this page.",
+    "You are signed out. Copy anything you typed before you leave this page, then sign in again.",
   );
   await expect(m.page.getByLabel("Body")).toHaveValue("Text worth keeping.");
   await m.close();

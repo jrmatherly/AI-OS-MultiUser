@@ -72,7 +72,7 @@ export const errorMessage = (e: unknown) =>
   !(e instanceof ApiError)
     ? "The server could not be reached"
     : e.code === "UNAUTHENTICATED"
-      ? "Your access to this organization has ended. Copy anything you typed before you leave this page."
+      ? "You are signed out. Copy anything you typed before you leave this page, then sign in again."
       : e.message;
 
 /** A JSON POST. */
