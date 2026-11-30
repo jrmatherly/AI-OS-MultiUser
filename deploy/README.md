@@ -254,7 +254,8 @@ Consequences:
 
 Tested against Mailpit 1.34 over STARTTLS with a user and password: delivery, the invitation link arriving intact, and a refused recipient or sender reported as a failed send (from the test suite). Implicit TLS (`smtps://`) and a real mail relay are not run. Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations, password-reset links and email verification. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
 
-- Use `smtps://host:465`, or `smtp://host:587?requireTLS=true`. A plain `smtp://` URL sends the password and the mail unencrypted when the server, or anyone between, does not offer STARTTLS (from the test suite).
+- Use `smtps://host:465` or `smtp://host:587`. With `smtp://` the app requires STARTTLS and sends nothing, neither the password nor the mail, to a server that does not offer it (from the test suite).
+- A relay with no TLS, on this host or a network you trust, needs `?requireTLS=false` on the URL. The password and every mail, invitation and reset links included, then cross that network unencrypted.
 - A mail server with a private or self-signed certificate is refused. Give the app its certificate authority through `NODE_EXTRA_CA_CERTS`. Do not turn checking off with `tls.rejectUnauthorized=false`.
 
 ## Backups

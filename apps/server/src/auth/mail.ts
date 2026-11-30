@@ -12,8 +12,17 @@ export function createMailer(
   smtp: { url: string; from: string },
   timeoutMs = MAIL_TIMEOUT_MS,
 ): Mailer {
+  const url = new URL(smtp.url);
+  // nodemailer upgrades smtp:// only when the server offers STARTTLS, and
+  // otherwise sends the password and the mail in the clear. The URL can say
+  // requireTLS=false or ignoreTLS=true for a relay that has no TLS.
+  const requireTLS =
+    url.protocol === "smtp:" &&
+    !url.searchParams.has("requireTLS") &&
+    !url.searchParams.has("ignoreTLS");
   const transport = createTransport({
     url: smtp.url,
+    ...(requireTLS && { requireTLS }),
     connectionTimeout: timeoutMs,
     greetingTimeout: timeoutMs,
     socketTimeout: timeoutMs,
