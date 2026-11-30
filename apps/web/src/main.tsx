@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { Audit } from "./pages/Audit";
 import { ChangePassword } from "./pages/ChangePassword";
+import { Consent } from "./pages/Consent";
 import { Invite } from "./pages/Invite";
 import { Members } from "./pages/Members";
 import { NoteEdit, NoteNew } from "./pages/NoteEdit";
@@ -26,6 +27,7 @@ void fetch("/api/auth/get-session", { credentials: "same-origin" }).catch(
 
 const router = createBrowserRouter([
   { path: "/sign-in", element: <SignIn /> },
+  { path: "/consent", element: <Consent /> },
   { path: "/setup", element: <Setup /> },
   { path: "/invite/:id", element: <Invite /> },
   { path: "/change-password", element: <ChangePassword /> },

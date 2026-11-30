@@ -121,6 +121,15 @@ Phase 2's Task 3, 2026-11-30: a scratch test through `createApp` on PGlite 0.6.0
 | A client written with the adapter at start-up, with no session, works: an `oauthClient` row (`clientId: "cursor"`, `tokenEndpointAuthMethod: "none"`, `requirePKCE: true`, the two grants, the four scopes) and an `oauthClientResource` row whose `resourceId` is `MCP_RESOURCE` itself complete authorize, consent and token. The access token's `aud` is `MCP_RESOURCE` and its `client_id` is `cursor`, on both engines | Ran it |
 | The link row `cimd()` writes for a metadata-document client also carries the resource identifier as `resourceId`, not the `oauthResource` row's id. `cimd()` leaves `requirePKCE` and `applicationType` null | Ran it |
 
+Phase 2's Task 4, 2026-11-30: the built `dist/main.js` on PGlite with `AUTH_OAUTH_CLIENT_HOSTS=unreachable.invalid`, sent authorize requests by `curl` with a browser's `Accept: text/html` and `Sec-Fetch-Mode: navigate`.
+
+| Finding | Status |
+|---|---|
+| A metadata-document client the server cannot read, and one on an unlisted host, do not reach `/api/auth/error`. Authorize answers 400 `application/json`, `{"error":"invalid_client"}` with a description, which a browser shows raw. `onAPIError.errorURL` does not apply: `cimd()` throws from client lookup instead of redirecting | Ran it |
+| A refused client that does redirect (`client_disabled`) lands on Better Auth's own HTML page at `/api/auth/error` | Ran it |
+| An after-hook sees that thrown error in `ctx.context.returned`, but a thrown `ctx.redirect` keeps the endpoint's 400: the dispatcher answers with the first status. Returning a `Response` from the hook gives the 302 | Ran it, and read in `better-auth` 1.7.28 `api/dispatch.mjs` and `better-call` 1.4.6 `toResponse` |
+| A pre-registered client's loopback redirect `http://127.0.0.1/callback` matches on any port | Ran it |
+
 ## Database
 
 | Finding | Status |

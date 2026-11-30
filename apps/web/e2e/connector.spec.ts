@@ -1,0 +1,208 @@
+import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+
+// The client global-setup.ts seeds through AUTH_OAUTH_CLIENTS. Its redirect is loopback, so any port matches.
+const CLIENT_ID = "e2e-app";
+const ALL = [
+  "notes:org:read",
+  "notes:team:read",
+  "notes:write",
+  "offline_access",
+];
+const VERIFIER = randomBytes(32).toString("base64url");
+const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
+const HEADING = "Connect an app to your notes";
+
+/** A loopback listener standing in for the client: resolves with the first callback's query. */
+function listen(): Promise<{
+  redirectUri: string;
+  received: Promise<URLSearchParams>;
+  close(): void;
+}> {
+  return new Promise((ready) => {
+    let resolve: (q: URLSearchParams) => void = () => {};
+    const received = new Promise<URLSearchParams>((r) => {
+      resolve = r;
+    });
+    const server = createServer((req, res) => {
+      resolve(new URL(req.url ?? "/", "http://127.0.0.1").searchParams);
+      res.writeHead(200, { "content-type": "text/plain" }).end("done");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as AddressInfo;
+      ready({
+        redirectUri: `http://127.0.0.1:${port}/callback`,
+        received,
+        close: () => server.close(),
+      });
+    });
+  });
+}
+
+const authorizeUrl = (
+  baseURL: string,
+  clientId: string,
+  redirectUri: string,
+  scopes = ALL,
+) =>
+  `/api/auth/oauth2/authorize?${new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    scope: scopes.join(" "),
+    state: "e2e-state",
+    code_challenge: CHALLENGE,
+    code_challenge_method: "S256",
+    resource: `${baseURL}/mcp`,
+  })}`;
+
+const consentShown = (page: Page) =>
+  expect(page.getByRole("heading", { name: HEADING })).toBeVisible();
+
+let client: Awaited<ReturnType<typeof listen>>;
+test.beforeEach(async () => {
+  client = await listen();
+});
+test.afterEach(() => client.close());
+
+test("signed out: sign-in then consent then back to the client", async ({
+  page,
+  seedInfo,
+  baseURL,
+}) => {
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await expect(page).toHaveURL(/\/sign-in\?/);
+  await page.getByLabel("Email").fill(seedInfo.users.alice.email);
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill(seedInfo.users.alice.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await consentShown(page);
+  await expect(
+    page.getByText("Registered by your administrator as e2e-app"),
+  ).toBeVisible();
+  await expect(page.getByRole("note")).toHaveText(
+    "This app runs on your computer. Any program on this computer could show you this page. Approve only if you started this connection yourself, just now.",
+  );
+  await page.getByRole("button", { name: "Approve" }).click();
+  const query = await client.received;
+  expect(query.get("code")).toBeTruthy();
+  expect(query.get("state")).toBe("e2e-state");
+});
+
+test("cancel returns an error to the client", async ({
+  page,
+  signInAs,
+  baseURL,
+}) => {
+  await signInAs(page, "alice");
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await consentShown(page);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  const query = await client.received;
+  expect(query.get("error")).toBe("access_denied");
+  expect(query.get("code")).toBeNull();
+});
+
+test("unticking write narrows the grant", async ({
+  page,
+  signInAs,
+  baseURL,
+  request,
+}) => {
+  await signInAs(page, "alice");
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await consentShown(page);
+  // The last ticked read scope cannot be unticked.
+  await page.getByLabel("Read organization notes").uncheck();
+  await expect(page.getByLabel("Read your teams' notes")).toBeDisabled();
+  await page.getByLabel("Read organization notes").check();
+  await page.getByLabel("Create and change notes you may edit").uncheck();
+  await page.getByRole("button", { name: "Approve" }).click();
+  const code = (await client.received).get("code") ?? "";
+  const token = await request.post("/api/auth/oauth2/token", {
+    form: {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: VERIFIER,
+      redirect_uri: client.redirectUri,
+      client_id: CLIENT_ID,
+      resource: `${baseURL}/mcp`,
+    },
+  });
+  expect(token.status()).toBe(200);
+  const { access_token } = (await token.json()) as { access_token: string };
+  const claims = JSON.parse(
+    Buffer.from(access_token.split(".")[1] ?? "", "base64url").toString(),
+  ) as { scope: string };
+  expect(claims.scope.split(" ").sort()).toEqual(
+    ["notes:org:read", "notes:team:read", "offline_access"].sort(),
+  );
+});
+
+test("connecting a second time asks again", async ({
+  page,
+  signInAs,
+  baseURL,
+}) => {
+  await signInAs(page, "alice");
+  const url = authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri);
+  await page.goto(url);
+  await consentShown(page);
+  await page.getByRole("button", { name: "Approve" }).click();
+  expect((await client.received).get("code")).toBeTruthy();
+  // The listener answers before the browser has finished arriving there.
+  await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/callback/);
+  await page.goto(url);
+  await expect(page).toHaveURL(/\/consent\?/);
+  await consentShown(page);
+});
+
+test("the consent page passes axe", async ({ page, signInAs, baseURL }) => {
+  await signInAs(page, "alice");
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await consentShown(page);
+  await expect(page.getByText("Test App")).toBeVisible();
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+});
+
+test("a client the server cannot read shows the reason", async ({
+  page,
+  baseURL,
+}) => {
+  await page.goto(
+    authorizeUrl(
+      baseURL ?? "",
+      "https://unreachable.invalid/metadata.json",
+      client.redirectUri,
+    ),
+  );
+  await expect(
+    page.getByText(
+      "This app could not be identified. The server could not read unreachable.invalid.",
+    ),
+  ).toBeVisible();
+});
+
+test("a client from an unlisted host shows the reason", async ({
+  page,
+  baseURL,
+}) => {
+  await page.goto(
+    authorizeUrl(
+      baseURL ?? "",
+      "https://other.example.com/c.json",
+      client.redirectUri,
+    ),
+  );
+  await expect(
+    page.getByText(
+      "This server does not accept apps from other.example.com. Ask your administrator.",
+    ),
+  ).toBeVisible();
+});

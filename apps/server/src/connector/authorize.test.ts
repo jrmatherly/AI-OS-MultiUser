@@ -155,6 +155,24 @@ forEachServerEngine("the authorization server", (kit) => {
     expect(locationOf(r).startsWith(client.redirectUri)).toBe(false);
     expect(codeOf(locationOf(r))).toBeNull();
     expect(await clientRows(kit(), clientId)).toBe(0);
+    expect(r.status).toBe(302);
+    expect(locationOf(r)).toBe(
+      `${kit().deps.config.publicUrl}/sign-in?${new URLSearchParams({ error: "CLIENT_HOST_NOT_LISTED", client_id: clientId })}`,
+    );
+  });
+
+  it("a client whose document cannot be read is sent to sign-in with the reason", async () => {
+    const clientId = "https://client.test/missing.json";
+    const r = await authorize(
+      kit(),
+      { clientId, redirectUri: "http://127.0.0.1/callback" },
+      kit().users.alice,
+      READ,
+    );
+    expect(r.status).toBe(302);
+    expect(locationOf(r)).toBe(
+      `${kit().deps.config.publicUrl}/sign-in?${new URLSearchParams({ error: "CLIENT_UNREADABLE", client_id: clientId })}`,
+    );
   });
 
   it("a used refresh token is refused and ends the family", async () => {

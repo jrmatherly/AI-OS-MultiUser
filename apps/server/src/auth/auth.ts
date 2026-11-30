@@ -512,7 +512,8 @@ export function createAuth(deps: {
         // The after-hook audits the change and cannot see the role it replaced.
         return { context: { previousRole: member?.role } };
       }),
-      after: createAuthMiddleware(async (ctx) => {
+      // unknown: a returned Response would otherwise leak undici's type into createAuth's.
+      after: createAuthMiddleware(async (ctx): Promise<unknown> => {
         // The consent has already become a code inside this request, and token
         // issue never reads consents. Kept, it would let any program on the
         // person's computer get a code for that client with no page. Also
@@ -523,6 +524,31 @@ export function createAuth(deps: {
             await (await getCurrentAdapter(ctx.context.adapter)).deleteMany({
               model: "oauthConsent",
               where: [{ field: "userId", value: userId }],
+            });
+          }
+          return;
+        }
+        // A metadata-document client refused here is a JSON 400, which the
+        // browser would show raw. Sign-in names the host and the reason.
+        if (ctx.path === "/oauth2/authorize") {
+          const failed = ctx.context.returned;
+          const clientId = ctx.query?.client_id;
+          if (
+            isAPIError(failed) &&
+            (failed.body as { error?: unknown } | undefined)?.error ===
+              "invalid_client" &&
+            typeof clientId === "string" &&
+            URL.parse(clientId)?.protocol === "https:"
+          ) {
+            const error = isListedClientUrl(clientId, config.oauthClientHosts)
+              ? "CLIENT_UNREADABLE"
+              : "CLIENT_HOST_NOT_LISTED";
+            // A Response, since a thrown redirect would keep the error's 400.
+            return new Response(null, {
+              status: 302,
+              headers: {
+                location: `${config.publicUrl}/sign-in?${new URLSearchParams({ error, client_id: clientId })}`,
+              },
             });
           }
           return;

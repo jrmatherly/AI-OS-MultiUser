@@ -32,14 +32,36 @@ const PROVIDER_ERRORS = new Map([
   ],
 ]);
 
+// The codes apps/server/src/auth/auth.ts sends a refused app here with, with its client_id.
+const CLIENT_ERRORS = new Map([
+  [
+    "CLIENT_UNREADABLE",
+    (host: string) =>
+      `This app could not be identified. The server could not read ${host}.`,
+  ],
+  [
+    "CLIENT_HOST_NOT_LISTED",
+    (host: string) =>
+      `This server does not accept apps from ${host}. Ask your administrator.`,
+  ],
+]);
+
 export function SignIn() {
   const navigate = useNavigate();
   // Better Auth sends a failed single sign-on back here with ?error=CODE.
   const [params] = useSearchParams();
+  // An app's authorize request, signed by the server: sign-in continues to consent.
+  const oauthQuery = params.has("sig") ? location.search.slice(1) : undefined;
   const [options, setOptions] = useState<SignInOptions | null>(null);
   const [error, setError] = useState<string | null>(() => {
     const code = params.get("error");
     if (code === null) return null;
+    const clientError = CLIENT_ERRORS.get(code);
+    if (clientError !== undefined) {
+      return clientError(
+        URL.parse(params.get("client_id") ?? "")?.hostname ?? "",
+      );
+    }
     return (
       PROVIDER_ERRORS.get(code) ?? "Signing in with that provider did not work"
     );
@@ -58,11 +80,13 @@ export function SignIn() {
     setBusy(true);
     setError(null);
     try {
-      await post("/api/auth/sign-in/email", {
+      const { url } = await post<{ url?: string }>("/api/auth/sign-in/email", {
         email: form.get("email"),
         password: form.get("password"),
+        oauth_query: oauthQuery,
       });
-      navigate("/");
+      if (oauthQuery !== undefined && url !== undefined) location.assign(url);
+      else navigate("/");
     } catch (err) {
       setError(
         !(err instanceof ApiError)
@@ -85,6 +109,7 @@ export function SignIn() {
         providerId,
         callbackURL: "/",
         errorCallbackURL: "/sign-in",
+        oauth_query: oauthQuery,
       });
       location.assign(url);
     } catch (err) {
