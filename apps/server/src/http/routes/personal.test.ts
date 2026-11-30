@@ -313,6 +313,8 @@ forEachServerEngine("personal space", (get) => {
     expect(kit.unlock.get(callerOf(m))).toBeDefined();
     await action(kit, m);
     expect(kit.unlock.get(callerOf(m))).toBeUndefined();
+    // The next request with the old session: refused or locked, never the notes.
+    expect([401, 403, 423]).toContain((await list(kit, m)).status);
   });
 
   it("org notes read every 800 seconds do not keep the space unlocked", async () => {

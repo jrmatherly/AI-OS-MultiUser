@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, expect, it } from "vitest";
 import {
+  asBareApp,
   asOwner,
   asRawApp,
   type RawBuilder,
@@ -141,6 +142,19 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
         sql<{
           n: number;
         }>`select count(*)::int as n from ${sql.table(`app.${t}`)}`,
+      ),
+    );
+  });
+
+  it("an aios_app query outside a transaction sees 0 rows in every app table", async (t) => {
+    // PGlite's one connection is the superuser until a transaction drops the role.
+    if (ctx.db.engine === "pglite") t.skip();
+    await expectNoRows((table) =>
+      asBareApp(
+        ctx.db,
+        sql<{
+          n: number;
+        }>`select count(*)::int as n from ${sql.table(`app.${table}`)}`,
       ),
     );
   });

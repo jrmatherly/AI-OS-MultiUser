@@ -78,3 +78,11 @@ export function asRawApp<T>(
       return query.execute(trx);
     });
 }
+
+/** Test helper: runs `query` on the app handle with no transaction and no role change. */
+export function asBareApp<T>(
+  db: Db,
+  query: RawBuilder<T>,
+): Promise<QueryResult<T>> {
+  return query.execute(handlesOf(db).app);
+}
