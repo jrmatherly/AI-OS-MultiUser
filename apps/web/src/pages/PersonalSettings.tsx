@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   changePassphrase,
@@ -25,11 +25,14 @@ function CodesSection(props: {
   children: ReactNode;
 }) {
   const heading = useId();
+  const title = useRef<HTMLHeadingElement>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
   return (
     <section aria-labelledby={heading}>
-      <h2 id={heading}>{props.title}</h2>
+      <h2 id={heading} tabIndex={-1} ref={title}>
+        {props.title}
+      </h2>
       {props.children}
       {codes === null ? (
         <KeyForm
@@ -52,6 +55,8 @@ function CodesSection(props: {
             onConfirmed={() => {
               setCodes(null);
               setSaved(true);
+              // The codes and the field that had focus go, and the section stays.
+              title.current?.focus();
             }}
           />
         </>

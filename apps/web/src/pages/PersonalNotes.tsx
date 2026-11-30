@@ -23,9 +23,11 @@ export function PersonalNotes() {
 
   const load = useCallback(() => {
     setError(null);
-    api<Status>("/api/personal/status").then(setStatus, (e) =>
-      setError(personalError(e)),
-    );
+    api<Status>("/api/personal/status").then(setStatus, (e) => {
+      // A status that could not be read is not shown, so no stale count or lock state is.
+      setStatus(null);
+      setError(personalError(e));
+    });
   }, []);
   useEffect(load, [load]);
 
@@ -69,18 +71,18 @@ export function PersonalNotes() {
         )}
       </nav>
       {unseen && status?.configured === true && (
-        <div className="notice unseen">
+        <aside className="notice unseen" aria-label="Unseen recovery codes">
           <p>
             The recovery codes on file may not be ones you have.{" "}
             <Link to="/personal/settings">Make new codes</Link>, and type one
             back when they are shown.
           </p>
-        </div>
+        </aside>
       )}
       {status === null ? null : !status.configured ? (
         <PersonalSetup onDone={load} />
       ) : !status.unlocked ? (
-        <PersonalUnlock status={status} onUnlocked={load} />
+        <PersonalUnlock status={status} reload={load} />
       ) : (
         <Relock.Provider value={load}>
           <Outlet context={me} />

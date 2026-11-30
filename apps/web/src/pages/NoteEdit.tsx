@@ -6,7 +6,7 @@ import { canWrite, type Note, notePath, type Scope, useScope } from "../notes";
 import { lockedOut, unlock } from "../personal";
 import { NoteViewLoading, useNote } from "./NoteView";
 import { NotFound } from "./NotFound";
-import { KeyForm, PassphraseField } from "./PersonalUnlock";
+import { focusOnMount, KeyForm, PassphraseField } from "./PersonalUnlock";
 import { useMe } from "./Shell";
 
 /** `/org/new` and `/teams/:teamId/new`. */
@@ -93,6 +93,9 @@ function Editor(props: { scope: Scope } | { note: Note }) {
       )}
       {locked && (
         <div className="notice">
+          <h2 tabIndex={-1} ref={focusOnMount}>
+            Unlock to save
+          </h2>
           <p role="alert">
             Your personal space locked, perhaps because the server restarted or
             you were away. Your text is still here. Enter your passphrase to

@@ -6,11 +6,15 @@ import {
   useRef,
   useState,
 } from "react";
+import { useBlocker } from "react-router";
 import { PRIVACY_SENTENCE } from "../copy";
 import type { Bytes } from "../crypto/keys";
 import {
   chosenPassphrase,
+  type NewKek,
+  newKek,
   openWithCode,
+  PassphraseLostError,
   personalError,
   type Status,
   sendKey,
@@ -51,6 +55,15 @@ export function LockIcon() {
 }
 
 /**
+ * Empties `form`'s inputs through each one's value setter. React's value
+ * tracker wraps that setter and keeps the last value it saw, which `reset()`
+ * goes around, so a typed passphrase would stay reachable.
+ */
+function clearInputs(form: HTMLFormElement) {
+  for (const input of form.querySelectorAll("input")) input.value = "";
+}
+
+/**
  * A form whose submit uses a passphrase or a code. It shows `wait` while that
  * runs and why it failed, and empties its fields on submit, so no passphrase
  * stays in the page or in React state.
@@ -69,7 +82,7 @@ export function KeyForm(props: {
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    e.currentTarget.reset();
+    clearInputs(e.currentTarget);
     setBusy(true);
     setError(null);
     try {
@@ -150,46 +163,101 @@ export function NewPassphraseFields() {
  * stores the new passphrase before it unlocks, so no note shows first and a
  * reload after that finds the new passphrase working.
  */
-export function PersonalUnlock(props: { status: Status; onUnlocked(): void }) {
+export function PersonalUnlock(props: {
+  status: Status;
+  /** Reads the status again: after an unlock, or a take that may have spent a code. */
+  reload(): void;
+}) {
   const me = useMe();
   const heading = useId();
   // The key a spent recovery code opened, kept until the session is unlocked.
   const recovered = useRef<Bytes | null>(null);
+  // Whether this screen is gone, so a key that arrives later is zero-filled, not kept.
+  const left = useRef(false);
   // Set when a step after the take failed: what failed, and whether the new passphrase is stored.
   const [unfinished, setUnfinished] = useState<{
     saved: boolean;
     error: string;
   } | null>(null);
-  useEffect(
-    () => () => {
+  // A taken code's key with no new passphrase stored: leaving now spends the code for nothing.
+  const [unsaved, setUnsaved] = useState(false);
+  const blocker = useBlocker(unsaved);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
       recovered.current?.fill(0);
-    },
-    [],
-  );
+    };
+  }, []);
 
-  /** Saves `passphrase` unless it is null (saved already), then unlocks. A failure keeps the key for another try. */
-  async function finish(passphrase: string | null) {
+  /** Saves `next` unless it is null (saved already), then unlocks. A failure keeps the key for another try. */
+  async function finish(next: NewKek | null) {
     const dek = recovered.current as Bytes;
-    let saved = passphrase === null;
+    let saved = next === null;
     try {
-      if (passphrase !== null) {
-        await setPassphrase(passphrase, dek);
+      if (next !== null) {
+        await setPassphrase(next, dek);
         saved = true;
+        setUnsaved(false);
       }
       await sendKey(dek);
     } catch (e) {
-      setUnfinished({ saved, error: personalError(e) });
+      if (left.current) {
+        dek.fill(0);
+        return;
+      }
+      // Said to someone who may have forgotten their current passphrase.
+      const error =
+        e instanceof PassphraseLostError
+          ? e.unchanged
+            ? "Your new passphrase is not saved."
+            : "Your new passphrase may not be saved."
+          : personalError(e);
+      setUnfinished({ saved, error });
       return;
     }
     dek.fill(0);
     recovered.current = null;
-    props.onUnlocked();
+    props.reload();
   }
+
+  const guard = blocker.state === "blocked" && (
+    <div className="notice">
+      <p role="alert">
+        Your recovery code is already used. Save a new passphrase before you
+        leave, or you will need your old passphrase or another code to open your
+        personal space.
+      </p>
+      <p className="actions">
+        <button type="button" onClick={() => blocker.reset()}>
+          Stay on this page
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => blocker.proceed()}
+        >
+          Leave anyway
+        </button>
+      </p>
+    </div>
+  );
 
   if (unfinished !== null) {
     return (
       <main className="narrow">
-        <h1 key="finish" tabIndex={-1} ref={focusOnMount}>
+        {/* Keyed by `saved` too, so focus returns when the passphrase becomes saved. */}
+        <h1
+          key={unfinished.saved ? "finish-saved" : "finish"}
+          tabIndex={-1}
+          ref={focusOnMount}
+        >
           Finish with your recovery code
         </h1>
         <p>
@@ -199,17 +267,26 @@ export function PersonalUnlock(props: { status: Status; onUnlocked(): void }) {
             ? "Your new passphrase is saved, and opens your personal space from now on."
             : "Enter your new passphrase again to save it."}
         </p>
-        <p role="alert" className="error">
-          {unfinished.error}
-        </p>
+        {/* One alert at a time: the guard's, or why the last try failed. */}
+        {guard || (
+          <p role="alert" className="error">
+            {unfinished.error}
+          </p>
+        )}
         <KeyForm
           submit={unfinished.saved ? "Try again" : "Save passphrase"}
           wait="Saving your new passphrase and opening your personal space."
-          onSubmit={(form) =>
-            finish(
-              unfinished.saved ? null : chosenPassphrase(form, me.user.email),
-            )
-          }
+          onSubmit={async (form) => {
+            if (unfinished.saved) return finish(null);
+            let next: NewKek;
+            try {
+              next = await newKek(chosenPassphrase(form, me.user.email));
+            } catch (e) {
+              setUnfinished({ saved: false, error: personalError(e) });
+              return;
+            }
+            await finish(next);
+          }}
         >
           {!unfinished.saved && <NewPassphraseFields />}
         </KeyForm>
@@ -217,44 +294,63 @@ export function PersonalUnlock(props: { status: Status; onUnlocked(): void }) {
     );
   }
 
-  const left = props.status.recoveryCodesLeft;
+  const codesLeft = props.status.recoveryCodesLeft;
   return (
     <main className="narrow">
       <h1 key="unlock" tabIndex={-1} ref={focusOnMount}>
         Unlock your personal space
       </h1>
+      {guard}
       <p>{PRIVACY_SENTENCE}</p>
       <KeyForm
         submit="Unlock"
         wait="Opening your personal space. This takes a moment."
-        wrong={left === 0 ? NO_WAY_BACK : undefined}
+        wrong={codesLeft === 0 ? NO_WAY_BACK : undefined}
         onSubmit={async (form) => {
           await unlock(String(form.get("passphrase")));
-          props.onUnlocked();
+          props.reload();
         }}
       >
         <PassphraseField />
       </KeyForm>
       <section aria-labelledby={heading}>
         <h2 id={heading}>Forgot your passphrase?</h2>
-        {left === 0 ? (
+        {codesLeft === 0 ? (
           <p>You have no recovery codes left.</p>
         ) : (
           <>
             <p>
-              {left === 1 ? "1 recovery code is" : `${left} recovery codes are`}{" "}
+              {codesLeft === 1
+                ? "1 recovery code is"
+                : `${codesLeft} recovery codes are`}{" "}
               left. Each works once, and you choose a new passphrase with it.
             </p>
             <KeyForm
               submit="Unlock with a recovery code"
               wait="Checking the code and saving your new passphrase. This takes a few seconds."
               onSubmit={async (form) => {
-                // Checked before the code is sent, since sending it spends it.
-                const next = chosenPassphrase(form, me.user.email);
-                recovered.current = await openWithCode(
-                  String(form.get("code")),
-                  me.user.id,
+                // Checked, and its slow derivation done, before the code is
+                // sent, since sending it spends it.
+                const next = await newKek(
+                  chosenPassphrase(form, me.user.email),
                 );
+                let dek: Bytes;
+                try {
+                  dek = await openWithCode(
+                    String(form.get("code")),
+                    me.user.id,
+                  );
+                } catch (e) {
+                  // The take may have spent the code, so the count shown may be stale.
+                  props.reload();
+                  throw e;
+                }
+                if (left.current) {
+                  dek.fill(0);
+                  return;
+                }
+                recovered.current = dek;
+                setUnsaved(true);
                 await finish(next);
               }}
             >

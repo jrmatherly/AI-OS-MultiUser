@@ -69,6 +69,14 @@ export async function lockedOut(
 const unseenKey = (userId: string) => `aios.unseen-codes.${userId}`;
 const UNSEEN_CHANGED = "aios-unseen-codes";
 
+function isUnseen(userId: string): boolean {
+  try {
+    return localStorage.getItem(unseenKey(userId)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function setUnseen(userId: string, unseen: boolean) {
   try {
     if (unseen) localStorage.setItem(unseenKey(userId), "1");
@@ -87,13 +95,7 @@ export function useUnseenCodes(userId: string): boolean {
       addEventListener(UNSEEN_CHANGED, changed);
       return () => removeEventListener(UNSEEN_CHANGED, changed);
     },
-    () => {
-      try {
-        return localStorage.getItem(unseenKey(userId)) !== null;
-      } catch {
-        return false;
-      }
-    },
+    () => isUnseen(userId),
   );
 }
 
@@ -115,8 +117,16 @@ export class KeyMismatchError extends Error {
 /** A new passphrase this page refuses before any request. */
 export class PassphraseRuleError extends Error {}
 
-/** A passphrase change whose answer was lost, and what reading it back found. */
-export class PassphraseLostError extends Error {}
+/** A passphrase change whose answer was lost, and what reading it back found: `unchanged` when the old wrap is still stored. */
+export class PassphraseLostError extends Error {
+  constructor(readonly unchanged: boolean) {
+    super(
+      unchanged
+        ? "Your passphrase is not changed. Your current passphrase still opens your personal space."
+        : "It is not known whether your passphrase changed. Try the new one, and if it does not open, the current one.",
+    );
+  }
+}
 
 /**
  * The data key `passphrase` opens. deriveKek refuses settings from the server
@@ -161,10 +171,20 @@ export async function unlock(
 export const sendKey = (dek: Bytes) =>
   post("/api/personal/unlock", { dek: b64(dek) });
 
-/** `dek` wrapped under `passphrase` at the default cost and a fresh salt, never the server's settings, and checked to open. */
-async function newWrap(passphrase: string, dek: Bytes) {
+/** The key a new wrap under `passphrase` uses: the default cost and a fresh salt, never the server's settings. */
+export async function newKek(passphrase: string) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const kek = await deriveKek(passphrase, salt, KDF_DEFAULT);
+  return {
+    passphrase,
+    salt,
+    kek: await deriveKek(passphrase, salt, KDF_DEFAULT),
+  };
+}
+
+export type NewKek = Awaited<ReturnType<typeof newKek>>;
+
+/** `dek` wrapped under `kek`, and checked to open. */
+async function newWrap({ salt, kek }: NewKek, dek: Bytes) {
   const wrapped = await wrapDek(kek, dek);
   await expectKey(unwrapDek(kek, wrapped), dek);
   return {
@@ -208,7 +228,7 @@ export async function setUp(
   try {
     const { codes, recovery } = await codesFor(dek, userId);
     const body = {
-      ...(await newWrap(passphrase, dek)),
+      ...(await newWrap(await newKek(passphrase), dek)),
       ...(await verifierOf(dek)),
       recovery,
     };
@@ -225,11 +245,8 @@ export async function setUp(
  * Wraps `dek` under a new passphrase, then checks that the stored wrap opens
  * to it. When the answer is lost, that read says which passphrase now opens.
  */
-export async function setPassphrase(
-  passphrase: string,
-  dek: Bytes,
-): Promise<void> {
-  const body = { dek: b64(dek), ...(await newWrap(passphrase, dek)) };
+export async function setPassphrase(next: NewKek, dek: Bytes): Promise<void> {
+  const body = { dek: b64(dek), ...(await newWrap(next, dek)) };
   let lost = false;
   try {
     await post("/api/personal/passphrase", body);
@@ -239,14 +256,19 @@ export async function setPassphrase(
     lost = true;
   }
   try {
-    await expectKey(openWithPassphrase(passphrase), dek);
+    await expectKey(openWithPassphrase(next.passphrase), dek);
   } catch (e) {
-    if (!lost) throw e;
-    throw new PassphraseLostError(
-      e instanceof UnwrapError
-        ? "Your passphrase is not changed. Your current passphrase still opens your personal space."
-        : "It is not known whether your passphrase changed. Try the new one, and if it does not open, the current one.",
-    );
+    // What the server sent back opened to another key, or did not open.
+    const refuted =
+      e instanceof KeyMismatchError ||
+      e instanceof UnwrapError ||
+      e instanceof WeakKdfError;
+    // After a 2xx the wrap is stored, and a read that failed (429, 5xx, network) says nothing against it.
+    if (!lost) {
+      if (refuted) throw e;
+      return;
+    }
+    throw new PassphraseLostError(e instanceof UnwrapError);
   }
 }
 
@@ -256,7 +278,7 @@ export async function changePassphrase(
 ): Promise<void> {
   const dek = await openWithPassphrase(current);
   try {
-    await setPassphrase(next, dek);
+    await setPassphrase(await newKek(next), dek);
   } finally {
     dek.fill(0);
   }
@@ -293,9 +315,14 @@ export async function rotate(
     const body = {
       dek: b64(dek),
       newDek: b64(next),
-      ...(await newWrap(passphrase, next)),
+      ...(await newWrap(await newKek(passphrase), next)),
       ...(await verifierOf(next)),
       recovery,
+    };
+    const unseenBefore = isUnseen(userId);
+    // The codes are not replaced after all: take back the flag this set.
+    const uncommitted = () => {
+      if (!unseenBefore) setUnseen(userId, false);
     };
     setUnseen(userId, true);
     let lost: unknown;
@@ -303,13 +330,18 @@ export async function rotate(
       await post("/api/personal/rotate", body);
     } catch (e) {
       // A refusal changed nothing. A failure without one may have committed.
-      if (e instanceof ApiError && e.status < 500) throw e;
+      if (e instanceof ApiError && e.status < 500) {
+        uncommitted();
+        throw e;
+      }
       lost = e;
     }
     // The rotation locked every session, this one too. The server takes the
     // new key only if the rotation committed, so this unlock also settles a
     // lost answer, without another read of the key material, which it limits.
     await sendKey(next).catch((e: unknown) => {
+      if (lost !== undefined && e instanceof ApiError && e.code === "WRONG_KEY")
+        uncommitted();
       throw lost ?? e;
     });
     return codes;
