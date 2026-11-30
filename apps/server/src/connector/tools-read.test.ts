@@ -23,6 +23,11 @@ const LONG = Array.from({ length: 120_000 }, (_, i) =>
   String.fromCharCode(97 + (i % 26)),
 ).join("");
 
+// The emoji's high surrogate sits at code unit 49,999, the first page's last.
+const EMOJI_BODY = `${"a".repeat(49_999)}\u{1F600}${"b".repeat(100)}`;
+
+const endsHigh = (s: string) => /[\uD800-\uDBFF]$/.test(s);
+
 forEachServerEngine("the connector's read tools", (get) => {
   // Alice is an editor in t1, bob a member in t2.
   let orgNote: string;
@@ -30,6 +35,7 @@ forEachServerEngine("the connector's read tools", (get) => {
   let t2Note: string;
   let deleted: string;
   let long: string;
+  let emoji: string;
   let aliceBoth: string;
   let aliceOrg: string;
   let bobBoth: string;
@@ -77,6 +83,14 @@ forEachServerEngine("the connector's read tools", (get) => {
     ).id;
     await as(users.alice, (trx) => deleteNote(trx, users.alice.actor, deleted));
     long = (await create(users.alice, { scope: "org" }, "long.md", LONG)).id;
+    emoji = (
+      await create(
+        users.alice,
+        { scope: "team", teamId: teams.t1 },
+        "emoji.md",
+        EMOJI_BODY,
+      )
+    ).id;
     aliceBoth = await tokenFor(get(), users.alice, [ORG, TEAM]);
     aliceOrg = await tokenFor(get(), users.alice, [ORG]);
     bobBoth = await tokenFor(get(), users.bob, [ORG, TEAM]);
@@ -199,6 +213,71 @@ forEachServerEngine("the connector's read tools", (get) => {
     expect(third.truncated).toBe(false);
     expect(third).not.toHaveProperty("nextOffset");
     expect(first.body + second.body + third.body).toBe(LONG);
+  });
+
+  it("read_note never splits a character across pages", async () => {
+    type Page = {
+      body: string;
+      offset: number;
+      truncated: boolean;
+      nextOffset?: number;
+    };
+    const page = async (args: Record<string, unknown>) =>
+      (await callTool(get(), aliceBoth, "read_note", { id: emoji, ...args }))
+        .structured as Page;
+    const first = await page({});
+    expect(first.body.length).toBe(49_999);
+    expect(first.nextOffset).toBe(49_999);
+    const second = await page({ offset: first.nextOffset });
+    expect(second.truncated).toBe(false);
+    expect(first.body + second.body).toBe(EMOJI_BODY);
+    expect([first, second].some((p) => endsHigh(p.body))).toBe(false);
+    // An offset inside the pair starts the page at the pair.
+    const inside = await page({ offset: 50_000, limit: 10 });
+    expect(inside.offset).toBe(49_999);
+    expect(inside.body.startsWith("\u{1F600}")).toBe(true);
+    // A limit of 1 on the pair returns the whole pair, so paging moves on.
+    const one = await page({ offset: 49_999, limit: 1 });
+    expect(one).toMatchObject({
+      body: "\u{1F600}",
+      truncated: true,
+      nextOffset: 50_001,
+    });
+  });
+
+  it("list_notes returns at most 200 notes", async () => {
+    const { deps, users, teams } = get();
+    const bob = users.bob;
+    const seed = (from: number, to: number) =>
+      withUser(deps.db, bob.id, async (trx) => {
+        for (let i = from; i < to; i++) {
+          await createNote(
+            trx,
+            bob.actor,
+            { scope: "team", teamId: teams.t2 },
+            {
+              path: `cap-${String(i).padStart(3, "0")}.md`,
+              title: "cap",
+              body: "cap",
+            },
+          );
+        }
+      });
+    const list = async () =>
+      (
+        await callTool(get(), bobTeam, "list_notes", {
+          scope: "team",
+          teamId: teams.t2,
+        })
+      ).structured as { notes: unknown[]; truncated: boolean };
+    // t2 already holds one note, so 199 more make exactly 200.
+    await seed(0, 199);
+    expect(await list()).toMatchObject({ truncated: false });
+    expect((await list()).notes).toHaveLength(200);
+    await seed(199, 200);
+    const capped = await list();
+    expect(capped.notes).toHaveLength(200);
+    expect(capped.truncated).toBe(true);
   });
 
   it("read_note with a wrong input type names the field", async () => {

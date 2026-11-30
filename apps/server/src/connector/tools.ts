@@ -53,6 +53,15 @@ const targetOf = (n: { scope: string; teamId?: string }): Target =>
       ? { scope: "org" }
       : { scope: "personal", ownerId: "" };
 
+const isHigh = (s: string, i: number) => {
+  const c = s.charCodeAt(i);
+  return c >= 0xd800 && c <= 0xdbff;
+};
+const isLow = (s: string, i: number) => {
+  const c = s.charCodeAt(i);
+  return c >= 0xdc00 && c <= 0xdfff;
+};
+
 const failure = (
   text: string,
   structured?: Record<string, unknown>,
@@ -213,12 +222,19 @@ export function registerTools(
         ...note
       } = await asUser((trx) => getNote(trx, actor, id));
       if (!canRead(actor, targetOf(note))) throw new NotFoundError();
-      const end = offset + Math.min(limit, MAX_READ_CHARS);
+      // Pages never split a surrogate pair: a strict JSON parser rejects a lone one.
+      const start =
+        isLow(body, offset) && isHigh(body, offset - 1) ? offset - 1 : offset;
+      let end = start + Math.min(limit, MAX_READ_CHARS);
+      if (end < body.length && isHigh(body, end - 1)) {
+        // A limit of 1 on a pair returns the whole pair, so a page always makes progress.
+        end = end - 1 > start ? end - 1 : end + 1;
+      }
       const truncated = end < body.length;
       return {
         ...note,
-        body: body.slice(offset, end),
-        offset,
+        body: body.slice(start, end),
+        offset: start,
         truncated,
         ...(truncated && { nextOffset: end }),
       };
