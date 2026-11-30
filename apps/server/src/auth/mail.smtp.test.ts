@@ -148,6 +148,10 @@ const failureOf = (p: Promise<unknown>) =>
     (e: unknown) => e,
   );
 
+// CI sets both, so a variable lost from ci.yml or turbo.json fails the run there.
+if (process.env.CI && !(SMTP_URL && MAILPIT_API)) {
+  throw new Error("CI must set TEST_SMTP_URL and TEST_MAILPIT_API");
+}
 const gated = SMTP_URL && MAILPIT_API ? describe : describe.skip;
 const reason =
   SMTP_URL && MAILPIT_API ? "" : " (TEST_SMTP_URL or TEST_MAILPIT_API not set)";

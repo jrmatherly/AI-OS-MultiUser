@@ -22,6 +22,11 @@ export PUBLIC_URL="$url"
 
 # Addresses or CIDR ranges of proxies in front of this one, separated by spaces. Empty trusts none.
 TRUSTED_PROXIES="$(sed -n 's/^TRUSTED_PROXIES=//p' .env)"
+# Only the first line would be checked below, and Caddy would read them all.
+if [[ "$TRUSTED_PROXIES" == *$'\n'* ]]; then
+  echo "deploy/.env has more than one TRUSTED_PROXIES line. Keep one." >&2
+  exit 1
+fi
 export TRUSTED_PROXIES
 read -ra proxies <<<"$TRUSTED_PROXIES"
 # The odd expansion keeps bash 3.2 (macOS) from calling an empty array unbound.

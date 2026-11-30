@@ -12,17 +12,27 @@ export function createMailer(
   smtp: { url: string; from: string },
   timeoutMs = MAIL_TIMEOUT_MS,
 ): Mailer {
+  // Node's own error for an unparsable URL prints it, password included.
+  if (!URL.canParse(smtp.url)) {
+    throw new Error(
+      "SMTP_URL is not a valid URL. Percent-encode special characters in the user name and password.",
+    );
+  }
   const url = new URL(smtp.url);
   // nodemailer upgrades smtp:// only when the server offers STARTTLS, and
-  // otherwise sends the password and the mail in the clear. The URL can say
-  // requireTLS=false or ignoreTLS=true for a relay that has no TLS.
-  const requireTLS =
+  // otherwise sends the password and the mail in the clear. Only requireTLS=false
+  // or ignoreTLS=true on the URL turns that off, for a relay that has no TLS.
+  // Written into the URL, because nodemailer lets the URL's values win.
+  if (
     url.protocol === "smtp:" &&
-    !url.searchParams.has("requireTLS") &&
-    !url.searchParams.has("ignoreTLS");
+    url.searchParams.get("requireTLS") !== "false" &&
+    url.searchParams.get("ignoreTLS") !== "true"
+  ) {
+    url.searchParams.set("requireTLS", "true");
+    url.searchParams.delete("ignoreTLS");
+  }
   const transport = createTransport({
-    url: smtp.url,
-    ...(requireTLS && { requireTLS }),
+    url: url.href,
     connectionTimeout: timeoutMs,
     greetingTimeout: timeoutMs,
     socketTimeout: timeoutMs,

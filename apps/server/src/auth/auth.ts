@@ -249,6 +249,9 @@ export function createAuth(deps: {
         },
         // The after-hook cannot name the user on /reset-password.
         onPasswordReset: async ({ user }) => {
+          // The person has shown they hold the mailbox, so strangers' failed
+          // guesses no longer keep them out with the new password.
+          await limits.clear(ACCOUNT, limits.emailHash(user.email));
           keyBus.dropUser(user.id);
           await passwordChosen(user.id);
         },
@@ -406,9 +409,11 @@ export function createAuth(deps: {
             device === null ? [ACCOUNT, account] : [DEVICE, device];
           const count = await limits.consume(rule, id);
           if (count <= rule.max) return { context: { attempt: { rule, id } } };
-          if (count === rule.max + 1 && rule === ACCOUNT) {
+          if (count === rule.max + 1) {
             log?.(
-              `sign-in: account ${account.slice(0, 12)} refuses clients without its device cookie for 10 minutes`,
+              rule === ACCOUNT
+                ? `sign-in: account ${account.slice(0, 12)} refuses clients without its device cookie for 10 minutes`
+                : `sign-in: account ${account.slice(0, 12)} refuses one device cookie for 10 minutes`,
             );
           }
           // As long as a wrong password's answer takes: that path hashes one.
@@ -429,8 +434,14 @@ export function createAuth(deps: {
           ) {
             return;
           }
-          const count = await limits.consume(RESET, limits.emailHash(email));
+          const hash = limits.emailHash(email);
+          const count = await limits.consume(RESET, hash);
           if (count > RESET.max) throttledResets.add(ctx.request);
+          if (count === RESET.max + 1) {
+            log?.(
+              `reset: address ${hash.slice(0, 12)} gets no more reset mail for an hour`,
+            );
+          }
           return;
         }
         if (ctx.path !== ROLE_CHANGE) return;

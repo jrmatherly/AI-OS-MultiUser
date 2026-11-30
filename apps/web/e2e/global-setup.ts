@@ -66,7 +66,7 @@ async function oidcEnv(): Promise<Record<string, string>> {
   }
   const discovery = `${issuer}/.well-known/openid-configuration`;
   const answers = () =>
-    fetch(discovery).then(
+    fetch(discovery, { signal: AbortSignal.timeout(2000) }).then(
       (r) => r.ok,
       () => false,
     );

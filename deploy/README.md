@@ -416,7 +416,7 @@ These are deliberate limits of this release. Tell your users the ones that affec
 - Each client address may send at most 30 sign-in requests per 10 seconds. This is a ceiling against floods, not the main limit.
 - Password reset allows 3 requests per hour for each email, with a ceiling of 30 requests per 60 seconds for each address. A refused request gets the same answer as an accepted one.
 - What remains:
-  - Anyone who knows an email can block sign-in for that account from new browsers for the 10-minute window, again and again. The owner's known browsers keep working.
+  - Anyone who knows an email can block sign-in for that account from new browsers for the 10-minute window, again and again. The owner's known browsers keep working. A completed password reset clears the block. The sign-in page says there may have been too many attempts, whatever the cause, so it does not reveal a lock.
   - The per-address ceiling still blocks everyone who shares an address. By default every client shares one (see **Client addresses**), so a flood above 30 requests in 10 seconds blocks password sign-in for everyone for up to 10 seconds. With real client addresses it blocks only the flooding address and whoever shares it.
 - Other per-address limits are still shared when the address is: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`), and the request for a new verification email (3 per minute).
 - The personal space's own limiter is keyed by user, so it is not affected (inferred: read in the code).

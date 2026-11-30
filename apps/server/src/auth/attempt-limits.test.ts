@@ -407,6 +407,29 @@ forEachServerEngine(
     const reset = (kit: Kit, email: string, address: string) =>
       post(kit, "/request-password-reset", { email }, { address });
 
+    it("a completed password reset lets the person in with the new password while strangers had the account locked", async () => {
+      const kit = get();
+      const user = await newMember(kit, "member");
+      const client = { address: newAddress() };
+      await failTimes(kit, user.email, 10, client);
+      expect(
+        (await signInHttp(kit, user.email, user.password, client)).status,
+      ).toBe(401);
+      const before = kit.mail.sent.length;
+      await reset(kit, user.email, client.address);
+      const token = kit.mail.sent
+        .slice(before)
+        .find((m) => m.to === user.email)
+        ?.text.match(/reset-password\/([^?\s]+)/)?.[1];
+      expect(token).toBeDefined();
+      await kit.auth.api.resetPassword({
+        body: { newPassword: "new-secret-12345", token },
+      });
+      expect(
+        (await signInHttp(kit, user.email, "new-secret-12345", client)).status,
+      ).toBe(200);
+    });
+
     it("a fourth reset request for one email in an hour is answered the same and sends no mail", async () => {
       const kit = get();
       const user = await newMember(kit, "member");

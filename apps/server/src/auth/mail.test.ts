@@ -42,27 +42,44 @@ async function plaintextSmtp(): Promise<{
   return { port: address.port, lines, server };
 }
 
+it("an SMTP URL that cannot be parsed is refused without printing it", () => {
+  let message = "";
+  try {
+    createMailer({
+      url: "smtp://user:smtp-pass-canary@host:port",
+      from: "AIOS <aios@example.com>",
+    });
+  } catch (e) {
+    message = String(e) + JSON.stringify(e);
+  }
+  expect(message).toContain("SMTP_URL");
+  expect(message).not.toContain("smtp-pass-canary");
+});
+
 describe("createMailer on a server with no STARTTLS", () => {
   let server: Server | undefined;
   afterEach(() => server?.close());
   const msg = { to: "to@example.com", subject: "s", text: "secret-link" };
   const from = "AIOS <aios@example.com>";
 
-  it("smtp:// refuses to send, and neither the password nor the mail leaves", async () => {
-    const smtp = await plaintextSmtp();
-    server = smtp.server;
-    const mailer = createMailer({
-      url: `smtp://user:smtp-pass-canary@127.0.0.1:${smtp.port}`,
-      from,
-    });
-    await expect(mailer.send(msg)).rejects.toThrow();
-    const sent = smtp.lines.join("\n");
-    expect(sent).not.toMatch(/^AUTH/im);
-    expect(sent).not.toContain("secret-link");
-    expect(sent).not.toContain(
-      Buffer.from("smtp-pass-canary").toString("base64"),
-    );
-  });
+  it.each(["", "?ignoreTLS=false", "?requireTLS="])(
+    "smtp://...%s refuses to send, and neither the password nor the mail leaves",
+    async (query) => {
+      const smtp = await plaintextSmtp();
+      server = smtp.server;
+      const mailer = createMailer({
+        url: `smtp://user:smtp-pass-canary@127.0.0.1:${smtp.port}${query}`,
+        from,
+      });
+      await expect(mailer.send(msg)).rejects.toThrow();
+      const sent = smtp.lines.join("\n");
+      expect(sent).not.toMatch(/^AUTH/im);
+      expect(sent).not.toContain("secret-link");
+      expect(sent).not.toContain(
+        Buffer.from("smtp-pass-canary").toString("base64"),
+      );
+    },
+  );
 
   it.each(["requireTLS=false", "ignoreTLS=true"])(
     "smtp://...?%s sends in the clear, as the URL asks",
