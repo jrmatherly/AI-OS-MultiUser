@@ -46,6 +46,7 @@ It prints `smoke ok`. It fails in each of these cases:
 - The app runs as root.
 - The app holds the owner database URL, as a variable or as the mounted secret file.
 - The app's database role can create temporary tables, bypass row security, or delete notes, note revisions or audit-log rows.
+- An `X-Forwarded-For` or `X-Real-IP` that `smoke.sh` sends itself becomes its client address. It reads this from the sign-in rate limiter's table. See **Client addresses**.
 
 Stop the stack and keep the data:
 
@@ -135,11 +136,9 @@ Not run here: a public certificate, ports 80 and 443, and any name outside `.loc
 
 **Before you open the stack to a network:**
 
-- On a Podman machine (macOS and Windows), and under rootless Podman on Linux unless you have shown otherwise, every client reaches the app from one address.
-- Three failed password sign-ins by anyone then lock every user out of password sign-in for 10 seconds.
-- On macOS a port below 1024 binds on every interface, so this path exposes that to the network.
-- Until sign-in limiting is redesigned, keep such a deployment on localhost or on a network you trust.
-- The personal space's own limiter is keyed by user and is not affected. See "One client address for everyone" under **Limits**.
+- Under rootless Podman, which this stack uses on macOS, Windows and Linux, the app sees every client at one address by default. See **Client addresses** for why and for the settings that change it.
+- <!-- fu-c: confirm numbers against the code before release --> Sign-in is limited per account, and the per-address limit is a flood ceiling. See **Sign-in limits** under **Limits** for what a stranger can still do.
+- On macOS a port below 1024 binds on every interface, so a public name exposes the port to every network the Mac is on.
 
 ## Configuration
 
@@ -163,7 +162,7 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                  |
 | `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                               |
 | `PERSONAL_IDLE_SECONDS`                             | `900`       | Idle time, 60 to 3600 seconds, before an unlocked personal space locks.                                                                                        |
-| `CLIENT_IP_HEADER`                                  | `x-real-ip` | The header the proxy sets to the client's address. Sign-in rate limits key on it.                                                                              |
+| `CLIENT_IP_HEADER`                                  | `x-real-ip` | The header the proxy sets to the client's address. The per-address rate limits key on it.                                                                      |
 | `PORT`                                              | `8787`      | The app's port inside its container.                                                                                                                           |
 
 PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`. No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
@@ -249,9 +248,11 @@ Consequences:
 - An account made through one provider is never linked to by another. The person gets `ACCOUNT_EXISTS` at the second provider until an administrator steps in. That includes an untrusted provider that verified an address and created the account before the real owner arrived through a trusted one. It is a lockout, not a takeover.
 - The provider's ID token is stored unencrypted in `auth.account`. Access and refresh tokens are encrypted.
 - `@better-auth/sso` 1.7.28 sends no `nonce`. PKCE is enforced.
-- Whether Microsoft Entra ID sends `email_verified` is unchecked. Without it, linking (step 4) never happens, and an untrusted Entra provider admits no one new.
+- Microsoft Entra ID: neither Microsoft's ID token claims reference nor its optional claims reference lists an `email_verified` claim (inferred: both pages, read 2026-11-30). The nearest is the optional `xms_edov`, which says whether the email's domain owner is verified, and the server does not read it. So, under the rules above, an Entra provider never counts an email as verified. Linking (step 4) never happens, and an untrusted Entra provider admits no new user (`EMAIL_NOT_VERIFIED`). A trusted one admits new users in its domains. Microsoft also says its `email` claim is mutable and not to be used for authorization, so mark an Entra provider trusted only if your tenant controls every address in its domains. A real Entra sign-in has not been run.
 
 ## Mail
+
+<!-- fu-a: update once the Mailpit tests land -->
 
 Not run against this stack (inferred from the code). Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations, password-reset links and email verification. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
 
@@ -306,12 +307,81 @@ Checked here: a stack with one organization note, one team note and one personal
 
 A dump does not carry the database's own privileges. `initdb/roles.sh` therefore revokes temporary tables from everyone when it creates the database, so a restored database refuses them to `aios_app` too. `smoke.sh` checks it.
 
+## Client addresses
+
+The app keys its per-address rate limits on `X-Real-IP`. Caddy sets that header to the address of the client it believes, and the app trusts it as sent.
+
+Checks marked "in the machine's VM" ran as Linux inside the Podman machine (Fedora CoreOS 45, Podman 6.2.1, passt `0^20261002`), with an echo server that prints the address it sees. The client was a separate network namespace at `10.250.0.2`, joined to the VM by a veth pair. To the VM it is a host on another network, the way a remote client is.
+
+**What the app sees by default.** With `TRUSTED_PROXIES` empty, Caddy believes only the connection it received. It ignores a client's own `X-Forwarded-For` and overwrites its `X-Real-IP` (checked here: a request sending `X-Forwarded-For: 192.0.2.1` and `X-Real-IP: 192.0.2.2` reached the app as the proxy's own address). `smoke.sh` checks this on every run.
+
+That connection does not carry the client's address under rootless Podman:
+
+- **Linux, rootless, bridge network** (what `compose.yaml` makes). Podman forwards published ports through `rootlessport`, which Podman's documentation calls "a userspace proxy that does not preserve client source IPs" (Podman 6.2.1, `--publish`). Checked in the machine's VM: the client at `10.250.0.2` was seen as `10.89.1.2`, the container's own address. Clients on the VM's loopback and on its own LAN address were seen the same way.
+- **macOS, a Podman machine.** The machine's port forwarder, gvproxy, sits in front of the VM. Checked here with gvproxy 0.9.0: a client that connected to the Mac's LAN address reached the VM with that address, and a client on `127.0.0.1` reached it as `192.168.127.1`, the machine's gateway. Inside the VM, `rootlessport` then hides both, so this stack's Caddy saw its own container address for every client.
+- **Windows, a Podman machine.** Not run here.
+
+So by default every client shares one address. The per-address limits then act as limits for everyone. See **Sign-in limits**.
+
+**Ways to get real addresses.**
+
+- **Podman's pasta forwarder (Linux, and inside a Podman machine).** Set `rootless_port_forwarder="pasta"` under `[network]` in the `containers.conf` of the user that runs Podman. Inside a machine that is `~/.config/containers/containers.conf` of the user `core` (`podman machine ssh`). Podman 6.0 added it as experimental, and its documentation says it may change. Podman 6.1 added IPv6 source preservation. It needs a passt that ships `pesto` (inferred: Podman 6.0 and 6.1 release notes and the 6.2.1 `--publish` documentation).
+  - Checked in the machine's VM, as a separate rootless user: the client at `10.250.0.2` was seen as `10.250.0.2`. Caddy with this `Caddyfile` in front of an echo server, both on a bridge network, set `X-Real-IP: 10.250.0.2` for that client.
+  - Checked here, through gvproxy to that same Caddy: a client that connected to the Mac's LAN address got `X-Real-IP: 192.168.1.69`, its own address. A client on `127.0.0.1` got `192.168.127.1`, so every local client still shares one address.
+  - It takes effect only when Podman creates the user's rootless network, that is, while none of that user's bridge containers runs. With containers running, a new one failed with `pesto failed: ... pasta.sock: No such file or directory` (checked in the machine's VM). Stop every rootless container of that user first, this stack and any other. Removing a container under a different forwarder than it started with also logged a `pesto` error (checked in the machine's VM).
+  - Not run here: this stack's own `compose.yaml` under this setting.
+- **Rootful Podman on Linux.** netavark forwards published ports in the kernel. Checked in the machine's VM with `sudo podman`: the client at `10.250.0.2` was seen as `10.250.0.2`. A client on the VM's own loopback was seen as the network's gateway, `10.89.0.1`. Through gvproxy from the Mac's LAN address, a rootful container in the VM saw `192.168.1.69`. A rootful Podman machine (`podman machine set --rootful`) was not run here.
+- **`--network pasta`** without a bridge network also kept the client's address (checked in the machine's VM: `10.250.0.2`). This stack needs a bridge network so its services find each other by name.
+- **Kubernetes.** Not run here. A Service with `externalTrafficPolicy: Local` keeps the client's source address for `NodePort` and `LoadBalancer` traffic, and the default `Cluster` hides it (inferred: Kubernetes' "Create an External Load Balancer" page). Behind an ingress controller, the controller adds the client's address to `X-Forwarded-For`, so list the controller's addresses in `TRUSTED_PROXIES` (inferred).
+
+**`TRUSTED_PROXIES`.** When another proxy or load balancer sits in front of Caddy, put its addresses in `deploy/.env`, separated by spaces:
+
+```sh
+TRUSTED_PROXIES=10.0.0.5 192.168.1.0/24 fd00::/8
+```
+
+- Caddy then reads the client's address from `X-Forwarded-For` from the right. It skips entries in `TRUSTED_PROXIES` and takes the first one that is not, so an entry a client wrote itself at the left is not believed (inferred: Caddy's `trusted_proxies_strict`). Checked here: an nginx in front, listed in `TRUSTED_PROXIES`, appended the client's address to the client's own `X-Forwarded-For: 192.0.2.1`. The app received the client's real address.
+- Requests that come straight to Caddy from any other address are treated as before: their headers are ignored (checked here).
+- Never list the address the port forwarder gives every client. Under rootless Podman that is Caddy's own container address, in the compose network's range. Any client could then choose its address by sending `X-Forwarded-For`. `smoke.sh` fails in that case (checked here with `TRUSTED_PROXIES=10.89.0.0/24`).
+- `up.sh` accepts only IPv4 and IPv6 addresses and CIDR ranges, and refuses anything else before it starts the stack, Caddy's `private_ranges` included (checked). A `TRUSTED_PROXIES` set in the shell is ignored, as for `PUBLIC_URL` (checked).
+- The app reads only `X-Real-IP`. The front proxy's `X-Forwarded-For` reaches the app as it was sent, client entries included (checked here), and nothing in the app reads it (inferred from the code).
+
+**Testing from a second device.** A second device on the LAN was not run here. To check what a remote client looks like on a Mac, start three echo servers on the Mac:
+
+```sh
+podman run -d --rm --name lan-a -p 9751:80 docker.io/traefik/whoami:v1.11.0
+podman run -d --rm --name lan-d --network pasta -p 9754:80 docker.io/traefik/whoami:v1.11.0
+podman machine ssh sudo podman run -d --rm --name lan-c -p 9753:80 docker.io/traefik/whoami:v1.11.0
+```
+
+Then, from another computer on the same network, with the Mac's LAN address in place of `<mac>`:
+
+```sh
+curl -s http://<mac>:9751/ | grep RemoteAddr
+curl -s http://<mac>:9754/ | grep RemoteAddr
+curl -s http://<mac>:9753/ | grep RemoteAddr
+```
+
+- The first shows a `10.89.x.x` container address: rootless bridge networking hides the client, as on this Mac.
+- The second and third should show the other computer's own address. That means gvproxy passes a remote LAN client's address through, as it did for the Mac's own LAN address, and the pasta forwarder or a rootful machine would give the app real addresses.
+- If they show `192.168.127.1` instead, gvproxy hides remote clients, and no setting inside the machine can recover their addresses on macOS.
+- If nothing answers, check the macOS firewall for `gvproxy`.
+
+Afterwards, remove them and their image:
+
+```sh
+podman rm -f lan-a lan-d && podman rmi docker.io/traefik/whoami:v1.11.0
+podman machine ssh 'sudo podman rm -f lan-c && sudo podman rmi docker.io/traefik/whoami:v1.11.0'
+```
+
 ## If you put your own proxy in front
 
-Caddy here meets these rules. Any other proxy must too.
+A proxy in front of this stack's Caddy is covered by `TRUSTED_PROXIES`. See **Client addresses**. That proxy must overwrite `X-Forwarded-Proto` with what it served, because Caddy passes a trusted proxy's value on (inferred: Caddy's `reverse_proxy` documentation).
+
+A proxy that replaces Caddy must meet the rules Caddy here meets:
 
 - Serve HTTPS. The personal space refuses plain HTTP with `400 INSECURE_ORIGIN`, except on localhost.
-- Set `X-Forwarded-Proto` and `X-Real-IP` (or the header named by `CLIENT_IP_HEADER`) yourself. Overwrite what the client sent. Never append to it: the app reads the first value of `X-Forwarded-Proto`, so an appended `https, http` counts as HTTPS (from review). Without a correct client address, every client shares one sign-in rate limit.
+- Set `X-Forwarded-Proto` and `X-Real-IP` (or the header named by `CLIENT_IP_HEADER`) yourself. Overwrite what the client sent. Never append to it: the app reads the first value of `X-Forwarded-Proto`, so an appended `https, http` counts as HTTPS (from review). Without a correct client address, every client shares one per-address rate limit.
 - Keep the app reachable only through the proxy. The app trusts both headers as they arrive.
 - Allow request bodies of at least 50 MiB on `/api/import`. nginx's default `client_max_body_size` is 1 MiB. Caddy documents no default limit, and a 49 MiB upload passed through this stack's proxy.
 - Allow a read timeout of at least 120 seconds on `/api/import` and `/api/export`. Caddy has none by default (inferred: Caddy's documentation; from review: a 130-second answer passed). An export is a zip of up to about 50 MiB.
@@ -335,14 +405,19 @@ These are deliberate limits of this release. Tell your users the ones that affec
 
 **Locking.** A restart of the app, or 15 idle minutes (`PERSONAL_IDLE_SECONDS`), locks every personal space. People unlock again with their passphrase.
 
-**One client address for everyone.**
+<!-- fu-c: confirm numbers against the code before release -->
 
-- On a Podman machine (macOS and Windows), and under rootless Podman on Linux unless you have shown otherwise, every request reaches the app from one address, the proxy container's own. Rootful Podman on Linux is unchecked. Windows was not run here.
-- The sign-in rate limit is keyed by that address, so it is one limit for everyone. Three failed password sign-ins by anyone lock every user out of password sign-in for the limiter's window of 10 seconds.
-- Measured here through the proxy: four wrong sign-ins for an unknown email answered `401 401 401 429`. The owner's right password straight after answered `429`, and 11 seconds later `200`. The limiter held one key, the proxy's address.
-- On macOS, ports below 1024 bind on every interface. So the real-hostname path exposes this to the network: anyone who can reach the port can keep everyone out with a few requests every 10 seconds.
-- Until sign-in limiting is redesigned, keep such a deployment on localhost or on a network you trust.
-- Other limits are shared the same way: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`), and password-reset requests (inferred).
+**Sign-in limits.**
+
+- Each account allows 10 failed password sign-ins per 10 minutes. The 11th attempt in that window gets the same answer as a wrong password, and the password is not checked. The window is fixed and there is no permanent lock. A successful sign-in clears the count. An email with no account behaves the same, so the answer does not reveal which emails exist.
+- A browser that has signed in to an account before holds a signed device cookie for it. Its attempts are counted for that cookie alone, so the account's lock does not stop it. The cookie is locked only after its own 10 failures.
+- Each client address may send at most 30 sign-in requests per 10 seconds. This is a ceiling against floods, not the main limit.
+- Password reset allows 3 requests per hour for each email, with a ceiling of 30 requests per 60 seconds for each address. A refused request gets the same answer as an accepted one.
+- What remains:
+  - Anyone who knows an email can block sign-in for that account from new browsers for the 10-minute window, again and again. The owner's known browsers keep working.
+  - The per-address ceiling still blocks everyone who shares an address. By default every client shares one (see **Client addresses**), so a flood above 30 requests in 10 seconds blocks password sign-in for everyone for up to 10 seconds. With real client addresses it blocks only the flooding address and whoever shares it.
+- The built-in limit before this design counted any three sign-in requests in 10 seconds per address, right or wrong. With one shared address, three quick sign-ins by anyone blocked everyone for 10 seconds (from the acceptance run: `401 401 401`, then another client's right password got `429`, and `200` 11 seconds later).
+- Other per-address limits are still shared when the address is: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`).
 - The personal space's own limiter is keyed by user, so it is not affected (inferred: read in the code).
 
 **Readiness.** `/readyz` answers `503` within 5 seconds when the database stops answering a new connection. When the database stalls on a connection the app already holds, `/readyz` hangs instead (from review: no answer in 40 seconds). Give any readiness probe its own timeout. The compose health check does not catch either case, since it calls `/healthz`.

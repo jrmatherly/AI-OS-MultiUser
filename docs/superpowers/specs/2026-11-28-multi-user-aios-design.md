@@ -329,7 +329,20 @@ From phase 1's acceptance run (2026-11-30):
 
 - Single sign-on has run against a mock provider only, and mail against a stand-in. No real identity provider or SMTP server has been used.
 - No public certificate has been issued. Every run used `localhost` names and Caddy's own certificate authority. Podman on Linux, Firefox and WebKit were never run.
-- Behind the bundled proxy on a Podman machine every client has one address, so three failed password sign-ins by anyone lock out everyone for 10 seconds (measured). How a networked deployment should limit sign-in is undecided.
+- Behind the bundled proxy on a Podman machine every client has one address. Better Auth's built-in limit counted any three sign-in requests in 10 s per address, right or wrong, so three quick sign-ins by anyone locked out everyone for 10 seconds (measured). <!-- fu-c: confirm numbers against the code before release --> The replacement limits per account (10 failures per 10 minutes, a device cookie for known browsers) and keeps a per-address ceiling of 30 requests per 10 s. Anyone who knows an email can still block that account's new-device sign-in for the window, and a flood above the ceiling from a shared address still blocks everyone behind that address.
+- Where the client's address survives (checked 2026-11-30 on the Podman machine's Linux VM and through its gvproxy 0.9.0 from macOS, with an echo server and the deploy `Caddyfile`):
+
+  | Environment | Forwarder | Client | Address seen | Real |
+  |---|---|---|---|---|
+  | Linux, rootless, bridge | rootlessport (default) | remote host | the container's own | no |
+  | Linux, rootless, bridge | pasta (`rootless_port_forwarder`) | remote host | the client's | yes |
+  | Linux, rootful, bridge | netavark | remote host | the client's | yes |
+  | Linux, rootless, `--network pasta` | pasta | remote host | the client's | yes |
+  | macOS, machine, rootless bridge | gvproxy, then rootlessport | `127.0.0.1` or the Mac's LAN address | the container's own | no |
+  | macOS, machine, rootless bridge | gvproxy, then pasta | the Mac's LAN address | the client's | yes |
+  | macOS, machine, any | gvproxy | `127.0.0.1` | `192.168.127.1`, shared by every local client | no |
+
+  The bundled proxy now takes `TRUSTED_PROXIES` for a proxy in front of it. Not run: a second device on the LAN, Windows, this stack's own compose file under the pasta forwarder, a rootful machine, and Kubernetes.
 - On PGlite a query outside a transaction runs as the superuser and bypasses row-level security, because the one connection drops to the application role only inside a transaction. The guard is that the query handle is not exported. Phase 3 runs standalone on PGlite and should decide whether that is enough.
 - Three clauses of "Phase 1 tests" hold in part. The canary test runs on PostgreSQL only, since it needs `pg_dump`. No route moves a note between teams, and the database refuses the change. Hostile input runs in Chromium against PGlite only.
 - Measured on an Apple Silicon Mac: the compose stack reaches ready in about 13 s on a first run and 11 s on a restart, and unlock in Chromium takes about 150 ms at the default Argon2id settings. Slower clients were not measured.
