@@ -24,4 +24,19 @@ roles="$(compose exec -T db psql -U postgres -d aios -tAc "
          has_table_privilege('aios_app', 'app.audit_log', 'DELETE')
   from pg_roles where rolname = 'aios_app'")"
 if [ "$roles" != "f|f|f|f|f|f" ]; then echo "aios_app holds more than it should: $roles"; exit 1; fi
+# Addresses a client claims must not become its rate-limit key. 192.0.2.0/24 is reserved for documentation.
+curl -fsSk -o /dev/null -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Real-IP: 192.0.2.2' "$base/api/auth/get-session"
+# Only keys used in the last 10 seconds, so an old row cannot pass or fail this run.
+keys="$(compose exec -T db psql -U postgres -d aios -tAc "
+  select key from auth.\"rateLimit\"
+  where key like '%|/get-session' and \"lastRequest\" > extract(epoch from now()) * 1000 - 10000")"
+if [ -z "$keys" ]; then echo "no rate-limit key for /get-session"; exit 1; fi
+if grep -q '^no-trusted-ip|' <<<"$keys"; then
+  echo "the app could not tell the client's address, so every client shares one rate limit: check CLIENT_IP_HEADER and the proxy's X-Real-IP"
+  exit 1
+fi
+if grep -q '^192\.0\.2\.' <<<"$keys"; then
+  echo "a client-sent X-Forwarded-For or X-Real-IP reached the app as the client's address: check TRUSTED_PROXIES in deploy/.env"
+  exit 1
+fi
 echo "smoke ok"

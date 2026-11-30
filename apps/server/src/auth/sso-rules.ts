@@ -140,7 +140,13 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       const inDomains = p.domains.some(
         (d) => d.toLowerCase() === domainOf(email),
       );
-      const emailVerified = verified(input.verifiedIdTokenClaims);
+      // The address may come from UserInfo, so the ID token's flag vouches
+      // only for the address the ID token itself names.
+      const idEmail = input.verifiedIdTokenClaims.email;
+      const emailVerified =
+        verified(input.verifiedIdTokenClaims) &&
+        typeof idEmail === "string" &&
+        idEmail.toLowerCase() === email;
       // An account this provider and subject did not make. Only a password
       // account may be taken over, and only by a provider that owns the domain
       // and vouches for the address: an account another provider made stays

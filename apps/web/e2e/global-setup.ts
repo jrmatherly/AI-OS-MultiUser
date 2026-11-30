@@ -18,23 +18,74 @@ const MAIN_JS = fileURLToPath(
   new URL("../../server/dist/main.js", import.meta.url),
 );
 
+// Discovery runs only when someone signs in through one, so no provider needs to exist.
+const PLACEHOLDER_PROVIDERS = ["one", "two"].map((n) => ({
+  id: `idp-${n}`,
+  label: `Identity provider ${n}`,
+  issuer: `https://idp-${n}.example.com`,
+  clientId: "aios",
+  clientSecret: "test-only-client-secret",
+  domains: [`${n}.example.com`],
+  join: "invite",
+}));
+
 // Test-only values. The pepper is 32 zero bytes, the same as the kit's.
 const BASE_ENV = {
   BETTER_AUTH_SECRETS: "1:test-only-secret-not-for-deployment-0123456789",
   PERSONAL_KEY_PEPPER: Buffer.alloc(32).toString("base64"),
-  // Discovery runs only when someone signs in through one, so no provider needs to exist.
-  AUTH_OIDC_PROVIDERS: JSON.stringify(
-    ["one", "two"].map((n) => ({
-      id: `idp-${n}`,
-      label: `Identity provider ${n}`,
-      issuer: `https://idp-${n}.example.com`,
-      clientId: "aios",
-      clientSecret: "test-only-client-secret",
-      domains: [`${n}.example.com`],
-      join: "invite",
-    })),
-  ),
+  AUTH_OIDC_PROVIDERS: JSON.stringify(PLACEHOLDER_PROVIDERS),
 };
+
+/** Keycloak with `keycloak/aios-realm.json`. Untrusted, so its `email_verified` decides who may join. */
+const keycloakProviders = (issuer: string) =>
+  (
+    [
+      ["kc-auto", "Keycloak", "auto.example.com", "auto"],
+      ["kc-invite", "Keycloak guests", "guest.example.com", "invite"],
+    ] as const
+  ).map(([id, label, domain, join]) => ({
+    id,
+    label,
+    issuer,
+    clientId: "aios",
+    clientSecret: "test-only-client-secret",
+    domains: [domain],
+    join,
+  }));
+
+/** The main server's extra variables: Keycloak's providers when `E2E_OIDC_ISSUER` names its realm. */
+async function oidcEnv(): Promise<Record<string, string>> {
+  const issuer = process.env.E2E_OIDC_ISSUER;
+  if (!issuer) {
+    if (process.env.CI) {
+      throw new Error(
+        "E2E_OIDC_ISSUER is unset: CI must run the single sign-on tests against Keycloak",
+      );
+    }
+    return {};
+  }
+  const discovery = `${issuer}/.well-known/openid-configuration`;
+  const answers = () =>
+    fetch(discovery, { signal: AbortSignal.timeout(2000) }).then(
+      (r) => r.ok,
+      () => false,
+    );
+  const deadline = Date.now() + 30_000;
+  while (!(await answers())) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `E2E_OIDC_ISSUER is set but ${discovery} does not answer. Start Keycloak with apps/web/e2e/keycloak/up.sh, or unset E2E_OIDC_ISSUER.`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return {
+    AUTH_OIDC_PROVIDERS: JSON.stringify([
+      ...PLACEHOLDER_PROVIDERS,
+      ...keycloakProviders(issuer),
+    ]),
+  };
+}
 
 type Server = { stop(): Promise<void> };
 
@@ -91,13 +142,14 @@ async function start(
 }
 
 export default async function globalSetup() {
+  const mainEnv = await oidcEnv();
   const dir = await mkdtemp(join(tmpdir(), "aios-e2e-"));
   await seed(dir);
   const mainDb = join(dir, "db");
   // PGlite opens a directory from one process only, so the second server gets a copy.
   await cp(mainDb, join(dir, "db-mail-fails"), { recursive: true });
 
-  let main = await start("main", PORTS.main, mainDb);
+  let main = await start("main", PORTS.main, mainDb, mainEnv);
   const others = await Promise.all([
     start("mail-fails", PORTS.mailFails, join(dir, "db-mail-fails"), {
       SMTP_URL: "smtp://127.0.0.1:1",
@@ -117,7 +169,7 @@ export default async function globalSetup() {
     }
     void main
       .stop()
-      .then(() => start("main", PORTS.main, mainDb))
+      .then(() => start("main", PORTS.main, mainDb, mainEnv))
       .then(
         (s) => {
           main = s;

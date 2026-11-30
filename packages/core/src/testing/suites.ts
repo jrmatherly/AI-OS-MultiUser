@@ -32,11 +32,13 @@ const ids = (r: { rows: { id: string }[] }) =>
   new Set(r.rows.map((row) => row.id));
 
 // bootstrap_state holds no user data, and every caller reads its one row.
+// attempt_counts holds sign-in counters under keyed hashes, and the system
+// context (no user id) is the one that reads and writes them.
 const appTables = sql<{ name: string }>`
   select c.relname as name from pg_class c
   join pg_namespace n on n.oid = c.relnamespace
   where n.nspname = 'app' and c.relkind in ('r', 'p')
-    and c.relname <> 'bootstrap_state' order by 1`;
+    and c.relname not in ('bootstrap_state', 'attempt_counts') order by 1`;
 
 /** Row-level security alone: every query bypasses the policy code. */
 export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {

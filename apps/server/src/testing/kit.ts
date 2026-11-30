@@ -60,7 +60,7 @@ export type Kit = {
   };
   teams: { t1: string; t2: string };
   organizationId: string;
-  /** Feeds `deps.now` only. Better Auth and audit timestamps use the real clock. */
+  /** Feeds `deps.now` and the attempt counters. Better Auth and audit timestamps use the real clock. */
   clock: FakeClock;
   log: { lines: string[]; text(): string };
   /** Records each drop, then passes it to `unlock`. */
@@ -204,6 +204,7 @@ export function makeBareDeps(
     keyBus,
     audit,
     log,
+    now: clock.now,
     ...withMail,
   });
   const deps: ServerDeps = {

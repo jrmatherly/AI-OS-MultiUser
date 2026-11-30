@@ -20,8 +20,26 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      mailpit:
+        image: axllent/mailpit:v1.34.0
+        env:
+          MP_SMTP_AUTH: aios:test-smtp-pass
+          MP_SMTP_REQUIRE_STARTTLS: "true"
+          MP_ENABLE_CHAOS: "true"
+          MP_SMTP_TLS_CERT: sans:localhost
+          MP_SMTP_TLS_KEY: sans:localhost
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       TEST_PG_URL: postgres://postgres:test@localhost:5432/postgres
+      TEST_SMTP_URL: smtp://aios:test-smtp-pass@localhost:1025
+      TEST_MAILPIT_API: http://localhost:8025
     steps:
       - uses: actions/checkout@v7
       - name: Install postgresql-client-18
@@ -45,6 +63,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Not a service: services start before checkout, so the realm file could not be mounted.
+      # Started first so its start-up overlaps the install and build.
+      - name: Start Keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:8180:8080 \
+            -e KC_HOSTNAME=http://127.0.0.1:8180 \
+            -v "$PWD/apps/web/e2e/keycloak/aios-realm.json:/opt/keycloak/data/import/aios-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.8.2 start-dev --import-realm
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -53,4 +79,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm --filter @aios/web exec playwright install --with-deps chromium
+      - name: Wait for Keycloak
+        run: |
+          timeout 180 bash -c 'until curl -fsS http://127.0.0.1:8180/realms/aios/.well-known/openid-configuration >/dev/null; do sleep 2; done' \
+            || { docker logs keycloak 2>&1 | tail -n 80; exit 1; }
       - run: pnpm --filter @aios/web e2e
+        env:
+          E2E_OIDC_ISSUER: http://127.0.0.1:8180/realms/aios

@@ -19,6 +19,39 @@ if ! [[ "$url" =~ ^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?$ ]] || [[ "$
 fi
 # A PUBLIC_URL already in the shell would win over .env inside compose.
 export PUBLIC_URL="$url"
+
+# Addresses or CIDR ranges of proxies in front of this one, separated by spaces. Empty trusts none.
+TRUSTED_PROXIES="$(sed -n 's/^TRUSTED_PROXIES=//p' .env)"
+# Only the first line would be checked below, and Caddy would read them all.
+if [[ "$TRUSTED_PROXIES" == *$'\n'* ]]; then
+  echo "deploy/.env has more than one TRUSTED_PROXIES line. Keep one." >&2
+  exit 1
+fi
+export TRUSTED_PROXIES
+read -ra proxies <<<"$TRUSTED_PROXIES"
+# The odd expansion keeps bash 3.2 (macOS) from calling an empty array unbound.
+for p in ${proxies[@]+"${proxies[@]}"}; do
+  ok=
+  # No leading zeros: Caddy refuses them.
+  if [[ "$p" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(/(0|[1-9][0-9]?))?$ ]]; then
+    ok=1
+    for i in 1 2 3 4; do ((BASH_REMATCH[i] <= 255)) || ok=; done
+    [ -z "${BASH_REMATCH[6]}" ] || ((BASH_REMATCH[6] <= 32)) || ok=
+  elif [[ "$p" =~ ^[0-9A-Fa-f]*:[0-9A-Fa-f:]*:[0-9A-Fa-f]*(/(0|[1-9][0-9]{0,2}))?$ ]]; then
+    ok=1
+    [ -z "${BASH_REMATCH[2]}" ] || ((BASH_REMATCH[2] <= 128)) || ok=
+    # At most one "::" and eight groups.
+    rest="${p%/*}"
+    [[ "$rest" != *:::* && "${rest#*::}" != *::* ]] || ok=
+    colons="${rest//[^:]/}"
+    ((${#colons} <= 7)) || ok=
+  fi
+  if [ -z "$ok" ]; then
+    echo "Set TRUSTED_PROXIES in deploy/.env to addresses or CIDR ranges separated by spaces, such as 10.0.0.5 192.168.1.0/24 fd00::/8, or leave it empty. Not understood: $p" >&2
+    exit 1
+  fi
+done
+
 hostport="${url#https://}"
 host="${hostport%:*}"
 port="${hostport##*:}"

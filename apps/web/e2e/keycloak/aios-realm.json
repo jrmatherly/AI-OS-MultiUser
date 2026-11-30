@@ -1,0 +1,52 @@
+{
+  "realm": "aios",
+  "enabled": true,
+  "sslRequired": "none",
+  "users": [
+    {
+      "username": "alice",
+      "email": "alice@auto.example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Alice",
+      "lastName": "Auto",
+      "credentials": [
+        { "type": "password", "value": "alice-test-pass", "temporary": false }
+      ]
+    },
+    {
+      "username": "bob",
+      "email": "bob@guest.example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Bob",
+      "lastName": "Guest",
+      "credentials": [
+        { "type": "password", "value": "bob-test-pass", "temporary": false }
+      ]
+    },
+    {
+      "username": "carol",
+      "email": "carol@auto.example.com",
+      "emailVerified": false,
+      "enabled": true,
+      "firstName": "Carol",
+      "lastName": "Auto",
+      "credentials": [
+        { "type": "password", "value": "carol-test-pass", "temporary": false }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "aios",
+      "secret": "test-only-client-secret",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://localhost:8787/api/auth/sso/callback/*"],
+      "attributes": { "pkce.code.challenge.method": "S256" }
+    }
+  ]
+}
