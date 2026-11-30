@@ -17,7 +17,7 @@ function sources(dir: string): string[] {
   return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => {
     const path = `${dir}/${e.name}`;
     if (e.isDirectory()) return sources(path);
-    return /\.tsx?$/.test(e.name) ? [path] : [];
+    return /\.[mc]?[tj]sx?$/.test(e.name) ? [path] : [];
   });
 }
 
@@ -34,7 +34,9 @@ it("every package's vitest config builds on vitest.base.ts", () => {
     });
   expect(configs.length).toBeGreaterThanOrEqual(3);
   for (const path of configs) {
-    expect({ [path]: read(path).includes("vitest.base") }).toEqual({
+    expect({
+      [path]: /from "\.\.\/\.\.\/vitest\.base\.js"/.test(read(path)),
+    }).toEqual({
       [path]: true,
     });
   }
@@ -52,7 +54,10 @@ it("test variables are read through testEnv, which refuses to skip in CI", () =>
     .flatMap((p) => sources(`${p}/src`))
     .filter((path) => path !== "packages/core/src/testing/env.ts")
     .filter((path) =>
-      /process\.env\.TEST_|process\.env\[.TEST_/.test(read(path)),
+      // A member or index read, optional chaining included, or a destructuring.
+      /process\.env\??\.?\[?["'`]?TEST_|\{[^}]*\bTEST_[A-Z_]+[^}]*\}\s*=\s*process\.env/.test(
+        read(path),
+      ),
     );
   expect(direct).toEqual([]);
 });

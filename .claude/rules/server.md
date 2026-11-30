@@ -20,8 +20,8 @@ A rule stays here only while something below can fail. When a mistake can no lon
 | A variable that switches a test suite on is read through `testEnv` (`@aios/core/testing`), listed in `TEST_ENV`, and passed by `turbo.json` together with `CI`. | `repo-rules.test.ts`; `testEnv` throws in CI when the variable is missing, so a suite cannot skip there |
 | An auth path that Better Auth limits to 3 requests per window per address gets a ceiling in `rateLimit.customRules` (`apps/server/src/auth/auth.ts`), or a reason in `SHARED_TRIPWIRE`. Behind the proxy one address can be everyone. | "no auth path lets four quick requests from one address block that address" in `apps/server/src/auth/attempt-limits.test.ts` |
 | An endpoint that checks a password is counted per account: add it to `WRONG_PASSWORD` in `auth.ts`. | Tests in `attempt-limits.test.ts` for the paths listed today. Nothing finds a new password-checking path: read `disabledPaths` and the plugin's endpoints when enabling one |
-| Agent worktrees go under `.claude/worktrees/`, which git and so Biome ignore. | `.gitignore`; `pnpm lint` passes with a worktree present |
-| The skill mirror `.agents/skills/` is generated, never edited. | Hooks in `.claude/settings.json` (Claude Code only); `bash scripts/sync-codex-skills.sh` reports drift |
+| Agent worktrees go under `.claude/worktrees/`, which git and so Biome ignore. | `.gitignore`. Nothing checks the line stays: without it `pnpm lint` fails the next time a worktree exists |
+| The skill mirror `.agents/skills/` is generated, never edited. | Hooks in `.claude/settings.json` (Claude Code only). `bash scripts/sync-codex-skills.sh` overwrites the mirror, so `git status --short .agents` after it shows any drift |
 
 ## Judgment calls nothing enforces
 

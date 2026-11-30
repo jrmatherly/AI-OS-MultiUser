@@ -257,16 +257,6 @@ export function createAuth(deps: {
         },
       }),
     },
-    ...(mail && {
-      emailVerification: {
-        sendVerificationEmail: ({ user, url }) =>
-          mail.send({
-            to: user.email,
-            subject: "Verify your email address",
-            text: `Open this link to verify your email address:\n\n${url}`,
-          }),
-      },
-    }),
     user: {
       additionalFields: {
         mustChangePassword: {
