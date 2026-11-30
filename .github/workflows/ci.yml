@@ -20,8 +20,26 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      mailpit:
+        image: axllent/mailpit:v1.34.0
+        env:
+          MP_SMTP_AUTH: aios:test-smtp-pass
+          MP_SMTP_REQUIRE_STARTTLS: "true"
+          MP_ENABLE_CHAOS: "true"
+          MP_SMTP_TLS_CERT: sans:localhost
+          MP_SMTP_TLS_KEY: sans:localhost
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       TEST_PG_URL: postgres://postgres:test@localhost:5432/postgres
+      TEST_SMTP_URL: smtp://aios:test-smtp-pass@localhost:1025
+      TEST_MAILPIT_API: http://localhost:8025
     steps:
       - uses: actions/checkout@v7
       - name: Install postgresql-client-18
