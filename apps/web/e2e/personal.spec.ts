@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
-import { unzipSync } from "fflate";
+import type { Page, Route } from "@playwright/test";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { PRIVACY_SENTENCE } from "../src/copy";
+import { KDF_DEFAULT } from "../src/crypto/kdf";
 import { openRecoveryCode } from "../src/crypto/keys";
 import { expect, type RecordedRequest, test } from "./fixtures";
 
@@ -10,6 +11,7 @@ const PASSPHRASE = "violet harbour lantern 42";
 const NEW_PASSPHRASE = "quiet orchard compass 17";
 const NO_WAY_BACK =
   "Without your passphrase or a recovery code, these notes cannot be recovered. Nothing has been deleted.";
+const UNSEEN_CODES = "The recovery codes on file may not be ones you have.";
 
 const h1 = (page: Page, name: string) =>
   page.getByRole("heading", { level: 1, name, exact: true });
@@ -46,6 +48,33 @@ async function unlock(page: Page, passphrase = PASSPHRASE) {
 
 const to = (path: string) => (r: RecordedRequest) =>
   new URL(r.url).pathname === path;
+
+const isTake = (r: RecordedRequest) =>
+  /\/api\/personal\/recovery\/\d$/.test(r.url);
+
+async function status(page: Page) {
+  return (await (await page.request.get("/api/personal/status")).json()) as {
+    unlocked: boolean;
+    recoveryCodesLeft: number;
+  };
+}
+
+/** The recovery form on the unlock page: the code and the new passphrase together. */
+async function recover(page: Page, code: string) {
+  const form = page.getByRole("region", { name: "Forgot your passphrase?" });
+  await form.getByLabel("Recovery code").fill(code);
+  await form.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
+  await form.getByLabel("Type it again").fill(NEW_PASSPHRASE);
+  await form
+    .getByRole("button", { name: "Unlock with a recovery code" })
+    .click();
+}
+
+/** A request that reaches the server, whose answer the page never gets. */
+const dropAnswer = async (route: Route) => {
+  await route.fetch();
+  await route.abort();
+};
 
 test("set up, see the codes once, confirm one, write a note, lock, unlock, read it", async ({
   page,
@@ -152,10 +181,34 @@ test("the passphrase and recovery codes never leave the browser", async ({
 
 test("after unlock, no web storage and no cookie holds the key", async ({
   page,
-  personalUser: _,
+  personalUser,
   requests,
 }) => {
-  await setUp(page);
+  const webStorage = () =>
+    page.evaluate(() =>
+      JSON.stringify([
+        { ...localStorage },
+        { ...sessionStorage },
+        document.cookie,
+      ]),
+    );
+  await page.goto("/personal");
+  await page.getByLabel("New passphrase").fill(PASSPHRASE);
+  await page.getByLabel("Type it again").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Set up" }).click();
+  const shown = page
+    .getByRole("list", { name: "Recovery codes" })
+    .getByRole("listitem");
+  await expect(shown).toHaveCount(8);
+  const codes = await shown.allTextContents();
+  // While the codes are on screen, the only entry is the flag that they are unseen.
+  const whileShown = await webStorage();
+  expect(
+    Object.entries(await page.evaluate(() => ({ ...localStorage }))),
+  ).toEqual([[expect.stringContaining(personalUser.id), "1"]]);
+  await page.getByLabel("Type one of the codes").fill(codes[0] as string);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(h1(page, "Personal")).toBeVisible();
   await lock(page);
   await unlock(page);
   const keys = requests
@@ -171,16 +224,12 @@ test("after unlock, no web storage and no cookie holds the key", async ({
     Buffer.from(key, "base64").toString("hex"),
     Buffer.from(key, "base64").toString("base64url"),
     PASSPHRASE,
+    ...codes.flatMap((c) => [c, c.replaceAll("-", ""), c.toLowerCase()]),
   ];
-  const storage = await page.evaluate(() =>
-    JSON.stringify([
-      { ...localStorage },
-      { ...sessionStorage },
-      document.cookie,
-    ]),
-  );
+  const storage = await webStorage();
   const cookies = JSON.stringify(await page.context().cookies());
   for (const f of forms) {
+    expect(whileShown).not.toContain(f);
     expect(storage).not.toContain(f);
     expect(cookies).not.toContain(f);
     expect(page.url()).not.toContain(f);
@@ -217,6 +266,23 @@ test("a server that returns weak KDF parameters is refused by the client", async
     expect(requests.filter(to("/api/personal/unlock"))).toHaveLength(before);
     await page.unroute("**/api/personal/key-material");
   }
+  // Settings that are missing, null or not an object at all.
+  for (const kdfParams of [undefined, null, "65536"]) {
+    await page.reload();
+    await page.route("**/api/personal/key-material", async (route) => {
+      const response = await route.fetch();
+      const m = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({ response, json: { ...m, kdfParams } });
+    });
+    const before = requests.filter(to("/api/personal/unlock")).length;
+    await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expect(page.getByRole("alert"), String(kdfParams)).toContainText(
+      "This server sent unsafe settings",
+    );
+    expect(requests.filter(to("/api/personal/unlock"))).toHaveLength(before);
+    await page.unroute("**/api/personal/key-material");
+  }
 });
 
 test("a restart while editing asks for the passphrase and then saves the typed text", async ({
@@ -247,7 +313,61 @@ test("a restart while editing asks for the passphrase and then saves the typed t
   expect(listed.notes.map((n) => n.path)).toEqual(["restart.md"]);
 });
 
-test("a recovery code unlocks, then forces a new passphrase", async ({
+test("an existing note saved after a restart asks for the passphrase and keeps the typed text", async ({
+  page,
+  personalUser: _,
+  restartServer,
+}) => {
+  await setUp(page);
+  await page.getByRole("link", { name: "New note" }).click();
+  await page.getByLabel("Path").fill("existing.md");
+  await page.getByLabel("Title").fill("Existing");
+  await page.getByLabel("Body").fill("the first text");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(h1(page, "Existing")).toBeVisible();
+  await page.getByRole("link", { name: "Edit" }).click();
+  await page.getByLabel("Body").fill("typed after the lock");
+  await restartServer();
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await expect(page.getByRole("alert")).toContainText(
+    "Your text is still here",
+  );
+  await expect(page.getByLabel("Body")).toHaveValue("typed after the lock");
+  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Unlock and save" }).click();
+  await expect(h1(page, "Existing")).toBeVisible();
+  await expect(page.getByText("typed after the lock")).toBeVisible();
+});
+
+test("a note opened from the list after a restart asks for the passphrase, then shows the note", async ({
+  page,
+  personalUser: _,
+  restartServer,
+  baseURL,
+}) => {
+  await setUp(page);
+  const created = await page.request.post("/api/notes", {
+    data: {
+      scope: "personal",
+      path: "opened.md",
+      title: "Opened",
+      body: "a note behind the lock",
+    },
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(created.status()).toBe(201);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Opened" })).toBeVisible();
+  await restartServer();
+  await page.getByRole("link", { name: "Opened" }).click();
+  await expect(h1(page, "Unlock your personal space")).toBeVisible();
+  await unlock(page);
+  await expect(h1(page, "Opened")).toBeVisible();
+  await expect(page.getByText("a note behind the lock")).toBeVisible();
+});
+
+test("a recovery code and a new passphrase unlock together, the passphrase saved first", async ({
   page,
   personalUser: _,
   requests,
@@ -259,35 +379,124 @@ test("a recovery code unlocks, then forces a new passphrase", async ({
     .fill("not my passphrase at all");
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(page.getByRole("alert")).toBeVisible();
-  // The fifth code: the page tries the slots in turn, and a wrong slot burns nothing.
-  await page.getByLabel("Recovery code").fill(codes[4] as string);
-  await page
+
+  // A weak new passphrase is refused before the code is sent.
+  const form = page.getByRole("region", { name: "Forgot your passphrase?" });
+  await form.getByLabel("Recovery code").fill(codes[4] as string);
+  await form.getByLabel("New passphrase").fill("short one");
+  await form.getByLabel("Type it again").fill("short one");
+  await form
     .getByRole("button", { name: "Unlock with a recovery code" })
     .click();
-  await expect(h1(page, "Choose a new passphrase")).toBeVisible();
-  // The wrong passphrase's message does not follow onto the new form.
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(h1(page, "Personal")).toHaveCount(0);
-  const status = async () =>
-    (await (await page.request.get("/api/personal/status")).json()) as {
-      unlocked: boolean;
-      recoveryCodesLeft: number;
-    };
-  expect(await status()).toMatchObject({
+  await expect(form.getByRole("alert")).toHaveText(
+    "Use at least 14 characters.",
+  );
+  expect(requests.filter(isTake)).toEqual([]);
+
+  // The fifth code: the page tries the slots in turn, and a wrong slot burns nothing.
+  await recover(page, codes[4] as string);
+  await expect(h1(page, "Personal")).toBeVisible();
+  expect(requests.filter(isTake).map((r) => r.url.slice(-1))).toEqual([
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+  ]);
+  // No unlock, so no notes, before the new passphrase is stored.
+  const order = requests
+    .map((r) => new URL(r.url).pathname)
+    .filter((p) =>
+      ["/api/personal/passphrase", "/api/personal/unlock"].includes(p),
+    );
+  expect(order.slice(-2)).toEqual([
+    "/api/personal/passphrase",
+    "/api/personal/unlock",
+  ]);
+  expect(await status(page)).toMatchObject({
     unlocked: true,
     recoveryCodesLeft: 7,
   });
-  expect(
-    requests
-      .filter((r) => /\/api\/personal\/recovery\/\d$/.test(r.url))
-      .map((r) => r.url.slice(-1)),
-  ).toEqual(["0", "1", "2", "3", "4"]);
 
+  await lock(page);
+  await unlock(page, NEW_PASSPHRASE);
+});
+
+test("a reload after a recovery code is taken leaves the new passphrase working", async ({
+  page,
+  personalUser: _,
+}) => {
+  const codes = await setUp(page);
+  await lock(page);
+  await page.route("**/api/personal/unlock", (r) => r.abort());
+  await recover(page, codes[0] as string);
+  await expect(page.getByRole("alert")).toContainText(
+    "The server could not be reached",
+  );
+  await page.unroute("**/api/personal/unlock");
+  await page.reload();
+  await expect(h1(page, "Unlock your personal space")).toBeVisible();
+  expect(await status(page)).toMatchObject({
+    unlocked: false,
+    recoveryCodesLeft: 7,
+  });
+  await unlock(page, NEW_PASSPHRASE);
+  await expect(h1(page, "Personal")).toBeVisible();
+});
+
+test("an unlock that fails after a recovery code is taken is retried without another take", async ({
+  page,
+  personalUser: _,
+  requests,
+}) => {
+  const codes = await setUp(page);
+  await lock(page);
+  let failed = false;
+  await page.route("**/api/personal/unlock", (r) => {
+    if (failed) return r.continue();
+    failed = true;
+    return r.abort();
+  });
+  await recover(page, codes[1] as string);
+  await expect(page.getByRole("alert")).toContainText(
+    "The server could not be reached",
+  );
+  await expect(h1(page, "Finish with your recovery code")).toBeFocused();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(h1(page, "Personal")).toBeVisible();
+  expect(requests.filter(isTake).map((r) => r.url.slice(-1))).toEqual([
+    "0",
+    "1",
+  ]);
+  expect(await status(page)).toMatchObject({
+    unlocked: true,
+    recoveryCodesLeft: 7,
+  });
+  await lock(page);
+  await unlock(page, NEW_PASSPHRASE);
+});
+
+test("a passphrase save that fails after a recovery code is taken is retried", async ({
+  page,
+  personalUser: _,
+  requests,
+}) => {
+  const codes = await setUp(page);
+  await lock(page);
+  let failed = false;
+  await page.route("**/api/personal/passphrase", (r) => {
+    if (failed) return r.continue();
+    failed = true;
+    return r.abort();
+  });
+  await recover(page, codes[0] as string);
+  await expect(page.getByRole("alert")).toBeVisible();
   await page.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
   await page.getByLabel("Type it again").fill(NEW_PASSPHRASE);
   await page.getByRole("button", { name: "Save passphrase" }).click();
   await expect(h1(page, "Personal")).toBeVisible();
-
+  expect(requests.filter(isTake)).toHaveLength(1);
+  expect(await status(page)).toMatchObject({ recoveryCodesLeft: 7 });
   await lock(page);
   await unlock(page, NEW_PASSPHRASE);
 });
@@ -372,8 +581,13 @@ test("exporting personal notes asks for the passphrase again and downloads a zip
 test("settings change the passphrase, make new codes and replace the key, and the notes still open", async ({
   page,
   personalUser: _,
+  requests,
 }) => {
+  // The server allows 10 key-material reads per 10 minutes. Each flow's reads are counted.
+  const keyMaterial = () =>
+    requests.filter(to("/api/personal/key-material")).length;
   await setUp(page);
+  expect(keyMaterial(), "setup").toBe(1);
   await page.getByRole("link", { name: "New note" }).click();
   await page.getByLabel("Path").fill("rotated.md");
   await page.getByLabel("Title").fill("Rotated");
@@ -390,6 +604,7 @@ test("settings change the passphrase, make new codes and replace the key, and th
   await expect(change.getByRole("status")).toHaveText(
     "Your passphrase is changed.",
   );
+  expect(keyMaterial(), "change: open, then read back").toBe(3);
 
   const codes = page.getByRole("region", { name: "Make new recovery codes" });
   await codes.getByLabel("Passphrase", { exact: true }).fill(NEW_PASSPHRASE);
@@ -405,6 +620,7 @@ test("settings change the passphrase, make new codes and replace the key, and th
   await expect(codes.getByRole("status")).toHaveText(
     "Your new codes are saved.",
   );
+  expect(keyMaterial(), "new codes").toBe(4);
 
   const rotate = page.getByRole("region", { name: "Replace your key" });
   await rotate.getByLabel("Passphrase", { exact: true }).fill(NEW_PASSPHRASE);
@@ -420,15 +636,243 @@ test("settings change the passphrase, make new codes and replace the key, and th
   await expect(rotate.getByRole("status")).toHaveText(
     "Your key is replaced and your new codes are saved.",
   );
+  // The rotation unlocks with the key it made, not with a second read.
+  expect(keyMaterial(), "rotate").toBe(5);
 
   await lock(page);
   await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("does not open");
   await unlock(page, NEW_PASSPHRASE);
+  // Two ordinary unlocks on top, and still under the limit.
+  expect(keyMaterial()).toBe(7);
   await page.getByRole("link", { name: "Notes", exact: true }).click();
   await page.getByRole("link", { name: "Rotated" }).click();
   await expect(page.getByText("still readable after rotation")).toBeVisible();
+});
+
+test("a reload on the setup codes screen leaves a notice until new codes are typed back", async ({
+  page,
+  personalUser: _,
+}) => {
+  await page.goto("/personal");
+  await page.getByLabel("New passphrase").fill(PASSPHRASE);
+  await page.getByLabel("Type it again").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Set up" }).click();
+  await expect(
+    page.getByRole("list", { name: "Recovery codes" }).getByRole("listitem"),
+  ).toHaveCount(8);
+  await page.reload();
+  await expect(h1(page, "Personal")).toBeVisible();
+  await expect(page.getByText(UNSEEN_CODES)).toBeVisible();
+  await lock(page);
+  await expect(page.getByText(UNSEEN_CODES)).toBeVisible();
+  await unlock(page);
+
+  await page.getByRole("link", { name: "Make new codes" }).click();
+  await expect(h1(page, "Personal settings")).toBeVisible();
+  const codes = page.getByRole("region", { name: "Make new recovery codes" });
+  await codes.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await codes.getByRole("button", { name: "Make new codes" }).click();
+  const fresh = codes
+    .getByRole("list", { name: "Recovery codes" })
+    .getByRole("listitem");
+  await expect(fresh).toHaveCount(8);
+  await codes
+    .getByLabel("Type one of the codes")
+    .fill((await fresh.nth(3).textContent()) as string);
+  await codes.getByRole("button", { name: "Continue" }).click();
+  await expect(codes.getByRole("status")).toHaveText(
+    "Your new codes are saved.",
+  );
+  await expect(page.getByText(UNSEEN_CODES)).toHaveCount(0);
+  await page.reload();
+  await expect(h1(page, "Personal settings")).toBeVisible();
+  await expect(page.getByText(UNSEEN_CODES)).toHaveCount(0);
+});
+
+test("new codes whose answer is lost leave the notice", async ({
+  page,
+  personalUser: _,
+}) => {
+  await setUp(page);
+  await expect(page.getByText(UNSEEN_CODES)).toHaveCount(0);
+  await page.goto("/personal/settings");
+  await page.route("**/api/personal/recovery", dropAnswer);
+  const codes = page.getByRole("region", { name: "Make new recovery codes" });
+  await codes.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await codes.getByRole("button", { name: "Make new codes" }).click();
+  await expect(codes.getByRole("alert")).toContainText(
+    "The server could not be reached",
+  );
+  await expect(page.getByText(UNSEEN_CODES)).toBeVisible();
+});
+
+test("a rotation that meets the key-material limit after its commit still unlocks and shows the codes", async ({
+  page,
+  personalUser: _,
+  requests,
+}) => {
+  await setUp(page);
+  await page.goto("/personal/settings");
+  const limited = {
+    status: 429,
+    json: {
+      error: {
+        code: "RATE_LIMITED",
+        message: "Too many requests for the key material. Try again later.",
+      },
+    },
+  };
+  await page.route("**/api/personal/key-material", (r) =>
+    requests.some(to("/api/personal/rotate"))
+      ? r.fulfill(limited)
+      : r.continue(),
+  );
+  const rotate = page.getByRole("region", { name: "Replace your key" });
+  const rotateOnce = async (last: boolean) => {
+    await rotate.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await rotate.getByRole("button", { name: "Replace key" }).click();
+    const shown = rotate
+      .getByRole("list", { name: "Recovery codes" })
+      .getByRole("listitem");
+    await expect(shown).toHaveCount(8);
+    expect(await status(page)).toMatchObject({ unlocked: true });
+    if (!last) {
+      await rotate
+        .getByLabel("Type one of the codes")
+        .fill((await shown.first().textContent()) as string);
+      await rotate.getByRole("button", { name: "Continue" }).click();
+    }
+  };
+  await rotateOnce(false);
+  // Once more with the answer lost after the commit: the page must learn of the commit without the key material.
+  await page.unroute("**/api/personal/key-material");
+  await page.route("**/api/personal/rotate", dropAnswer);
+  await page.route("**/api/personal/key-material", (r) =>
+    requests.filter(to("/api/personal/rotate")).length > 1
+      ? r.fulfill(limited)
+      : r.continue(),
+  );
+  await rotateOnce(true);
+});
+
+test("a passphrase change whose answer is lost says which passphrase opens the space", async ({
+  page,
+  personalUser: _,
+}) => {
+  await setUp(page);
+  await page.goto("/personal/settings");
+  const change = page.getByRole("region", { name: "Change your passphrase" });
+  const changeTo = async (next: string) => {
+    await change.getByLabel("Current passphrase").fill(PASSPHRASE);
+    await change.getByLabel("New passphrase").fill(next);
+    await change.getByLabel("Type it again").fill(next);
+    await change.getByRole("button", { name: "Change passphrase" }).click();
+  };
+  // Lost before the server saw it: nothing changed.
+  await page.route("**/api/personal/passphrase", (r) => r.abort());
+  await changeTo("never stored passphrase 9");
+  await expect(change.getByRole("alert")).toHaveText(
+    "Your passphrase is not changed. Your current passphrase still opens your personal space.",
+  );
+  await page.unroute("**/api/personal/passphrase");
+  // Lost after the server stored it: the new one opens.
+  await page.route("**/api/personal/passphrase", dropAnswer);
+  await changeTo(NEW_PASSPHRASE);
+  await expect(change.getByRole("status")).toHaveText(
+    "Your passphrase is changed.",
+  );
+  await lock(page);
+  await unlock(page, NEW_PASSPHRASE);
+});
+
+test("an import while locked goes to the unlock page", async ({
+  page,
+  personalUser: _,
+  baseURL,
+}) => {
+  await setUp(page);
+  await page.goto("/personal/transfer");
+  await expect(h1(page, "Import and export")).toBeVisible();
+  const locked = await page.request.post("/api/personal/lock", {
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(locked.status()).toBe(204);
+  await page.getByLabel("Zip file").setInputFiles({
+    name: "notes.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(zipSync({ "imported.md": strToU8("# Imported") })),
+  });
+  await page.getByRole("button", { name: "Import" }).click();
+  await expect(h1(page, "Unlock your personal space")).toBeVisible();
+  await unlock(page);
+  await expect(h1(page, "Import and export")).toBeVisible();
+});
+
+test("focus moves to the heading of each new personal screen", async ({
+  page,
+  personalUser: _,
+}) => {
+  await page.goto("/personal");
+  await page.getByLabel("New passphrase").fill(PASSPHRASE);
+  await page.getByLabel("Type it again").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Set up" }).click();
+  await expect(h1(page, "Save your recovery codes")).toBeFocused();
+  const first = await page
+    .getByRole("list", { name: "Recovery codes" })
+    .getByRole("listitem")
+    .first()
+    .textContent();
+  await page.getByLabel("Type one of the codes").fill(first as string);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(h1(page, "Personal")).toBeFocused();
+  await lock(page);
+  await expect(h1(page, "Unlock your personal space")).toBeFocused();
+});
+
+test("new wraps use the default key derivation settings", async ({
+  page,
+  personalUser: _,
+  requests,
+}) => {
+  await setUp(page);
+  await page.goto("/personal/settings");
+  const change = page.getByRole("region", { name: "Change your passphrase" });
+  await change.getByLabel("Current passphrase").fill(PASSPHRASE);
+  await change.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
+  await change.getByLabel("Type it again").fill(NEW_PASSPHRASE);
+  await change.getByRole("button", { name: "Change passphrase" }).click();
+  await expect(change.getByRole("status")).toHaveText(
+    "Your passphrase is changed.",
+  );
+  for (const path of ["/api/personal/setup", "/api/personal/passphrase"]) {
+    const sent = requests.filter(to(path));
+    expect(sent, path).toHaveLength(1);
+    const body = JSON.parse(sent[0]?.body ?? "{}") as {
+      kdfParams: unknown;
+      kdfSalt: string;
+    };
+    expect(body.kdfParams, path).toEqual(KDF_DEFAULT);
+    expect(Buffer.from(body.kdfSalt, "base64"), path).toHaveLength(16);
+  }
+});
+
+test("a weak new passphrase shows the rule and sends nothing", async ({
+  page,
+  personalUser: _,
+  requests,
+}) => {
+  await page.goto("/personal");
+  await expect(h1(page, "Set up your personal space")).toBeVisible();
+  const before = requests.length;
+  await page.getByLabel("New passphrase").fill("short one");
+  await page.getByLabel("Type it again").fill("short one");
+  await page.getByRole("button", { name: "Set up" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Use at least 14 characters.",
+  );
+  expect(requests.slice(before).map((r) => r.url)).toEqual([]);
 });
 
 test("over plain HTTP on a non-local address the page explains that a secure connection is needed", async ({

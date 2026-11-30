@@ -42,6 +42,8 @@ export async function deriveKek(
   salt: Uint8Array,
   params: KdfParams,
 ): Promise<CryptoKey> {
+  // Settings from the server may be missing or not an object at all.
+  if (typeof params !== "object" || params === null) throw new WeakKdfError();
   // Read once, so a getter cannot pass the check and then derive with less.
   const { memoryKiB, iterations, parallelism } = params;
   assertKdfParams({ memoryKiB, iterations, parallelism });

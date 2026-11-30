@@ -305,6 +305,11 @@ nav.personal {
   border-bottom: 1px solid var(--border);
 }
 
+/* Above any page's main, so it keeps its own side gutter. */
+.notice.unseen {
+  margin: 1rem;
+}
+
 nav.personal p {
   margin: 0;
   font-weight: 600;

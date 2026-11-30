@@ -1,9 +1,9 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useContext, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api, errorMessage, send } from "../api/client";
 import { PRIVACY_SENTENCE } from "../copy";
 import { canWrite, scopeName, scopePath, useScope } from "../notes";
-import { b64, openWithPassphrase } from "../personal";
+import { b64, openWithPassphrase, Relock } from "../personal";
 import { NotFound } from "./NotFound";
 import { KeyForm, PassphraseField } from "./PersonalUnlock";
 import { useMe } from "./Shell";
@@ -58,6 +58,7 @@ function importError(e: unknown): string {
 export function Transfer() {
   const me = useMe();
   const scope = useScope();
+  const relock = useContext(Relock);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [importing, setImporting] = useState(false);
   const [importFailed, setImportFailed] = useState<string | null>(null);
@@ -78,7 +79,8 @@ export function Transfer() {
         await api<ImportResult>("/api/import", { method: "POST", body: form }),
       );
     } catch (err) {
-      setImportFailed(importError(err));
+      if (err instanceof ApiError && err.status === 423) relock();
+      else setImportFailed(importError(err));
     } finally {
       setImporting(false);
     }

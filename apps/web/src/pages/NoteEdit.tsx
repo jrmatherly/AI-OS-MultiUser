@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { Markdown } from "../markdown/Markdown";
 import { canWrite, type Note, notePath, type Scope, useScope } from "../notes";
-import { unlock } from "../personal";
+import { lockedOut, unlock } from "../personal";
 import { NoteViewLoading, useNote } from "./NoteView";
 import { NotFound } from "./NotFound";
 import { KeyForm, PassphraseField } from "./PersonalUnlock";
@@ -68,7 +68,7 @@ function Editor(props: { scope: Scope } | { note: Note }) {
       if (e instanceof ApiError && e.code === "STALE_REVISION") {
         setNewer((e.body as { current: Note }).current);
         setShowNewer(false);
-      } else if (e instanceof ApiError && e.status === 423) {
+      } else if (await lockedOut(e, note?.scope === "personal")) {
         setLocked(true);
       } else {
         setError(errorMessage(e));

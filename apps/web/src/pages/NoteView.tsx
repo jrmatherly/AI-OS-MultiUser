@@ -9,8 +9,9 @@ import {
   noteScope,
   scopeName,
   scopePath,
+  useScope,
 } from "../notes";
-import { Relock } from "../personal";
+import { lockedOut, Relock } from "../personal";
 import { NotFound } from "./NotFound";
 import { useMe } from "./Shell";
 
@@ -20,17 +21,20 @@ export function useNote(): [Note | null | "missing", string | null] {
   const [note, setNote] = useState<Note | null | "missing">(null);
   const [error, setError] = useState<string | null>(null);
   const relock = useContext(Relock);
+  const personal = useScope().scope === "personal";
   useEffect(() => {
     setNote(null);
     setError(null);
-    api<Note>(`/api/notes/${encodeURIComponent(id)}`).then(setNote, (e) =>
-      e instanceof ApiError && e.status === 404
-        ? setNote("missing")
-        : e instanceof ApiError && e.status === 423
+    api<Note>(`/api/notes/${encodeURIComponent(id)}`).then(
+      setNote,
+      async (e) =>
+        (await lockedOut(e, personal))
           ? relock()
-          : setError(errorMessage(e)),
+          : e instanceof ApiError && e.status === 404
+            ? setNote("missing")
+            : setError(errorMessage(e)),
     );
-  }, [id, relock]);
+  }, [id, relock, personal]);
   return [note, error];
 }
 

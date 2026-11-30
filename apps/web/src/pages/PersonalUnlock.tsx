@@ -10,16 +10,27 @@ import { PRIVACY_SENTENCE } from "../copy";
 import type { Bytes } from "../crypto/keys";
 import {
   chosenPassphrase,
+  openWithCode,
   personalError,
   type Status,
+  sendKey,
   setPassphrase,
   unlock,
-  unlockWithCode,
 } from "../personal";
 import { useMe } from "./Shell";
 
 export const NO_WAY_BACK =
   "Without your passphrase or a recovery code, these notes cannot be recovered. Nothing has been deleted.";
+
+/**
+ * The ref of a personal screen's heading, with `tabIndex={-1}`: focuses it
+ * when the screen appears, so a screen reader starts there. Screens that
+ * replace each other in one place key their headings apart, or React keeps
+ * the old element and this never runs.
+ */
+export const focusOnMount = (heading: HTMLElement | null) => {
+  heading?.focus();
+};
 
 /** Decorative: it always stands beside its words. */
 export function LockIcon() {
@@ -134,13 +145,21 @@ export function NewPassphraseFields() {
   );
 }
 
-/** The passphrase, or a recovery code and then a new passphrase before anything else. */
+/**
+ * The passphrase, or a recovery code with a new passphrase. The code's key
+ * stores the new passphrase before it unlocks, so no note shows first and a
+ * reload after that finds the new passphrase working.
+ */
 export function PersonalUnlock(props: { status: Status; onUnlocked(): void }) {
   const me = useMe();
   const heading = useId();
-  // The key a recovery code opened, kept only until the new passphrase is saved.
+  // The key a spent recovery code opened, kept until the session is unlocked.
   const recovered = useRef<Bytes | null>(null);
-  const [mustChoose, setMustChoose] = useState(false);
+  // Set when a step after the take failed: what failed, and whether the new passphrase is stored.
+  const [unfinished, setUnfinished] = useState<{
+    saved: boolean;
+    error: string;
+  } | null>(null);
   useEffect(
     () => () => {
       recovered.current?.fill(0);
@@ -148,28 +167,51 @@ export function PersonalUnlock(props: { status: Status; onUnlocked(): void }) {
     [],
   );
 
-  if (mustChoose) {
+  /** Saves `passphrase` unless it is null (saved already), then unlocks. A failure keeps the key for another try. */
+  async function finish(passphrase: string | null) {
+    const dek = recovered.current as Bytes;
+    let saved = passphrase === null;
+    try {
+      if (passphrase !== null) {
+        await setPassphrase(passphrase, dek);
+        saved = true;
+      }
+      await sendKey(dek);
+    } catch (e) {
+      setUnfinished({ saved, error: personalError(e) });
+      return;
+    }
+    dek.fill(0);
+    recovered.current = null;
+    props.onUnlocked();
+  }
+
+  if (unfinished !== null) {
     return (
       <main className="narrow">
-        <h1>Choose a new passphrase</h1>
+        <h1 key="finish" tabIndex={-1} ref={focusOnMount}>
+          Finish with your recovery code
+        </h1>
         <p>
-          Your recovery code opened your personal space and cannot be used
-          again. Choose a new passphrase before you go on.
+          Your recovery code is used and cannot be used again. Stay on this page
+          to finish.{" "}
+          {unfinished.saved
+            ? "Your new passphrase is saved, and opens your personal space from now on."
+            : "Enter your new passphrase again to save it."}
+        </p>
+        <p role="alert" className="error">
+          {unfinished.error}
         </p>
         <KeyForm
-          // Its own form, not the unlock form's state with that form's error.
-          key="choose"
-          submit="Save passphrase"
-          wait="Saving your new passphrase. This takes a few seconds."
-          onSubmit={async (form) => {
-            const dek = recovered.current as Bytes;
-            await setPassphrase(chosenPassphrase(form, me.user.email), dek);
-            dek.fill(0);
-            recovered.current = null;
-            props.onUnlocked();
-          }}
+          submit={unfinished.saved ? "Try again" : "Save passphrase"}
+          wait="Saving your new passphrase and opening your personal space."
+          onSubmit={(form) =>
+            finish(
+              unfinished.saved ? null : chosenPassphrase(form, me.user.email),
+            )
+          }
         >
-          <NewPassphraseFields />
+          {!unfinished.saved && <NewPassphraseFields />}
         </KeyForm>
       </main>
     );
@@ -178,7 +220,9 @@ export function PersonalUnlock(props: { status: Status; onUnlocked(): void }) {
   const left = props.status.recoveryCodesLeft;
   return (
     <main className="narrow">
-      <h1>Unlock your personal space</h1>
+      <h1 key="unlock" tabIndex={-1} ref={focusOnMount}>
+        Unlock your personal space
+      </h1>
       <p>{PRIVACY_SENTENCE}</p>
       <KeyForm
         submit="Unlock"
@@ -199,17 +243,19 @@ export function PersonalUnlock(props: { status: Status; onUnlocked(): void }) {
           <>
             <p>
               {left === 1 ? "1 recovery code is" : `${left} recovery codes are`}{" "}
-              left. Each works once, and you choose a new passphrase after.
+              left. Each works once, and you choose a new passphrase with it.
             </p>
             <KeyForm
               submit="Unlock with a recovery code"
-              wait="Checking the code."
+              wait="Checking the code and saving your new passphrase. This takes a few seconds."
               onSubmit={async (form) => {
-                recovered.current = await unlockWithCode(
+                // Checked before the code is sent, since sending it spends it.
+                const next = chosenPassphrase(form, me.user.email);
+                recovered.current = await openWithCode(
                   String(form.get("code")),
                   me.user.id,
                 );
-                setMustChoose(true);
+                await finish(next);
               }}
             >
               <label>
@@ -221,6 +267,7 @@ export function PersonalUnlock(props: { status: Status; onUnlocked(): void }) {
                   required
                 />
               </label>
+              <NewPassphraseFields />
             </KeyForm>
           </>
         )}

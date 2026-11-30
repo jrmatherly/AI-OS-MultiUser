@@ -8,6 +8,7 @@ import {
 } from "../personal";
 import { RecoveryCodes } from "./PersonalSetup";
 import {
+  focusOnMount,
   KeyForm,
   NewPassphraseFields,
   PassphraseField,
@@ -42,13 +43,18 @@ function CodesSection(props: {
           <PassphraseField />
         </KeyForm>
       ) : (
-        <RecoveryCodes
-          codes={codes}
-          onConfirmed={() => {
-            setCodes(null);
-            setSaved(true);
-          }}
-        />
+        <>
+          <h3 tabIndex={-1} ref={focusOnMount}>
+            Save your new codes
+          </h3>
+          <RecoveryCodes
+            codes={codes}
+            onConfirmed={() => {
+              setCodes(null);
+              setSaved(true);
+            }}
+          />
+        </>
       )}
       {saved && <p role="status">{props.done}</p>}
     </section>
@@ -64,7 +70,9 @@ export function PersonalSettings() {
 
   return (
     <main className="wide">
-      <h1>Personal settings</h1>
+      <h1 tabIndex={-1} ref={focusOnMount}>
+        Personal settings
+      </h1>
 
       <section aria-labelledby={change}>
         <h2 id={change}>Change your passphrase</h2>

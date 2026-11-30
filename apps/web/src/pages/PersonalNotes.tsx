@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet } from "react-router";
 import { api, post } from "../api/client";
-import { personalError, Relock, type Status } from "../personal";
+import {
+  personalError,
+  Relock,
+  type Status,
+  useUnseenCodes,
+} from "../personal";
 import { PersonalSetup } from "./PersonalSetup";
 import { LockIcon, PersonalUnlock } from "./PersonalUnlock";
 import { useMe } from "./Shell";
@@ -12,6 +17,7 @@ import { useMe } from "./Shell";
  */
 export function PersonalNotes() {
   const me = useMe();
+  const unseen = useUnseenCodes(me.user.id);
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,6 +68,15 @@ export function PersonalNotes() {
           </p>
         )}
       </nav>
+      {unseen && status?.configured === true && (
+        <div className="notice unseen">
+          <p>
+            The recovery codes on file may not be ones you have.{" "}
+            <Link to="/personal/settings">Make new codes</Link>, and type one
+            back when they are shown.
+          </p>
+        </div>
+      )}
       {status === null ? null : !status.configured ? (
         <PersonalSetup onDone={load} />
       ) : !status.unlocked ? (

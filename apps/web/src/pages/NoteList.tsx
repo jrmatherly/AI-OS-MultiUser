@@ -12,6 +12,7 @@ import {
 } from "../notes";
 import { Relock } from "../personal";
 import { NotFound } from "./NotFound";
+import { focusOnMount } from "./PersonalUnlock";
 import { useMe } from "./Shell";
 
 /** The notes of the space the route names. */
@@ -42,9 +43,16 @@ export function NoteList() {
   const name = scopeName(scope, me);
   if (missing || name === undefined) return <NotFound />;
   const base = scopePath(scope);
+  // Only the personal list is a screen the unlock page gives way to.
+  const personal = scope.scope === "personal";
   return (
     <main className="wide">
-      <h1>{name}</h1>
+      <h1
+        tabIndex={personal ? -1 : undefined}
+        ref={personal ? focusOnMount : undefined}
+      >
+        {name}
+      </h1>
       <p className="actions">
         {canWrite(me, scope) && (
           <Link className="button" to={`${base}/new`}>
