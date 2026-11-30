@@ -21,3 +21,6 @@ test-results/
 
 # Database dumps: they hold password hashes, sessions and organization and team notes in clear.
 deploy/backups/
+
+# Worktrees that agents work in. Biome would read their config as a second root.
+.claude/worktrees/
