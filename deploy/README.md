@@ -171,6 +171,8 @@ PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`
 
 Nothing in this section was run against this stack. It is read from the code and from Better Auth's source (inferred).
 
+The browser tests sign in through Keycloak 26.8's real login form in Chromium, covering auto-join, an invitation, an unverified address and signing in again, but no test signs in through a real Entra or Google tenant.
+
 Each provider is one object in `AUTH_OIDC_PROVIDERS`:
 
 | Field                      | Required | Meaning                                                                                         |

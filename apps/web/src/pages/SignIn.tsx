@@ -7,14 +7,43 @@ type SignInOptions = {
   providers: { id: string; label: string }[];
 };
 
+// The codes apps/server/src/auth/sso-rules.ts refuses a sign-in with.
+// A Map, since the code comes from the address bar and could be "constructor".
+const PROVIDER_ERRORS = new Map([
+  [
+    "EMAIL_NOT_VERIFIED",
+    "Your identity provider has not verified your email address. Verify it there, then sign in again.",
+  ],
+  [
+    "INVITATION_REQUIRED",
+    "You need an invitation to join. Ask an administrator to invite you, then sign in again.",
+  ],
+  [
+    "DOMAIN_NOT_ALLOWED",
+    "This provider does not admit addresses on your domain. Ask an administrator for an invitation.",
+  ],
+  [
+    "ACCOUNT_EXISTS",
+    "An account with this email address already exists. Sign in the way you did before.",
+  ],
+  [
+    "ACCOUNT_DISABLED",
+    "Your access to this organization has been removed. Ask an administrator.",
+  ],
+]);
+
 export function SignIn() {
   const navigate = useNavigate();
   // Better Auth sends a failed single sign-on back here with ?error=CODE.
   const [params] = useSearchParams();
   const [options, setOptions] = useState<SignInOptions | null>(null);
-  const [error, setError] = useState<string | null>(
-    params.has("error") ? "Signing in with that provider did not work" : null,
-  );
+  const [error, setError] = useState<string | null>(() => {
+    const code = params.get("error");
+    if (code === null) return null;
+    return (
+      PROVIDER_ERRORS.get(code) ?? "Signing in with that provider did not work"
+    );
+  });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
