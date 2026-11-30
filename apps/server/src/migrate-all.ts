@@ -1,4 +1,5 @@
-import { type Config, type Db, migrate } from "@aios/core";
+import { fileURLToPath } from "node:url";
+import { type Config, type Db, loadConfig, migrate } from "@aios/core";
 import { getMigrations } from "better-auth/db/migration";
 import { createAuth } from "./auth/auth.js";
 
@@ -54,4 +55,9 @@ export function authMigrationsFor(
 
 export function migrateAll(config: Config): Promise<void> {
   return migrate(config, { authMigrations: authMigrationsFor(config) });
+}
+
+// `node dist/migrate-all.js`: the deployment's one-shot migration.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await migrateAll(loadConfig());
 }

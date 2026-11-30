@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { type Db, openDatabase, sql, withSystem } from "@aios/core";
-import { beforeAll, describe, expect, it } from "vitest";
+import { createServer, type Socket } from "node:net";
+import { type Db, loadConfig, openDatabase, sql, withSystem } from "@aios/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildDeps } from "../main.js";
 import {
   auditRows,
@@ -51,6 +52,42 @@ const cookieOf = (r: Response) =>
 
 const codeOf = async (r: Response) =>
   ((await r.json()) as { error: { code: string } }).error.code;
+
+// PGlite has no connection to stall, so this one runs without an engine.
+describe("a deployed config with a database that accepts and never answers", () => {
+  const held: Socket[] = [];
+  const stalled = createServer((s) => held.push(s));
+  let db: Db;
+  let deps: ReturnType<typeof buildDeps>;
+  beforeAll(async () => {
+    await new Promise<void>((done) => stalled.listen(0, "127.0.0.1", done));
+    const address = stalled.address();
+    if (address === null || typeof address === "string") throw new Error();
+    const url = `postgres://aios_app:x@127.0.0.1:${address.port}/aios`;
+    const config = loadConfig({
+      PUBLIC_URL: "https://localhost:8443",
+      DATABASE_URL: url,
+      AUTH_DATABASE_URL: url,
+      BETTER_AUTH_SECRETS: "1:test-only-secret-not-for-deployment-0123456789",
+      PERSONAL_KEY_PEPPER: Buffer.alloc(32).toString("base64"),
+    });
+    db = await openDatabase(config);
+    deps = buildDeps(config, db, () => {});
+  });
+  afterAll(async () => {
+    deps.unlock.stop();
+    for (const s of held) s.destroy();
+    await db.close();
+    stalled.close();
+  });
+
+  it("readyz answers 503 within the connect timeout", async () => {
+    const start = performance.now();
+    const r = await createApp(deps).request("/readyz");
+    expect(r.status).toBe(503);
+    expect(performance.now() - start).toBeLessThan(8_000);
+  }, 15_000);
+});
 
 forEachServerEngine("http app", (get) => {
   // Test-only routes, mounted before the first request builds the router.

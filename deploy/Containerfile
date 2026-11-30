@@ -1,0 +1,30 @@
+# Built from the repository root: podman compose -f deploy/compose.yaml build
+FROM docker.io/library/node:24-slim AS build
+WORKDIR /src
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/core/package.json packages/core/
+COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
+RUN pnpm install --frozen-lockfile
+COPY packages/core packages/core
+COPY apps/server apps/server
+COPY apps/web apps/web
+RUN pnpm -r run build
+# The server and its production dependencies, with @aios/core copied in. Test helpers and sources stay out.
+RUN pnpm --filter @aios/server deploy --prod /out/apps/server \
+ && cd /out/apps/server \
+ && core="$(readlink -f node_modules/@aios/core)" \
+ && rm -rf src dist/testing .turbo tsconfig*.json vitest.config.ts pnpm-lock.yaml pnpm-workspace.yaml \
+      "$core/src" "$core/dist/testing" "$core"/tsconfig*.json "$core/vitest.config.ts" \
+ && mkdir -p /out/apps/web \
+ && cp -r /src/apps/web/dist /out/apps/web/dist
+
+FROM docker.io/library/node:24-slim
+ENV NODE_ENV=production
+# The server finds the web build at ../../web/dist from its own dist.
+COPY --from=build /out /app
+WORKDIR /app/apps/server
+USER 1000:1000
+EXPOSE 8787
+CMD ["node", "dist/main.js"]

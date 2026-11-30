@@ -17,7 +17,7 @@ export type Config = {
   personalKeyPepper: Buffer;
   personalIdleSeconds: number;
   clientIpHeader: string;
-  /** PostgreSQL pools give up on a connection after this long. No variable sets it, so a deployment waits; the test harness sets it. */
+  /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
   connectTimeoutMs?: number;
 };
 
@@ -44,6 +44,9 @@ const schema = z.object({
   PERSONAL_IDLE_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   CLIENT_IP_HEADER: z.string().default("x-real-ip"),
 });
+
+// Under the compose healthcheck's 10 s, and long past a healthy connect.
+const CONNECT_TIMEOUT_MS = 5_000;
 
 /** Both or neither of a pair, so a half-configured feature fails at start. */
 function pair<T>(
@@ -107,5 +110,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     personalKeyPepper: v.PERSONAL_KEY_PEPPER,
     personalIdleSeconds: v.PERSONAL_IDLE_SECONDS,
     clientIpHeader: v.CLIENT_IP_HEADER,
+    connectTimeoutMs: CONNECT_TIMEOUT_MS,
   };
 }

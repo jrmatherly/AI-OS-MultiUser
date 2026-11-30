@@ -1,0 +1,15 @@
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!packages/core
+!apps/server
+!apps/web
+**/node_modules
+**/dist
+**/.turbo
+**/.pglite
+**/*.tsbuildinfo
+apps/web/test-results
+apps/web/playwright-report

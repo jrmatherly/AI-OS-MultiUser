@@ -10,7 +10,7 @@ export function healthRoutes(deps: ServerDeps) {
       .get("/healthz", ok)
       .get("/startupz", ok)
       // aios_app cannot read the migrations table, so this reads the newest
-      // migration's own object. main.ts migrates before it serves.
+      // migration's own object. Migrations run before the server serves.
       .get("/readyz", async (c) => {
         try {
           await withSystem(deps.db, (trx) =>

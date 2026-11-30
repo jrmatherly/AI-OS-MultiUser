@@ -45,7 +45,10 @@ export function buildDeps(
 async function main(): Promise<void> {
   const log = (line: string) => console.log(line);
   const config = loadConfig();
-  await migrateAll(config);
+  // A container deployment migrates in its own one-shot service, which alone holds the owner URL.
+  if (config.engine === "pglite" || config.migrateDatabaseUrl !== undefined) {
+    await migrateAll(config);
+  }
   const db = await openDatabase(config);
   const deps = buildDeps(config, db, log);
   const { token } = await prepareBootstrap(deps);
