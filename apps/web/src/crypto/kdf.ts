@@ -22,7 +22,7 @@ export const KDF_CEILING: Readonly<KdfParams> = {
 
 export class WeakKdfError extends Error {
   constructor() {
-    super("The key derivation settings are below the minimum");
+    super("The key derivation settings are outside the accepted range");
   }
 }
 
