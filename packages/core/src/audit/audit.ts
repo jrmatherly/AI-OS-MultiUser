@@ -171,7 +171,7 @@ export async function appendAudit(
   log?.(
     JSON.stringify({
       ...row,
-      // An invitation's id is the bearer part of its link. The stored row keeps it.
+      // Kept out of the process log as well: the stored row holds only a reference to the invitation.
       subjectId: row.type.startsWith("invite.") ? undefined : row.subjectId,
       prevHash: Buffer.from(prev).toString("hex"),
       hash: hash.toString("hex"),

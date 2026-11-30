@@ -36,9 +36,13 @@ export function SignIn() {
       navigate("/");
     } catch (err) {
       setError(
-        err instanceof ApiError && err.code === "INVALID_EMAIL_OR_PASSWORD"
-          ? "Email or password is incorrect"
-          : errorMessage(err),
+        !(err instanceof ApiError)
+          ? errorMessage(err)
+          : err.code === "INVALID_EMAIL_OR_PASSWORD"
+            ? "Email or password is incorrect"
+            : err.code === "BANNED_USER"
+              ? "Your access to this organization has been removed. Ask an administrator."
+              : errorMessage(err),
       );
     } finally {
       setBusy(false);

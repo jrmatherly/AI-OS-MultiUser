@@ -152,6 +152,8 @@ textarea {
 
 h1,
 h2,
+label,
+header.top a,
 p[role="status"],
 p[role="alert"] {
   overflow-wrap: anywhere;

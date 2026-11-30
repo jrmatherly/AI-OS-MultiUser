@@ -66,7 +66,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 /**
  * What to tell the user about a failed call. A page that was open when its
- * session ended (most often a removal) cannot sign back in, so it says so.
+ * session ended says so, and to keep what was typed.
  */
 export const errorMessage = (e: unknown) =>
   !(e instanceof ApiError)
