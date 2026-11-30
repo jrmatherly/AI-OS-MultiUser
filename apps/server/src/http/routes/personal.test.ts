@@ -114,6 +114,10 @@ forEachServerEngine("personal space", (get) => {
       { kdfParams: { ...good.kdfParams, iterations: 1 } },
       { kdfParams: { ...good.kdfParams, parallelism: 0 } },
       { kdfParams: { ...good.kdfParams, iterations: 2.5 } },
+      { kdfParams: { ...good.kdfParams, memoryKiB: 1_048_577 } },
+      { kdfParams: { ...good.kdfParams, iterations: 65 } },
+      { kdfParams: { ...good.kdfParams, iterations: 2 ** 32 + 1 } },
+      { kdfParams: { ...good.kdfParams, parallelism: 17 } },
       { verifierNonce: short(11) },
       { verifier: short(32) },
       { kdfSalt: short(15) },
@@ -143,6 +147,16 @@ forEachServerEngine("personal space", (get) => {
     expect(await storedAuditRows(kit, "personal.setup")).not.toContainEqual(
       expect.objectContaining({ actorId: m.id }),
     );
+  });
+
+  it("setup takes each KDF setting at its ceiling", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const r = await kit.request(m, "POST", "/api/personal/setup", {
+      ...(await personalSetupBody(randomBytes(32))),
+      kdfParams: { memoryKiB: 1_048_576, iterations: 64, parallelism: 16 },
+    });
+    expect(r.status).toBe(204);
   });
 
   it("an unconfigured user's list, create, key material and unlock are 409 PERSONAL_NOT_CONFIGURED", async () => {

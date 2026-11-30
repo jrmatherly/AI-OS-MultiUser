@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { hkdfSync } from "node:crypto";
 import { checkDek, saveUserKey, withUser } from "@aios/core";
 import { forEachEngine, stubAuthTables } from "@aios/core/testing";
 import { beforeAll, describe, expect, it, test } from "vitest";
@@ -80,6 +81,16 @@ describe("recovery codes", () => {
     }
   });
 
+  test("the proof the server receives does not open the code's wrap", async () => {
+    const { proof } = await openRecoveryCode(codes[0] as string, userId);
+    const asKek = await crypto.subtle.importKey("raw", proof, "AES-KW", false, [
+      "unwrapKey",
+    ]);
+    await expect(
+      unwrapDek(asKek, entries[0]?.wrappedDek as Bytes),
+    ).rejects.toThrow(UnwrapError);
+  });
+
   test("a code opens neither another code's wrap nor another user's", async () => {
     const [first, second] = entries;
     const code = codes[0] as string;
@@ -94,6 +105,35 @@ describe("recovery codes", () => {
       ),
     ).rejects.toThrow(UnwrapError);
   });
+});
+
+test("codes use all 32 symbols of the alphabet", async () => {
+  // 10 sets are 2,080 symbols; one symbol missing has probability below 32 * (31/32)^2080, about 7e-28.
+  const sets = await Promise.all(
+    Array.from({ length: 10 }, () => newRecoveryCodes(newDek(), userId)),
+  );
+  const seen = new Set(
+    sets.flatMap((s) => [...s.codes.join("").replace(/-/g, "")]),
+  );
+  expect([...seen].sort().join("")).toBe("0123456789ABCDEFGHJKMNPQRSTVWXYZ");
+});
+
+test("a code's proof and wrapping key are HKDF-SHA-256 of the code, salted with the user id", async () => {
+  const code = "0123456789ABCDEFGHJKMNPQRS";
+  const hkdf = (info: string) =>
+    new Uint8Array(hkdfSync("sha256", code, userId, info, 32));
+  const nodeWrapKey = await crypto.subtle.importKey(
+    "raw",
+    hkdf("aios-recovery-wrap-v1"),
+    "AES-KW",
+    false,
+    ["wrapKey"],
+  );
+  const dek = Uint8Array.from({ length: 32 }, (_, i) => 255 - i);
+  const nodeWrap = await wrapDek(nodeWrapKey, dek);
+  const opened = await openRecoveryCode(code, userId);
+  expect(opened.proof).toEqual(hkdf("aios-recovery-proof-v1"));
+  expect(await opened.unwrap(nodeWrap)).toEqual(dek);
 });
 
 test("a code is read in any case, with spaces or hyphens, and I, L, O as 1, 1, 0", async () => {

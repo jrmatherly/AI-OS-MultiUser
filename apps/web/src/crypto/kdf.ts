@@ -13,16 +13,24 @@ export const KDF_DEFAULT: Readonly<KdfParams> = {
   parallelism: 1,
 };
 
+/** The most accepted. hash-wasm writes `iterations` as 32 bits, so 2^32 + 1 passes would run as one. */
+export const KDF_CEILING: Readonly<KdfParams> = {
+  memoryKiB: 1_048_576,
+  iterations: 64,
+  parallelism: 16,
+};
+
 export class WeakKdfError extends Error {
   constructor() {
     super("The key derivation settings are below the minimum");
   }
 }
 
-/** Throws WeakKdfError unless every field is an integer at or above the floor. */
+/** Throws WeakKdfError unless every field is an integer from the floor to the ceiling. */
 export function assertKdfParams(p: KdfParams): void {
   for (const k of ["memoryKiB", "iterations", "parallelism"] as const) {
-    if (!Number.isSafeInteger(p[k]) || p[k] < KDF_FLOOR[k]) {
+    const v = p[k];
+    if (!Number.isSafeInteger(v) || v < KDF_FLOOR[k] || v > KDF_CEILING[k]) {
       throw new WeakKdfError();
     }
   }
@@ -34,16 +42,18 @@ export async function deriveKek(
   salt: Uint8Array,
   params: KdfParams,
 ): Promise<CryptoKey> {
-  assertKdfParams(params);
+  // Read once, so a getter cannot pass the check and then derive with less.
+  const { memoryKiB, iterations, parallelism } = params;
+  assertKdfParams({ memoryKiB, iterations, parallelism });
   // The server takes 16 to 64 bytes.
-  if (salt.length < 16) throw new WeakKdfError();
+  if (salt.length < 16 || salt.length > 64) throw new WeakKdfError();
   const bytes = await argon2id({
     // NFC, so the same passphrase typed on another system derives the same key.
     password: passphrase.normalize("NFC"),
     salt,
-    memorySize: params.memoryKiB,
-    iterations: params.iterations,
-    parallelism: params.parallelism,
+    memorySize: memoryKiB,
+    iterations,
+    parallelism,
     hashLength: 32,
     outputType: "binary",
   });
@@ -68,8 +78,11 @@ export function checkPassphrase(
   const chars = Array.from(p);
   if (chars.length < 14) return "Use at least 14 characters.";
   if (new Set(chars).size < 6) return "Use at least 6 different characters.";
-  const name = email.slice(0, email.lastIndexOf("@")).toLowerCase();
-  if (name !== "" && p.toLowerCase().includes(name)) {
+  const fold = (s: string) => s.normalize("NFC").toLowerCase();
+  const at = email.lastIndexOf("@");
+  // A name of one or two letters is in most passphrases by chance.
+  const name = at === -1 ? "" : fold(email.slice(0, at));
+  if (Array.from(name).length >= 3 && fold(p).includes(name)) {
     return "Do not use the name from your email address.";
   }
   return null;

@@ -79,6 +79,8 @@ export async function withKey<T>(
 
 // The client's own floor, so a tampered client cannot store weaker settings either.
 const KDF_FLOOR = { memoryKiB: 19_456, iterations: 2, parallelism: 1 };
+// The client's ceiling: its Argon2id reads each field as 32 bits, so larger values would wrap to a weaker cost.
+const KDF_CEILING = { memoryKiB: 1_048_576, iterations: 64, parallelism: 16 };
 const RECOVERY_CODES = 8;
 
 // Byte lengths, [least, most]. A client wraps the 32-byte key with AES-KW (40)
@@ -99,9 +101,21 @@ const wrapFields = {
   clientWrappedDek: b64,
   kdfSalt: b64,
   kdfParams: z.object({
-    memoryKiB: z.number().int().min(KDF_FLOOR.memoryKiB),
-    iterations: z.number().int().min(KDF_FLOOR.iterations),
-    parallelism: z.number().int().min(KDF_FLOOR.parallelism),
+    memoryKiB: z
+      .number()
+      .int()
+      .min(KDF_FLOOR.memoryKiB)
+      .max(KDF_CEILING.memoryKiB),
+    iterations: z
+      .number()
+      .int()
+      .min(KDF_FLOOR.iterations)
+      .max(KDF_CEILING.iterations),
+    parallelism: z
+      .number()
+      .int()
+      .min(KDF_FLOOR.parallelism)
+      .max(KDF_CEILING.parallelism),
   }),
 };
 const keyCheckFields = {
