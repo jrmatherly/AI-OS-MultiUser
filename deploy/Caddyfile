@@ -1,0 +1,17 @@
+# No `log` directive: Caddy then writes no access log, so no path, query or body of a request reaches a log here.
+{
+	# The local CA stays inside the container; the host's trust store is never touched.
+	skip_install_trust
+	admin off
+}
+
+# PUBLIC_URL from deploy/.env. For localhost and *.localhost Caddy issues its own certificate;
+# for any other name it asks a public CA (Let's Encrypt or ZeroSSL).
+{$PUBLIC_URL} {
+	# No request body limit and no read timeout by default, which imports (50 MiB) and exports need.
+	reverse_proxy app:8787 {
+		# Set, never appended: the app trusts it as sent.
+		header_up X-Real-IP {remote_host}
+		# X-Forwarded-Proto needs no line: Caddy sets it and drops a client's value, as no proxy is trusted.
+	}
+}

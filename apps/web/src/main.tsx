@@ -1,0 +1,75 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { createBrowserRouter, RouterProvider } from "react-router";
+import { Audit } from "./pages/Audit";
+import { ChangePassword } from "./pages/ChangePassword";
+import { Invite } from "./pages/Invite";
+import { Members } from "./pages/Members";
+import { NoteEdit, NoteNew } from "./pages/NoteEdit";
+import { NoteList } from "./pages/NoteList";
+import { NoteView } from "./pages/NoteView";
+import { Crashed, NotFound } from "./pages/NotFound";
+import { PersonalNotes } from "./pages/PersonalNotes";
+import { PersonalSettings } from "./pages/PersonalSettings";
+import { Search } from "./pages/Search";
+import { Setup } from "./pages/Setup";
+import { Home, Shell } from "./pages/Shell";
+import { SignIn } from "./pages/SignIn";
+import { Teams } from "./pages/Teams";
+import { Transfer } from "./pages/Transfer";
+import "./styles.css";
+
+// The server's gates do not refresh a session; Better Auth's own handler does, here.
+void fetch("/api/auth/get-session", { credentials: "same-origin" }).catch(
+  () => {},
+);
+
+const router = createBrowserRouter([
+  { path: "/sign-in", element: <SignIn /> },
+  { path: "/setup", element: <Setup /> },
+  { path: "/invite/:id", element: <Invite /> },
+  { path: "/change-password", element: <ChangePassword /> },
+  {
+    path: "/",
+    element: <Shell />,
+    // A space's pages sit under its path, so the scope is a route parameter.
+    // Without this a page that throws shows React Router's own page, stack and all, and loses the navigation.
+    errorElement: <Crashed />,
+    children: [
+      { index: true, element: <Home /> },
+      ...["/org", "/teams/:teamId"].flatMap((space) => [
+        { path: space, element: <NoteList /> },
+        { path: `${space}/new`, element: <NoteNew /> },
+        { path: `${space}/transfer`, element: <Transfer /> },
+      ]),
+      { path: "/notes/:id", element: <NoteView /> },
+      { path: "/notes/:id/edit", element: <NoteEdit /> },
+      { path: "/search", element: <Search /> },
+      { path: "/members", element: <Members /> },
+      { path: "/teams", element: <Teams /> },
+      { path: "/audit", element: <Audit /> },
+      {
+        // Setup and unlock come before any page here, so its notes are under it too.
+        path: "/personal",
+        element: <PersonalNotes />,
+        children: [
+          { index: true, element: <NoteList /> },
+          { path: "new", element: <NoteNew /> },
+          { path: "transfer", element: <Transfer /> },
+          { path: "settings", element: <PersonalSettings /> },
+          { path: "notes/:id", element: <NoteView /> },
+          { path: "notes/:id/edit", element: <NoteEdit /> },
+        ],
+      },
+    ],
+  },
+  { path: "*", element: <NotFound /> },
+]);
+
+const root = document.getElementById("root");
+if (root === null) throw new Error("no #root element");
+createRoot(root).render(
+  <StrictMode>
+    <RouterProvider router={router} />
+  </StrictMode>,
+);

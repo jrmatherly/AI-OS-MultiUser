@@ -14,6 +14,8 @@
 
 **Revision 2.** Two reviewers checked revision 1. One ran its riskiest claims on PGlite, and the database rules were then run on PostgreSQL 18.7. Their findings are folded in. Items marked **Spike first** were reasoned, not run, and need a ten-minute check before the task builds on them.
 
+**Revision 3 (2026-11-29).** An outside review of the database schema, run from the demo database's catalog, was checked finding by finding against the migrations, the transaction and audit code, Better Auth 1.7.28 and a query plan. The valid findings are folded in: Task 12b is new, and Tasks 11, 12, 13, 16 and 18 each gained a rule. The findings that were wrong or already handled, and the ones left out on purpose, are listed under "Schema review, revision 3" at the end.
+
 ## Global Constraints
 
 - **Pinned, tested versions:** `better-auth` 1.7.28, `@better-auth/sso` 1.7.28, `kysely` 0.29.9, `@electric-sql/pglite` 0.6.0. Use Kysely's built-in `PGliteDialect`. Every other dependency is the latest stable at implementation time, exact-pinned in the lockfile.
@@ -59,7 +61,7 @@ Tasks land in number order. Each task needs only tasks with a lower number. Task
 1 → 2 → 3 → 4 → 5 → 6 → 7
 7 → 8, 9          (independent of each other)
 9 → 10 → 11
-7 → 13 → 14
+12 → 12b → 13 → 14
 7 → 15
 8, 10, 11 → 12
 12, 13, 14, 15 → 16 → 17 → 18
@@ -329,7 +331,7 @@ Tests, in `auth/auth.test.ts`, using `forEachEngine(…, { authMigrations: authM
 - Consumes: `withUser`, `withSystem`, `asOwner`, `Actor`.
 - Produces:
   - Table `app.audit_log(seq bigserial pk, at timestamptz, type text, actor_id text null, subject_id text null, data jsonb, prev_hash bytea, hash bytea)`
-  - `type AuditType = "sign-in" | "bootstrap.completed" | "invite.created" | "invite.accepted" | "member.removed" | "member.role-changed" | "team.member-added" | "team.member-removed" | "personal.setup" | "personal.unlocked" | "personal.rotated" | "personal.recovery-used" | "personal.purged" | "import" | "export" | "admin.password-reset"`
+  - `type AuditType = "sign-in" | "bootstrap.completed" | "invite.created" | "invite.accepted" | "member.removed" | "member.role-changed" | "team.member-added" | "team.member-removed" | "personal.setup" | "personal.unlocked" | "personal.passphrase-changed" | "personal.rotated" | "personal.recovery-used" | "personal.recovery-replaced" | "personal.purged" | "import" | "export" | "admin.password-reset"`
   - `appendAudit(trx: Tx, event: { type: AuditType; actorId?: string; subjectId?: string; data?: Record<string, unknown> }, log?: (line: string) => void): Promise<void>`
   - `createAuditSink(db: Db, log: (line: string) => void): AuditSink` opens its own `withSystem` transaction
   - `listAudit(trx: Tx, opts: { after?: number; limit?: number }): Promise<AuditRow[]>`
@@ -520,6 +522,8 @@ Tests:
 
 Plugin settings: `defaultSSO` built from `config.oidcProviders`, with `domain: p.domains.join(",")` and `oidcConfig: { issuer, discoveryEndpoint: issuer + "/.well-known/openid-configuration", clientId, clientSecret, pkce: true, scopes: ["openid","email","profile"] }`. `organizationProvisioning: { disabled: true }`. `providersLimit: 0`, so providers come from the deployment only. `provisionUserOnEveryLogin: true`. Leave `trustEmailVerified` off.
 
+Provider tokens (revision 3). The plugin writes the provider's access, refresh and id tokens to `auth.account`. Read what 1.7.28 stores after a login and whether `account.encryptOAuthTokens` covers rows the sso plugin writes. If it does and no server code reads the tokens back, turn it on, with the test `a stored provider token is not the token the provider issued`. If it does not, say so in the task report.
+
 The join rule, in `resolveUser` and `provisionUser`:
 
 - `resolveUser`, in this order:
@@ -585,6 +589,7 @@ Routes:
 Rules:
 - Creating teams and changing team membership use Better Auth's own organization endpoints from the browser. Better Auth enforces the role.
 - Add to `disabledPaths` the raw endpoints the wrappers replace, so their side effects cannot be skipped: `/organization/invite-member`, `/organization/remove-member`, `/admin/set-user-password`, `/admin/remove-user`.
+- Team deletion is off (owner decision, 2026-11-29). Add `/organization/remove-team` to `disabledPaths`. Deleting a team would leave its notes readable by nobody, and team deletion has no design yet.
 - A signed-in user with `mustChangePassword` set gets `403 PASSWORD_CHANGE_REQUIRED` on every route except `/api/auth/change-password`, `/api/auth/sign-out` and `/api/me`. A successful password change clears the field.
 - State-changing routes that are not Better Auth's own require an `Origin` header equal to `publicUrl`. Otherwise `403 BAD_ORIGIN`.
 - A route for an administrator answers `404` to anyone else.
@@ -604,6 +609,7 @@ Tests:
 - `the sign-in options list password and each provider`: equals `{ password: true, providers: [{ id: "entra", label: "Microsoft" }, { id: "kc", label: "Keycloak" }] }`.
 - `an administrator creates an invitation over HTTP and a member gets 404`.
 - `the raw Better Auth invite and remove endpoints are 404`.
+- `the raw Better Auth team deletion endpoint is 404 and the team still exists`: `POST /api/auth/organization/remove-team` as the owner.
 - `an administrator removes a member over HTTP and that member's next request is 401`.
 - `a sign-in is audited with its method and no token`.
 - `an unexpected error returns 500 INTERNAL and no database text`: force a database error and assert the body equals `{ error: { code: "INTERNAL", message: "Something went wrong" } }`.
@@ -614,6 +620,54 @@ Tests:
 - [ ] **Step 3:** Run. Expected: pass on both engines.
 - [ ] **Step 4:** Live check. Run `PGLITE_DIR=.pglite PUBLIC_URL=http://localhost:8787 BETTER_AUTH_SECRETS=1:$(openssl rand -base64 32) PERSONAL_KEY_PEPPER=$(openssl rand -base64 32) pnpm --filter @aios/server start`, then `curl -s localhost:8787/readyz`. Expected: `{"ok":true}`, and a bootstrap token on standard output.
 - [ ] **Step 5:** Commit: "Add the HTTP application, session checks and administration routes".
+
+### Task 12b: Database hardening from the schema review
+
+Added in revision 3. Each rule below closes a finding that was checked against the live catalog. The database then refuses, on its own, states the application already avoids.
+
+**Files:**
+- Modify: `packages/core/src/db/migrations/0002_notes.ts`, `db/migrations/0004_audit_log.ts`, `packages/core/src/testing/suites.ts` (new cases in `rlsSuite` and `catalogSuite`), `packages/core/src/db/catalog.test.ts` and the server's `catalogSuite` call (the `appGrants` lists), the server file that exports `authMigrationsFor`, `apps/server/src/auth/auth.test.ts`
+- Create: `docs/superpowers/research/policy-initplan.md` (the measurement in step 4)
+
+Migrations 0002 and 0004 are edited in place, as in earlier fix rounds, because nothing is deployed. From the first deployment on, migrations are append-only.
+
+**Interfaces:**
+- Consumes: `withUser`, `withSystem`, `asOwner`, `asRawApp`, `forEachEngine`, `rlsSuite`, `catalogSuite`, `appendAudit`, `verifyAuditChain`, the kit.
+- Produces: no new export. `catalogSuite`'s `appGrants` for `notes` and `note_revisions` become `["SELECT", "INSERT", "UPDATE"]`.
+
+Rules:
+- **No restore.** The `notes_keep_scope` trigger also raises when `old.deleted_at is not null and new.deleted_at is null`.
+- **Revision identity is fixed.** A before-update trigger on `app.note_revisions` raises when `note_id`, `revision`, `author_id` or `created_at` changes. Rotation in Task 17 changes `ciphertext` and `nonce` only.
+- **Checks on `app.note_revisions`:** `revision >= 1` and `size >= 0`.
+- **No hard delete as the application.** Remove `DELETE` on `app.notes` and `app.note_revisions` from `aios_app`'s grants. A hard delete then raises a permission error where it used to affect 0 rows in silence. The foreign-key cascade and Task 18's purge function run as `aios_owner` and are unaffected.
+- **The audit chain cannot fork or take a row that does not chain.** `unique (prev_hash)` on `app.audit_log`. `app.audit_head()` returns the head's `(seq, hash)`. A before-insert trigger raises unless `new.seq` equals `coalesce(head.seq, 0) + 1` and `new.prev_hash` equals the head's hash, or 32 zero bytes on an empty log, the same as `GENESIS` in `audit.ts`. `appendAudit` takes its `seq` from the head, so the table has no sequence and a rolled-back append leaves no gap. The trigger function is not `security definer`: it calls `app.audit_head()`, which already is. As built, the revision trigger also pins `body` and `size`. Do not add a default to `at`, because the hash covers `at` and the application must choose it.
+- **One organization, enforced by the database.** `authMigrationsFor` appends two idempotent statements after Better Auth's own: `create unique index if not exists organization_single on auth.organization ((true))` and `create unique index if not exists member_org_user on auth.member ("organizationId", "userId")`. They run as `aios_auth`, which owns both tables. Check that Better Auth's next migration run reports nothing pending with the two indexes in place.
+- **Policy functions run once per query, if the measurement supports it.** In the policies of 0002 and 0004, write `app.current_user_id()`, `app.is_member()` and `app.org_roles()` as scalar subqueries: `(select app.current_user_id())`. `app.in_team(team_id)` takes a column and stays as it is. Keep this change only if step 4 shows the gain.
+
+Tests added to `rlsSuite` (both engines, stub and real auth tables):
+- `a deleted note cannot be restored`: a user who may write an org note sets its `deleted_at`, then `update app.notes set deleted_at = null` on that note rejects.
+- `a revision's note, number, author and time cannot change`: four updates on alice's own personal revision, each rejects. An update of `ciphertext` and `nonce` succeeds.
+- `revision 0 and a negative size are refused`.
+- `the application cannot hard-delete a note or a revision`: each rejects with a message matching `/permission denied/`. This replaces the tests that expected 0 rows.
+
+Tests added to `catalogSuite`:
+- `aios_app holds exactly the listed grants` passes with the shorter lists.
+
+Tests in `packages/core/src/audit/audit.test.ts`:
+- `a row that does not chain onto the head is refused`: an insert as `aios_app` through `asRawApp` with random `prev_hash` rejects, and `verifyAuditChain` still reports the chain whole.
+- `two rows cannot share a previous hash`: an insert as `aios_owner` through `asOwner` that repeats an existing `prev_hash` rejects with the unique violation.
+- `the first append on an empty log is accepted`.
+
+Tests in `apps/server/src/auth/auth.test.ts`:
+- `a second organization row is refused by the database`: an insert through the auth adapter rejects.
+- `a second member row for the same user and organization is refused by the database`.
+
+- [ ] **Step 1:** Write the tests. Run. Expected: fail, each for the missing rule.
+- [ ] **Step 2:** Implement every rule except the policy rewrite.
+- [ ] **Step 3:** Run. Expected: pass on both engines.
+- [ ] **Step 4:** Measure the policy rewrite on PostgreSQL only, in a throwaway database. Seed 50,000 org notes and 50,000 audit rows as `aios_owner`. As `aios_app` with a member's `app.user_id`, run `explain (analyze, buffers) select count(*) from app.notes` and the same for `app.audit_log`, five times each, before and after the rewrite. Record the median execution time of each and whether the plan shows the function in the row filter or as an `InitPlan`. Keep the rewrite when the plan shows an `InitPlan` and the median drops. Otherwise revert it and record why. Write commands, plans and numbers to `docs/superpowers/research/policy-initplan.md`.
+- [ ] **Step 5:** Run the whole suite on both engines. Expected: pass.
+- [ ] **Step 6:** Commit: "Harden the note and audit tables against restore, forked history and a second organization".
 
 ### Task 13: Policy, note repository and note routes for shared scopes
 
@@ -639,7 +693,8 @@ Rules:
 - Every repository function loads the note's scope, team and owner, calls `decide`, and throws `NotFoundError` when a read is denied. This check must hold alone, with the database rules bypassed.
 - This task handles `org` and `team`. A `personal` target throws `NotFoundError` until Task 16. `tags` is always `[]` for shared notes.
 - Paths are normalized to NFC, use `/`, must end in `.md`, and may not contain `..`, a leading `/`, a backslash, or an empty segment.
-- `deleteNote` sets `deleted_at`. A deleted note is absent from list, read, revisions and search. Its revisions are kept. There is no restore.
+- `deleteNote` sets `deleted_at`. A deleted note is absent from list, read, revisions and search. Its revisions are kept. There is no restore. Task 12b makes the database refuse both a restore and a hard delete, so `deleteNote` never issues `DELETE`.
+- Every revision is inserted with `author_id` equal to the actor's user id. The insert policy refuses any other value.
 
 Tests in `policy.test.ts`:
 - `decide`, as a table: org read for `member` is `true`. Org write for `member` is `false`, and for `editor`, `admin`, `owner` is `true`. Team read and write for a member of that team are `true`, and for a member of another team `false`. Personal read and write for the owner are `true`, and for anyone else `false`.
@@ -710,7 +765,7 @@ Tests:
   - `type PersonalPayload = { path: string; title: string; tags: string[]; body: string }`
   - `sealNote(dek: Buffer, aad: NoteAad, payload: PersonalPayload): Promise<{ ciphertext: Buffer; nonce: Buffer }>`
   - `openNote(dek: Buffer, aad: NoteAad, sealed: { ciphertext: Buffer; nonce: Buffer }): Promise<PersonalPayload>` throws `DecryptError`
-  - `pepperWrap(pepper: Buffer, blob: Buffer): Promise<Buffer>`, `pepperUnwrap(pepper: Buffer, wrapped: Buffer): Promise<Buffer>`
+  - `pepperWrap(pepper: Buffer, context: string, blob: Buffer): Promise<Buffer>`, `pepperUnwrap(pepper: Buffer, context: string, wrapped: Buffer): Promise<Buffer>`. `context` names the row and purpose and is the cipher's associated data, so a wrap copied to another row fails to open
   - `type Caller = { kind: "session"; sessionId: string; userId: string }`
   - `type UnlockStore = KeyBus & { set(caller: Caller, dek: Buffer): void; get(caller: Caller): Buffer | undefined; drop(caller: Caller): void }`
   - `createUnlockStore(opts: { idleSeconds: number; now?: () => number }): UnlockStore`
@@ -770,6 +825,7 @@ Rules:
 - One `UnlockStore` per process, built in `main.ts` and passed to `createAuth` as its `KeyBus` and to `createApp`.
 - Every `/api/personal/*` route, and any note, search or export request that needs the key, answers `400 INSECURE_ORIGIN` unless the request arrived over HTTPS, read from `X-Forwarded-Proto`, or `publicUrl` is on localhost.
 - Personal notes are always tier `standard`. Path uniqueness is checked against the decrypted list.
+- Listing a user's personal notes filters on `owner_id`. Add `create index notes_owner on app.notes (owner_id) where scope = 'personal'` to `0002_notes.ts`, in place. Team and org listings are already served by the `notes_path` index, which leads with `scope, team_id`.
 - The key, the passphrase and any plaintext never reach `deps.log`, including on validation failures, `423` and `409`.
 
 Tests:
@@ -802,10 +858,10 @@ Tests:
 
 **Interfaces:**
 - Produces routes, behind `requireFreshSession` and the insecure-origin rule:
-  - `POST /api/personal/passphrase` body `{ dek, clientWrappedDek, kdfSalt, kdfParams }`. `checkDek` first, then `replaceUserKeyWrap`.
+  - `POST /api/personal/passphrase` body `{ dek, clientWrappedDek, kdfSalt, kdfParams }`. `checkDek` first, then `replaceUserKeyWrap`. Audits `personal.passphrase-changed`.
   - `POST /api/personal/rotate` body `{ dek, newDek, clientWrappedDek, kdfSalt, kdfParams, verifier, verifierNonce, recovery }`. Re-encrypts every revision of every personal note in one transaction, replaces the key row and all 8 recovery entries, and drops every unlock for that user. Audits `personal.rotated`.
   - `POST /api/personal/recovery/:index` body `{ proof }` → `{ wrappedDek }`. Audits `personal.recovery-used`.
-  - `POST /api/personal/recovery` body `{ dek, recovery }` replaces all 8 entries, for a user who has used some.
+  - `POST /api/personal/recovery` body `{ dek, recovery }` replaces all 8 entries, for a user who has used some. Audits `personal.recovery-replaced`.
 
 Rules:
 - A recovery code is used client-side to unwrap the key. The client then must set a new passphrase before anything else. The server enforces nothing about that order.
@@ -842,7 +898,7 @@ Tests:
 
 **Verified on PostgreSQL 18.7.** A `security definer` function owned by a role with `BYPASSRLS` deletes rows its caller cannot see, reads the caller's `app.user_id` setting, refuses a non-administrator and refuses a current member. The script is `docs/superpowers/research/postgres-18-checks.sql`. An owner without `BYPASSRLS` deletes nothing. PGlite was not checked for this function, so this task's tests are its first run there.
 
-Rules for the function. It checks, in SQL, that the caller's `app.org_roles()` overlaps `owner` or `admin` and that the target has no row in `auth.member`. It raises otherwise. It deletes the target's revisions, notes, key row and recovery codes, and returns the number of notes deleted. It is the only `security definer` function in schema `app`. The route audits `personal.purged` with the count.
+Rules for the function. It checks, in SQL, that the caller's `app.org_roles()` overlaps `owner` or `admin` and that the target has no row in `auth.member`. It raises otherwise. It deletes the target's revisions, notes, key row and recovery codes, and returns the number of notes deleted. Schema `app` then holds two `security definer` functions, this one and `app.audit_head()` from Task 6, so the allowlist in both `catalogSuite` callers is `["audit_head", "purge_personal"]`. After Task 12b the application role has no `DELETE` on the note tables, so this function is the only way a note row is removed. The route audits `personal.purged` with the count.
 
 Tests in `purge.test.ts`:
 - `a current member cannot be purged`: `409 STILL_A_MEMBER`, and nothing is deleted.
@@ -1203,3 +1259,32 @@ echo "smoke ok"
 - **Power loss on PGlite.** Not tested. It matters in phase 3.
 - **Load.** No test measures many users or large note sets. Personal search runs in memory and will slow with thousands of notes per person.
 - **Several replicas.** The application must run as one replica.
+
+## Schema review, revision 3
+
+Every finding from the outside schema review, with where it went. "Checked" names what was run or read on 2026-11-29.
+
+| Finding | Outcome | Checked |
+|---|---|---|
+| No `organization_id`; `is_member()` and `org_roles()` span organizations | Task 12b: one organization row, enforced by a unique index | Function bodies in the catalog |
+| The database does not enforce the audit chain | Task 12b: `unique (prev_hash)` and a head-check trigger. The database still does not recompute `hash`; `verifyAuditChain` does | `audit.ts` takes an advisory lock, so the application could not fork it |
+| Add `default now()` to `audit_log.at` | Rejected. The hash covers `at`, so the application must choose it | `audit.ts` |
+| `aios_owner` has `BYPASSRLS` | No change. The application pool connects as `aios_app`, and `app.audit_head()` and the purge need the bypass | `connect.ts`, `tx.ts`, role memberships |
+| `app.user_id` could leak between pooled requests | Already handled: `set_config('app.user_id', …, true)` in every transaction, with a test | `tx.ts`, `tx.test.ts` |
+| Search has no index or upkeep | Task 14, as planned | Task 14's rules |
+| A deleted note can be restored by any writer | Task 12b | Policies in the catalog |
+| An unused `DELETE` grant | Task 12b | Grants in the catalog |
+| Revisions can be updated | Task 12b pins the identity columns. The update itself stays for rotation in Task 17 | `revisions_update` policy |
+| No `revision >= 1` or `size >= 0` check | Task 12b | Constraints in the catalog |
+| No fixed nonce length | Left to Task 15, which chooses the cipher | |
+| `head_revision` unchecked, no `updated_at` trigger, no fixed list of audit types | Not done. The application owns all three, and a fixed type list would need a migration for every new audit type | |
+| No foreign keys from `app` to `auth` | Team deletion is disabled in Task 12. A departed user's notes are removed by Task 18's purge. Cross-schema keys wait for the team-deletion design | Neither the plan nor the spec covered team deletion |
+| Duplicate memberships | Task 12b for `auth.member`. `auth."teamMember"` already has a unique `membershipKey` | Indexes in the catalog |
+| Emails unique case-sensitively | Wrong. Better Auth lowercases on create, update and lookup | `internal-adapter.mjs` lines 174, 193, 684 |
+| Policy functions run per row | Task 12b, kept only if its measurement shows the gain | `explain` as `aios_app` shows them in the row filter |
+| Missing indexes on `notes` | Task 16 adds `notes_owner`. Team and org listings use `notes_path` | Indexes in the catalog |
+| Missing indexes on `audit_log`, `session`, `verification` | Not done. No query exists yet that would use them | |
+| Expired auth rows pile up | Open. Not checked whether Better Auth deletes expired `session` and `verification` rows itself. Reading its session lookup and verification paths settles it. Task 25's README states the answer | |
+| Provider tokens stored in plain text | Task 11 | `encryptOAuthTokens` exists in `oauth2/utils.mjs` |
+| `audit_head()` is callable by anyone | Wrong. Migration 0004 revokes it from `public` | `has_function_privilege('public', …)` is false |
+| Migrations are not checksummed | Not done in phase 1. Migrations are edited in place until the first deployment and append-only after it. A checksum column belongs with the first release | `migrate.ts` |

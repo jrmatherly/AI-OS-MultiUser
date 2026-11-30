@@ -1,0 +1,70 @@
+import type { ColumnType, Generated } from "kysely";
+
+type CreatedAt = ColumnType<Date, Date | string | undefined, never>;
+type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
+
+export type NotesTable = {
+  id: Generated<string>;
+  scope: "org" | "team" | "personal";
+  team_id: string | null;
+  owner_id: string | null;
+  tier: "standard" | "automation" | "vault" | null;
+  /** Null for personal notes, whose path and title are inside the ciphertext. */
+  path: string | null;
+  title: string | null;
+  head_revision: number;
+  search: string | null;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+  deleted_at: ColumnType<
+    Date | null,
+    Date | string | null,
+    Date | string | null
+  >;
+};
+
+/** Exactly one of `body` and `ciphertext` is set; `nonce` goes with `ciphertext`. */
+export type NoteRevisionsTable = {
+  note_id: string;
+  revision: number;
+  author_id: string;
+  created_at: CreatedAt;
+  body: string | null;
+  ciphertext: Uint8Array | null;
+  nonce: Uint8Array | null;
+  size: number;
+};
+
+/** Every `wrapped_dek` is the client's wrap of the data key, wrapped again under the pepper. */
+export type UserKeysTable = {
+  user_id: string;
+  wrapped_dek: Uint8Array;
+  kdf_salt: Uint8Array;
+  /** `KdfParams` as JSON. */
+  kdf_params: unknown;
+  verifier: Uint8Array;
+  verifier_nonce: Uint8Array;
+  created_at: CreatedAt;
+  rotated_at: ColumnType<
+    Date | null,
+    Date | string | null,
+    Date | string | null
+  >;
+};
+
+/** `proof_hash` is the SHA-256 of the code's proof. */
+export type RecoveryCodesTable = {
+  user_id: string;
+  idx: number;
+  wrapped_dek: Uint8Array;
+  proof_hash: Uint8Array;
+  used_at: ColumnType<Date | null, Date | string | null, Date | string | null>;
+};
+
+/** The application's tables for Kysely, keyed `"app.<table>"`. */
+export type AppSchema = {
+  "app.notes": NotesTable;
+  "app.note_revisions": NoteRevisionsTable;
+  "app.user_keys": UserKeysTable;
+  "app.recovery_codes": RecoveryCodesTable;
+};

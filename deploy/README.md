@@ -1,0 +1,386 @@
+# Running the AIOS server
+
+This folder runs the server as four containers under Podman: PostgreSQL, a one-shot migration, the app and a TLS proxy (Caddy). One command starts it on your own computer at `https://localhost:8443`.
+
+Statements here were checked on Podman 6.2.1 on macOS (Apple silicon), unless they are marked as one of these:
+
+- **Inferred** means read from the code or from the documentation, and not run.
+- **From review** means measured during the project's own reviews, and not run again for this README.
+- **Not run here** means nobody has checked it.
+
+## Start it
+
+You need these programs:
+
+- Podman. This stack was tested with 6.2.1. On macOS a Podman machine must be running: `podman machine init`, then `podman machine start`. Windows needs one too (not run here).
+- A compose provider for `podman compose`. That is `docker-compose` or `podman-compose`. Docker Desktop is not needed. This stack was tested with `docker-compose` 5.8.1, which `podman compose` picks first when both are installed. `podman-compose` 1.6.0 was not tested with it.
+- `bash`, `curl`, `od`, `base64`, `head`, `tr`, `sed`, `mktemp`, `seq` and `date`. macOS and common Linux systems have them.
+
+From the repository root, run:
+
+```sh
+./deploy/up.sh
+```
+
+The first run does these things:
+
+1. It writes `deploy/.env` with one line, `PUBLIC_URL=https://localhost:8443`. That line is the stack's address. See **Use another address**.
+2. It creates `deploy/secrets/` (mode `700`) and writes nine random secret files into it, each with mode `0444`. Each file is written under a temporary name and then renamed, so an interrupted run never leaves a half-written secret. A later run never overwrites a file that exists.
+3. It builds the image `localhost/aios:latest` and starts the stack with `podman compose -f deploy/compose.yaml up -d --build`.
+4. It waits for `<PUBLIC_URL>/readyz`, then prints the address and a one-time setup token.
+
+Open `https://localhost:8443`. The address `https://127.0.0.1:8443` fails with a TLS error, because the certificate names `localhost` only. The proxy listens on `127.0.0.1:8443` only, so other machines cannot reach it. The certificate comes from Caddy's own local authority. Your browser warns about it once. Accept it in the browser. Do not add Caddy's root to your system's trust store unless you mean to trust it for every site.
+
+Always start and upgrade the stack with `./deploy/up.sh`. It works out which port to publish from `PUBLIC_URL`. A plain `podman compose up` publishes `127.0.0.1:8443` whatever the address is.
+
+Check the running stack:
+
+```sh
+./deploy/smoke.sh
+```
+
+It prints `smoke ok`. It fails in each of these cases:
+
+- `/readyz` is not ready, the sign-in page does not answer `200`, or the pages carry no `Content-Security-Policy`.
+- The app's port answers on `localhost:8787`.
+- The app runs as root.
+- The app holds the owner database URL, as a variable or as the mounted secret file.
+- The app's database role can create temporary tables, bypass row security, or delete notes, note revisions or audit-log rows.
+
+Stop the stack and keep the data:
+
+```sh
+podman compose -f deploy/compose.yaml down
+```
+
+Do not add `-v` to that command, except in the one case in the next section. `-v` deletes the database.
+
+### If the first start fails
+
+The database creates its roles and the database `aios` on its very first start. If that start is interrupted (the machine stops, or the container is killed), the volume holds a half-made database. PostgreSQL then skips its set-up on every later start, and the stack can never start.
+
+`up.sh` detects this, except when the interruption came before PostgreSQL wrote its first file (see the end of this section). After about three minutes it prints:
+
+```text
+The database's first start was interrupted before its set-up finished, so the database aios or its roles do not exist and nothing was ever stored in it.
+Delete this empty database and start again:
+  podman compose -f deploy/compose.yaml down -v && ./deploy/up.sh
+down -v deletes the database. Use it only for this case, never on a stack that has held data.
+```
+
+Run that command. It is safe only here: a first start that never finished set-up stored no data. Never use `down -v` on a stack that has held data. This was checked by killing the database during its first set-up, running `up.sh` again, and following the message to `smoke ok`.
+
+If the first start is interrupted before PostgreSQL writes `PG_VERSION`, `up.sh` fails within seconds with container errors and prints no message, and the database log repeats `initdb: error: directory ... exists but is not empty`. The same command is the way out, on the same condition. This state was built by hand to check it, not reached by a real kill.
+
+## What runs
+
+| Service   | Image            | Role                                                                                                                                                                                              |
+| --------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `db`      | `postgres:18`    | The database, in the volume `aios_db` at `/var/lib/postgresql`. On the first start, `initdb/roles.sh` creates the three roles, the database `aios` (owned by `aios_owner`) and the schema `auth`. |
+| `migrate` | `localhost/aios` | Runs `node dist/migrate-all.js` and exits. It is the only service that gets the owner URL.                                                                                                        |
+| `app`     | `localhost/aios` | The server on port 8787 inside the network. It starts after `migrate` succeeds. It gets the `aios_app` and `aios_auth` URLs only.                                                                 |
+| `proxy`   | `caddy:2.11.9`   | TLS on the port in `PUBLIC_URL`. It is the only service that publishes a port.                                                                                                                    |
+
+The app image holds the built server, the built web UI and production dependencies. `app` and `migrate` run as user `1000`, with a read-only root file system, no Linux capabilities and `no-new-privileges`. `app` also has core dumps off. Podman mounts in-memory `/tmp`, `/var/tmp`, `/dev/shm` and `/run`, and the app can write to the first three. The proxy runs with one capability, `NET_BIND_SERVICE`, and `no-new-privileges`. Caddy needs that capability because it also listens on port 80 inside its container; with none it does not start.
+
+Health checks:
+
+- The compose health check on `app` calls `/healthz`. It is a liveness check only. It stays healthy while the database is down (from review).
+- `/readyz` is the readiness check. It answers `200` only when the database answers and records the last migration this version of the code holds. Otherwise it answers `503`.
+
+The three database roles:
+
+| Role         | Used by                | Can do                                                                                                                                                       |
+| ------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `aios_owner` | `migrate`              | Owns the database and schema `app`. Bypasses row security.                                                                                                   |
+| `aios_auth`  | the app's sign-in code | Owns schema `auth`. Cannot create schemas.                                                                                                                   |
+| `aios_app`   | the app                | Reads and writes notes under forced row security. Reads the list of applied migrations. Cannot delete notes, create temporary tables or bypass row security. |
+
+## Finish setup
+
+There are two ways to create the first administrator.
+
+**With the token.** Open `<PUBLIC_URL>/setup`. Paste the token that `up.sh` printed, and create the administrator. The token is valid for one hour and works once. If it expires, restart the app (`podman compose -f deploy/compose.yaml restart app`) and read the new token from its log (`podman compose -f deploy/compose.yaml logs app`). Each start before setup issues a new token and voids the old one (from review, and inferred from the code).
+
+Anyone who can read the app's log in that hour can use the token, so finish setup soon. That log is:
+
+- Podman's journal. Podman sends container logs to `journald`. On macOS the journal is inside the Podman machine, in `/var/log/journal`, which is kept on disk.
+- Readable by anyone who can run `podman` as the host user that owns the machine (`podman logs`, `podman machine ssh journalctl`). On macOS that is the owning user, since the machine's SSH key is mode `0600` in their home folder. Inside the machine, members of the groups `systemd-journal`, `adm` and `wheel` can read it (inferred: journald's defaults). The machine's user `core`, which `podman machine ssh` logs in as, is in all three.
+- Kept after `down`. The token line stays in the journal after its container is removed, until the journal rotates. On Linux without a machine, the host's own journal holds it (inferred).
+
+**From variables.** Before the first start, give the app `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`, as secret files through their `_FILE` forms. The app then creates the administrator when it starts and prints no token (inferred from the code). The password must be 12 to 128 characters. After the first start, remove both. The app logs a warning while they are still set.
+
+When setup is complete, no later start prints a token.
+
+## Use another address
+
+The address is set in one place: `PUBLIC_URL` in `deploy/.env`. `up.sh`, `smoke.sh`, `compose.yaml` and the `Caddyfile` all read it from there. `deploy/.env` is not in git.
+
+1. Edit `deploy/.env`, for example `PUBLIC_URL=https://aios.example.com`. Use `https://<host>` or `https://<host>:<port>`: a lower-case host name with no trailing dot and no path. `up.sh` refuses anything else, an IP address included (Caddy cannot serve one here: `https://127.0.0.1` failed every TLS handshake). With no port, the port is 443.
+2. Run `./deploy/up.sh`.
+
+What the name decides:
+
+- `localhost` and names ending in `.localhost`: Caddy issues the certificate itself, and the proxy listens on `127.0.0.1` only.
+- Any other name: Caddy asks a public certificate authority (Let's Encrypt or ZeroSSL) for a certificate, and the proxy listens on every interface of the host. DNS for the name must point at this host, and the port must be reachable from the internet (inferred: Caddy's documented behaviour). A public name must use port 443, because port 80 is not published and the one check left, TLS-ALPN, uses port 443 (inferred: RFC 8737).
+- Only the HTTPS port is published. Port 80 is not, so `http://` gets no answer. Caddy can still prove the name over port 443 with the TLS-ALPN challenge (inferred: Caddy's documentation).
+- Register new SSO redirect URIs for the new address. See **Single sign-on**.
+
+Checked here with `PUBLIC_URL=https://aios.localhost:9545`: `up.sh` reached ready and printed the token, `smoke.sh` printed `smoke ok`, and setup, a personal space and its note worked in Chromium, a secure context. `https://localhost:9545` then fails TLS, because the certificate names `aios.localhost` only.
+
+Not run here: a public certificate, ports 80 and 443, and any name outside `.localhost`.
+
+- On macOS, a port below 1024 cannot be bound to `127.0.0.1` (from review: Podman refused `127.0.0.1:80`). So `https://localhost` with no port fails there, and a public name on 443 listens on every interface.
+- Rootless Podman on Linux cannot publish ports below 1024 until you run `sudo sysctl net.ipv4.ip_unprivileged_port_start=443` (inferred).
+
+**Before you open the stack to a network:**
+
+- On a Podman machine (macOS and Windows), and under rootless Podman on Linux unless you have shown otherwise, every client reaches the app from one address.
+- Three failed password sign-ins by anyone then lock every user out of password sign-in for 10 seconds.
+- On macOS a port below 1024 binds on every interface, so this path exposes that to the network.
+- Until sign-in limiting is redesigned, keep such a deployment on localhost or on a network you trust.
+- The personal space's own limiter is keyed by user and is not affected. See "One client address for everyone" under **Limits**.
+
+## Configuration
+
+The app reads each variable `NAME` from the environment, or from the file named by `NAME_FILE`. Setting both is an error. An empty value counts as unset. Use the `_FILE` form for anything secret:
+
+1. Add the file to `deploy/secrets/` with mode `0444`. The containers read it as other users, the app as uid `1000`.
+2. List it under `secrets:` in `compose.yaml`, and add it to the service's `secrets`.
+3. Set `NAME_FILE: /run/secrets/<file>` in the service's `environment`.
+
+| Variable                                            | Default     | Meaning                                                                                                                                                        |
+| --------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`                                        | none        | The address people open. For this stack, set it in `deploy/.env` only. The app accepts `https`, or `http` on localhost; the stack's proxy serves `https` only. |
+| `DATABASE_URL`                                      | none        | PostgreSQL as `aios_app`. Without it the server uses the embedded database in `PGLITE_DIR`, which is for the desktop app.                                      |
+| `AUTH_DATABASE_URL`                                 | none        | PostgreSQL as `aios_auth`. Required with `DATABASE_URL`.                                                                                                       |
+| `MIGRATE_DATABASE_URL`                              | none        | PostgreSQL as `aios_owner`. Only `migrate` gets it. When the app has it, the app also migrates when it starts.                                                 |
+| `PGLITE_DIR`                                        | none        | The embedded database's folder. Not used by this stack.                                                                                                        |
+| `BETTER_AUTH_SECRETS`                               | none        | Signing secrets as `<version>:<secret>`, comma-separated, current first. To rotate, put a new entry with a higher version first and keep the old one after it. |
+| `AUTH_PASSWORD_LOGIN`                               | `true`      | `false` turns off email and password sign-in. Then at least one provider must be set.                                                                          |
+| `AUTH_OIDC_PROVIDERS`                               | none        | A JSON array of OpenID Connect providers. See the next section.                                                                                                |
+| `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                       |
+| `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                  |
+| `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                               |
+| `PERSONAL_IDLE_SECONDS`                             | `900`       | Idle time, 60 to 3600 seconds, before an unlocked personal space locks.                                                                                        |
+| `CLIENT_IP_HEADER`                                  | `x-real-ip` | The header the proxy sets to the client's address. Sign-in rate limits key on it.                                                                              |
+| `PORT`                                              | `8787`      | The app's port inside its container.                                                                                                                           |
+
+PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`. No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
+
+## Single sign-on
+
+Nothing in this section was run against this stack. It is read from the code and from Better Auth's source (inferred).
+
+Each provider is one object in `AUTH_OIDC_PROVIDERS`:
+
+| Field                      | Required | Meaning                                                                                         |
+| -------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `id`                       | yes      | A short unique name. It is part of the redirect URI.                                            |
+| `issuer`                   | yes      | The provider's issuer URL, `https`.                                                             |
+| `clientId`, `clientSecret` | yes      | From the provider's app registration.                                                           |
+| `domains`                  | yes      | Email domains this provider is for. At least one.                                               |
+| `join`                     | yes      | `auto`: anyone in `domains` may join. `invite`: only people with a pending invitation may join. |
+| `defaultRole`              | no       | `member` (default) or `editor`, for people who join through `auto`.                             |
+| `trusted`                  | no       | `false` by default. See below.                                                                  |
+| `label`                    | no       | The button text. Defaults to `id`.                                                              |
+
+Register this redirect URI with each provider: `<PUBLIC_URL>/api/auth/sso/callback/<id>`.
+
+One provider:
+
+```json
+[
+  {
+    "id": "work",
+    "issuer": "https://login.example.com",
+    "clientId": "aios",
+    "clientSecret": "from-the-provider",
+    "domains": ["example.com"],
+    "join": "auto"
+  }
+]
+```
+
+Two providers, one trusted for staff and one for invited guests:
+
+```json
+[
+  {
+    "id": "staff",
+    "label": "Staff sign-in",
+    "issuer": "https://login.example.com",
+    "clientId": "aios",
+    "clientSecret": "from-the-provider",
+    "domains": ["example.com"],
+    "join": "auto",
+    "trusted": true
+  },
+  {
+    "id": "guests",
+    "label": "Guest sign-in",
+    "issuer": "https://id.example.org",
+    "clientId": "aios-guests",
+    "clientSecret": "from-the-provider",
+    "domains": ["example.org"],
+    "join": "invite",
+    "defaultRole": "member"
+  }
+]
+```
+
+The file holds client secrets. Keep it in `deploy/secrets/` and pass it as `AUTH_OIDC_PROVIDERS_FILE`.
+
+**What `trusted` means.** A trusted provider may link to an existing password account with the same email in its domains, and it may admit someone whose email it has not verified. Mark a provider trusted only if it controls every address in its domains. If a trusted provider lets users set their own email and marks it verified, anyone there can take over any account in those domains, the owner's included.
+
+When someone signs in through a provider, the server checks these in order. The first that applies decides:
+
+1. An unknown provider gives `UNKNOWN_PROVIDER`.
+2. The person is found by this provider's account for them, or else by email.
+3. A banned person gives `ACCOUNT_DISABLED`.
+4. A person who exists but has no account with this provider is linked only when all of these hold: the provider is trusted, the email's domain is in `domains`, the provider says the email is verified, and the person has a password account. Otherwise the answer is `ACCOUNT_EXISTS`.
+5. Someone who is not yet a member, through an `invite` provider, with no pending invitation, gets `INVITATION_REQUIRED`.
+6. Someone who is not yet a member, through an `auto` provider, with an email outside `domains`, gets `DOMAIN_NOT_ALLOWED`.
+7. Someone who is not yet a member, through an untrusted provider that did not verify the email, gets `EMAIL_NOT_VERIFIED`.
+8. Otherwise the person signs in, and joins if they were not a member.
+
+Consequences:
+
+- An account made through one provider is never linked to by another. The person gets `ACCOUNT_EXISTS` at the second provider until an administrator steps in. That includes an untrusted provider that verified an address and created the account before the real owner arrived through a trusted one. It is a lockout, not a takeover.
+- The provider's ID token is stored unencrypted in `auth.account`. Access and refresh tokens are encrypted.
+- `@better-auth/sso` 1.7.28 sends no `nonce`. PKCE is enforced.
+- Whether Microsoft Entra ID sends `email_verified` is unchecked. Without it, linking (step 4) never happens, and an untrusted Entra provider admits no one new.
+
+## Mail
+
+Not run against this stack (inferred from the code). Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations, password-reset links and email verification. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
+
+## Backups
+
+Back up three things together: the database, the folder `deploy/secrets/` and the file `deploy/.env`.
+
+Dump the database from the repository root:
+
+```sh
+(umask 077 && mkdir -p deploy/backups && podman compose -f deploy/compose.yaml exec -T db pg_dump -U postgres aios > "deploy/backups/aios-$(date +%Y%m%d-%H%M%S).sql")
+```
+
+- The dump is written with mode `0600` into `deploy/backups/` (mode `700`), which git ignores.
+- It holds password hashes, sessions, and the organization and team notes in clear. Copy it off the host with the same care as `deploy/secrets/`.
+- Use the `postgres` user: `aios_owner` cannot read the `auth` schema.
+
+A backup holds no personal note in readable form. On this stack, a dump after creating one note in each scope contained the titles of the organization and team notes, and none of the personal note's title, path or body. Anyone with the database or a backup can still see, for each person's personal space, how many notes it has, their sizes and when they changed (inferred from the schema).
+
+What each lost secret costs:
+
+| Lost file                         | Effect                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `personal_key_pepper`             | Every personal space is unreadable, for good. Nobody can recover it, the administrator included. A wrong pepper looks the same until the right file is back. A person who types the right passphrase sees **Decryption failed** under it, and the app logs `error: GET /api/personal/key-material Error` and `GET /api/personal/key-material 500`. |
+| `auth_secrets`                    | Every session ends, and encrypted provider tokens are unreadable. People sign in again (inferred).                                                                                                                                                                                                                                                 |
+| a role password or a database URL | Set a new password for that role in PostgreSQL and rewrite the URL file to match. No data is lost (inferred).                                                                                                                                                                                                                                      |
+| `postgres_password`               | Only used when the database is first created. No data is lost.                                                                                                                                                                                                                                                                                     |
+
+## Restore
+
+Restore `deploy/secrets/` with the database, always. The dump holds data that only those secrets open: `personal_key_pepper` protects every personal-space key, and `auth_secrets` signs sessions and encrypts stored provider tokens. A database restored with another `personal_key_pepper` loses every personal space for good (a replaced pepper was checked here; see **Backups**). The dump holds no database roles (checked). A fresh database creates them from the role passwords in `deploy/secrets/`.
+
+Restore into a stack that has no database yet. On a host that already runs one, `podman compose -f deploy/compose.yaml down -v` deletes it; do that only if you mean to replace it.
+
+1. Put back `deploy/secrets/` (the folder mode `700`, each file `0444`) and `deploy/.env`.
+2. Start the database alone, and wait until its first-run set-up has finished:
+
+   ```sh
+   podman compose -f deploy/compose.yaml up -d --wait db
+   ```
+
+3. Load the dump. The new database already has an empty schema `auth`, which the dump creates again, so the command drops it first. Everything runs in one transaction, and any error undoes the whole load.
+
+   ```sh
+   podman compose -f deploy/compose.yaml exec -T db psql -U postgres -d aios -q -v ON_ERROR_STOP=1 --single-transaction -c 'drop schema auth' -f - < deploy/backups/aios-<date>.sql
+   ```
+
+4. Run `./deploy/up.sh`. It prints no token, because setup is part of the dump.
+5. Run `./deploy/smoke.sh`. It prints `smoke ok`.
+
+Checked here: a stack with one organization note, one team note and one personal note was dumped with the command above and restored into a new project with these steps. `smoke.sh` printed `smoke ok`. In Chromium, the owner signed in, unlocked the personal space with the passphrase and read the personal note. `/api/audit/verify` answered `{"ok":true,"count":9}`.
+
+A dump does not carry the database's own privileges. `initdb/roles.sh` therefore revokes temporary tables from everyone when it creates the database, so a restored database refuses them to `aios_app` too. `smoke.sh` checks it.
+
+## If you put your own proxy in front
+
+Caddy here meets these rules. Any other proxy must too.
+
+- Serve HTTPS. The personal space refuses plain HTTP with `400 INSECURE_ORIGIN`, except on localhost.
+- Set `X-Forwarded-Proto` and `X-Real-IP` (or the header named by `CLIENT_IP_HEADER`) yourself. Overwrite what the client sent. Never append to it: the app reads the first value of `X-Forwarded-Proto`, so an appended `https, http` counts as HTTPS (from review). Without a correct client address, every client shares one sign-in rate limit.
+- Keep the app reachable only through the proxy. The app trusts both headers as they arrive.
+- Allow request bodies of at least 50 MiB on `/api/import`. nginx's default `client_max_body_size` is 1 MiB. Caddy documents no default limit, and a 49 MiB upload passed through this stack's proxy.
+- Allow a read timeout of at least 120 seconds on `/api/import` and `/api/export`. Caddy has none by default (inferred: Caddy's documentation; from review: a 130-second answer passed). An export is a zip of up to about 50 MiB.
+- Log no request body for `/api/personal`, `/api/notes`, `/api/search`, `/api/import` and `/api/export`. Search terms travel in the body of `POST /api/search` and can be personal text. This Caddy writes no access log at all. The app's own log holds the method, path, status and duration of each request, with no query string, body or header.
+- Keep PostgreSQL's statement logging off (`log_statement`, `log_min_duration_statement`). Search terms reach the database as query parameters (inferred).
+
+## Limits
+
+These are deliberate limits of this release. Tell your users the ones that affect them.
+
+**Who can read what.**
+
+- Administrators cannot read personal notes through the app or an impersonated session (from review), or through the database or a backup (checked here with a full dump).
+- Someone who controls the server can read personal notes. A person's key is in the server's memory while their space is unlocked.
+- An administrator who resets a user's password can then sign in as that user, fetch that user's wrapped key and try to guess the passphrase offline. The passphrase rules (at least 14 characters, at least 6 different ones) are what stand in the way. Ask users to choose long passphrases.
+- The `aios_app` database password lets its holder act as any user, within row security. Guard `app_database_url` like the rest of `deploy/secrets/`.
+- Anyone who can run `podman exec` on the `db` container is a database superuser.
+- `aios_app` can still connect to the server's default database `postgres` and create temporary tables there (checked). That database holds nothing, and the app's URL names `aios`.
+
+**One replica.** Run one `app` container. Unlocked spaces and the key-material limit live in that process's memory, and two app processes starting together before setup could both run bootstrap (inferred from the code).
+
+**Locking.** A restart of the app, or 15 idle minutes (`PERSONAL_IDLE_SECONDS`), locks every personal space. People unlock again with their passphrase.
+
+**One client address for everyone.**
+
+- On a Podman machine (macOS and Windows), and under rootless Podman on Linux unless you have shown otherwise, every request reaches the app from one address, the proxy container's own. Rootful Podman on Linux is unchecked. Windows was not run here.
+- The sign-in rate limit is keyed by that address, so it is one limit for everyone. Three failed password sign-ins by anyone lock every user out of password sign-in for the limiter's window of 10 seconds.
+- Measured here through the proxy: four wrong sign-ins for an unknown email answered `401 401 401 429`. The owner's right password straight after answered `429`, and 11 seconds later `200`. The limiter held one key, the proxy's address.
+- On macOS, ports below 1024 bind on every interface. So the real-hostname path exposes this to the network: anyone who can reach the port can keep everyone out with a few requests every 10 seconds.
+- Until sign-in limiting is redesigned, keep such a deployment on localhost or on a network you trust.
+- Other limits are shared the same way: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`), and password-reset requests (inferred).
+- The personal space's own limiter is keyed by user, so it is not affected (inferred: read in the code).
+
+**Readiness.** `/readyz` answers `503` within 5 seconds when the database stops answering a new connection. When the database stalls on a connection the app already holds, `/readyz` hangs instead (from review: no answer in 40 seconds). Give any readiness probe its own timeout. The compose health check does not catch either case, since it calls `/healthz`.
+
+**Search.** Search reads every note a person may see, one by one, and does not use the search index. Row security keeps PostgreSQL from using the index for the app's role. From review, on PostgreSQL as `aios_app`: 5,000 small notes take 2.0 to 3.3 ms, 50,000 small notes 11.8 to 18.7 ms, and 10,000 notes of about 9.7 KB of text each 90 to 145 ms. Text past the first 100,000 characters of a note is not searchable (inferred: read in the code).
+
+**Recovery codes.** Each person gets 8 single-use codes. Tell your users these rules:
+
+- Keep the codes away from the computer.
+- Recovery asks for a code and a new passphrase together. If the page reports a failure after it took the code, stay on the page and retry.
+- Leaving or reloading the page before the new passphrase is saved spends the code. With the last code, that is permanent.
+- A code whose answer is lost on the network is also spent (from review).
+- Wrong passphrase attempts count toward a limit of 10 key requests per 10 minutes. A person who hits it should wait 10 minutes before using a recovery code (from review).
+- The notice about codes not yet seen is kept per browser. A second browser never shows it.
+
+**Key changes.** Changing a person's key re-encrypts their whole space. It takes longer as the space grows, about 0.6 to 1.5 ms per revision on PostgreSQL (from review). Meanwhile that person's other personal requests wait up to 3 seconds each and then answer `409 PERSONAL_BUSY` (inferred: read in the code). A waiting request holds one of the app's 10 `aios_app` connections, so a large key change can slow everyone's requests (from review, measured before the 3-second limit existed).
+
+**Imports.** Allow about 300 MiB of memory for each import running at once (from review). An import's error answer may carry `committed: n`, the number of notes already saved. Never retry an import automatically.
+
+**Membership.**
+
+- People cannot leave the organization themselves. An administrator removes them.
+- After a removal, a password reset or a sign-out, reads can still succeed for up to 60 seconds. Writes see the change at once (from review).
+- Duplicate team names are refused by the web page only. The API accepts them.
+
+**Audit log.**
+
+- The audit page lists the oldest entries first, 200 per page. An administrator who is in a team loads the whole log on that team's page.
+- The log holds no invitation link. Rows written before commit `47c3442` hold the raw invitation id, and team members can read them (from review). If you upgrade a database from before that commit, cancel and re-issue every pending invitation. A database created before it should not be used for production.
+- The chain of hashes detects a changed or removed row in the middle of the log. It cannot detect rows removed from the end, or a log rewritten by someone who holds `aios_owner`, without a copy of the head kept elsewhere. The database checks each row's link and order, not its hash. A forged hash is accepted on write, and the **Verify** check then reports the break (from review).
+
+## Upgrade
+
+Back up first. Then pull the new code and run `./deploy/up.sh`.
+
+The site is down while it upgrades (from review):
+
+- Compose stops the old app before `migrate` runs, so no old app ever runs against a new schema.
+- The site answers `502` until the new migrations finish and the new app is healthy. That takes as long as the migrations do.
+- The restart locks every personal space.
+- If `migrate` fails, `app` and `proxy` stay created but not started, and the site stays down until you fix the cause or restore the backup. `podman compose -f deploy/compose.yaml logs migrate` says why it failed.

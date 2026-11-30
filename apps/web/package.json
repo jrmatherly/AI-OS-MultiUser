@@ -1,0 +1,32 @@
+{
+  "name": "@aios/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "e2e": "turbo run build --filter=@aios/web && playwright test",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "dompurify": "3.5.0",
+    "hash-wasm": "4.13.0",
+    "marked": "18.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.3"
+  },
+  "devDependencies": {
+    "@aios/core": "workspace:*",
+    "@aios/server": "workspace:*",
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "fflate": "0.8.3",
+    "jsdom": "31.0.1",
+    "vite": "8.4.0"
+  }
+}

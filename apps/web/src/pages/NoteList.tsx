@@ -1,0 +1,84 @@
+import { useContext, useEffect, useState } from "react";
+import { Link } from "react-router";
+import { ApiError, api, errorMessage } from "../api/client";
+import {
+  canWrite,
+  type NoteSummary,
+  notePath,
+  scopeName,
+  scopePath,
+  scopeQuery,
+  useScope,
+} from "../notes";
+import { Relock } from "../personal";
+import { NotFound } from "./NotFound";
+import { focusOnMount } from "./PersonalUnlock";
+import { useMe } from "./Shell";
+import { TeamActivity } from "./Teams";
+
+/** The notes of the space the route names. */
+export function NoteList() {
+  const me = useMe();
+  const scope = useScope();
+  const query = scopeQuery(scope);
+  const [notes, setNotes] = useState<NoteSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  const relock = useContext(Relock);
+
+  useEffect(() => {
+    setNotes(null);
+    setError(null);
+    setMissing(false);
+    api<{ notes: NoteSummary[] }>(`/api/notes?${query}`).then(
+      (r) => setNotes(r.notes),
+      (e) =>
+        e instanceof ApiError && e.status === 404
+          ? setMissing(true)
+          : e instanceof ApiError && e.status === 423
+            ? relock()
+            : setError(errorMessage(e)),
+    );
+  }, [query, relock]);
+
+  const name = scopeName(scope, me);
+  if (missing || name === undefined) return <NotFound />;
+  const base = scopePath(scope);
+  // Only the personal list is a screen the unlock page gives way to.
+  const personal = scope.scope === "personal";
+  return (
+    <main className="wide">
+      <h1
+        tabIndex={personal ? -1 : undefined}
+        ref={personal ? focusOnMount : undefined}
+      >
+        {name}
+      </h1>
+      <p className="actions">
+        {canWrite(me, scope) && (
+          <Link className="button" to={`${base}/new`}>
+            New note
+          </Link>
+        )}
+        <Link to={`${base}/transfer`}>Import or export</Link>
+      </p>
+      {error !== null && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {notes !== null && notes.length === 0 && <p>No notes yet.</p>}
+      {notes !== null && notes.length > 0 && (
+        <ul className="notes" aria-label="Notes">
+          {notes.map((n) => (
+            <li key={n.id}>
+              <Link to={notePath(n)}>{n.title}</Link>
+              <span className="path">{n.path}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {scope.scope === "team" && <TeamActivity teamId={scope.teamId} />}
+    </main>
+  );
+}

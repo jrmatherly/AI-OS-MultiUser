@@ -1,0 +1,4 @@
+packages:
+  - packages/core
+  - apps/server
+  - apps/web

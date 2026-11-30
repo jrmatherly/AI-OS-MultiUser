@@ -1,0 +1,115 @@
+import { z } from "zod";
+import { ConfigError, isSecureUrl, readEnv } from "./env.js";
+import { type OidcProvider, parseProviders } from "./providers.js";
+
+export type Config = {
+  publicUrl: string;
+  engine: "postgres" | "pglite";
+  databaseUrl?: string;
+  authDatabaseUrl?: string;
+  migrateDatabaseUrl?: string;
+  pgliteDir?: string;
+  authSecrets: string;
+  passwordLogin: boolean;
+  oidcProviders: OidcProvider[];
+  smtp?: { url: string; from: string };
+  bootstrap?: { email: string; password: string };
+  personalKeyPepper: Buffer;
+  personalIdleSeconds: number;
+  clientIpHeader: string;
+  /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
+  connectTimeoutMs?: number;
+};
+
+const schema = z.object({
+  PUBLIC_URL: z.string().refine(isSecureUrl),
+  DATABASE_URL: z.string().optional(),
+  AUTH_DATABASE_URL: z.string().optional(),
+  MIGRATE_DATABASE_URL: z.string().optional(),
+  PGLITE_DIR: z.string().optional(),
+  BETTER_AUTH_SECRETS: z.string(),
+  AUTH_PASSWORD_LOGIN: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+  AUTH_OIDC_PROVIDERS: z.string().optional(),
+  SMTP_URL: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
+  BOOTSTRAP_ADMIN_EMAIL: z.string().optional(),
+  BOOTSTRAP_ADMIN_PASSWORD: z.string().optional(),
+  PERSONAL_KEY_PEPPER: z
+    .base64()
+    .transform((v) => Buffer.from(v, "base64"))
+    .refine((b) => b.length === 32),
+  PERSONAL_IDLE_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+  CLIENT_IP_HEADER: z.string().default("x-real-ip"),
+});
+
+// Under the compose healthcheck's 10 s, and long past a healthy connect.
+const CONNECT_TIMEOUT_MS = 5_000;
+
+/** Both or neither of a pair, so a half-configured feature fails at start. */
+function pair<T>(
+  nameA: string,
+  nameB: string,
+  a: string | undefined,
+  b: string | undefined,
+  make: (a: string, b: string) => T,
+): T | undefined {
+  if (a === undefined && b === undefined) return undefined;
+  if (a === undefined || b === undefined) {
+    throw new ConfigError(`Set both ${nameA} and ${nameB}, or neither`);
+  }
+  return make(a, b);
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const raw = Object.fromEntries(
+    Object.keys(schema.shape).map((name) => [name, readEnv(name, env)]),
+  );
+  const result = schema.safeParse(raw);
+  if (!result.success) {
+    // Built from variable names only, so no value reaches the message.
+    const names = new Set(result.error.issues.map((i) => String(i.path[0])));
+    throw new ConfigError(`Missing or invalid: ${[...names].join(", ")}`);
+  }
+  const v = result.data;
+  if (v.DATABASE_URL === undefined && v.PGLITE_DIR === undefined) {
+    throw new ConfigError("Set DATABASE_URL or PGLITE_DIR");
+  }
+  const oidcProviders = parseProviders(v.AUTH_OIDC_PROVIDERS);
+  if (!v.AUTH_PASSWORD_LOGIN && oidcProviders.length === 0) {
+    throw new ConfigError(
+      "There is no sign-in method: AUTH_PASSWORD_LOGIN is false and AUTH_OIDC_PROVIDERS is empty",
+    );
+  }
+  return {
+    publicUrl: v.PUBLIC_URL,
+    engine: v.DATABASE_URL === undefined ? "pglite" : "postgres",
+    databaseUrl: v.DATABASE_URL,
+    authDatabaseUrl: v.AUTH_DATABASE_URL,
+    migrateDatabaseUrl: v.MIGRATE_DATABASE_URL,
+    pgliteDir: v.PGLITE_DIR,
+    authSecrets: v.BETTER_AUTH_SECRETS,
+    passwordLogin: v.AUTH_PASSWORD_LOGIN,
+    oidcProviders,
+    smtp: pair(
+      "SMTP_URL",
+      "SMTP_FROM",
+      v.SMTP_URL,
+      v.SMTP_FROM,
+      (url, from) => ({ url, from }),
+    ),
+    bootstrap: pair(
+      "BOOTSTRAP_ADMIN_EMAIL",
+      "BOOTSTRAP_ADMIN_PASSWORD",
+      v.BOOTSTRAP_ADMIN_EMAIL,
+      v.BOOTSTRAP_ADMIN_PASSWORD,
+      (email, password) => ({ email, password }),
+    ),
+    personalKeyPepper: v.PERSONAL_KEY_PEPPER,
+    personalIdleSeconds: v.PERSONAL_IDLE_SECONDS,
+    clientIpHeader: v.CLIENT_IP_HEADER,
+    connectTimeoutMs: CONNECT_TIMEOUT_MS,
+  };
+}

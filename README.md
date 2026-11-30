@@ -131,6 +131,16 @@ The six skills are also installed under `.agents/skills/`. Use the skill picker 
 
 ---
 
+## Multi-user server (in development)
+
+A server that gives an organization three enforced knowledge scopes (organization, team, personal) with sign-in, built on this kit. Phase 1 of six is built: the knowledge core, a web UI and a container image. It is not released, and the kit above works without it.
+
+- Design: [docs/superpowers/specs/2026-11-28-multi-user-aios-design.md](docs/superpowers/specs/2026-11-28-multi-user-aios-design.md)
+- Phase 1 plan: [docs/superpowers/plans/2026-11-28-phase-1-knowledge-core.md](docs/superpowers/plans/2026-11-28-phase-1-knowledge-core.md)
+- Run it and read its limits: [deploy/README.md](deploy/README.md)
+
+---
+
 ## Repo layout
 
 ```

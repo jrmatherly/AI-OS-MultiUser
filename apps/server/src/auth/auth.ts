@@ -1,0 +1,431 @@
+import {
+  type Config,
+  ConfigError,
+  type Db,
+  isLocalhost,
+  type KeyBus,
+  sql,
+  withSystem,
+} from "@aios/core";
+import { betterAuth, getCurrentAdapter } from "better-auth";
+import {
+  APIError,
+  createAuthMiddleware,
+  getSessionFromCtx,
+  isAPIError,
+} from "better-auth/api";
+import { admin } from "better-auth/plugins/admin";
+import { organization } from "better-auth/plugins/organization";
+import {
+  adminAc,
+  adminRoles,
+  orgAc,
+  orgRoles,
+  reservedForOwner,
+} from "./access.js";
+import type { Mailer } from "./mail.js";
+import { buildSso, type SsoAuth } from "./sso-rules.js";
+
+export type AuditSink = (event: {
+  type: string;
+  actorId?: string;
+  subjectId?: string;
+  data?: Record<string, unknown>;
+}) => Promise<void>;
+
+/**
+ * Endpoints that change a user's password, email or standing. The user's keys
+ * go with them. `/change-email` and `/delete-user` are off by default; they are
+ * listed so that turning one on cannot skip the drop. A handler that returns a
+ * Response, or redirects, never reaches the drop, so a path that does is not covered.
+ */
+const USER_CHANGES = new Set([
+  "/change-password",
+  "/reset-password",
+  "/change-email",
+  "/delete-user",
+  "/admin/set-user-password",
+  "/admin/update-user",
+  "/admin/remove-user",
+  "/admin/ban-user",
+]);
+
+const ROLE_CHANGE = "/organization/update-member-role";
+
+/**
+ * The audit event for a successful team or role change, or undefined. The
+ * endpoint checked the caller and the body before it succeeded.
+ */
+function orgChange(
+  ctx: { path?: string; body?: Record<string, unknown> },
+  returned: object,
+): Parameters<AuditSink>[0] | undefined {
+  switch (ctx.path) {
+    case "/organization/add-team-member": {
+      const { teamId, userId } = returned as { teamId: string; userId: string };
+      return { type: "team.member-added", subjectId: userId, data: { teamId } };
+    }
+    case "/organization/remove-team-member":
+      return {
+        type: "team.member-removed",
+        subjectId: String(ctx.body?.userId),
+        data: { teamId: String(ctx.body?.teamId) },
+      };
+    case ROLE_CHANGE: {
+      const { userId, role } = returned as { userId: string; role: string };
+      const oldRole = (ctx as { previousRole?: string }).previousRole;
+      return {
+        type: "member.role-changed",
+        subjectId: userId,
+        data: { oldRole, newRole: role },
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Better Auth's server-side user creation does not enforce the minimum, and
+ * enforces the maximum only inside its own call. Callers check both up front,
+ * so a refusal never follows a step that spent something (a bootstrap token,
+ * an invitation).
+ */
+export const MIN_PASSWORD_LENGTH = 12;
+export const MAX_PASSWORD_LENGTH = 128;
+
+// Better Auth's defaults are 100 each, which would stop an organization at 100
+// people or 100 open invitations.
+export const MEMBERSHIP_LIMIT = 100_000;
+export const INVITATION_LIMIT = 1_000;
+/** A findMany with no limit returns at most this; Better Auth's default is 100. */
+export const FIND_MANY_LIMIT = 100_000;
+
+/** How a session began, for the sign-in audit: no token, no email. */
+function signInMethod(
+  path: string | undefined,
+  params: Record<string, unknown> | undefined,
+): Record<string, string> {
+  if (path === "/sign-in/email") return { method: "password" };
+  if (path?.startsWith("/sso/callback")) {
+    const providerId = params?.providerId;
+    return typeof providerId === "string"
+      ? { method: "sso", providerId }
+      : { method: "sso" };
+  }
+  return { method: path ?? "server" };
+}
+
+export async function bootstrapDone(db: Db): Promise<boolean> {
+  const r = await withSystem(db, (trx) =>
+    sql<{ done: boolean }>`
+      select completed_at is not null as done from app.bootstrap_state where id = 1`.execute(
+      trx,
+    ),
+  );
+  return r.rows[0]?.done === true;
+}
+
+/** `<version>:<secret>` entries, comma-separated, current first. */
+function parseSecrets(raw: string): { version: number; value: string }[] {
+  return raw.split(",").map((entry) => {
+    const colon = entry.indexOf(":");
+    if (colon < 1) {
+      throw new ConfigError(
+        "BETTER_AUTH_SECRETS entries must be <version>:<secret>",
+      );
+    }
+    return {
+      version: Number(entry.slice(0, colon)),
+      value: entry.slice(colon + 1).trim(),
+    };
+  });
+}
+
+export function createAuth(deps: {
+  config: Config;
+  db: Db;
+  keyBus: KeyBus;
+  audit: AuditSink;
+  mail?: Mailer;
+  log?: (line: string) => void;
+}) {
+  const { config, db, keyBus, mail, log } = deps;
+  // Called only during a request, after the instance exists.
+  const self = (): {
+    $context: Promise<{
+      internalAdapter: {
+        updateUser(id: string, data: Record<string, unknown>): Promise<unknown>;
+      };
+    }>;
+  } => auth;
+  /** A password the user chose ends the hold that a reset or bootstrap set. */
+  const passwordChosen = async (userId: string) => {
+    await (await self().$context).internalAdapter.updateUser(userId, {
+      mustChangePassword: false,
+    });
+  };
+  const auth = betterAuth({
+    // Its messages only: an argument can be an error carrying database text or
+    // a value. A message is quoted, so a request value in it with a newline
+    // cannot forge a second line.
+    ...(log && {
+      logger: {
+        log: (level, message: unknown, ...args) =>
+          log(
+            `better-auth ${level}: ${
+              typeof message === "string"
+                ? JSON.stringify(message)
+                : (message?.constructor?.name ?? typeof message)
+            }${args
+              .filter((a) => a instanceof Error)
+              .map((a) => ` (${a.name})`)
+              .join("")}`,
+          ),
+      },
+    }),
+    baseURL: config.publicUrl,
+    secrets: parseSecrets(config.authSecrets),
+    trustedOrigins: [
+      config.publicUrl,
+      ...config.oidcProviders.map((p) => new URL(p.issuer).origin),
+    ],
+    database: {
+      dialect: db.authDialect,
+      type: "postgres",
+      schemaName: "auth",
+      transaction: true,
+    },
+    emailAndPassword: {
+      enabled: config.passwordLogin,
+      disableSignUp: true,
+      minPasswordLength: MIN_PASSWORD_LENGTH,
+      maxPasswordLength: MAX_PASSWORD_LENGTH,
+      revokeSessionsOnPasswordReset: true,
+      // Without a mailer, /request-password-reset answers RESET_PASSWORD_DISABLED.
+      ...(mail && {
+        sendResetPassword: ({ user, url }) =>
+          mail.send({
+            to: user.email,
+            subject: "Reset your password",
+            text: `Open this link to choose a new password:\n\n${url}\n\nIt expires in one hour.`,
+          }),
+        // The after-hook cannot name the user on /reset-password.
+        onPasswordReset: async ({ user }) => {
+          keyBus.dropUser(user.id);
+          await passwordChosen(user.id);
+        },
+      }),
+    },
+    ...(mail && {
+      emailVerification: {
+        sendVerificationEmail: ({ user, url }) =>
+          mail.send({
+            to: user.email,
+            subject: "Verify your email address",
+            text: `Open this link to verify your email address:\n\n${url}`,
+          }),
+      },
+    }),
+    user: {
+      additionalFields: {
+        mustChangePassword: {
+          type: "boolean",
+          defaultValue: false,
+          input: false,
+        },
+      },
+    },
+    // Single sign-on stores the provider's access, refresh and id tokens. This
+    // encrypts the first two; the id token stays in plain text. Nothing here
+    // reads them back.
+    account: { encryptOAuthTokens: true },
+    session: {
+      expiresIn: 604800,
+      updateAge: 86400,
+      cookieCache: { enabled: true, maxAge: 60 },
+    },
+    rateLimit: { enabled: true, storage: "database" },
+    advanced: {
+      ipAddress: { ipAddressHeaders: [config.clientIpHeader] },
+      useSecureCookies: !isLocalhost(config.publicUrl),
+      // Otherwise listing teams or pending invitations stops at 100 rows, and
+      // removeTeam leaves a removed team on the 101st invitation.
+      database: { defaultFindManyLimit: FIND_MANY_LIMIT },
+      // Mail goes out without being awaited, so its time cannot tell whether an
+      // account exists. Better Auth logs a failed send.
+      backgroundTasks: {
+        handler: (p) => {
+          p.catch(() => {});
+        },
+      },
+    },
+    // Closed over HTTP only: auth.api calls still reach them. The wrappers in
+    // invites.ts and membership.ts replace invite-member, remove-member,
+    // set-user-password and remove-user with their checks and audit, and
+    // acceptInviteWithPassword and single sign-on replace accepting. No
+    // /admin/* path stays open: the global admin role, which the bootstrap
+    // owner keeps after a demotion, must not change, ban, unban, create, sign
+    // out or list accounts outside those wrappers. Deleting a team would leave
+    // its notes readable by nobody. The two organization reads would show any
+    // member every invitation. Leaving goes through removal, which bans, so
+    // the leaver's personal notes stay within an administrator's purge.
+    disabledPaths: [
+      "/admin/impersonate-user",
+      "/admin/stop-impersonating",
+      "/admin/set-user-password",
+      "/admin/remove-user",
+      "/admin/set-role",
+      "/admin/update-user",
+      "/admin/create-user",
+      "/admin/ban-user",
+      "/admin/unban-user",
+      "/admin/revoke-user-session",
+      "/admin/revoke-user-sessions",
+      "/admin/list-users",
+      "/admin/get-user",
+      "/admin/list-user-sessions",
+      "/organization/invite-member",
+      "/organization/remove-member",
+      "/organization/remove-team",
+      "/organization/list-invitations",
+      "/organization/get-full-organization",
+      "/organization/accept-invitation",
+      "/organization/reject-invitation",
+      "/organization/leave",
+    ],
+    databaseHooks: {
+      session: {
+        create: {
+          // So hasPermission works without an organizationId. Every session
+          // gets it, members or not, so it is no proof of membership: that is
+          // always read from the member row.
+          before: async (session, ctx) => {
+            if (ctx === null) return;
+            // The current adapter, because a session can be created inside
+            // Better Auth's transaction, and PGlite has one connection.
+            const adapter = await getCurrentAdapter(ctx.context.adapter);
+            const [org] = await adapter.findMany<{ id: string }>({
+              model: "organization",
+              sortBy: { field: "createdAt", direction: "asc" },
+              limit: 1,
+            });
+            if (org === undefined) return;
+            return { data: { ...session, activeOrganizationId: org.id } };
+          },
+          // After commit. Single sign-on makes the session before provisionUser,
+          // so a sign-in that provisioning then refuses is still recorded.
+          after: async (session, ctx) => {
+            await deps.audit({
+              type: "sign-in",
+              actorId: session.userId,
+              data: signInMethod(ctx?.path, ctx?.params),
+            });
+          },
+        },
+        delete: {
+          after: async (session) => keyBus.dropSession(session.id),
+        },
+      },
+    },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== ROLE_CHANGE) return;
+        const { adapter } = ctx.context;
+        const member = await adapter.findOne<{ role: string; userId: string }>({
+          model: "member",
+          where: [{ field: "id", value: String(ctx.body?.memberId) }],
+        });
+        const callerId = (await getSessionFromCtx(ctx))?.user.id;
+        // Better Auth guards only owners here, so an admin could demote a peer
+        // admin and then reset their password. The endpoint refuses the rest.
+        if (member !== null && callerId !== undefined) {
+          const caller = await adapter.findOne<{ role: string }>({
+            model: "member",
+            where: [{ field: "userId", value: callerId }],
+          });
+          const target = await adapter.findOne<{ role: string | null }>({
+            model: "user",
+            where: [{ field: "id", value: member.userId }],
+          });
+          if (
+            !(caller?.role.split(",").includes("owner") ?? false) &&
+            reservedForOwner(member.role, target?.role)
+          ) {
+            throw new APIError("FORBIDDEN", {
+              code: "YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER",
+              message: "Only an owner may change this member's role",
+            });
+          }
+        }
+        // The after-hook audits the change and cannot see the role it replaced.
+        return { context: { previousRole: member?.role } };
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        // After-hooks also run when the endpoint threw.
+        const returned = ctx.context.returned as
+          | { user?: { id?: unknown } }
+          | undefined;
+        if (returned === undefined || isAPIError(returned)) return;
+        const event = orgChange(ctx, returned);
+        if (event !== undefined) {
+          // organizationHooks would see the change but not who made it.
+          const actorId = (await getSessionFromCtx(ctx))?.user.id;
+          await deps.audit({ ...event, actorId });
+          return;
+        }
+        if (!USER_CHANGES.has(ctx.path)) return;
+        // /reset-password names no user here (its token is consumed and it returns
+        // { status: true }), so onPasswordReset drops that user. The hook sees the
+        // raw request body, so only admin paths, whose endpoints check the
+        // caller's permission, may name the user there.
+        // String() is what their z.coerce.string() does, so ["id"] names "id".
+        const userId = ctx.path.startsWith("/admin/")
+          ? String(ctx.body?.userId)
+          : (returned.user?.id ?? (await getSessionFromCtx(ctx))?.user.id);
+        if (typeof userId !== "string") return;
+        keyBus.dropUser(userId);
+        if (ctx.path === "/change-password") await passwordChosen(userId);
+      }),
+    },
+    plugins: [
+      organization({
+        ac: orgAc,
+        roles: orgRoles,
+        // A team grants team-scope knowledge, so the creator joins none by default.
+        teams: { enabled: true, defaultTeam: { enabled: false } },
+        organizationLimit: 1,
+        membershipLimit: MEMBERSHIP_LIMIT,
+        invitationLimit: INVITATION_LIMIT,
+        disableOrganizationDeletion: true,
+        invitationExpiresIn: 604800,
+        requireEmailVerificationOnInvitation: false,
+        // The only organization is created server-side by bootstrap.
+        allowUserToCreateOrganization: false,
+        // sendInvitationEmail stays unset: createInvite mails the link itself, so a
+        // mail failure cannot fail the invitation. `mailed` records that it went,
+        // for acceptance to mark the email verified.
+        schema: {
+          invitation: {
+            additionalFields: {
+              mailed: {
+                type: "boolean",
+                required: false,
+                defaultValue: false,
+                input: false,
+              },
+            },
+          },
+        },
+      }),
+      admin({
+        ac: adminAc,
+        roles: adminRoles,
+        adminRoles: ["admin"],
+      }),
+      buildSso({ config, audit: deps.audit, auth: (): SsoAuth => auth }),
+    ],
+  });
+  return auth;
+}
+
+export type Auth = ReturnType<typeof createAuth>;

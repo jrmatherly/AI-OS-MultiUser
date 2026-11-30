@@ -1,0 +1,107 @@
+export const VERSION = "0.1.0";
+
+export {
+  AuditDataError,
+  type AuditEvent,
+  AuditNotAllowedError,
+  type AuditRow,
+  type AuditSink,
+  type AuditType,
+  appendAudit,
+  createAuditSink,
+  inviteRef,
+  listAudit,
+  verifyAuditChain,
+} from "./audit/audit.js";
+export { type Config, loadConfig } from "./config/config.js";
+export { ConfigError, isLocalhost, readEnv } from "./config/env.js";
+export { type OidcProvider, parseProviders } from "./config/providers.js";
+export {
+  DecryptError,
+  type NoteAad,
+  openNote,
+  type PersonalPayload,
+  type Sealed,
+  sealNote,
+} from "./crypto/aead.js";
+export { pepperUnwrap, pepperWrap } from "./crypto/pepper.js";
+export { type Db, openDatabase } from "./db/connect.js";
+export { latestMigration, migrate } from "./db/migrate.js";
+export {
+  type Dialect,
+  type QueryResult,
+  type RawBuilder,
+  sql,
+  type Tx,
+  withSystem,
+  withUser,
+} from "./db/tx.js";
+export type { KdfParams } from "./keys/kdf-params.js";
+export {
+  type Caller,
+  createUnlockStore,
+  type KeyBus,
+  type UnlockStore,
+} from "./keys/unlock-store.js";
+export {
+  checkDek,
+  confirmKey,
+  hasUserKey,
+  loadKeyMaterial,
+  lockPersonalSpace,
+  NoUserKeyError,
+  opensVerifier,
+  PersonalBusyError,
+  PurgeNotAllowedError,
+  purgePersonalSpace,
+  RecoveryProofError,
+  RecoveryUsedError,
+  remainingRecoveryCodes,
+  replaceRecoveryCodes,
+  replaceUserKeyWrap,
+  rotateUserKey,
+  StillAMemberError,
+  saveUserKey,
+  sealVerifier,
+  takeRecoveryWrap,
+  WrongKeyError,
+} from "./keys/user-keys.js";
+export {
+  createNote,
+  deleteNote,
+  ForbiddenError,
+  getNote,
+  getRevision,
+  InvalidPathError,
+  LockedError,
+  listNotes,
+  listRevisions,
+  NotConfiguredError,
+  type NoteSummary,
+  type NoteView,
+  NotFoundError,
+  type PathCache,
+  PathTakenError,
+  type RevisionView,
+  StaleRevisionError,
+  TooLargeError,
+  updateNote,
+} from "./notes/repo.js";
+export {
+  type SearchHit,
+  searchPersonal,
+  searchShared,
+} from "./notes/search.js";
+export type { Actor } from "./policy/actor.js";
+export { decide, type Target } from "./policy/policy.js";
+export { ExportTooLargeError, exportScope } from "./transfer/export.js";
+export {
+  type ImportEntry,
+  type ImportPlan,
+  ImportTooLargeError,
+  InvalidArchiveError,
+  MAX_IMPORT_BYTES,
+  planImport,
+  readZip,
+  runImport,
+} from "./transfer/import.js";
