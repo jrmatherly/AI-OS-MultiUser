@@ -3,7 +3,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { EXPIRED_CONNECTION } from "../src/copy";
 import { expect, test } from "./fixtures";
+import { RETIRED_CLIENT } from "./seed";
 
 // The client global-setup.ts seeds through AUTH_OAUTH_CLIENTS. Its redirect is loopback, so any port matches.
 const CLIENT_ID = "e2e-app";
@@ -206,3 +208,89 @@ test("a client from an unlisted host shows the reason", async ({
     ),
   ).toBeVisible();
 });
+
+/** The page's address with its signature altered, as an expired or forged one is refused. */
+const tampered = (url: string) => {
+  const u = new URL(url);
+  u.searchParams.set("sig", `x${u.searchParams.get("sig")}`);
+  return u.toString();
+};
+
+test("a tampered connection link says it expired and sign-in still works", async ({
+  page,
+  seedInfo,
+  baseURL,
+}) => {
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await expect(page).toHaveURL(/\/sign-in\?.*sig=/);
+  await page.goto(tampered(page.url()));
+  const signIn = async () => {
+    await page.getByLabel("Email").fill(seedInfo.users.alice.email);
+    await page
+      .getByLabel("Password", { exact: true })
+      .fill(seedInfo.users.alice.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  };
+  await signIn();
+  await expect(page.getByRole("alert")).toHaveText(EXPIRED_CONNECTION);
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await signIn();
+  await expect(
+    page.getByRole("navigation").getByText("Organization"),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("a tampered connection link says it expired on single sign-on too", async ({
+  page,
+  baseURL,
+}) => {
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await expect(page).toHaveURL(/\/sign-in\?.*sig=/);
+  await page.goto(tampered(page.url()));
+  await page
+    .getByRole("button", { name: "Sign in with Identity provider one" })
+    .click();
+  await expect(page.getByRole("alert")).toHaveText(EXPIRED_CONNECTION);
+  await expect(page).toHaveURL(/\/sign-in$/);
+});
+
+test("an expired consent says so", async ({ page, signInAs, baseURL }) => {
+  await signInAs(page, "alice");
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await consentShown(page);
+  await page.goto(tampered(page.url()));
+  await consentShown(page);
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByRole("alert")).toHaveText(EXPIRED_CONNECTION);
+});
+
+for (const [name, clientId, redirectUri, sentence] of [
+  [
+    "a disabled app says so",
+    RETIRED_CLIENT,
+    undefined,
+    "This app has been turned off by your administrator.",
+  ],
+  [
+    "an app asking for an unregistered return address says so",
+    CLIENT_ID,
+    "https://elsewhere.example.com/callback",
+    "This app asked to return to an address it is not registered for. Ask your administrator.",
+  ],
+  [
+    "an app this server does not know says so",
+    "no-such-app",
+    undefined,
+    "This server does not know this app. Ask your administrator.",
+  ],
+] as const) {
+  test(name, async ({ page, signInAs, baseURL }) => {
+    await signInAs(page, "alice");
+    await page.goto(
+      authorizeUrl(baseURL ?? "", clientId, redirectUri ?? client.redirectUri),
+    );
+    await expect(page).toHaveURL(/\/sign-in\?error=/);
+    await expect(page.getByRole("alert")).toHaveText(sentence);
+  });
+}

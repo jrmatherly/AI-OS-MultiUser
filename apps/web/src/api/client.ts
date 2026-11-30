@@ -12,8 +12,10 @@ export class ApiError extends Error {
 }
 
 type ErrorShape = {
-  // Our routes answer { error: { code, message } }; Better Auth answers { code, message }.
-  error?: { code?: string; message?: string };
+  // Our routes answer { error: { code, message } }; Better Auth answers
+  // { code, message }, and its OAuth endpoints { error, error_description }.
+  error?: { code?: string; message?: string } | string;
+  error_description?: string;
   code?: string;
   message?: string;
 };
@@ -40,8 +42,11 @@ export async function send(
   const shape = (
     typeof body === "object" && body !== null ? body : {}
   ) as ErrorShape;
-  const code = shape.error?.code ?? shape.code ?? `HTTP_${r.status}`;
-  const message = shape.error?.message ?? shape.message ?? r.statusText;
+  const nested = typeof shape.error === "object" ? shape.error : undefined;
+  const oauthError = typeof shape.error === "string" ? shape.error : undefined;
+  const code = nested?.code ?? shape.code ?? oauthError ?? `HTTP_${r.status}`;
+  const message =
+    nested?.message ?? shape.message ?? shape.error_description ?? r.statusText;
   if (
     code === "PASSWORD_CHANGE_REQUIRED" &&
     location.pathname !== CHANGE_PASSWORD

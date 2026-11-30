@@ -4,7 +4,6 @@ import { forEachServerEngine, type Kit } from "../testing/kit.js";
 import {
   authorize,
   claimsOf,
-  codeOf,
   connect,
   refresh,
   type TestClient,
@@ -83,16 +82,13 @@ const asClient = (c: OAuthClientConfig, redirectUri = c.redirectUris[0]) => ({
   redirectUri: redirectUri ?? "",
 });
 
-/** Sent to the server's error page with `error`, not to consent or the client. */
+/** Sent to sign-in with `error`, which says why, not to consent or the client. */
 const expectRefused = async (kit: Kit, client: TestClient, error: string) => {
   const r = await authorize(kit, client, kit.users.alice, READ);
-  const location = new URL(r.headers.get("location") ?? "", "http://x");
   expect(r.status).toBe(302);
-  expect(location.href.split("?")[0]).toBe(
-    `${kit.deps.config.publicUrl}/api/auth/error`,
+  expect(r.headers.get("location")).toBe(
+    `${kit.deps.config.publicUrl}/sign-in?error=${error}`,
   );
-  expect(location.searchParams.get("error")).toBe(error);
-  expect(codeOf(location.href)).toBeNull();
 };
 
 forEachServerEngine("clients from deployment configuration", (kit) => {

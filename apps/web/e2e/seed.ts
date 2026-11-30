@@ -23,6 +23,9 @@ export type SeedInfo = {
   bootstrapAdmin: { email: string; password: string };
 };
 
+/** A pre-registered client the e2e servers start with disabled. */
+export const RETIRED_CLIENT = "e2e-retired";
+
 export const BOOTSTRAP_ADMIN = {
   email: "first-admin@example.com",
   password: "deploy-time-password-1",
@@ -59,6 +62,26 @@ export async function seed(dir: string): Promise<SeedInfo> {
   });
   const kit = await makeKit(ctx);
   try {
+    // As an earlier AUTH_OAUTH_CLIENTS left it. The servers' list no longer
+    // names it, so their start-up disables it.
+    await (await kit.auth.$context).adapter.create({
+      model: "oauthClient",
+      data: {
+        clientId: RETIRED_CLIENT,
+        name: "Retired App",
+        redirectUris: ["http://127.0.0.1/callback"],
+        disabled: false,
+        tokenEndpointAuthMethod: "none",
+        applicationType: "native",
+        requirePKCE: true,
+        grantTypes: ["authorization_code", "refresh_token"],
+        responseTypes: ["code"],
+        scopes: ["notes:org:read"],
+        metadata: { seeded: true },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    });
     const valid = await invite(kit, "invitee@example.com");
     const expired = await invite(kit, "late@example.com");
     await expireInvitation(kit, expired.id);

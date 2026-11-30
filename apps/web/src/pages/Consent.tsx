@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { api, errorMessage, post } from "../api/client";
-import { LOCAL_APP_WARNING } from "../copy";
+import { ApiError, api, errorMessage, post } from "../api/client";
+import { EXPIRED_CONNECTION, LOCAL_APP_WARNING } from "../copy";
 import { describeClient, READ_SCOPES, SCOPE_COPY } from "./consent-details";
 
 type PublicClient = { client_id: string; client_name?: string };
@@ -50,7 +50,12 @@ export function Consent() {
       });
       location.assign(url);
     } catch (err) {
-      setError(errorMessage(err));
+      // The signed request lasts ten minutes.
+      setError(
+        err instanceof ApiError && err.code === "invalid_signature"
+          ? EXPIRED_CONNECTION
+          : errorMessage(err),
+      );
       setBusy(false);
     }
   }

@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
+import { EXPIRED_CONNECTION } from "../copy";
 
 type SignInOptions = {
   password: boolean;
@@ -32,7 +33,8 @@ const PROVIDER_ERRORS = new Map([
   ],
 ]);
 
-// The codes apps/server/src/auth/auth.ts sends a refused app here with, with its client_id.
+// The codes apps/server/src/auth/auth.ts sends a refused app here with. The
+// first two come with the client_id, whose host they name.
 const CLIENT_ERRORS = new Map([
   [
     "CLIENT_UNREADABLE",
@@ -43,6 +45,19 @@ const CLIENT_ERRORS = new Map([
     "CLIENT_HOST_NOT_LISTED",
     (host: string) =>
       `This server does not accept apps from ${host}. Ask your administrator.`,
+  ],
+  [
+    "client_disabled",
+    () => "This app has been turned off by your administrator.",
+  ],
+  [
+    "invalid_redirect",
+    () =>
+      "This app asked to return to an address it is not registered for. Ask your administrator.",
+  ],
+  [
+    "invalid_client",
+    () => "This server does not know this app. Ask your administrator.",
   ],
 ]);
 
@@ -74,6 +89,17 @@ export function SignIn() {
     );
   }, []);
 
+  // The server checks an app's signed request, which lasts ten minutes, before
+  // anything else. Once it is refused this page becomes a plain sign-in.
+  function expired(err: unknown): boolean {
+    if (!(err instanceof ApiError) || err.code !== "invalid_signature") {
+      return false;
+    }
+    setError(EXPIRED_CONNECTION);
+    navigate("/sign-in", { replace: true });
+    return true;
+  }
+
   async function withPassword(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -88,6 +114,7 @@ export function SignIn() {
       if (oauthQuery !== undefined && url !== undefined) location.assign(url);
       else navigate("/");
     } catch (err) {
+      if (expired(err)) return;
       setError(
         !(err instanceof ApiError)
           ? errorMessage(err)
@@ -113,6 +140,7 @@ export function SignIn() {
       });
       location.assign(url);
     } catch (err) {
+      if (expired(err)) return;
       setError(errorMessage(err));
     }
   }

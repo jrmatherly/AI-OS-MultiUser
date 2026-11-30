@@ -161,6 +161,35 @@ forEachServerEngine("the authorization server", (kit) => {
     );
   });
 
+  it("a redirect not registered for the client is sent to sign-in with invalid_redirect", async () => {
+    const r = await authorize(
+      kit(),
+      testClient(kit()),
+      kit().users.alice,
+      READ,
+      {
+        redirectUri: "https://elsewhere.example.com/callback",
+      },
+    );
+    expect(r.status).toBe(302);
+    expect(locationOf(r)).toBe(
+      `${kit().deps.config.publicUrl}/sign-in?error=invalid_redirect`,
+    );
+  });
+
+  it("an unknown client id that is not a URL is sent to sign-in with invalid_client", async () => {
+    const r = await authorize(
+      kit(),
+      { clientId: "no-such-app", redirectUri: "http://127.0.0.1/callback" },
+      kit().users.alice,
+      READ,
+    );
+    expect(r.status).toBe(302);
+    expect(locationOf(r)).toBe(
+      `${kit().deps.config.publicUrl}/sign-in?error=invalid_client`,
+    );
+  });
+
   it("a client whose document cannot be read is sent to sign-in with the reason", async () => {
     const clientId = "https://client.test/missing.json";
     const r = await authorize(

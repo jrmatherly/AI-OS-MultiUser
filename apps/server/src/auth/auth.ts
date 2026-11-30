@@ -70,6 +70,13 @@ const USER_CHANGES = new Set([
 
 const ROLE_CHANGE = "/organization/update-member-role";
 
+/** Authorize refusals Better Auth sends to its error page, which the sign-in page explains instead. */
+const CLIENT_REFUSALS = new Set([
+  "client_disabled",
+  "invalid_redirect",
+  "invalid_client",
+]);
+
 /** The endpoints that check a password over HTTP, and the answer each gives a wrong one. */
 // /delete-user checks one too, and is off (deleteUser is not enabled): add it here before turning it on.
 const WRONG_PASSWORD: Record<string, () => APIError> = {
@@ -528,11 +535,21 @@ export function createAuth(deps: {
           }
           return;
         }
-        // A metadata-document client refused here is a JSON 400, which the
-        // browser would show raw. Sign-in names the host and the reason.
+        // Refusals that name the client go to sign-in, which says why. A
+        // metadata-document client's is a JSON 400 the browser would show
+        // raw, the others land on Better Auth's bare error page.
         if (ctx.path === "/oauth2/authorize") {
           const failed = ctx.context.returned;
           const clientId = ctx.query?.client_id;
+          const errorPage = URL.parse(
+            ctx.context.responseHeaders?.get("location") ?? "",
+          );
+          const pageError = errorPage?.href.startsWith(
+            `${ctx.context.baseURL}/error?`,
+          )
+            ? errorPage.searchParams.get("error")
+            : null;
+          let reason: Record<string, string> | undefined;
           if (
             isAPIError(failed) &&
             (failed.body as { error?: unknown } | undefined)?.error ===
@@ -540,18 +557,25 @@ export function createAuth(deps: {
             typeof clientId === "string" &&
             URL.parse(clientId)?.protocol === "https:"
           ) {
-            const error = isListedClientUrl(clientId, config.oauthClientHosts)
-              ? "CLIENT_UNREADABLE"
-              : "CLIENT_HOST_NOT_LISTED";
-            // A Response, since a thrown redirect would keep the error's 400.
-            return new Response(null, {
-              status: 302,
-              headers: {
-                location: `${config.publicUrl}/sign-in?${new URLSearchParams({ error, client_id: clientId })}`,
-              },
-            });
+            reason = {
+              error: isListedClientUrl(clientId, config.oauthClientHosts)
+                ? "CLIENT_UNREADABLE"
+                : "CLIENT_HOST_NOT_LISTED",
+              client_id: clientId,
+            };
+          } else if (pageError !== null && CLIENT_REFUSALS.has(pageError)) {
+            reason = { error: pageError };
           }
-          return;
+          if (reason === undefined) return;
+          // The dispatcher copies these onto the Response, over its own location.
+          ctx.context.responseHeaders?.delete("location");
+          // A Response, since a thrown redirect would keep the error's 400.
+          return new Response(null, {
+            status: 302,
+            headers: {
+              location: `${config.publicUrl}/sign-in?${new URLSearchParams(reason)}`,
+            },
+          });
         }
         // After-hooks also run when the endpoint threw.
         const returned = ctx.context.returned as
