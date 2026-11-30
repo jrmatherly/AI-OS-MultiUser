@@ -66,6 +66,9 @@ export function Shell() {
             <li>
               <NavLink to="/personal">Personal</NavLink>
             </li>
+            <li>
+              <NavLink to="/search">Search</NavLink>
+            </li>
             {admin && (
               <li>
                 <NavLink to="/admin">Administration</NavLink>

@@ -22,23 +22,21 @@ const CHANGE_PASSWORD = "/change-password";
 
 /**
  * One request to this server, never retried: a retried import or save could
- * apply twice. A body given as a string is sent as JSON.
+ * apply twice. A body given as a string is sent as JSON. The response is
+ * returned unread when it is OK, for a caller that wants its bytes.
  */
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function send(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
   const headers = new Headers(init.headers);
   if (typeof init.body === "string" && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
   }
   const r = await fetch(path, { ...init, headers, credentials: "same-origin" });
-  const text = await r.text();
-  let body: unknown = null;
-  try {
-    body = text === "" ? null : JSON.parse(text);
-  } catch {
-    body = text;
-  }
-  if (r.ok) return body as T;
+  if (r.ok) return r;
 
+  const body = parse(await r.text());
   const shape = (
     typeof body === "object" && body !== null ? body : {}
   ) as ErrorShape;
@@ -51,6 +49,19 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     location.assign(CHANGE_PASSWORD);
   }
   throw new ApiError(r.status, code, message, body);
+}
+
+function parse(text: string): unknown {
+  try {
+    return text === "" ? null : JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** `send`, with the body parsed as JSON. */
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return parse(await (await send(path, init)).text()) as T;
 }
 
 /** What to tell the user about a failed call. */

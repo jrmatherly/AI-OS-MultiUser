@@ -7,6 +7,7 @@
   --accent: #1d4ed8;
   --on-accent: #ffffff;
   --error: #b91c1c;
+  --mark: #fde68a;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   line-height: 1.5;
 }
@@ -20,6 +21,7 @@
     --accent: #8ab4ff;
     --on-accent: #0b1a33;
     --error: #ff8a8a;
+    --mark: #5c4a00;
   }
 }
 
@@ -58,17 +60,6 @@ label {
   display: grid;
   gap: 0.25rem;
   font-weight: 600;
-}
-
-input {
-  width: 100%;
-  font: inherit;
-  font-weight: normal;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--fg);
 }
 
 button {
@@ -139,4 +130,167 @@ header.top ul {
 
 header.top a.active {
   font-weight: 700;
+}
+
+input,
+textarea {
+  width: 100%;
+  font: inherit;
+  font-weight: normal;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+textarea {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  resize: vertical;
+}
+
+h1 {
+  overflow-wrap: anywhere;
+}
+
+a.button {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  text-decoration: none;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.crumb,
+.meta,
+.path {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.crumb {
+  margin-bottom: 0;
+}
+
+.path {
+  overflow-wrap: anywhere;
+}
+
+ul.notes {
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+ul.notes li {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+ul.notes li a {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.snippet {
+  margin: 0.25rem 0 0;
+}
+
+mark {
+  background: var(--mark);
+  color: inherit;
+}
+
+form.search {
+  grid-template-columns: 1fr auto;
+  align-items: end;
+}
+
+.editor {
+  display: grid;
+  gap: 1.5rem;
+}
+
+@media (min-width: 60rem) {
+  main.wide:has(.editor) {
+    max-width: 90rem;
+  }
+
+  .editor {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+}
+
+.panel {
+  padding: 0 1rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.panel h2,
+.panel h3 {
+  font-size: 1rem;
+  color: var(--muted);
+}
+
+.notice {
+  padding: 0 1rem;
+  border: 1px solid var(--error);
+  border-radius: 6px;
+}
+
+.markdown {
+  overflow-wrap: anywhere;
+}
+
+.markdown pre {
+  overflow-x: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.markdown table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--border);
+}
+
+.markdown blockquote {
+  margin-left: 0;
+  padding-left: 1rem;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+
+section + section {
+  margin-top: 2rem;
+}
+
+.markdown input {
+  width: auto;
+}
+
+.notice,
+main > .panel {
+  margin-bottom: 1.5rem;
 }

@@ -28,10 +28,11 @@ export const test = base.extend<{
 }>({
   // A proxy sets the client address in a deployment. One per test keeps
   // Better Auth's sign-in limit (3 in 10 s per address) from spanning tests.
-  extraHTTPHeaders: async ({}, use) => {
+  // The worker index keeps a worker restarted after a failure off the last one's addresses.
+  extraHTTPHeaders: async ({}, use, testInfo) => {
     clientSeq += 1;
     await use({
-      "x-real-ip": `10.0.${Math.floor(clientSeq / 250)}.${(clientSeq % 250) + 1}`,
+      "x-real-ip": `10.${testInfo.workerIndex % 250}.${Math.floor(clientSeq / 250)}.${(clientSeq % 250) + 1}`,
     });
   },
 

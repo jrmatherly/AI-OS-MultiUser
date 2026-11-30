@@ -1,0 +1,69 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router";
+import { ApiError, api, errorMessage } from "../api/client";
+import {
+  canWrite,
+  type NoteSummary,
+  scopeName,
+  scopePath,
+  scopeQuery,
+  useScope,
+} from "../notes";
+import { NotFound } from "./NotFound";
+import { useMe } from "./Shell";
+
+/** The notes of the space the route names. */
+export function NoteList() {
+  const me = useMe();
+  const scope = useScope();
+  const query = scopeQuery(scope);
+  const [notes, setNotes] = useState<NoteSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  useEffect(() => {
+    setNotes(null);
+    setError(null);
+    setMissing(false);
+    api<{ notes: NoteSummary[] }>(`/api/notes?${query}`).then(
+      (r) => setNotes(r.notes),
+      (e) =>
+        e instanceof ApiError && e.status === 404
+          ? setMissing(true)
+          : setError(errorMessage(e)),
+    );
+  }, [query]);
+
+  const name = scopeName(scope, me);
+  if (missing || name === undefined) return <NotFound />;
+  const base = scopePath(scope);
+  return (
+    <main className="wide">
+      <h1>{name}</h1>
+      <p className="actions">
+        {canWrite(me, scope) && (
+          <Link className="button" to={`${base}/new`}>
+            New note
+          </Link>
+        )}
+        <Link to={`${base}/transfer`}>Import or export</Link>
+      </p>
+      {error !== null && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {notes !== null && notes.length === 0 && <p>No notes yet.</p>}
+      {notes !== null && notes.length > 0 && (
+        <ul className="notes" aria-label="Notes">
+          {notes.map((n) => (
+            <li key={n.id}>
+              <Link to={`/notes/${n.id}`}>{n.title}</Link>
+              <span className="path">{n.path}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </main>
+  );
+}

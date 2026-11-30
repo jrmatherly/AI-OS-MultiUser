@@ -16,6 +16,9 @@ export type SeedInfo = {
   inviteLink: string;
   expiredInviteLink: string;
   usedInviteLink: string;
+  /** Read-only for the tests: one org note and one t1 note, both by alice. */
+  orgNoteId: string;
+  t1NoteId: string;
   /** For the bootstrap server, which starts on an empty database. */
   bootstrapAdmin: { email: string; password: string };
 };
@@ -24,6 +27,17 @@ export const BOOTSTRAP_ADMIN = {
   email: "first-admin@example.com",
   password: "deploy-time-password-1",
 };
+
+async function note(kit: Kit, target: object, path: string): Promise<string> {
+  const r = await kit.request(kit.users.alice, "POST", "/api/notes", {
+    ...target,
+    path,
+    title: `Seeded ${path}`,
+    body: `Seeded text for ${path}.`,
+  });
+  if (r.status !== 201) throw new Error(`seed: note failed: ${r.status}`);
+  return ((await r.json()) as { id: string }).id;
+}
 
 async function invite(
   kit: Kit,
@@ -37,7 +51,7 @@ async function invite(
   return (await r.json()) as { id: string; link: string };
 }
 
-/** The kit's users, teams and three invitations in a PGlite database at `dir/db`, and `dir/seed.json`. */
+/** The kit's users, teams, two notes and three invitations in a PGlite database at `dir/db`, and `dir/seed.json`. */
 export async function seed(dir: string): Promise<SeedInfo> {
   const ctx = await openMigrated({
     ...schemaConfig,
@@ -69,6 +83,12 @@ export async function seed(dir: string): Promise<SeedInfo> {
       inviteLink: valid.link,
       expiredInviteLink: expired.link,
       usedInviteLink: used.link,
+      orgNoteId: await note(kit, { scope: "org" }, "seeded/org.md"),
+      t1NoteId: await note(
+        kit,
+        { scope: "team", teamId: kit.teams.t1 },
+        "seeded/t1.md",
+      ),
       bootstrapAdmin: BOOTSTRAP_ADMIN,
     };
     await writeFile(join(dir, "seed.json"), JSON.stringify(info, null, 2));

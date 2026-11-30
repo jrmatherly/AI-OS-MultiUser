@@ -3,10 +3,15 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { ChangePassword } from "./pages/ChangePassword";
 import { Invite } from "./pages/Invite";
+import { NoteEdit, NoteNew } from "./pages/NoteEdit";
+import { NoteList } from "./pages/NoteList";
+import { NoteView } from "./pages/NoteView";
 import { NotFound } from "./pages/NotFound";
+import { Search } from "./pages/Search";
 import { Setup } from "./pages/Setup";
 import { Home, Shell } from "./pages/Shell";
 import { SignIn } from "./pages/SignIn";
+import { Transfer } from "./pages/Transfer";
 import "./styles.css";
 
 // The server's gates do not refresh a session; Better Auth's own handler does, here.
@@ -22,7 +27,18 @@ const router = createBrowserRouter([
   {
     path: "/",
     element: <Shell />,
-    children: [{ index: true, element: <Home /> }],
+    // A space's pages sit under its path, so the scope is a route parameter.
+    children: [
+      { index: true, element: <Home /> },
+      ...["/org", "/teams/:teamId"].flatMap((space) => [
+        { path: space, element: <NoteList /> },
+        { path: `${space}/new`, element: <NoteNew /> },
+        { path: `${space}/transfer`, element: <Transfer /> },
+      ]),
+      { path: "/notes/:id", element: <NoteView /> },
+      { path: "/notes/:id/edit", element: <NoteEdit /> },
+      { path: "/search", element: <Search /> },
+    ],
   },
   { path: "*", element: <NotFound /> },
 ]);
