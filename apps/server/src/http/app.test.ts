@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
-import { type Db, loadConfig, openDatabase, sql, withSystem } from "@aios/core";
+import {
+  type Db,
+  latestMigration,
+  loadConfig,
+  openDatabase,
+  type RawBuilder,
+  sql,
+  withSystem,
+} from "@aios/core";
+import { withOwnerTx } from "@aios/core/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildDeps } from "../main.js";
 import {
@@ -145,6 +154,27 @@ forEachServerEngine("http app", (get) => {
       const r = await createApp({ ...get().deps, db }).request("/readyz");
       expect(r.status).toBe(503);
     });
+  });
+
+  it("readyz is 503 while the database lacks the last migration", async () => {
+    const kit = get();
+    // Back to the session user, who owns the migrations table on both engines.
+    const asTableOwner = (query: RawBuilder<unknown>) =>
+      withOwnerTx(kit.deps.db, async (trx) => {
+        await sql`reset role`.execute(trx);
+        await query.execute(trx);
+      });
+    await asTableOwner(
+      sql`delete from public.aios_migrations where name = ${latestMigration}`,
+    );
+    try {
+      expect((await kit.request(null, "GET", "/readyz")).status).toBe(503);
+    } finally {
+      await asTableOwner(
+        sql`insert into public.aios_migrations (name) values (${latestMigration})`,
+      );
+    }
+    expect((await kit.request(null, "GET", "/readyz")).status).toBe(200);
   });
 
   it("an anonymous request to /api/me is 401", async () => {

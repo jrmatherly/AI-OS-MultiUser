@@ -24,6 +24,9 @@ const migrations: [Migration, ...Migration[]] = [
   ["0006_purge_personal", purgePersonal.up],
 ];
 
+/** The last migration's name. `/readyz` answers 503 until the database records it. */
+export const latestMigration = migrations.reduce((_, m) => m)[0];
+
 const LOCK_KEY = 7_301_001;
 
 export async function migrate(
@@ -47,6 +50,10 @@ export async function migrate(
         await apply(conn, first, false);
         await asAuth(db, conn, opts.authMigrations);
         for (const m of later) await apply(conn, m, true);
+        // After 0001, which makes aios_app on PGlite. /readyz reads this table as aios_app.
+        await sql`grant select on public.aios_migrations to aios_app`.execute(
+          conn,
+        );
       } finally {
         await sql`select pg_advisory_unlock(${LOCK_KEY})`.execute(conn);
       }

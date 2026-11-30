@@ -26,7 +26,7 @@ export {
 } from "./crypto/aead.js";
 export { pepperUnwrap, pepperWrap } from "./crypto/pepper.js";
 export { type Db, openDatabase } from "./db/connect.js";
-export { migrate } from "./db/migrate.js";
+export { latestMigration, migrate } from "./db/migrate.js";
 export {
   type Dialect,
   type QueryResult,

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Starts the stack on https://localhost:8443. Makes ./secrets on the first run and never overwrites a file in it.
+# Starts the stack at PUBLIC_URL from ./.env, which the first run writes as https://localhost:8443.
+# Makes ./secrets on the first run and never overwrites a file in it.
 set -euo pipefail
 cd "$(dirname "$0")"
 if ! command -v podman >/dev/null 2>&1; then
@@ -7,35 +8,66 @@ if ! command -v podman >/dev/null 2>&1; then
   exit 1
 fi
 export PODMAN_COMPOSE_WARNING_LOGS=false
+compose() { podman compose -f compose.yaml "$@"; }
+
+[ -e .env ] || printf 'PUBLIC_URL=https://localhost:8443\n' >.env
+url="$(sed -n 's/^PUBLIC_URL=//p' .env)"
+if ! [[ "$url" =~ ^https://[^/:]+(:[0-9]+)?$ ]]; then
+  echo "Set PUBLIC_URL in deploy/.env to https://<host> or https://<host>:<port>, with no path." >&2
+  exit 1
+fi
+hostport="${url#https://}"
+host="${hostport%:*}"
+port="${hostport##*:}"
+[ "$host" = "$hostport" ] && port=443
+# localhost names stay on the loopback address; any other name listens on every interface.
+case "$host" in localhost | *.localhost) bind=127.0.0.1: ;; *) bind= ;; esac
+export AIOS_PUBLISH="$bind$port:$port"
 
 rand_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 put() { # name value: written once, read-only for everyone (containers read them as other users)
   [ -e "secrets/$1" ] && return
-  printf '%s' "$2" >"secrets/$1"
-  chmod 0444 "secrets/$1"
+  local tmp
+  tmp="$(mktemp "secrets/.$1.XXXXXX")"
+  printf '%s' "$2" >"$tmp"
+  chmod 0444 "$tmp"
+  mv "$tmp" "secrets/$1"
 }
-url() { printf 'postgres://%s:%s@db:5432/aios' "$1" "$(cat "secrets/$1_password")"; }
+url_for() { printf 'postgres://%s:%s@db:5432/aios' "$1" "$(cat "secrets/$1_password")"; }
 
 umask 077
 mkdir -p secrets
 chmod 700 secrets
 put postgres_password "$(rand_hex)"
 for role in aios_owner aios_auth aios_app; do put "${role}_password" "$(rand_hex)"; done
-put owner_database_url "$(url aios_owner)"
-put auth_database_url "$(url aios_auth)"
-put app_database_url "$(url aios_app)"
+put owner_database_url "$(url_for aios_owner)"
+put auth_database_url "$(url_for aios_auth)"
+put app_database_url "$(url_for aios_app)"
 put auth_secrets "1:$(rand_hex)"
 put personal_key_pepper "$(head -c 32 /dev/urandom | base64)"
 
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-podman compose -f compose.yaml up -d --build
+if ! compose up -d --build; then
+  # The server answers but its health check fails: the first start stopped before initdb/roles.sh finished.
+  db="$(compose ps -q db)"
+  if [ -n "$db" ] && compose exec -T db pg_isready -q -h 127.0.0.1 -U postgres &&
+    ! podman healthcheck run "$db" >/dev/null 2>&1; then
+    echo >&2
+    echo "The database's first start was interrupted before its set-up finished, so the database aios or its roles do not exist and nothing was ever stored in it." >&2
+    echo "Delete this empty database and start again:" >&2
+    echo "  podman compose -f deploy/compose.yaml down -v && ./deploy/up.sh" >&2
+    echo "down -v deletes the database. Use it only for this case, never on a stack that has held data." >&2
+  fi
+  exit 1
+fi
 
-echo "Waiting for https://localhost:8443/readyz ..."
+echo "Waiting for $url/readyz ..."
 for _ in $(seq 1 90); do
-  if curl -fsSk -m 5 https://localhost:8443/readyz 2>/dev/null | grep -q '"ok":true'; then
-    echo "Ready at https://localhost:8443 (a self-signed certificate: your browser will ask you to accept it)."
+  if curl -fsSk -m 5 "$url/readyz" 2>/dev/null | grep -q '"ok":true'; then
+    echo "Ready at $url"
+    [ -n "$bind" ] && echo "Its certificate comes from Caddy's own authority, so your browser will ask you to accept it."
     # Printed only by a start that has not finished setup, so a later run prints none.
-    podman compose -f compose.yaml logs --no-log-prefix --since "$since" app | grep 'one-time token' || true
+    compose logs --no-log-prefix --since "$since" app | grep 'one-time token' || true
     exit 0
   fi
   sleep 2

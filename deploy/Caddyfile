@@ -5,9 +5,9 @@
 	admin off
 }
 
-# For a real hostname, replace this address with it and delete `tls internal`. See README.md.
-localhost:8443 {
-	tls internal
+# PUBLIC_URL from deploy/.env. For localhost and *.localhost Caddy issues its own certificate;
+# for any other name it asks a public CA (Let's Encrypt or ZeroSSL).
+{$PUBLIC_URL} {
 	# No request body limit and no read timeout by default, which imports (50 MiB) and exports need.
 	reverse_proxy app:8787 {
 		# Set, never appended: the app trusts it as sent.
