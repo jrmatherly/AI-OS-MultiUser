@@ -513,6 +513,20 @@ export function createAuth(deps: {
         return { context: { previousRole: member?.role } };
       }),
       after: createAuthMiddleware(async (ctx) => {
+        // The consent has already become a code inside this request, and token
+        // issue never reads consents. Kept, it would let any program on the
+        // person's computer get a code for that client with no page. Also
+        // after a throw, which can follow the row's write.
+        if (ctx.path === "/oauth2/consent") {
+          const userId = (await getSessionFromCtx(ctx))?.user.id;
+          if (userId !== undefined) {
+            await (await getCurrentAdapter(ctx.context.adapter)).deleteMany({
+              model: "oauthConsent",
+              where: [{ field: "userId", value: userId }],
+            });
+          }
+          return;
+        }
         // After-hooks also run when the endpoint threw.
         const returned = ctx.context.returned as
           | { user?: { id?: unknown } }
@@ -614,24 +628,7 @@ export function createAuth(deps: {
         // written. customAccessTokenClaims would not: a request with no
         // resource gets an opaque token, and the provider never asks for its
         // claims.
-        customTokenResponseFields: async ({
-          user,
-          grantType,
-          verificationValue,
-        }) => {
-          const adapter = await getCurrentAdapter(
-            (await auth.$context).adapter,
-          );
-          // Every authorization asks: the next one finds no consent.
-          if (grantType === "authorization_code" && verificationValue) {
-            await adapter.deleteMany({
-              model: "oauthConsent",
-              where: [
-                { field: "userId", value: verificationValue.userId },
-                { field: "clientId", value: verificationValue.query.client_id },
-              ],
-            });
-          }
+        customTokenResponseFields: async ({ user }) => {
           if (!user || (await standingOf({ auth }, user.id)) === null) {
             throw new APIError("BAD_REQUEST", {
               error: "invalid_grant",

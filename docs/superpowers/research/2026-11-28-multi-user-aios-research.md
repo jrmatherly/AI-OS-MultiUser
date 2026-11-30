@@ -111,6 +111,7 @@ Phase 2's Task 2, 2026-11-30: scratch tests through `createApp`, with the kit se
 | An `APIError` thrown from the `customAccessTokenClaims` option refuses the whole token response with that error, on the code exchange and on a refresh. No refresh row is written, and the refresh token presented is not rotated | Ran it |
 | When the authorize request names no `resource`, the code exchange issues an opaque access token and a refresh token without calling `customAccessTokenClaims`. `customTokenResponseFields` is called on that path too, before either row is written, so the issue guard lives there | Ran it, and read in `createUserTokens` in `@better-auth/oauth-provider` 1.7.28 |
 | A global `hooks.before` sees `/oauth2/consent`, as it sees `/oauth2/authorize` and `/oauth2/token` | Ran it |
+| The `/oauth2/consent` request writes the `oauthConsent` row and then issues the code. Only that endpoint and `/oauth2/authorize` read consents, so a global `hooks.after` on `/oauth2/consent` deletes the row and the code still exchanges, on both engines. Kept until the exchange, a consent whose code was never exchanged let the next authorize, `prompt=none` included, return a code with no page | Ran it, and read in `consentEndpoint` and `authorizeEndpoint` in `@better-auth/oauth-provider` 1.7.28 |
 | `POST /api/auth/oauth2/token` with no `Origin` header and no cookie passes Better Auth's origin check and answers 200 | Ran it |
 
 ## Database

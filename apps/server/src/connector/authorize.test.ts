@@ -90,6 +90,52 @@ forEachServerEngine("the authorization server", (kit) => {
     expect(codeOf(locationOf(r))).toBeNull();
   });
 
+  // The code is issued inside the consent request, so a code that is never
+  // exchanged (a dead listener, a closed tab) must not leave the consent behind.
+  const consentWithoutExchange = async (user: TestUser) => {
+    const client = testClient(kit());
+    const authorized = await authorize(kit(), client, user, READ);
+    const consented = await kit().request(
+      user,
+      "POST",
+      "/api/auth/oauth2/consent",
+      {
+        accept: true,
+        oauth_query: new URL(locationOf(authorized), "http://x").search.slice(
+          1,
+        ),
+      },
+    );
+    const { url } = (await consented.json()) as { url?: string };
+    expect(codeOf(url)).not.toBeNull();
+    return client;
+  };
+
+  const consentRows = async (userId: string) =>
+    (await adapterOf(kit())).count({
+      model: "oauthConsent",
+      where: [{ field: "userId", value: userId }],
+    });
+
+  it("a consent whose code is never exchanged does not carry over", async () => {
+    const { alice } = kit().users;
+    const client = await consentWithoutExchange(alice);
+    expect(await consentRows(alice.id)).toBe(0);
+    const r = await authorize(kit(), client, alice, READ);
+    expect(r.status).toBe(302);
+    expect(new URL(locationOf(r), "http://x").pathname).toBe("/consent");
+    expect(codeOf(locationOf(r))).toBeNull();
+  });
+
+  it("a consent whose code is never exchanged does not carry over to prompt=none", async () => {
+    const { alice } = kit().users;
+    const client = await consentWithoutExchange(alice);
+    const r = await authorize(kit(), client, alice, READ, { prompt: "none" });
+    const location = new URL(locationOf(r), "http://x");
+    expect(location.searchParams.get("error")).toBe("consent_required");
+    expect(codeOf(locationOf(r))).toBeNull();
+  });
+
   it("prompt=none never yields a code", async () => {
     const client = testClient(kit());
     const { users } = kit();
