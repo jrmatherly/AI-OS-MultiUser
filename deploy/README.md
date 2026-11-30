@@ -114,13 +114,13 @@ When setup is complete, no later start prints a token.
 
 The address is set in one place: `PUBLIC_URL` in `deploy/.env`. `up.sh`, `smoke.sh`, `compose.yaml` and the `Caddyfile` all read it from there. `deploy/.env` is not in git.
 
-1. Edit `deploy/.env`, for example `PUBLIC_URL=https://aios.example.com`. Use `https://<host>` or `https://<host>:<port>`, with no path. With no port, the port is 443.
+1. Edit `deploy/.env`, for example `PUBLIC_URL=https://aios.example.com`. Use `https://<host>` or `https://<host>:<port>`: a lower-case host name with no trailing dot and no path. `up.sh` refuses anything else, an IP address included (Caddy cannot serve one here: `https://127.0.0.1` failed every TLS handshake). With no port, the port is 443.
 2. Run `./deploy/up.sh`.
 
 What the name decides:
 
 - `localhost` and names ending in `.localhost`: Caddy issues the certificate itself, and the proxy listens on `127.0.0.1` only.
-- Any other name: Caddy asks a public certificate authority (Let's Encrypt or ZeroSSL) for a certificate, and the proxy listens on every interface of the host. DNS for the name must point at this host, and the port must be reachable from the internet (inferred: Caddy's documented behaviour).
+- Any other name: Caddy asks a public certificate authority (Let's Encrypt or ZeroSSL) for a certificate, and the proxy listens on every interface of the host. DNS for the name must point at this host, and the port must be reachable from the internet (inferred: Caddy's documented behaviour). A public name must use port 443, because a certificate authority checks the name on that port only (inferred: RFC 8737).
 - Only the HTTPS port is published. Port 80 is not, so `http://` gets no answer. Caddy can still prove the name over port 443 with the TLS-ALPN challenge (inferred: Caddy's documentation).
 - Register new SSO redirect URIs for the new address. See **Single sign-on**.
 

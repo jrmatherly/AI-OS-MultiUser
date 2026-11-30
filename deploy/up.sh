@@ -12,10 +12,13 @@ compose() { podman compose -f compose.yaml "$@"; }
 
 [ -e .env ] || printf 'PUBLIC_URL=https://localhost:8443\n' >.env
 url="$(sed -n 's/^PUBLIC_URL=//p' .env)"
-if ! [[ "$url" =~ ^https://[^/:]+(:[0-9]+)?$ ]]; then
-  echo "Set PUBLIC_URL in deploy/.env to https://<host> or https://<host>:<port>, with no path." >&2
+# Lower case only, so no other spelling of a loopback name slips past the case below.
+if ! [[ "$url" =~ ^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?$ ]] || [[ "$url" =~ ^https://[0-9.]+(:|$) ]]; then
+  echo "Set PUBLIC_URL in deploy/.env to https://<host> or https://<host>:<port>: a lower-case host name, not an IP address, with no trailing dot and no path." >&2
   exit 1
 fi
+# A PUBLIC_URL already in the shell would win over .env inside compose.
+export PUBLIC_URL="$url"
 hostport="${url#https://}"
 host="${hostport%:*}"
 port="${hostport##*:}"
@@ -51,7 +54,8 @@ if ! compose up -d --build; then
   # The server answers but its health check fails: the first start stopped before initdb/roles.sh finished.
   db="$(compose ps -q db)"
   if [ -n "$db" ] && compose exec -T db pg_isready -q -h 127.0.0.1 -U postgres &&
-    ! podman healthcheck run "$db" >/dev/null 2>&1; then
+    ! podman healthcheck run "$db" >/dev/null 2>&1 &&
+    ! compose exec -T db psql -h 127.0.0.1 -U postgres -d aios -tAc "select 1 from pg_tables where tablename = 'aios_migrations'" 2>/dev/null | grep -qx 1; then
     echo >&2
     echo "The database's first start was interrupted before its set-up finished, so the database aios or its roles do not exist and nothing was ever stored in it." >&2
     echo "Delete this empty database and start again:" >&2
