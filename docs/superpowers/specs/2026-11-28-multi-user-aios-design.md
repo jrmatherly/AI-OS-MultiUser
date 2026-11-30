@@ -77,6 +77,9 @@ Each is verified at the source named, unless marked.
 | Desktop assistant | Mac first, using OpenShell. Windows later |
 | Sign-in methods | Flexible: any OpenID Connect provider, several at once, plus email and password with invite links. SMTP for mail. All configurable at deploy time through environment variables or secrets |
 | Connector and personal notes | Not at first, yes long-term. Build so it can be added after its own design round |
+| Skills through the connector (2026-11-30) | A Claude Code plugin and the MCP skills extension. No MCP prompts, which only Claude Code shows and which cannot carry a skill's files |
+| Clients without a metadata document (2026-11-30) | Pre-registered public clients from deploy-time configuration. Dynamic registration stays off |
+| Hosted AI clients (2026-11-30) | Documented only. They call from the vendor's cloud and need a public endpoint. No tunnel is built or tested |
 
 ## Calls made in this design
 
@@ -90,6 +93,12 @@ The owner did not decide these. Each is open to correction.
 - **Tool versions for developers and CI:** pinned with mise. End users never install mise. The desktop app downloads release files itself and verifies checksums.
 - **"Keep unlocked" window, if built later:** capped at 24 hours, and administrators can lower it.
 - **Automation folder recovery:** follows the deployment's recovery setting.
+- **Connector, from the phase 2 plan (2026-11-30):**
+  - Every connection asks for approval. No consent is kept, because a kept one would let any program on the person's computer reconnect an approved client with no page shown.
+  - Only client hosts an administrator lists may identify a client by metadata document. The default list is `claude.ai`.
+  - A password change or reset ends that person's connections, as removal does.
+  - The audit log records consent, the first token of each connection and each disconnect. A token refresh is not recorded: with five-minute tokens it would add a row per client every five minutes.
+  - A person may approve a connection with fewer permissions than the client asked for.
 
 ## Architecture
 
@@ -198,17 +207,18 @@ Phase 1 runs the application server as a single replica, because unlock state li
 
 ### Connector
 
-A remote MCP endpoint over Streamable HTTP, with Better Auth's MCP plugin as the OAuth authorization server.
+A remote MCP endpoint over Streamable HTTP, with Better Auth's MCP plugin as the OAuth authorization server. The plan is `../plans/2026-11-30-phase-2-connector.md`.
 
 - Scopes follow the knowledge scopes: organization read, team read, and write.
 - **Personal notes through the connector: not in the first releases, planned for later.** A connector token is not the session that unlocked the personal space, so it has no key. The owner wants this added once it has had its own design round. Two things are built now so that it can be:
   - The personal read scope name is reserved, and the server refuses to grant it.
   - Unlock state is held behind an interface that maps a caller to a key. Today the only caller is a web or desktop session. A linked connection can be added later as a second kind of caller without changing the code that reads notes.
-- Tokens are bound to our resource and their audience is checked. Dynamic client registration stays off. Clients identify themselves with client ID metadata documents, fetched only through the plugin's own transport.
+- Tokens are bound to our resource and their audience is checked. Dynamic client registration stays off. Clients identify themselves with client ID metadata documents, fetched only through the plugin's own transport. A client that cannot, or a server with no outbound internet, uses a public client an administrator lists in the deployment's configuration.
 - Refresh token reuse is not tolerated. Better Auth's MCP plugin allows a 30-second reuse window by default, so the design sets it to zero. The JWT plugin's token route is disabled.
 - Membership is checked on every call. Holding a scope is not enough. Access tokens are verified locally, so this check is the only thing that stops a removed member's unexpired token, and it has its own test.
 - Writes through the connector record which client made them.
-- Skills reach clients as MCP prompts, and through a Claude Code plugin an organization can push with managed settings.
+- Skills reach clients through the MCP skills extension, and through a Claude Code plugin an organization can push with managed settings.
+- Access tokens last five minutes. They are signed tokens and cannot be revoked, so removal also deletes the member's refresh tokens, and a token is refused at issue as well as at use for anyone who is no longer a member in good standing.
 
 ### Web UI
 
@@ -268,12 +278,12 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 ## Phases
 
-Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phases 2 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
+Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phases 3 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
 
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
 | 1 | Knowledge core | Monorepo, server, Better Auth with organization, teams and invitations, OpenID Connect single sign-on, optional SMTP, deploy-time configuration, bootstrap, the data model with both enforcement layers, Standard-tier personal-space encryption with passphrase unlock and recovery codes, the web UI, Markdown import and export, the audit log, a container image and compose file | A fresh install reaches a working sign-in from one command. Every test in "Phase 1 tests" passes on both PostgreSQL and PGlite |
-| 2 | Connector | The MCP endpoint, OAuth through Better Auth, scopes, skills as prompts, the Claude Code plugin | Claude Code signs in and reads only what that user may read. A removed member's token stops working |
+| 2 | Connector | The MCP endpoint, OAuth through Better Auth, scopes, skills through the skills extension, the Claude Code plugin | Claude Code signs in and reads only what that user may read. A removed member's token stops working |
 | 3 | Desktop app | The Electron shell, connect mode, standalone mode on PGlite, signing and updates | The same test suite passes against PostgreSQL and PGlite. Standalone opens no TCP port by default |
 | 4 | Hardening | The Helm chart, SAML and SCIM, passkey sign-in, the escrow recovery mode, the vault | A Helm install passes its probes. The server never receives a vault key, shown by inspecting every request the desktop app sends |
 | 5 | Assistant | The sandbox interface, OpenShell on Kubernetes and Apple Silicon, the organization key proxy, the chat UI, the leak-prevention rules, skill approval, budgets | A planted instruction in a team note cannot move a personal note to a shared scope or the network |

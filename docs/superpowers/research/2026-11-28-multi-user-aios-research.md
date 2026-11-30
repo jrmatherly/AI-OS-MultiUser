@@ -40,7 +40,8 @@ Versions: `better-auth` 1.7.28, `@better-auth/sso` 1.7.28, on PGlite 0.6.0 throu
 
 | Finding | Status |
 |---|---|
-| Organization, teams, SSO, SCIM, passkey, JWT and the MCP plugin all migrate and run on PGlite | Ran it |
+| Organization, teams, SSO, SCIM, passkey and JWT all migrate and run on PGlite | Ran it |
+| The MCP plugin migrates and runs on PGlite | Not verified. Corrected 2026-11-30: no prototype file uses it, and in 1.7.28 it is a separate package. Phase 2's Task 1 runs it |
 | `schemaName: "auth"` puts every Better Auth table in that schema on PGlite | Ran it |
 | `database.transaction: true` is required. Without it every SSO sign-in that uses `resolveUser` fails | Ran it |
 | `disableSignUp: true` blocks sign-up over HTTP and through `auth.api` | Ran it |
@@ -67,6 +68,28 @@ Where the Better Auth skills disagree with the installed 1.7.28 package, the pac
 - Custom rate-limit storage uses `consume`, not `get` and `set`.
 
 Not verified: real identity providers, PostgreSQL in a container, the reset-by-mail flow, and whether an email change is visible to a hook.
+
+## Phase 2 research (2026-11-30)
+
+Done before the phase 2 plan was written. "Read" means the page or package file was read this day. "Ran it" means a command or a scratch instance produced the result. "Reported" means a researcher read it and nobody re-read it.
+
+| Finding | Source | Status |
+|---|---|---|
+| `better-auth` 1.7.28 has no `mcp` plugin export. MCP support is `@better-auth/mcp` with `@better-auth/cimd`, on `@better-auth/oauth-provider`, each published at 1.7.28 | `node_modules`, `npm view` | Ran it |
+| Dynamic registration is off unless enabled. `refreshTokenReuseInterval` defaults to 30 s under `mcp()` and can be 0. The JWT plugin's `/token` route should be disabled | better-auth.com/docs/plugins/mcp | Read |
+| The consent page gets the signed authorize query and posts `{ accept, scope, oauth_query }` to `/oauth2/consent`. A granted subset of scopes is allowed | `@better-auth/oauth-provider` 1.7.28 source | Reported |
+| No API revokes every grant of a user. The refresh grant does not check a ban. A JWT access token cannot be revoked | same | Reported |
+| The package has no callbacks for consent or token issue | same | Reported |
+| Discovery advertises `client_id_metadata_document_supported: true` and auth method `none` only with `cimd()` installed. The protected-resource document is served at the site root, outside `/api/auth` | scratch instance | Reported as run |
+| The current MCP revision is 2026-07-28 and has no sessions. `@modelcontextprotocol/server` is 2.4.0, takes a web `Request`, and ships the skills extension as a beta | modelcontextprotocol.io, `npm view`, a smoke test | Reported as run |
+| Claude Code's client is `https://claude.ai/oauth/claude-code-client-metadata`, a public client with redirects `http://localhost/callback` and `http://127.0.0.1/callback` | `curl` of the document | Ran it |
+| Claude uses a metadata document only when discovery has both values in the row above. Otherwise it falls back to dynamic registration | claude.com/docs/connectors/building/authentication | Reported |
+| Cursor documents dynamic registration or a typed-in client id, with fixed redirects `http://localhost:8787/callback` and `https://www.cursor.com/agents/mcp/oauth/callback`. It does not mention metadata documents. The page now redirects to docs.grok.com | cursor.com/docs/context/mcp | Read |
+| MCP prompts show as slash commands in Claude Code only. VS Code does not expose them in Copilot sessions | vendor pages | Reported |
+| claude.ai and Claude Desktop connectors call from `160.79.104.0/21`. Claude's tunnel is an Enterprise-only preview | claude.com/docs, support.claude.com | Reported |
+| Claude Code's `managedMcpServers` refuses an address that is not `https` | code.claude.com/docs/en/managed-mcp | Reported |
+
+Not verified: any sign-in from a live client, which protocol revision each client sends, and the Codex and ChatGPT rows.
 
 ## Database
 

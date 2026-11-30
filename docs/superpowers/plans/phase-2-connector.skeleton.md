@@ -1,6 +1,6 @@
 # Phase 2: Connector (skeleton)
 
-**Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
+**Status:** Superseded on 2026-11-30 by `2026-11-30-phase-2-connector.md`, which is the plan. Kept as the record of what was known before the research. Two lines below no longer hold: skills are not delivered as MCP prompts, and the MCP plugin had not run in a prototype.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Connector" and "Needs its own design round later".
 **Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Connecting a person's own AI client" and "Better Auth".
