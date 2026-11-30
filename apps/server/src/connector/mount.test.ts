@@ -220,7 +220,7 @@ forEachServerEngine("the /mcp route", (kit) => {
     try {
       const r = await whoami(kit(), token);
       expect(r.isError).toBe(true);
-      expect(r.text).toBe("Something went wrong");
+      expect(r.text).toBe("Something went wrong.");
     } finally {
       spy.mockRestore();
     }

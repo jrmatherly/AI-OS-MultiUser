@@ -19,7 +19,8 @@ import { HttpError, readBody } from "../errors.js";
 import { type AppEnv, requireFreshSession } from "../session.js";
 import { requireSecure, withKey } from "./personal.js";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Nine digits stays inside the revision column's int.
 const REVISION = /^[1-9]\d{0,8}$/;
 

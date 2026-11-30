@@ -44,7 +44,11 @@ export function connectorRoutes(deps: ServerDeps): Hono<AppEnv> {
       registerTools(server, deps, actorOf(ctx.authInfo));
       return server;
     },
-    { maxRequestBodySize: 8 * 1024 * 1024 },
+    {
+      maxRequestBodySize: 8 * 1024 * 1024,
+      // By name only: a serving failure's message can carry request or database text.
+      onerror: (e) => deps.log(`error: mcp ${e.name}`),
+    },
   );
   const limiter = createLimiter({
     max: CALLS_PER_MINUTE,
