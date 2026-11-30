@@ -61,3 +61,11 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Decision:** The 3D Brain server rejects API requests a browser marks as cross-site or same-site. Renderer dependencies are updated and the bundle rebuilt. The 12-category cap is removed, with colors generated past the palette. On wide screens the legend starts collapsed and scrolls, the smallest text is 11px, and `.mdx` files are read.
 
 **Why:** A cross-site GET carries no `Origin` header, so the earlier check missed it. The pinned dompurify had published advisories. A larger AIOS passes 12 categories, and an open legend then covers the intro text.
+
+## 2026-11-30 - Multi-user server, phase 1
+
+**Decision:** Phase 1 of the multi-user server is built: a TypeScript server with Better Auth sign-in, organization, team and personal note scopes enforced in code and by row-level security, a personal space encrypted under a passphrase the server never sees, a web UI, Markdown import and export, an audit log, and a container image started with `./deploy/up.sh`. It runs on PostgreSQL in the container and on PGlite in tests.
+
+**Why:** The kit has no place to enforce who may read what. Whoever holds the files can read all of them.
+
+**Consequence:** The application runs as a single replica, because unlock state and its rate limits live in one process. The pepper in `deploy/secrets/` must be backed up with the database: a restore without it cannot open any personal space. Limits and what was never run are listed in `deploy/README.md` and the design's "Open and unverified".

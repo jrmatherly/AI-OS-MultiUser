@@ -59,7 +59,7 @@ Do not add `-v` to that command, except in the one case in the next section. `-v
 
 The database creates its roles and the database `aios` on its very first start. If that start is interrupted (the machine stops, or the container is killed), the volume holds a half-made database. PostgreSQL then skips its set-up on every later start, and the stack can never start.
 
-`up.sh` detects this. After about three minutes it prints:
+`up.sh` detects this, except when the interruption came before PostgreSQL wrote its first file (see the end of this section). After about three minutes it prints:
 
 ```text
 The database's first start was interrupted before its set-up finished, so the database aios or its roles do not exist and nothing was ever stored in it.
@@ -69,6 +69,8 @@ down -v deletes the database. Use it only for this case, never on a stack that h
 ```
 
 Run that command. It is safe only here: a first start that never finished set-up stored no data. Never use `down -v` on a stack that has held data. This was checked by killing the database during its first set-up, running `up.sh` again, and following the message to `smoke ok`.
+
+If the first start is interrupted before PostgreSQL writes `PG_VERSION`, `up.sh` fails within seconds with container errors and prints no message, and the database log repeats `initdb: error: directory ... exists but is not empty`. The same command is the way out, on the same condition. This state was built by hand to check it, not reached by a real kill.
 
 ## What runs
 
@@ -120,7 +122,7 @@ The address is set in one place: `PUBLIC_URL` in `deploy/.env`. `up.sh`, `smoke.
 What the name decides:
 
 - `localhost` and names ending in `.localhost`: Caddy issues the certificate itself, and the proxy listens on `127.0.0.1` only.
-- Any other name: Caddy asks a public certificate authority (Let's Encrypt or ZeroSSL) for a certificate, and the proxy listens on every interface of the host. DNS for the name must point at this host, and the port must be reachable from the internet (inferred: Caddy's documented behaviour). A public name must use port 443, because a certificate authority checks the name on that port only (inferred: RFC 8737).
+- Any other name: Caddy asks a public certificate authority (Let's Encrypt or ZeroSSL) for a certificate, and the proxy listens on every interface of the host. DNS for the name must point at this host, and the port must be reachable from the internet (inferred: Caddy's documented behaviour). A public name must use port 443, because port 80 is not published and the one check left, TLS-ALPN, uses port 443 (inferred: RFC 8737).
 - Only the HTTPS port is published. Port 80 is not, so `http://` gets no answer. Caddy can still prove the name over port 443 with the TLS-ALPN challenge (inferred: Caddy's documentation).
 - Register new SSO redirect URIs for the new address. See **Single sign-on**.
 
@@ -327,6 +329,7 @@ These are deliberate limits of this release. Tell your users the ones that affec
 - An administrator who resets a user's password can then sign in as that user, fetch that user's wrapped key and try to guess the passphrase offline. The passphrase rules (at least 14 characters, at least 6 different ones) are what stand in the way. Ask users to choose long passphrases.
 - The `aios_app` database password lets its holder act as any user, within row security. Guard `app_database_url` like the rest of `deploy/secrets/`.
 - Anyone who can run `podman exec` on the `db` container is a database superuser.
+- `aios_app` can still connect to the server's default database `postgres` and create temporary tables there (checked). That database holds nothing, and the app's URL names `aios`.
 
 **One replica.** Run one `app` container. Unlocked spaces and the key-material limit live in that process's memory, and two app processes starting together before setup could both run bootstrap (inferred from the code).
 

@@ -268,7 +268,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 ## Phases
 
-Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phases 2 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
+Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phases 2 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
 
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
@@ -324,6 +324,16 @@ None of the assistant design has been run end to end. Each needs a pass before t
 - The PGlite Kysely dialect declares support for an older PGlite than the one tested. It worked, with a forced install.
 - Passkey unlock is unproven in Electron on Windows and across synced devices.
 - How several server replicas would share unlock state.
+
+From phase 1's acceptance run (2026-11-30):
+
+- Single sign-on has run against a mock provider only, and mail against a stand-in. No real identity provider or SMTP server has been used.
+- No public certificate has been issued. Every run used `localhost` names and Caddy's own certificate authority. Podman on Linux, Firefox and WebKit were never run.
+- Behind the bundled proxy on a Podman machine every client has one address, so three failed password sign-ins by anyone lock out everyone for 10 seconds (measured). How a networked deployment should limit sign-in is undecided.
+- On PGlite a query outside a transaction runs as the superuser and bypasses row-level security, because the one connection drops to the application role only inside a transaction. The guard is that the query handle is not exported. Phase 3 runs standalone on PGlite and should decide whether that is enough.
+- Three clauses of "Phase 1 tests" hold in part. The canary test runs on PostgreSQL only, since it needs `pg_dump`. No route moves a note between teams, and the database refuses the change. Hostile input runs in Chromium against PGlite only.
+- Measured on an Apple Silicon Mac: the compose stack reaches ready in about 13 s on a first run and 11 s on a restart, and unlock in Chromium takes about 150 ms at the default Argon2id settings. Slower clients were not measured.
+- A recovery code whose answer is lost in transit is spent. Whether the server should allow a second take is undecided.
 
 ## Left to the builder
 
