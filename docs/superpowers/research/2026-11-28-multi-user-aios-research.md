@@ -41,7 +41,7 @@ Versions: `better-auth` 1.7.28, `@better-auth/sso` 1.7.28, on PGlite 0.6.0 throu
 | Finding | Status |
 |---|---|
 | Organization, teams, SSO, SCIM, passkey and JWT all migrate and run on PGlite | Ran it |
-| The MCP plugin migrates and runs on PGlite | Not verified. Corrected 2026-11-30: no prototype file uses it, and in 1.7.28 it is a separate package. Phase 2's Task 1 ran it: see the Task 1 rows under Phase 2 research |
+| The MCP plugin migrates and runs on PGlite | Ran it in phase 2's Task 1, 2026-11-30, not in this prototype: see the Task 1 rows under Phase 2 research. No prototype file uses it, and in 1.7.28 it is a separate package |
 | `schemaName: "auth"` puts every Better Auth table in that schema on PGlite | Ran it |
 | `database.transaction: true` is required. Without it every SSO sign-in that uses `resolveUser` fails | Ran it |
 | `disableSignUp: true` blocks sign-up over HTTP and through `auth.api` | Ran it |
@@ -103,6 +103,15 @@ Phase 2's Task 1, 2026-11-30: `jwt()`, `mcp()` and `cimd()` at 1.7.28 inside the
 | `/.well-known/oauth-authorization-server/api/auth`, through `auth.handler`, answers with `client_id_metadata_document_supported: true`, `none` among the token auth methods, no `registration_endpoint`, and exactly the four configured scopes | Ran it |
 | Discovery also lists the `client_credentials` grant, one of the provider's default grant types | Ran it |
 | With `"/token"` in `disabledPaths`, `GET /api/auth/token` answers 404 to a signed-in session | Ran it |
+
+Phase 2's Task 2, 2026-11-30: scratch tests through `createApp`, with the kit serving a test client's metadata document, on PGlite 0.6.0 and on PostgreSQL in the test container.
+
+| Finding | Status |
+|---|---|
+| An `APIError` thrown from the `customAccessTokenClaims` option refuses the whole token response with that error, on the code exchange and on a refresh. No refresh row is written, and the refresh token presented is not rotated | Ran it |
+| When the authorize request names no `resource`, the code exchange issues an opaque access token and a refresh token without calling `customAccessTokenClaims`. `customTokenResponseFields` is called on that path too, before either row is written, so the issue guard lives there | Ran it, and read in `createUserTokens` in `@better-auth/oauth-provider` 1.7.28 |
+| A global `hooks.before` sees `/oauth2/consent`, as it sees `/oauth2/authorize` and `/oauth2/token` | Ran it |
+| `POST /api/auth/oauth2/token` with no `Origin` header and no cookie passes Better Auth's origin check and answers 200 | Ran it |
 
 ## Database
 

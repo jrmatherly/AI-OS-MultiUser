@@ -1,5 +1,6 @@
 import type { Actor } from "@aios/core";
 import type { MiddlewareHandler } from "hono";
+import { orgRoleOf, teamIdsOf } from "../connector/standing.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "./errors.js";
 
@@ -17,8 +18,6 @@ const UNHELD = new Set([
   "/api/auth/sign-out",
   "/api/me",
 ]);
-
-const ROLE_ORDER = ["owner", "admin", "editor", "member"] as const;
 
 const readSession = (deps: ServerDeps, headers: Headers, fresh: boolean) =>
   deps.auth.api.getSession({
@@ -67,13 +66,7 @@ function memberGate(
     if (!session || session.session.impersonatedBy) throw unauthenticated();
     const { adapter } = await deps.auth.$context;
     const userId = session.user.id;
-    // Membership is the row, never the session's activeOrganizationId.
-    const member = await adapter.findOne<{ role: string }>({
-      model: "member",
-      where: [{ field: "userId", value: userId }],
-    });
-    const roles = member?.role.split(",") ?? [];
-    const orgRole = ROLE_ORDER.find((r) => roles.includes(r));
+    const orgRole = await orgRoleOf(adapter, userId);
     if (orgRole === undefined) {
       // A removal deletes the sessions, which the cookie cache has not seen yet.
       if (!fresh && (await readSession(deps, headers, true)) === null) {
@@ -81,16 +74,12 @@ function memberGate(
       }
       throw new HttpError(403, "NOT_A_MEMBER", "You are not a member");
     }
-    const teams = await adapter.findMany<{ teamId: string }>({
-      model: "teamMember",
-      where: [{ field: "userId", value: userId }],
-    });
     c.set("session", session);
     c.set("actor", {
       userId,
       sessionId: session.session.id,
       orgRole,
-      teamIds: teams.map((t) => t.teamId),
+      teamIds: await teamIdsOf(adapter, userId),
     });
     await next();
   };

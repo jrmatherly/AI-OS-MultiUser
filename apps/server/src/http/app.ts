@@ -4,6 +4,7 @@ import { MAX_IMPORT_BYTES } from "@aios/core";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { connectorRoutes } from "../connector/mount.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { adminRoutes } from "./routes/admin.js";
@@ -117,6 +118,7 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
   app.route("/", personalRoutes(deps));
   app.route("/", searchRoutes(deps));
   app.route("/", transferRoutes(deps));
+  app.route("/", connectorRoutes(deps));
 
   // Every other path gets the single-page app, which routes on the client.
   // Without a build (the server's own tests) they fall through to 404.

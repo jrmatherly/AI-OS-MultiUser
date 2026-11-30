@@ -10,7 +10,7 @@ import {
   migrateAll,
 } from "../migrate-all.js";
 import { forEachServerEngine, schemaConfig } from "../testing/kit.js";
-import { RESERVED_SCOPE } from "./resource.js";
+import { RESERVED_SCOPE, SCOPES } from "./resource.js";
 
 const PROVIDER_TABLES = [
   'auth."oauthClient"',
@@ -117,7 +117,7 @@ forEachServerEngine("the OAuth provider", (kit) => {
     expect(body.client_id_metadata_document_supported).toBe(true);
     expect(body.token_endpoint_auth_methods_supported).toContain("none");
     expect(body).not.toHaveProperty("registration_endpoint");
-    expect(body.scopes_supported).toEqual(expect.any(Array));
+    expect(body.scopes_supported).toEqual([...SCOPES]);
     expect(body.scopes_supported).not.toContain(RESERVED_SCOPE);
   });
 

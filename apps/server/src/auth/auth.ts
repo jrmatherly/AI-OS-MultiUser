@@ -23,6 +23,7 @@ import { jwt } from "better-auth/plugins/jwt";
 import { organization } from "better-auth/plugins/organization";
 import { z } from "zod";
 import { MCP_RESOURCE, SCOPES } from "../connector/resource.js";
+import { standingOf } from "../connector/standing.js";
 import {
   adminAc,
   adminRoles,
@@ -325,8 +326,26 @@ export function createAuth(deps: {
     // mails an unverified account on anyone's request, limited only per
     // address, and nothing here calls it: an invitation verifies the address.
     // /token would hand any session a JWT; connector tokens come from /oauth2/token.
+    // Clients come only from listed metadata documents: any member could
+    // otherwise create one with a name of their choosing and show it on the
+    // consent page. Consents are never kept, and nothing here reads tokens
+    // back through introspect, userinfo or end-session.
     disabledPaths: [
       "/token",
+      "/oauth2/create-client",
+      "/oauth2/update-client",
+      "/oauth2/delete-client",
+      "/oauth2/client/rotate-secret",
+      "/oauth2/get-client",
+      "/oauth2/get-clients",
+      "/oauth2/get-consents",
+      "/oauth2/get-consent",
+      "/oauth2/update-consent",
+      "/oauth2/delete-consent",
+      "/oauth2/introspect",
+      "/oauth2/userinfo",
+      "/oauth2/end-session",
+      "/oauth2/end-session/confirm",
       "/verify-password",
       "/send-verification-email",
       "/admin/impersonate-user",
@@ -427,6 +446,20 @@ export function createAuth(deps: {
             String(password ?? "").slice(0, MAX_PASSWORD_LENGTH),
           );
           throw wrongPassword();
+        }
+        if (ctx.path === "/oauth2/consent") {
+          const userId = (await getSessionFromCtx(ctx))?.user.id;
+          // With no session the endpoint refuses on its own.
+          if (
+            userId !== undefined &&
+            (await standingOf({ auth }, userId)) === null
+          ) {
+            throw APIError.from("FORBIDDEN", {
+              code: "NOT_A_MEMBER",
+              message: "You are not a member",
+            });
+          }
+          return;
         }
         if (ctx.path === "/request-password-reset") {
           const email = ctx.body?.email;
@@ -572,8 +605,51 @@ export function createAuth(deps: {
         scopes: [...SCOPES],
         refreshTokenReuseInterval: 0,
         accessTokenExpiresIn: 300,
+        // Public clients only, so no client_credentials.
+        grantTypes: ["authorization_code", "refresh_token"],
+        clientPrivileges: () => false,
+        resourcePrivileges: () => false,
+        // Runs on every code exchange and refresh before any token row is
+        // written. customAccessTokenClaims would not: a request with no
+        // resource gets an opaque token, and the provider never asks for its
+        // claims.
+        customTokenResponseFields: async ({
+          user,
+          grantType,
+          verificationValue,
+        }) => {
+          const adapter = await getCurrentAdapter(
+            (await auth.$context).adapter,
+          );
+          // Every authorization asks: the next one finds no consent.
+          if (grantType === "authorization_code" && verificationValue) {
+            await adapter.deleteMany({
+              model: "oauthConsent",
+              where: [
+                { field: "userId", value: verificationValue.userId },
+                { field: "clientId", value: verificationValue.query.client_id },
+              ],
+            });
+          }
+          if (!user || (await standingOf({ auth }, user.id)) === null) {
+            throw new APIError("BAD_REQUEST", {
+              error: "invalid_grant",
+              error_description: "The user may no longer connect",
+            });
+          }
+          return {};
+        },
+        // Behind the proxy one address can be everyone, and five-minute
+        // access tokens mean a refresh per user every five minutes.
+        rateLimit: {
+          token: { window: 60, max: 300 },
+          authorize: { window: 60, max: 60 },
+          revoke: { window: 60, max: 300 },
+        },
       }),
       cimd({
+        isMetadataDocumentUrlAllowed: (url) =>
+          config.oauthClientHosts.includes(new URL(url).hostname),
         fetchClientMetadataResource:
           deps.fetchClientMetadata ?? fetchClientMetadataResource,
         metadataProfile: "mcp-2026-07-28",
