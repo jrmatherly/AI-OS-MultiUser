@@ -41,7 +41,7 @@ Versions: `better-auth` 1.7.28, `@better-auth/sso` 1.7.28, on PGlite 0.6.0 throu
 | Finding | Status |
 |---|---|
 | Organization, teams, SSO, SCIM, passkey and JWT all migrate and run on PGlite | Ran it |
-| The MCP plugin migrates and runs on PGlite | Not verified. Corrected 2026-11-30: no prototype file uses it, and in 1.7.28 it is a separate package. Phase 2's Task 1 runs it |
+| The MCP plugin migrates and runs on PGlite | Not verified. Corrected 2026-11-30: no prototype file uses it, and in 1.7.28 it is a separate package. Phase 2's Task 1 ran it: see the Task 1 rows under Phase 2 research |
 | `schemaName: "auth"` puts every Better Auth table in that schema on PGlite | Ran it |
 | `database.transaction: true` is required. Without it every SSO sign-in that uses `resolveUser` fails | Ran it |
 | `disableSignUp: true` blocks sign-up over HTTP and through `auth.api` | Ran it |
@@ -90,6 +90,19 @@ Done before the phase 2 plan was written. "Read" means the page or package file 
 | Claude Code's `managedMcpServers` refuses an address that is not `https` | code.claude.com/docs/en/managed-mcp | Reported |
 
 Not verified: any sign-in from a live client, which protocol revision each client sends, and the Codex and ChatGPT rows.
+
+Phase 2's Task 1, 2026-11-30: `jwt()`, `mcp()` and `cimd()` at 1.7.28 inside the server's `createAuth`, run by `apps/server/src/connector/provider.test.ts` on PGlite 0.6.0 and on PostgreSQL in the test container.
+
+| Finding | Status |
+|---|---|
+| The migrations create `oauthClient`, `oauthRefreshToken`, `oauthAccessToken`, `oauthConsent`, `oauthResource`, `oauthClientResource`, `oauthClientAssertion` and `jwks` in schema `auth`, on both engines. Every statement fits the three shapes `authStatements` accepts | Ran it |
+| Migrating a database built without the three plugins, with a user in it, adds those tables and keeps the user, on both engines | Ran it |
+| `aios_app` is refused `select` on `auth."oauthRefreshToken"` | Ran it |
+| Before the tables exist, the start-up resource seed fails quietly: 1.7.28 logs a missing table at debug level, so no `could not seed resources` line appears. Other seed errors log at error level | Ran it, and read in `@better-auth/oauth-provider` 1.7.28 source |
+| The provider starts without `openid` in `scopes` | Ran it |
+| `/.well-known/oauth-authorization-server/api/auth`, through `auth.handler`, answers with `client_id_metadata_document_supported: true`, `none` among the token auth methods, no `registration_endpoint`, and exactly the four configured scopes | Ran it |
+| Discovery also lists the `client_credentials` grant, one of the provider's default grant types | Ran it |
+| With `"/token"` in `disabledPaths`, `GET /api/auth/token` answers 404 to a signed-in session | Ran it |
 
 ## Database
 

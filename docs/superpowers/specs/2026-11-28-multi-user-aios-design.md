@@ -86,7 +86,7 @@ Each is verified at the source named, unless marked.
 The owner did not decide these. Each is open to correction.
 
 - **Stack:** TypeScript throughout. pnpm workspaces with turbo. Hono on Node for the server. Kysely for queries and migrations. A Vite single-page app for the web UI. Electron for the desktop shell.
-- **Database:** PostgreSQL in the container and PGlite, an embedded Postgres, in standalone. One SQL dialect and one migration path. Research ran Better Auth with organizations, teams, SSO, SCIM, passkeys and the MCP plugin on PGlite, including three forced kills mid-write.
+- **Database:** PostgreSQL in the container and PGlite, an embedded Postgres, in standalone. One SQL dialect and one migration path. Research ran Better Auth with organizations, teams, SSO, SCIM and passkeys on PGlite, including three forced kills mid-write. The MCP plugin first ran on 2026-11-30, in phase 2's Task 1, which migrated it on PGlite and PostgreSQL.
 - **Where knowledge lives:** rows in the database, with Markdown import and export. Files on disk cannot enforce per-user scope for a multi-user server.
 - **One organization per deployment:** organization creation is closed after bootstrap.
 - **Unlock method:** a passphrase is primary. Passkey unlock is offered only where it is proven to work.

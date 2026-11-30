@@ -7,6 +7,10 @@ import {
   sql,
   withSystem,
 } from "@aios/core";
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { mcp } from "@better-auth/mcp";
+import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
 import { betterAuth, getCurrentAdapter } from "better-auth";
 import {
   APIError,
@@ -15,8 +19,10 @@ import {
   isAPIError,
 } from "better-auth/api";
 import { admin } from "better-auth/plugins/admin";
+import { jwt } from "better-auth/plugins/jwt";
 import { organization } from "better-auth/plugins/organization";
 import { z } from "zod";
+import { MCP_RESOURCE, SCOPES } from "../connector/resource.js";
 import {
   adminAc,
   adminRoles,
@@ -175,6 +181,8 @@ export function createAuth(deps: {
   log?: (line: string) => void;
   /** The attempt counters' clock. Better Auth itself uses the real one. */
   now?: () => number;
+  /** Fetches client metadata documents. Tests replace the network. */
+  fetchClientMetadata?: ClientMetadataResourceFetch;
 }) {
   const { config, db, keyBus, mail, log } = deps;
   const secrets = parseSecrets(config.authSecrets);
@@ -316,7 +324,9 @@ export function createAuth(deps: {
     // per-account limit, and nothing here uses it. send-verification-email
     // mails an unverified account on anyone's request, limited only per
     // address, and nothing here calls it: an invitation verifies the address.
+    // /token would hand any session a JWT; connector tokens come from /oauth2/token.
     disabledPaths: [
+      "/token",
       "/verify-password",
       "/send-verification-email",
       "/admin/impersonate-user",
@@ -554,6 +564,20 @@ export function createAuth(deps: {
         adminRoles: ["admin"],
       }),
       buildSso({ config, audit: deps.audit, auth: (): SsoAuth => auth }),
+      jwt({ disableSettingJwtHeader: true }),
+      mcp({
+        loginPage: "/sign-in",
+        consentPage: "/consent",
+        resource: MCP_RESOURCE(config),
+        scopes: [...SCOPES],
+        refreshTokenReuseInterval: 0,
+        accessTokenExpiresIn: 300,
+      }),
+      cimd({
+        fetchClientMetadataResource:
+          deps.fetchClientMetadata ?? fetchClientMetadataResource,
+        metadataProfile: "mcp-2026-07-28",
+      }),
     ],
   });
   return auth;
