@@ -548,9 +548,7 @@ withIdp(
       expect(to).toMatch(/error=EMAIL_NOT_VERIFIED/);
     });
 
-    // Finding: sso-rules reads email_verified from the ID token but takes the
-    // address from UserInfo, so this is admitted. Make it it() once fixed.
-    it.fails("an address UserInfo reports unverified is not vouched for by the ID token's verification of another address", async () => {
+    it("an address UserInfo reports unverified is not vouched for by the ID token's verification of another address", async () => {
       const kit = get();
       const to = await refused(kit, () =>
         runSsoLogin(
