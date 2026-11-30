@@ -18,10 +18,13 @@ const env = (name: string) => {
 };
 
 let clientSeq = 0;
+let personalSeq = 0;
 
 export const test = base.extend<{
   seedInfo: SeedInfo;
   signInAs: (page: Page, who: Who) => Promise<void>;
+  /** A new member, signed in on `page`. Personal setup is one-way, so a test that sets it up needs its own user. */
+  personalUser: { id: string; email: string };
   restartServer: () => Promise<void>;
   requests: RecordedRequest[];
   cspViolations: string[];
@@ -50,6 +53,34 @@ export const test = base.extend<{
       expect(r.status(), `sign-in as ${who}`).toBe(200);
       await page.goto("/");
     });
+  },
+
+  personalUser: async ({ page, seedInfo, baseURL }, use, testInfo) => {
+    const headers = { origin: baseURL ?? "" };
+    const signedIn = await page.request.post("/api/auth/sign-in/email", {
+      data: seedInfo.users.admin,
+      headers,
+    });
+    expect(signedIn.status(), "sign-in as admin").toBe(200);
+    personalSeq += 1;
+    const email = `personal-${testInfo.workerIndex}-${personalSeq}@example.com`;
+    const invite = await page.request.post("/api/admin/invites", {
+      data: { email, role: "member" },
+      headers,
+    });
+    expect(invite.status(), "invite").toBe(201);
+    const { id } = (await invite.json()) as { id: string };
+    // Accepting signs the new member in, in place of the admin.
+    const accepted = await page.request.post(`/api/invite/${id}`, {
+      data: { name: "Personal tester", password: "personal-secret-1" },
+      headers,
+    });
+    expect(accepted.status(), "accept").toBe(200);
+    const me = (await (await page.request.get("/api/me")).json()) as {
+      user: { id: string; email: string };
+    };
+    expect(me.user.email).toBe(email);
+    await use(me.user);
   },
 
   restartServer: async ({}, use) => {

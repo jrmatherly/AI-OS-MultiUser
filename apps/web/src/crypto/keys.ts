@@ -138,9 +138,17 @@ export async function newRecoveryCodes(
 }
 
 /**
- * Reads a code typed in any case, with or without spaces and hyphens, taking
- * I and L as 1 and O as 0. Throws MalformedRecoveryCodeError for anything else.
+ * A code typed in any case, with or without spaces and hyphens, taking I and L
+ * as 1 and O as 0, in the form it was made in; null for anything else.
  */
+export function canonicalCode(code: string): string | null {
+  const typed = code.replace(/[\s-]/g, "");
+  // Every letter but U: the alphabet plus I, L and O.
+  if (!/^[0-9A-TV-Z]{26}$/i.test(typed)) return null;
+  return typed.toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
+}
+
+/** Opens a code as `canonicalCode` reads it. Throws MalformedRecoveryCodeError for anything else. */
 export async function openRecoveryCode(
   code: string,
   userId: string,
@@ -148,13 +156,8 @@ export async function openRecoveryCode(
   proof: Bytes;
   unwrap(wrapped: Bytes): Promise<Bytes>;
 }> {
-  const typed = code.replace(/[\s-]/g, "");
-  // Every letter but U: the alphabet plus I, L and O.
-  if (!/^[0-9A-TV-Z]{26}$/i.test(typed)) throw new MalformedRecoveryCodeError();
-  const canonical = typed
-    .toUpperCase()
-    .replace(/[IL]/g, "1")
-    .replace(/O/g, "0");
+  const canonical = canonicalCode(code);
+  if (canonical === null) throw new MalformedRecoveryCodeError();
   const { wrapKey, proof } = await fromCode(canonical, userId);
   return { proof, unwrap: (wrapped) => unwrapDek(wrapKey, wrapped) };
 }

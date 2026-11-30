@@ -53,8 +53,15 @@ test("an editor creates, edits and finds an org note", async ({
     page.getByRole("heading", { level: 1, name: "Onboarding guide" }),
   ).toBeVisible();
 
-  // The search query is in /api/search's address by design; nothing else of the note is.
-  for (const text of ["kettle", "draft", "Onboarding", "onboarding.md"]) {
+  expect(requests.filter((r) => r.url.endsWith("/api/search"))).toHaveLength(1);
+  // The search term is personal text once unlocked, so it is in no address either.
+  for (const text of [
+    "kettle",
+    "draft",
+    "Onboarding",
+    "onboarding.md",
+    "teapot",
+  ]) {
     expect(
       requests.filter((r) => r.url.includes(text)).map((r) => r.url),
     ).toEqual([]);
@@ -76,6 +83,45 @@ test("a member sees no Edit button on an org note", async ({
   await page.goto(`/notes/${seedInfo.orgNoteId}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(editLinks(page)).toHaveCount(0);
+});
+
+test('a member who opens an org note\'s editor by its address sees "Not found"', async ({
+  page,
+  seedInfo,
+  signInAs,
+}) => {
+  await signInAs(page, "carol");
+  await page.goto(`/notes/${seedInfo.orgNoteId}/edit`);
+  await expect(
+    page.getByRole("heading", { name: "Not found", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Body")).toHaveCount(0);
+});
+
+test("an import that stopped part way says how many files were saved", async ({
+  page,
+  signInAs,
+}) => {
+  await signInAs(page, "alice");
+  await page.route("**/api/import", (r) =>
+    r.fulfill({
+      status: 409,
+      json: {
+        error: {
+          code: "IMPORT_CONFLICT",
+          message:
+            "Another save changed a note this import writes. Import again to save on top of it.",
+        },
+        committed: 3,
+      },
+    }),
+  );
+  await page.goto("/org/transfer");
+  await page.getByLabel("Zip file").setInputFiles(HOSTILE_ZIP.pathname);
+  await page.getByRole("button", { name: "Import" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Another save changed a note this import writes. Import again to save on top of it. 3 files were saved before the import stopped. Importing again adds a new revision to each of them.",
+  );
 });
 
 test("a second tab's save is refused and keeps the typed text", async ({

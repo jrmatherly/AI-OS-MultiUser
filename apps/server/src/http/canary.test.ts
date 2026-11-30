@@ -77,7 +77,9 @@ describe.skipIf(!process.env.TEST_PG_URL)("leak canary (PostgreSQL only)", () =>
         });
         expect(saved.status).toBe(200);
       }
-      const found = await kit.request(alice, "GET", `/api/search?q=${C.title}`);
+      const found = await kit.request(alice, "POST", "/api/search", {
+        q: C.title,
+      });
       expect(found.status).toBe(200);
       expect(await found.text()).toContain(id);
       const shared = await kit.request(alice, "POST", "/api/notes", {

@@ -16,11 +16,7 @@ forEachServerEngine("search route", (get) => {
     user: Pick<Kit["users"]["bob"], "headers"> | null,
     q: string,
   ) => {
-    const r = await kit.request(
-      user,
-      "GET",
-      `/api/search?q=${encodeURIComponent(q)}`,
-    );
+    const r = await kit.request(user, "POST", "/api/search", { q });
     return { status: r.status, body: (await r.json()) as unknown };
   };
 
@@ -64,8 +60,19 @@ forEachServerEngine("search route", (get) => {
         body: { shared: [] },
       });
     }
-    const r = await kit.request(kit.users.bob, "GET", "/api/search");
-    expect([r.status, await r.json()]).toEqual([200, { shared: [] }]);
+  });
+
+  it("the query travels in the body only: GET is gone and a body without q is 400", async () => {
+    const kit = get();
+    const get_ = await kit.request(kit.users.bob, "GET", "/api/search?q=x");
+    expect(get_.status).toBe(404);
+    const r = await kit.request(kit.users.bob, "POST", "/api/search", {});
+    expect([r.status, await r.json()]).toEqual([
+      400,
+      {
+        error: { code: "INVALID_INPUT", message: "The input is not valid: q" },
+      },
+    ]);
   });
 
   it("a signed-in non-member's search is 403 NOT_A_MEMBER", async () => {

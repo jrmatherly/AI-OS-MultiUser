@@ -1,8 +1,11 @@
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api, errorMessage, send } from "../api/client";
+import { PRIVACY_SENTENCE } from "../copy";
 import { canWrite, scopeName, scopePath, useScope } from "../notes";
+import { b64, openWithPassphrase } from "../personal";
 import { NotFound } from "./NotFound";
+import { KeyForm, PassphraseField } from "./PersonalUnlock";
 import { useMe } from "./Shell";
 
 type Reason =
@@ -81,21 +84,26 @@ export function Transfer() {
     }
   }
 
+  /** `dek` is a personal export's key, which the server asks for on every export. */
+  async function download(dek?: string) {
+    const r = await send("/api/export", {
+      method: "POST",
+      body: JSON.stringify({ ...scope, dek }),
+    });
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "export.zip";
+    a.click();
+    // After the click's task, which is when the download reads the URL.
+    setTimeout(() => URL.revokeObjectURL(url));
+  }
+
   async function onExport() {
     setExporting(true);
     setExportFailed(null);
     try {
-      const r = await send("/api/export", {
-        method: "POST",
-        body: JSON.stringify(scope),
-      });
-      const url = URL.createObjectURL(await r.blob());
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "export.zip";
-      a.click();
-      // After the click's task, which is when the download reads the URL.
-      setTimeout(() => URL.revokeObjectURL(url));
+      await download();
     } catch (err) {
       setExportFailed(errorMessage(err));
     } finally {
@@ -181,11 +189,37 @@ export function Transfer() {
           or macOS, such as names that differ only in letter case or hold
           characters those systems refuse.
         </p>
-        <p>
-          <button type="button" onClick={onExport} disabled={exporting}>
-            Export
-          </button>
-        </p>
+        {scope.scope === "personal" ? (
+          <>
+            <p>{PRIVACY_SENTENCE}</p>
+            <p>
+              The zip holds your notes unencrypted. Each export asks for your
+              passphrase.
+            </p>
+            <KeyForm
+              submit="Export"
+              wait="Opening your key and preparing the zip."
+              onSubmit={async (form) => {
+                const dek = await openWithPassphrase(
+                  String(form.get("passphrase")),
+                );
+                try {
+                  await download(b64(dek));
+                } finally {
+                  dek.fill(0);
+                }
+              }}
+            >
+              <PassphraseField />
+            </KeyForm>
+          </>
+        ) : (
+          <p>
+            <button type="button" onClick={onExport} disabled={exporting}>
+              Export
+            </button>
+          </p>
+        )}
         {exporting && <p role="status">Preparing the zip.</p>}
         {exportFailed !== null && (
           <p role="alert" className="error">

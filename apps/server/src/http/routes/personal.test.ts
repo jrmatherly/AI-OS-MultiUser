@@ -469,7 +469,7 @@ forEachServerEngine("personal space", (get) => {
     expect(org.status).toBe(201);
     const search = async () =>
       (await (
-        await kit.request(alice, "GET", "/api/search?q=quokkamoon")
+        await kit.request(alice, "POST", "/api/search", { q: "quokkamoon" })
       ).json()) as { shared: unknown[]; personal?: { id: string }[] };
 
     const unlocked = await search();
@@ -526,7 +526,7 @@ forEachServerEngine("personal space", (get) => {
       [alice, "GET", "/api/personal/key-material"],
       [alice, "GET", `/api/notes/${id}`],
       [alice, "GET", "/api/notes?scope=personal"],
-      [alice, "GET", "/api/search?q=no-store"],
+      [alice, "POST", "/api/search"],
       [s, "GET", "/api/notes?scope=personal"],
       [s, "POST", "/api/personal/lock"],
       [null, "GET", "/api/personal/status"],
@@ -678,7 +678,9 @@ forEachServerEngine(
       const hidden = await answer(`/api/notes/${randomUUID()}`);
       expect(hidden[0]).toBe(404);
       expect(await answer(`/api/notes/${id}`)).toEqual(hidden);
-      const search = await as("http", "GET", "/api/search?q=plainwombat");
+      const search = await as("http", "POST", "/api/search", {
+        q: "plainwombat",
+      });
       expect(await search.json()).toEqual({ shared: [] });
       expect(kit.unlock.has(callerOf(m))).toBe(true);
     });

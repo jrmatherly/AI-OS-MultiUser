@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api, errorMessage } from "../api/client";
 import {
   canWrite,
   type NoteSummary,
+  notePath,
   scopeName,
   scopePath,
   scopeQuery,
   useScope,
 } from "../notes";
+import { Relock } from "../personal";
 import { NotFound } from "./NotFound";
 import { useMe } from "./Shell";
 
@@ -20,6 +22,7 @@ export function NoteList() {
   const [notes, setNotes] = useState<NoteSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
+  const relock = useContext(Relock);
 
   useEffect(() => {
     setNotes(null);
@@ -30,9 +33,11 @@ export function NoteList() {
       (e) =>
         e instanceof ApiError && e.status === 404
           ? setMissing(true)
-          : setError(errorMessage(e)),
+          : e instanceof ApiError && e.status === 423
+            ? relock()
+            : setError(errorMessage(e)),
     );
-  }, [query]);
+  }, [query, relock]);
 
   const name = scopeName(scope, me);
   if (missing || name === undefined) return <NotFound />;
@@ -58,7 +63,7 @@ export function NoteList() {
         <ul className="notes" aria-label="Notes">
           {notes.map((n) => (
             <li key={n.id}>
-              <Link to={`/notes/${n.id}`}>{n.title}</Link>
+              <Link to={notePath(n)}>{n.title}</Link>
               <span className="path">{n.path}</span>
             </li>
           ))}

@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
-import { api, errorMessage } from "../api/client";
+import { errorMessage, post } from "../api/client";
 import { renderSnippet } from "../markdown/render";
 import { noteScope, scopeName } from "../notes";
 import { useMe } from "./Shell";
@@ -27,9 +27,8 @@ export function Search() {
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ shared: Hit[] }>(
-        `/api/search?${new URLSearchParams({ q })}`,
-      );
+      // In the body: once unlocked the term is personal text, and a proxy logs addresses.
+      const r = await post<{ shared: Hit[] }>("/api/search", { q });
       setHits(r.shared);
     } catch (err) {
       setError(errorMessage(err));

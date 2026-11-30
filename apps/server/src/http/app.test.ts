@@ -153,10 +153,13 @@ forEachServerEngine("http app", (get) => {
     expect((await kit.request(fay, "GET", "/api/test/cached")).status).toBe(
       200,
     );
-    for (const path of ["/api/notes?scope=org", "/api/search?q=x"]) {
+    for (const [method, path, body] of [
+      ["GET", "/api/notes?scope=org", undefined],
+      ["POST", "/api/search", { q: "x" }],
+    ] as const) {
       expect({
         path,
-        status: (await kit.request(fay, "GET", path)).status,
+        status: (await kit.request(fay, method, path, body)).status,
       }).toEqual({
         path,
         status: 401,

@@ -7,6 +7,8 @@ import { NoteEdit, NoteNew } from "./pages/NoteEdit";
 import { NoteList } from "./pages/NoteList";
 import { NoteView } from "./pages/NoteView";
 import { Crashed, NotFound } from "./pages/NotFound";
+import { PersonalNotes } from "./pages/PersonalNotes";
+import { PersonalSettings } from "./pages/PersonalSettings";
 import { Search } from "./pages/Search";
 import { Setup } from "./pages/Setup";
 import { Home, Shell } from "./pages/Shell";
@@ -40,6 +42,19 @@ const router = createBrowserRouter([
       { path: "/notes/:id", element: <NoteView /> },
       { path: "/notes/:id/edit", element: <NoteEdit /> },
       { path: "/search", element: <Search /> },
+      {
+        // Setup and unlock come before any page here, so its notes are under it too.
+        path: "/personal",
+        element: <PersonalNotes />,
+        children: [
+          { index: true, element: <NoteList /> },
+          { path: "new", element: <NoteNew /> },
+          { path: "transfer", element: <Transfer /> },
+          { path: "settings", element: <PersonalSettings /> },
+          { path: "notes/:id", element: <NoteView /> },
+          { path: "notes/:id/edit", element: <NoteEdit /> },
+        ],
+      },
     ],
   },
   { path: "*", element: <NotFound /> },

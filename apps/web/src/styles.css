@@ -295,3 +295,42 @@ section + section {
 main > .panel {
   margin-bottom: 1.5rem;
 }
+
+nav.personal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+nav.personal p {
+  margin: 0;
+  font-weight: 600;
+}
+
+nav.personal ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+nav.personal a.active {
+  font-weight: 700;
+}
+
+svg.lock {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+}
+
+ol.codes {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 1.05rem;
+  line-height: 1.8;
+}

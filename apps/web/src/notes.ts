@@ -1,8 +1,11 @@
-import { useParams } from "react-router";
+import { useMatch, useParams } from "react-router";
 import type { Me } from "./pages/Shell";
 
-/** A shared space. Personal joins this union with the personal UI. */
-export type Scope = { scope: "org" } | { scope: "team"; teamId: string };
+/** A space a route names. Personal is always the signed-in user's own. */
+export type Scope =
+  | { scope: "org" }
+  | { scope: "team"; teamId: string }
+  | { scope: "personal" };
 
 /** As `/api/notes/:id` answers. */
 export type Note = {
@@ -18,30 +21,39 @@ export type Note = {
 
 export type NoteSummary = Omit<Note, "body">;
 
-/** The space a `/org/…` or `/teams/:teamId/…` route names. */
+/** The space a `/org/…`, `/teams/:teamId/…` or `/personal/…` route names. */
 export function useScope(): Scope {
   const { teamId } = useParams();
+  const personal = useMatch({ path: "/personal", end: false }) !== null;
+  if (personal) return { scope: "personal" };
   return teamId === undefined ? { scope: "org" } : { scope: "team", teamId };
 }
 
 export const scopePath = (s: Scope) =>
-  s.scope === "org" ? "/org" : `/teams/${s.teamId}`;
+  s.scope === "team" ? `/teams/${s.teamId}` : `/${s.scope}`;
 
 export const scopeQuery = (s: Scope) => new URLSearchParams(s).toString();
 
-/** "Organization" or the team's name, or undefined for a team the user is not in. */
+/** "Organization", "Personal" or the team's name, or undefined for a team the user is not in. */
 export const scopeName = (s: Scope, me: Me) =>
-  s.scope === "org"
-    ? "Organization"
-    : me.teams.find((t) => t.id === s.teamId)?.name;
+  s.scope === "team"
+    ? me.teams.find((t) => t.id === s.teamId)?.name
+    : { org: "Organization", personal: "Personal" }[s.scope];
 
 /** Whether to offer writing. The server decides; this only hides what it would refuse. */
 export function canWrite(me: Me, s: { scope: string; teamId?: string }) {
   if (s.scope === "org") return me.orgRole !== "member";
+  if (s.scope === "personal") return true;
   return s.scope === "team" && me.teams.some((t) => t.id === s.teamId);
 }
 
 export const noteScope = (n: { scope: string; teamId?: string }): Scope =>
   n.scope === "team" && n.teamId !== undefined
     ? { scope: "team", teamId: n.teamId }
-    : { scope: "org" };
+    : n.scope === "personal"
+      ? { scope: "personal" }
+      : { scope: "org" };
+
+/** A personal note's pages sit inside the personal area, which unlocks them. */
+export const notePath = (n: { id: string; scope: string }) =>
+  `${n.scope === "personal" ? "/personal" : ""}/notes/${n.id}`;

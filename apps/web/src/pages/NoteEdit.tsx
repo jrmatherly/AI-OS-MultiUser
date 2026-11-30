@@ -1,10 +1,12 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { Markdown } from "../markdown/Markdown";
-import { canWrite, type Note, type Scope, useScope } from "../notes";
+import { canWrite, type Note, notePath, type Scope, useScope } from "../notes";
+import { unlock } from "../personal";
 import { NoteViewLoading, useNote } from "./NoteView";
 import { NotFound } from "./NotFound";
+import { KeyForm, PassphraseField } from "./PersonalUnlock";
 import { useMe } from "./Shell";
 
 /** `/org/new` and `/teams/:teamId/new`. */
@@ -27,7 +29,9 @@ export function NoteEdit() {
 
 /**
  * A text area with a preview. A save that loses to another one keeps the
- * text here and offers the newer version and an overwrite on top of it.
+ * text here and offers the newer version and an overwrite on top of it. A
+ * personal save refused as locked keeps it too, asks for the passphrase, and
+ * then sends the same save once more.
  */
 function Editor(props: { scope: Scope } | { note: Note }) {
   const note = "note" in props ? props.note : undefined;
@@ -39,8 +43,11 @@ function Editor(props: { scope: Scope } | { note: Note }) {
   const [showNewer, setShowNewer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const lastBase = useRef<number | undefined>(undefined);
 
   async function save(baseRevision?: number) {
+    lastBase.current = baseRevision;
     setBusy(true);
     setError(null);
     try {
@@ -56,11 +63,13 @@ function Editor(props: { scope: Scope } | { note: Note }) {
               method: "PUT",
               body: JSON.stringify({ baseRevision, path, title, body }),
             });
-      navigate(`/notes/${saved.id}`);
+      navigate(notePath(saved));
     } catch (e) {
       if (e instanceof ApiError && e.code === "STALE_REVISION") {
         setNewer((e.body as { current: Note }).current);
         setShowNewer(false);
+      } else if (e instanceof ApiError && e.status === 423) {
+        setLocked(true);
       } else {
         setError(errorMessage(e));
       }
@@ -81,6 +90,26 @@ function Editor(props: { scope: Scope } | { note: Note }) {
         <p role="alert" className="error">
           {error}
         </p>
+      )}
+      {locked && (
+        <div className="notice">
+          <p role="alert">
+            Your personal space locked, perhaps because the server restarted or
+            you were away. Your text is still here. Enter your passphrase to
+            save it.
+          </p>
+          <KeyForm
+            submit="Unlock and save"
+            wait="Opening your personal space. This takes a moment."
+            onSubmit={async (form) => {
+              await unlock(String(form.get("passphrase")));
+              setLocked(false);
+              void save(lastBase.current);
+            }}
+          >
+            <PassphraseField />
+          </KeyForm>
+        </div>
       )}
       {newer !== null && (
         <div role="alert" className="notice">

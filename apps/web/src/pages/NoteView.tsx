@@ -1,8 +1,16 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api, errorMessage } from "../api/client";
 import { Markdown } from "../markdown/Markdown";
-import { canWrite, type Note, noteScope, scopeName, scopePath } from "../notes";
+import {
+  canWrite,
+  type Note,
+  notePath,
+  noteScope,
+  scopeName,
+  scopePath,
+} from "../notes";
+import { Relock } from "../personal";
 import { NotFound } from "./NotFound";
 import { useMe } from "./Shell";
 
@@ -11,15 +19,18 @@ export function useNote(): [Note | null | "missing", string | null] {
   const { id = "" } = useParams();
   const [note, setNote] = useState<Note | null | "missing">(null);
   const [error, setError] = useState<string | null>(null);
+  const relock = useContext(Relock);
   useEffect(() => {
     setNote(null);
     setError(null);
     api<Note>(`/api/notes/${encodeURIComponent(id)}`).then(setNote, (e) =>
       e instanceof ApiError && e.status === 404
         ? setNote("missing")
-        : setError(errorMessage(e)),
+        : e instanceof ApiError && e.status === 423
+          ? relock()
+          : setError(errorMessage(e)),
     );
-  }, [id]);
+  }, [id, relock]);
   return [note, error];
 }
 
@@ -54,7 +65,7 @@ export function NoteView() {
       </p>
       {canWrite(me, note) && (
         <p className="actions">
-          <Link className="button" to={`/notes/${note.id}/edit`}>
+          <Link className="button" to={`${notePath(note)}/edit`}>
             Edit
           </Link>
         </p>
