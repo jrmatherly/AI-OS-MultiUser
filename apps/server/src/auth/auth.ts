@@ -257,16 +257,6 @@ export function createAuth(deps: {
         },
       }),
     },
-    ...(mail && {
-      emailVerification: {
-        sendVerificationEmail: ({ user, url }) =>
-          mail.send({
-            to: user.email,
-            subject: "Verify your email address",
-            text: `Open this link to verify your email address:\n\n${url}`,
-          }),
-      },
-    }),
     user: {
       additionalFields: {
         mustChangePassword: {
@@ -323,9 +313,12 @@ export function createAuth(deps: {
     // member every invitation. Leaving goes through removal, which bans, so
     // the leaver's personal notes stay within an administrator's purge.
     // verify-password answers whether a password is right, outside the
-    // per-account limit, and nothing here uses it.
+    // per-account limit, and nothing here uses it. send-verification-email
+    // mails an unverified account on anyone's request, limited only per
+    // address, and nothing here calls it: an invitation verifies the address.
     disabledPaths: [
       "/verify-password",
+      "/send-verification-email",
       "/admin/impersonate-user",
       "/admin/stop-impersonating",
       "/admin/set-user-password",

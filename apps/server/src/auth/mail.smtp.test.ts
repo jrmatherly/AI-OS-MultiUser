@@ -17,13 +17,14 @@ import {
   setDefaultCACertificates,
   connect as tlsConnect,
 } from "node:tls";
+import { testEnv } from "@aios/core/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { forEachServerEngine } from "../testing/kit.js";
 import { createInvite } from "./invites.js";
 import { createMailer } from "./mail.js";
 
-const SMTP_URL = process.env.TEST_SMTP_URL;
-const MAILPIT_API = process.env.TEST_MAILPIT_API;
+const SMTP_URL = testEnv("TEST_SMTP_URL");
+const MAILPIT_API = testEnv("TEST_MAILPIT_API");
 const FROM = "AIOS <aios@example.com>";
 
 type Address = { Name: string; Address: string };
@@ -148,10 +149,6 @@ const failureOf = (p: Promise<unknown>) =>
     (e: unknown) => e,
   );
 
-// CI sets both, so a variable lost from ci.yml or turbo.json fails the run there.
-if (process.env.CI && !(SMTP_URL && MAILPIT_API)) {
-  throw new Error("CI must set TEST_SMTP_URL and TEST_MAILPIT_API");
-}
 const gated = SMTP_URL && MAILPIT_API ? describe : describe.skip;
 const reason =
   SMTP_URL && MAILPIT_API ? "" : " (TEST_SMTP_URL or TEST_MAILPIT_API not set)";
