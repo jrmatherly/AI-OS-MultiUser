@@ -1,11 +1,10 @@
-import { defineConfig } from "vitest/config";
+import { defineConfig, mergeConfig } from "vitest/config";
+import base from "../../vitest.base.js";
 
-export default defineConfig({
-  test: {
+export default mergeConfig(
+  base,
+  defineConfig({
     // jsdom is the DOM DOMPurify documents support for; e2e/ is Playwright's.
-    environment: "jsdom",
-    include: ["src/**/*.test.ts"],
-    // PGlite set-up is CPU-bound and passed 10 s on CI's two cores, as in core and server.
-    hookTimeout: 60_000,
-  },
-});
+    test: { environment: "jsdom", include: ["src/**/*.test.ts"] },
+  }),
+);

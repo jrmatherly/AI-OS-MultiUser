@@ -1,0 +1,11 @@
+import { configDefaults, defineConfig } from "vitest/config";
+
+/** What every package's tests need. Each vitest.config.ts merges it; packages/core/src/repo-rules.test.ts checks they do. */
+export default defineConfig({
+  test: {
+    exclude: [...configDefaults.exclude, "dist/**"],
+    // PGlite set-up in beforeAll is CPU-bound: about 3 s at load 6, and past
+    // Vitest's 10 s default at load 18 and on CI's two cores.
+    hookTimeout: 60_000,
+  },
+});
