@@ -63,6 +63,7 @@ const USER_CHANGES = new Set([
 const ROLE_CHANGE = "/organization/update-member-role";
 
 /** The endpoints that check a password over HTTP, and the answer each gives a wrong one. */
+// /delete-user checks one too, and is off (deleteUser is not enabled): add it here before turning it on.
 const WRONG_PASSWORD: Record<string, () => APIError> = {
   "/sign-in/email": () =>
     APIError.from("UNAUTHORIZED", {
@@ -288,6 +289,8 @@ export function createAuth(deps: {
       storage: "database",
       customRules: {
         "/sign-in/email": { window: 10, max: 30 },
+        // Checks no password, and three starts would otherwise block everyone's.
+        "/sign-in/sso": { window: 10, max: 30 },
         "/change-password": { window: 10, max: 30 },
         "/request-password-reset": { window: 60, max: 30 },
       },

@@ -181,6 +181,18 @@ forEachServerEngine(
       await failTimes(kit, user.email, 11, client);
       expect((await signInRight()).status).toBe(401);
       expect((await signInRight({ ...client, cookie })).status).toBe(200);
+      // The known browser's success leaves the strangers' count in place.
+      expect((await signInRight()).status).toBe(401);
+    });
+
+    it("another spelling of the email's case shares the account's count", async () => {
+      const kit = get();
+      user = await newMember(kit, "member");
+      client = { address: newAddress() };
+      await failTimes(kit, user.email.toUpperCase(), 10, client);
+      const before = checks();
+      expect((await signInRight()).status).toBe(401);
+      expect(checks()).toBe(before);
     });
 
     it("a device cookie is locked after its own 10 failures, and the lock reaches no other cookie", async () => {
@@ -370,6 +382,22 @@ forEachServerEngine("sign-in flood ceiling", (get) => {
     }
     expect(statuses.slice(0, 30)).toEqual(Array(30).fill(401));
     expect(statuses[30]).toBe(429);
+  });
+
+  it("four single sign-on starts in 10 seconds from one address are not rate limited", async () => {
+    const kit = get();
+    const address = newAddress();
+    const statuses: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const r = await post(
+        kit,
+        "/sign-in/sso",
+        { providerId: "none", callbackURL: "/" },
+        { address },
+      );
+      statuses.push(r.status);
+    }
+    expect(statuses).not.toContain(429);
   });
 });
 
