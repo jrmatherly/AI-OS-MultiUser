@@ -374,12 +374,16 @@ Not recorded in the audit log yet:
 - A connection the provider ends because a refresh token was used again. Reuse is the event that can mean a stolen token. Run in the branch review, on PGlite: the connection ended and no row was written.
 - A connection ended at start-up because its client left `AUTH_OAUTH_CLIENTS` or its host left `AUTH_OAUTH_CLIENT_HOSTS`. Read in `apps/server/src/connector/clients.ts`.
 
-Not run yet, and needing a person with a signed-in Claude Code:
+Run on 2026-11-30 by an agent driving Claude Code 2.1.332 in a container beside the scratch stack, with the image rebuilt on `95bbf3e`. The owner signed Claude Code in to Anthropic inside the container. The consent page and the web UI were driven by a headless browser that skips the certificate check, since the stack's certificate comes from Caddy's own authority:
 
-- Step 2, the tool calls: Claude Code reading, refusing and writing as above. The sign-in half was run on 2026-11-30 by an agent: Claude Code 2.1.332 in a container beside the scratch stack added the server, was shown the consent page as "Claude Code", identifying itself as claude.ai, and reported "Connected" after the first member approved. Its `client_id` was `https://claude.ai/oauth/claude-code-client-metadata`, and the audit log recorded the consent and the connection. The container had no Anthropic sign-in, so no session ran. The `MCP-Protocol-Version` it sends is not recorded.
-- Step 3: "via claude.ai" on the revision in the web UI, and the audit page.
-- Step 4: removing the member while a Claude Code session is open, and the refused second sign-in.
-- Step 5: installing the generated plugin in a session and running one skill.
+- Step 2 passed. Claude Code added the server, reported "Needs authentication", and after `claude mcp login --no-browser` was shown the consent page as "Claude Code", identifying itself as claude.ai. The first member approved and it reported "Connected". In one session it called `whoami`, listed the organization note, read Team A's note, got "Not found." for Team B's note and for the personal note by id, and created a team note. Its `client_id` was `https://claude.ai/oauth/claude-code-client-metadata`. It sent `User-Agent: claude-code/2.1.332 (sdk-cli)`. Of five requests to `/mcp` captured between the proxy and the app, four carried `Mcp-Protocol-Version: 2026-07-28` and one carried `2025-11-25`.
+- Step 3 passed. The new note's history reads "Revision 1, by you via claude.ai". The audit page shows "Approved an app" and "Connected an app" for that client id. Connected apps lists Claude Code with its four permissions.
+- Step 4 passed, with one difference from the plan. The administrator removed the member, and the audit log recorded `connector.disconnected` (by removal) and `member.removed`. Claude Code's next refresh answered `400` and its next `/mcp` request `403`, then `401`. The same session, resumed, reported the server as needing authentication and offered no tools. So the person was not shown the access-ended message: Claude Code dropped the server instead of surfacing the refusal. A new sign-in as the removed member stopped on the sign-in page with "Your access to this organization has been removed. Ask an administrator." Not run: a tool call from an interactive session that is open at the moment of removal.
+- Step 5 passed. `claude plugin validate` passed with warnings (no author, no marketplace description). The plugin installed from its folder with `claude plugin marketplace add` and `claude plugin install aios@aios-marketplace`, and the session offered six skills as `aios:<name>`. `/aios:audit` ran and declined to score: the working folder was empty, and in a non-interactive session it was denied reading its own reference files under the plugin folder. The skills are written for a folder of files on the person's machine, as "Left out, on purpose" in the plan says.
+
+Not run yet:
+
+- Claude Code outside a container, on a Mac, and sign-in from the `/mcp` menu in an interactive session.
 - Step 6: Codex, VS Code and Cursor. `CONNECTOR.md` gives their set-up from the vendors' pages only. VS Code's metadata host is unknown.
 - Any hosted client, a public certificate, and a second replica.
 

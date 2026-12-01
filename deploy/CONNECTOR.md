@@ -7,12 +7,13 @@ Each statement says how it is known:
 - **Run here** means it was run on 2026-11-30 against a scratch copy of this stack at `https://aios.localhost:9443`, with a scripted client (Node's `fetch`) that used a client from `AUTH_OAUTH_CLIENTS`. The scripted client is not a real AI client.
 - **From the tests** means the project's test suite checks it. It was not run again for this page.
 - **Run in the branch review** means the review of the connector's branch ran it on 2026-11-30 on the embedded test database (PGlite). No test checks it.
+- **Run with Claude Code** means it was run on 2026-11-30 with Claude Code 2.1.332 in a container beside the scratch stack, signed in as a member. The consent page and the web UI were driven by a headless browser that skips the certificate check.
 - **Inferred** means read in this repository's code or in `README.md`, and not run.
 - **From the research record** means `docs/superpowers/research/2026-11-28-multi-user-aios-research.md` records it as run.
 - **From the vendor** means it was read on the vendor's page named beside it, and not run here.
 - **Not run here** means nobody has checked it.
 
-One real AI client has signed in, and none has called a tool. On 2026-11-30 Claude Code 2.1.332, run in a container beside the scratch stack, added the server, was shown the consent page as "Claude Code", identifying itself as claude.ai, and reported "Connected" once a member approved. Its client id was `https://claude.ai/oauth/claude-code-client-metadata`, and the audit log recorded the consent and the connection. Nothing else on this page says a client works.
+One real AI client has been run against this server: Claude Code 2.1.332, in a container. It signed in, read, was refused, wrote, and lost access when its member was removed. Each of those is marked "run with Claude Code" below. No other client has been run, and nothing on this page says one works.
 
 ## What a connected app can do
 
@@ -30,7 +31,7 @@ When a person connects an app, the server shows a consent page that names the ap
 - Writes need `notes:write`, the read permission for that kind of note, and the person's own right to edit, as in the web UI. Without the read permission a write answers "Not found." (inferred: read in `apps/server/src/connector/tools.ts`). A member wrote a team note through the scripted client (run here).
 - Every connection shows the consent page. The server deletes the consent as soon as it is answered, so nothing is remembered between connections (from the tests).
 - A connection request expires after 10 minutes. The page then says "This connection request has expired. Start it again from the app." (from the tests).
-- A note written through a connection records the client on its revision. The scripted client's note had `"client":"scratch-cli"` on revision 1 (run here). The web UI shows it after "via" on the note's history (inferred: read in `apps/web/src/pages/NoteView.tsx`). Seeing "via claude.ai" there is acceptance Step 3, not run.
+- A note written through a connection records the client on its revision. The scripted client's note had `"client":"scratch-cli"` on revision 1 (run here). The web UI shows it after "via" on the note's history (inferred: read in `apps/web/src/pages/NoteView.tsx`). A note Claude Code wrote reads "by you via claude.ai" there (run with Claude Code).
 - The audit log records the consent and the connection (run here: `connector.consented` and `connector.connected`, both naming the client). It records a disconnection by the person, by the app, by removal and by a password change or reset (from the tests). A token refresh is not recorded (from the tests). Three kinds of disconnection write no row: a connection the server ends because a refresh token was used again (run in the branch review), a connection ended at start-up because its client or its client's host left the settings below (inferred: read in `apps/server/src/connector/clients.ts`), and the end of a connection made without "Stay connected". That one holds no refresh token, is not listed under **Connected apps**, and stops when its access token expires (inferred: read in `apps/server/src/connector/grants.ts`).
 
 **Disconnecting.** A person ends a connection under **Connected apps** in the web UI (from the tests). Access tokens last 5 minutes and cannot be revoked, so the app can keep working for up to 5 minutes after a disconnect (from the tests; the token's `expires_in` was `300`, run here).
@@ -111,7 +112,9 @@ For one person, add the server, then sign in from the `/mcp` menu in a session (
 claude mcp add --transport http aios <PUBLIC_URL>/mcp
 ```
 
-The add command was run on 2026-11-30 with Claude Code 2.1.332 in a container, and the sign-in was done with `claude mcp login --no-browser aios`, not the `/mcp` menu. It ended in "Connected". A session calling a tool is the rest of acceptance Step 2, which has not been run.
+Run with Claude Code, with one difference: the sign-in was done with `claude mcp login --no-browser aios`, not the `/mcp` menu. It ended in "Connected". In a session Claude Code then listed the organization note, read its own team's note, got "Not found." for another team's note and for a personal note, and created a team note. It sent `Mcp-Protocol-Version: 2026-07-28`.
+
+When an administrator removed that member, Claude Code's next refresh was refused and it showed the server as needing authentication, with no tools. It did not show the person the server's access-ended message. Signing in again was refused on the sign-in page with "Your access to this organization has been removed. Ask an administrator." (run with Claude Code).
 
 On a local stack, Claude Code must trust Caddy's own certificate authority. Copy the root certificate out of the proxy, and start Claude Code with `NODE_EXTRA_CA_CERTS` pointing at it:
 
@@ -120,7 +123,7 @@ podman compose -f deploy/compose.yaml exec -T proxy cat /data/caddy/pki/authorit
 NODE_EXTRA_CA_CERTS="$PWD/caddy-root.crt" claude
 ```
 
-The command printed the root certificate, and Node's `fetch` reached the scratch stack at `https://aios.localhost:9443` with it (run here). Node resolved `aios.localhost` to `::1` and `127.0.0.1` (run here). Claude Code 2.1.332 in a container signed in with the variable set (2026-11-30). It was not run without it, or on a Mac.
+The command printed the root certificate, and Node's `fetch` reached the scratch stack at `https://aios.localhost:9443` with it (run here). Node resolved `aios.localhost` to `::1` and `127.0.0.1` (run here). Claude Code signed in with the variable set (run with Claude Code). It was not run without it, or on a Mac.
 
 ### For a whole organization
 
@@ -152,7 +155,7 @@ pnpm --filter @aios/skills plugin --url <PUBLIC_URL> --out <new folder> [--name 
 - It refuses a folder that is not empty, unless the generator made it (from the tests).
 - The plugin's version is the version in `packages/skills/package.json`. Claude Code gives people a plugin's update only when that version changes (from the vendor, https://code.claude.com/docs/en/plugins-reference). Raise the version in `packages/skills/package.json` whenever a skill changes.
 
-Installing the plugin in a session is acceptance Step 5, which has not been run.
+Run with Claude Code: `claude plugin marketplace add <folder>` and `claude plugin install aios@aios-marketplace` installed it, and a session offered the six skills as `aios:<name>`. `/aios:audit` ran and declined to score an empty folder. `claude plugin validate` warns that the plugin names no author and the marketplace has no description.
 
 One choice is still open for the owner. The plugin's version can follow the skills package, as it does now, or carry its own number.
 
