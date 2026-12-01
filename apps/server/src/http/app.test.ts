@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type Db,
   latestMigration,
@@ -9,7 +12,7 @@ import {
   sql,
   withSystem,
 } from "@aios/core";
-import { withOwnerTx } from "@aios/core/testing";
+import { asBareApp, withOwnerTx } from "@aios/core/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildDeps } from "../main.js";
 import {
@@ -132,6 +135,24 @@ forEachServerEngine("http app", (get) => {
     }
   });
 
+  it("createApp with webRoot serves that folder", async () => {
+    const webRoot = await mkdtemp(join(tmpdir(), "aios-web-"));
+    try {
+      await writeFile(join(webRoot, "index.html"), "<p>from webRoot</p>");
+      const app = createApp(get().deps, { webRoot });
+      for (const path of ["/", "/notes/x"]) {
+        const r = await app.request(path);
+        expect({ path, status: r.status, body: await r.text() }).toEqual({
+          path,
+          status: 200,
+          body: "<p>from webRoot</p>",
+        });
+      }
+    } finally {
+      await rm(webRoot, { recursive: true, force: true });
+    }
+  });
+
   describe("with a closed database", () => {
     let db: Db;
     // Opening a fresh PGlite is CPU-bound, so it runs under the hook timeout.
@@ -158,10 +179,10 @@ forEachServerEngine("http app", (get) => {
 
   it("readyz is 503 while the database lacks the last migration", async () => {
     const kit = get();
-    // Back to the session user, who owns the migrations table on both engines.
+    // The session user owns the migrations table on both engines. Local, so PGlite's session role returns after.
     const asTableOwner = (query: RawBuilder<unknown>) =>
       withOwnerTx(kit.deps.db, async (trx) => {
-        await sql`reset role`.execute(trx);
+        await sql`set local role none`.execute(trx);
         await query.execute(trx);
       });
     await asTableOwner(
@@ -175,6 +196,14 @@ forEachServerEngine("http app", (get) => {
       );
     }
     expect((await kit.request(null, "GET", "/readyz")).status).toBe(200);
+  });
+
+  it("the session role is back after the migrations-table test", async () => {
+    const { db, config } = get().deps;
+    const r = await asBareApp(db, sql<{ u: string }>`select current_user as u`);
+    expect(r.rows).toEqual([
+      { u: config.engine === "pglite" ? "aios_embedded" : "aios_app" },
+    ]);
   });
 
   it("an anonymous request to /api/me is 401", async () => {

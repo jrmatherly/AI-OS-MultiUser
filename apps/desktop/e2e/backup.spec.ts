@@ -1,0 +1,505 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type ElectronApplication,
+  _electron as electron,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+import {
+  APP_DIR,
+  chooseStandalone,
+  h1,
+  launch,
+  PASSPHRASE,
+  unlock,
+  windowAt,
+} from "./app.js";
+
+const KEY_SENTENCE =
+  "A backup of this computer's notes can only be opened with this key. Keep it with your recovery codes. It is shown once.";
+const WRONG_KEY = "The backup key does not open this file.";
+const NOT_A_BACKUP = "That file is not an AIOS backup.";
+const UNFINISHED_PAGE =
+  "AIOS could not settle an earlier restore, so it starts nothing. Your earlier notes and their keys are in place or in a folder named replaced- and the date, in the app's folder. Nothing has been deleted. Choose Start again to try once more. Do not move or rename anything in that folder, and restore again only after this page is gone, or contact whoever set up this computer.";
+const UNFINISHED =
+  "An earlier restore has not been settled, so this one cannot begin. Nothing was changed. Choose Start again on the page about it.";
+const ROLLED_BACK =
+  "The restore did not finish. Your earlier notes are unchanged. Try again.";
+// A key in the right form that opens nothing here.
+const OTHER_KEY =
+  "ABCD EFGH IJKL MNOP QRST UVWX YZ23 4567 ABCD EFGH IJKL MNOP QRST";
+
+test.describe.configure({ mode: "serial" });
+
+let dir: string;
+let app: ElectronApplication | undefined;
+let page: Page;
+const install = (name: string) => join(dir, name);
+let keyA = "";
+
+async function quit() {
+  await app?.close();
+  app = undefined;
+}
+
+const logOf = (userData: string) =>
+  readFileSync(join(userData, "logs", "app.log"), "utf8");
+
+/** Every native open and save dialog answers `path` from now on, and is counted. */
+async function answerDialogs(a: ElectronApplication, path: string) {
+  await a.evaluate(({ dialog }, p) => {
+    const g = globalThis as { dialogCalls?: string[] };
+    g.dialogCalls = [];
+    dialog.showSaveDialog = (async () => {
+      g.dialogCalls?.push("save");
+      return { canceled: false, filePath: p };
+    }) as typeof dialog.showSaveDialog;
+    dialog.showOpenDialog = (async () => {
+      g.dialogCalls?.push("open");
+      return { canceled: false, filePaths: [p] };
+    }) as typeof dialog.showOpenDialog;
+  }, path);
+}
+
+const dialogCalls = (a: ElectronApplication) =>
+  a.evaluate(() => (globalThis as { dialogCalls?: string[] }).dialogCalls);
+
+async function openSettings(a: ElectronApplication) {
+  await a.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()
+      ?.items.flatMap((i) => i.submenu?.items ?? [])
+      .find((i) => i.label === "Settings…")
+      ?.click(),
+  );
+  const shell = await windowAt(a, "app://shell");
+  await expect(h1(shell, "Settings")).toBeVisible();
+  return shell;
+}
+
+async function backUpTo(a: ElectronApplication, file: string) {
+  const shell = await openSettings(a);
+  await answerDialogs(a, file);
+  await shell.getByRole("button", { name: "Back up now" }).click();
+  await expect(shell.getByText(`Backup saved: ${file}`)).toBeVisible({
+    timeout: 60_000,
+  });
+}
+
+/** Types `key` on the restore form of whatever the shell shows, and picks `file`. */
+async function restoreFrom(
+  a: ElectronApplication,
+  shell: Page,
+  key: string,
+  file: string,
+) {
+  await answerDialogs(a, file);
+  await shell.getByRole("button", { name: "Restore from a backup" }).click();
+  await shell.getByLabel("Backup key").fill(key);
+  await shell.getByRole("button", { name: "Choose the backup file" }).click();
+}
+
+/** First run up to the codes page: the key shown there, then the codes confirmed. */
+async function setUpShowingKey(p: Page): Promise<string> {
+  await p.getByLabel("New passphrase").fill(PASSPHRASE);
+  await p.getByLabel("Type it again").fill(PASSPHRASE);
+  await p.getByRole("button", { name: "Set up" }).click();
+  const shown = p
+    .getByRole("list", { name: "Recovery codes" })
+    .getByRole("listitem");
+  await expect(shown).toHaveCount(8, { timeout: 30_000 });
+  await expect(p.getByRole("heading", { name: "Backup key" })).toBeVisible();
+  await expect(p.getByText(KEY_SENTENCE)).toBeVisible();
+  const key = (await p.locator("p.secret code").textContent()) ?? "";
+  expect(key).toMatch(/^([A-Z2-7]{4} ){12}[A-Z2-7]{4}$/);
+  await p
+    .getByLabel("Type one of the codes")
+    .fill((await shown.first().textContent()) ?? "");
+  await p.getByRole("button", { name: "Continue" }).click();
+  await expect(h1(p, "Personal")).toBeVisible();
+  return key;
+}
+
+async function writeNote(p: Page, path: string, title: string, body: string) {
+  await p.getByLabel("Path").fill(path);
+  await p.getByLabel("Title").fill(title);
+  await p.getByLabel("Body").fill(body);
+  await p.getByRole("button", { name: "Save" }).click();
+  await expect(h1(p, title)).toBeVisible();
+}
+
+async function personalNote(p: Page, title: string, body: string) {
+  await p.goto("app://aios/personal");
+  await p.getByRole("link", { name: "New note" }).click();
+  await writeNote(p, `${title}.md`, title, body);
+}
+
+async function seesNote(p: Page, space: string, title: string, body: string) {
+  await p.goto(`app://aios/${space}`);
+  await p.getByRole("link", { name: title }).click();
+  await expect(p.getByText(body)).toBeVisible();
+}
+
+const takeBackupKey = (p: Page) =>
+  p.evaluate(() =>
+    (
+      window as unknown as {
+        aiosDesktop?: { takeBackupKey(): Promise<string | null> };
+      }
+    ).aiosDesktop?.takeBackupKey(),
+  );
+
+const replacedIn = (userData: string) =>
+  readdirSync(userData)
+    .filter((n) => n.startsWith("replaced-"))
+    .sort();
+
+test.beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "aios-e2e-backup-"));
+  mkdirSync(join(dir, "backups"));
+});
+
+test.afterAll(async () => {
+  await quit();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("the backup key is shown with the recovery codes, once", async () => {
+  app = await launch(install("a"));
+  page = await chooseStandalone(app);
+  await expect(h1(page, "Set up your personal space")).toBeVisible({
+    timeout: 60_000,
+  });
+  keyA = await setUpShowingKey(page);
+  // A call from the loaded app://aios page reaches the main process, and the key is gone.
+  expect(await takeBackupKey(page)).toBe(null);
+
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  const codes = page.getByRole("region", { name: "Make new recovery codes" });
+  await codes.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await codes.getByRole("button", { name: "Make new codes" }).click();
+  await expect(
+    codes.getByRole("heading", { name: "Save your new codes" }),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Backup key" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText(keyA)).toHaveCount(0);
+});
+
+test("back up, wipe, restore", async () => {
+  test.setTimeout(240_000);
+  const userData = install("a");
+  await personalNote(page, "A personal", "A heron by the pond.");
+  await page.goto("app://aios/org/new");
+  await writeNote(page, "a-team.md", "A team", "The team meets on Monday.");
+  const file = join(dir, "backups", "a.aiosbackup");
+  await backUpTo(app as ElectronApplication, file);
+  expect(existsSync(file)).toBe(true);
+  // The key and the pepper are not in the file as text.
+  expect(readFileSync(file).includes(keyA.replaceAll(" ", ""))).toBe(false);
+
+  await quit();
+  rmSync(join(userData, "data"), { recursive: true });
+  rmSync(join(userData, "secrets.bin"));
+  app = await launch(userData);
+  const fresh = await windowAt(app, "app://aios");
+  await expect(h1(fresh, "Set up your personal space")).toBeVisible({
+    timeout: 60_000,
+  });
+  const shell = await openSettings(app);
+  const closed = fresh.waitForEvent("close");
+  await restoreFrom(app, shell, keyA.toLowerCase(), file);
+  await closed;
+  page = await windowAt(app, "app://aios");
+  await unlock(page);
+  await seesNote(page, "personal", "A personal", "A heron by the pond.");
+  await seesNote(page, "org", "A team", "The team meets on Monday.");
+});
+
+test("a restore over existing data keeps the old folder and its keys", async () => {
+  const replaced = replacedIn(install("a"));
+  expect(replaced).toHaveLength(1);
+  expect(readdirSync(join(install("a"), replaced[0] as string)).sort()).toEqual(
+    ["data", "secrets.bin"],
+  );
+  expect(existsSync(join(install("a"), "restore-pending.json"))).toBe(false);
+});
+
+test("a wrong key is refused and nothing changes", async () => {
+  const before = readdirSync(install("a")).sort();
+  const shell = await openSettings(app as ElectronApplication);
+  await restoreFrom(
+    app as ElectronApplication,
+    shell,
+    OTHER_KEY,
+    join(dir, "backups", "a.aiosbackup"),
+  );
+  await expect(shell.getByRole("alert")).toHaveText(WRONG_KEY);
+  expect(readdirSync(install("a")).sort()).toEqual(before);
+  // The server never stopped: the same page still reads the note.
+  await seesNote(page, "personal", "A personal", "A heron by the pond.");
+});
+
+test("the replaced folder still opens", async () => {
+  test.setTimeout(300_000);
+  await quit();
+  // Install B, with a note of its own and its own key.
+  app = await launch(install("b"));
+  page = await chooseStandalone(app);
+  await expect(h1(page, "Set up your personal space")).toBeVisible({
+    timeout: 60_000,
+  });
+  const keyB = await setUpShowingKey(page);
+  expect(keyB).not.toBe(keyA);
+  await personalNote(page, "B personal", "B keeps bees.");
+  const fileB = join(dir, "backups", "b.aiosbackup");
+  await backUpTo(app, fileB);
+  await quit();
+
+  // B's backup over A.
+  app = await launch(install("a"));
+  const old = await windowAt(app, "app://aios");
+  const closed = old.waitForEvent("close");
+  await restoreFrom(app, await openSettings(app), keyB, fileB);
+  await closed;
+  page = await windowAt(app, "app://aios");
+  await unlock(page);
+  await seesNote(page, "personal", "B personal", "B keeps bees.");
+  await quit();
+
+  // A's own folder and keys, moved back by hand.
+  const a = install("a");
+  const newest = replacedIn(a).at(-1) as string;
+  mkdirSync(join(dir, "b-in-a"));
+  for (const name of ["data", "secrets.bin"]) {
+    renameSync(join(a, name), join(dir, "b-in-a", name));
+    renameSync(join(a, newest, name), join(a, name));
+  }
+  app = await launch(a);
+  page = await windowAt(app, "app://aios");
+  await unlock(page);
+  await seesNote(page, "personal", "A personal", "A heron by the pond.");
+});
+
+test("an interrupted restore rolls back", async () => {
+  test.setTimeout(240_000);
+  await quit();
+  const a = install("a");
+  const replacedBefore = replacedIn(a);
+  app = await electron.launch({
+    args: [APP_DIR, `--user-data-dir=${a}`],
+    env: { ...process.env, AIOS_TEST_STOP_AFTER_MOVE: "1" },
+  });
+  const running = app;
+  const exited = new Promise((r) => running.once("close", r));
+  await windowAt(running, "app://aios");
+  await restoreFrom(
+    running,
+    await openSettings(running),
+    keyA,
+    join(dir, "backups", "a.aiosbackup"),
+  );
+  await exited;
+  app = undefined;
+  expect(logOf(a)).toContain("stopping after the move, for a test");
+  // Old keys and no data: what the launch must not mistake for a first run.
+  expect(existsSync(join(a, "restore-pending.json"))).toBe(true);
+  expect(existsSync(join(a, "data"))).toBe(false);
+  expect(existsSync(join(a, "secrets.bin"))).toBe(false);
+
+  app = await launch(a);
+  const shell = await windowAt(app, "app://shell");
+  await expect(shell.getByText(ROLLED_BACK)).toBeVisible({ timeout: 60_000 });
+  expect(existsSync(join(a, "restore-pending.json"))).toBe(false);
+  expect(readdirSync(a).filter((n) => n.endsWith(".incoming"))).toEqual([]);
+  expect(replacedIn(a)).toEqual(replacedBefore);
+
+  // As a roll-back that stopped after taking the copies out of place leaves it:
+  // the journal, the originals in their folder, the copies as .incoming.
+  const stuck = "replaced-20000101-000000";
+  mkdirSync(join(a, stuck));
+  for (const name of ["data", "secrets.bin"])
+    renameSync(join(a, name), join(a, stuck, name));
+  mkdirSync(join(a, "data.incoming"));
+  writeFileSync(join(a, "data.incoming", "PG_VERSION"), "a copy\n");
+  writeFileSync(join(a, "secrets.bin.incoming"), "a copy");
+  writeFileSync(
+    join(a, "restore-pending.json"),
+    JSON.stringify({
+      replaced: stuck,
+      moved: ["data", "secrets"],
+      startedAt: new Date().toISOString(),
+    }),
+  );
+  // Start again settles the marker first: the originals come back, and no new keys are made.
+  await shell.getByRole("button", { name: "Start again" }).click();
+  await expect
+    .poll(() => existsSync(join(a, "restore-pending.json")))
+    .toBe(false);
+  expect(existsSync(join(a, stuck))).toBe(false);
+  expect(readdirSync(a).filter((n) => n.endsWith(".incoming"))).toEqual([]);
+  await expect(shell.getByText(ROLLED_BACK)).toBeVisible();
+  await shell.getByRole("button", { name: "Start again" }).click();
+  page = await windowAt(app, "app://aios");
+  await unlock(page);
+  await seesNote(page, "personal", "A personal", "A heron by the pond.");
+});
+
+test("no backup is written before the key has been seen", async () => {
+  await quit();
+  const c = install("c");
+  app = await launch(c);
+  page = await chooseStandalone(app);
+  await expect(h1(page, "Set up your personal space")).toBeVisible({
+    timeout: 60_000,
+  });
+  await quit();
+  const folder = join(dir, "c-backups");
+  mkdirSync(folder);
+  const settings = JSON.parse(readFileSync(join(c, "settings.json"), "utf8"));
+  writeFileSync(
+    join(c, "settings.json"),
+    JSON.stringify({
+      ...settings,
+      backupDir: folder,
+      lastBackupAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+    }),
+  );
+  app = await launch(c);
+  page = await windowAt(app, "app://aios");
+  await expect
+    .poll(() => logOf(c).match(/automatic backup: .*/g), { timeout: 60_000 })
+    .toEqual(["automatic backup: waiting until the backup key has been seen"]);
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("Back up now shows the key first", async () => {
+  const running = app as ElectronApplication;
+  const file = join(dir, "c-backups", "now.aiosbackup");
+  const shell = await openSettings(running);
+  await answerDialogs(running, file);
+  await shell.getByRole("button", { name: "Back up now" }).click();
+  await expect(h1(shell, "Backup key")).toBeVisible();
+  await expect(shell.getByText(KEY_SENTENCE)).toBeVisible();
+  expect(await dialogCalls(running)).toEqual([]);
+  expect(existsSync(file)).toBe(false);
+  await shell.getByRole("button", { name: "I have saved it" }).click();
+  await expect(shell.getByText(`Backup saved: ${file}`)).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(await dialogCalls(running)).toEqual(["save"]);
+  expect(existsSync(file)).toBe(true);
+  // Seen now, on the codes page too.
+  expect(await takeBackupKey(page)).toBe(null);
+});
+
+test("a text file is refused", async () => {
+  const running = app as ElectronApplication;
+  const text = join(dir, "notes.txt");
+  writeFileSync(text, "just some notes\n");
+  const before = readdirSync(install("c")).sort();
+  await restoreFrom(running, await openSettings(running), OTHER_KEY, text);
+  const shell = await windowAt(running, "app://shell");
+  await expect(shell.getByRole("alert")).toHaveText(NOT_A_BACKUP);
+  expect(readdirSync(install("c")).sort()).toEqual(before);
+});
+
+test("a journal that cannot be read blocks the start and changes nothing", async () => {
+  await quit();
+  const d = install("d");
+  mkdirSync(d);
+  writeFileSync(join(d, "settings.json"), '{ "mode": "standalone" }\n');
+  writeFileSync(join(d, "restore-pending.json"), "{ not a journal");
+  // Electron makes folders of its own in userData; these are the app's.
+  const files = () => ({
+    names: readdirSync(d).filter(
+      (n) =>
+        n === "data" ||
+        n.startsWith("secrets.bin") ||
+        n.startsWith("replaced-") ||
+        n.includes("incoming") ||
+        n.startsWith("restore-pending"),
+    ),
+    journal: readFileSync(join(d, "restore-pending.json"), "utf8"),
+    settings: readFileSync(join(d, "settings.json"), "utf8"),
+  });
+  const before = files();
+  app = await launch(d);
+  let shell = await windowAt(app, "app://shell");
+  await expect(shell.getByText(UNFINISHED_PAGE)).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(
+    shell.getByRole("button", { name: "Restore from a backup" }),
+  ).toHaveCount(0);
+  await shell.getByRole("button", { name: "Start again" }).click();
+  await expect(shell.getByText(UNFINISHED_PAGE)).toBeVisible();
+  // Settings still offers a restore, and it is refused before any dialog.
+  shell = await openSettings(app);
+  await restoreFrom(app, shell, keyA, join(dir, "backups", "a.aiosbackup"));
+  await expect(shell.getByRole("alert")).toHaveText(UNFINISHED);
+  expect(await dialogCalls(app)).toEqual([]);
+  await quit();
+  expect(files()).toEqual(before);
+  expect(existsSync(join(d, "secrets.bin"))).toBe(false);
+  expect(existsSync(join(d, "data"))).toBe(false);
+  expect(logOf(d)).toContain("an unfinished restore could not be settled");
+});
+
+test("a restore made in connect mode leaves no sign-in that a late link could finish", async () => {
+  await quit();
+  const e = install("e");
+  mkdirSync(e);
+  // Connect mode with no saved session: the Sign in view, and nothing sent to the address.
+  writeFileSync(
+    join(e, "settings.json"),
+    JSON.stringify({ mode: "connect", serverUrl: "http://127.0.0.1:9" }),
+  );
+  app = await launch(e);
+  const running = app;
+  const shell = await windowAt(running, "app://shell");
+  await expect(h1(shell, "Sign in")).toBeVisible();
+  await answerDialogs(running, join(dir, "backups", "a.aiosbackup"));
+  expect(
+    await shell.evaluate(
+      (key) =>
+        (
+          window as unknown as {
+            aiosShell: { restore(k: string): Promise<unknown> };
+          }
+        ).aiosShell.restore(key),
+      keyA,
+    ),
+  ).toEqual({ ok: true });
+  page = await windowAt(running, "app://aios");
+  await unlock(page);
+  const settings = JSON.parse(readFileSync(join(e, "settings.json"), "utf8"));
+  expect(settings).toMatchObject({
+    mode: "standalone",
+    serverUrl: "http://127.0.0.1:9",
+  });
+  // A link now finds no connect client: by the next turn of the main process, nothing has logged it.
+  await running.evaluate(async ({ app }) => {
+    app.emit(
+      "open-url",
+      { preventDefault() {} },
+      "aios:/auth/callback#token=x",
+    );
+    await new Promise((r) => setImmediate(r));
+  });
+  expect(logOf(e)).toContain("restored from a backup");
+  expect(logOf(e)).not.toContain("sign-in link:");
+  await seesNote(page, "personal", "A personal", "A heron by the pond.");
+});

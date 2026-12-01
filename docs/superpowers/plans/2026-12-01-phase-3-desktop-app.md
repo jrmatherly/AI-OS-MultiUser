@@ -6,7 +6,7 @@
 
 **Architecture:** `apps/desktop` is an Electron 45 shell with no product logic of its own. Its window loads the existing web UI from `app://aios`, and a handler in the main process forwards each request to one upstream: in standalone mode a Unix socket or named pipe served by the same server code in a utility process on PGlite, in connect mode the organization's `https` address. The handler keeps cookies in the main process and sets `Origin`. The server gains a second entry point, `startStandalone`, and five small seams. No route learns which mode it runs in.
 
-**Tech Stack:** as phases 1 and 2, plus `electron` 45.5.0, `@better-auth/electron` 1.7.28, `electron-builder` 26.18.0 with `electron-updater`, `@electric-sql/pglite` 0.6.1 and, for tests only, `@electric-sql/pglite-tools` 0.5.1.
+**Tech Stack:** as phases 1 and 2, plus `electron` 45.5.0, `better-auth` and `@better-auth/electron` 1.7.29, `electron-builder` 26.18.0 with `electron-updater`, `@electric-sql/pglite` 0.6.1 and, for tests only, `@electric-sql/pglite-tools` 0.5.1.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`. Read "Intent" to "Calls made in this design", "### Desktop app", "Phases", "Platform support" and "Open and unverified" before any task. The "Owner decisions" table is settled. This plan covers the Phase 3 row.
 
@@ -16,11 +16,20 @@
 
 **Revision 2 (2026-12-01).** Two independent reviewers read revision 1, one for security and one for whether it could be built. Each finding was checked against the code or the 1.7.28 packages before it was folded in. What changed: a restore keeps the old keys with the old data and can be rolled back, backups are named by key and wait until the key has been seen, the saved session in connect mode is tied to its server, the approval rule covers every path the plugin issues a code on, the approval page builds the app's link itself, the landing order is one line through the desktop tasks, the preloads are CommonJS, and a dozen names, versions and tests were corrected. The list is under "Review, revision 2" at the end.
 
+**Revision 3 (2026-12-01).** The owner decided to move to Better Auth 1.7.29, published 2026-11-28, on this branch. Task 1b does it before anything else is built on Better Auth. The reviews of revision 2 read the 1.7.28 packages, so Task 7 reads the same facts again in the installed 1.7.29 before it relies on them.
+
+**Revision 4 (2026-12-01).** What building Tasks 4 to 8 changed, each recorded in the research record with "Ran it":
+- The app does not use `@better-auth/electron`'s client, and the package is not a dependency of `apps/desktop`. Its client will not load under Node, opens the browser itself, accepts any earlier attempt's state, sends the exchange through Node's `fetch` and so Node's certificate list, and its `setupMain` registers the link scheme in every build and adds IPC handlers with no sender check. `apps/desktop/src/connect/client.ts` follows the plugin's wire format and sends the exchange through the app's own sender with `Origin: aios:/`. The server still uses the plugin. Electron stays at 45 because the app's own secure-storage calls are the synchronous ones that 46 removes.
+- The `https` upstream is `net.request` on its own session, not `net.fetch`, which refuses a caller-set `Origin` and manual redirects.
+- An unpackaged build never registers itself as the handler for `aios:` links. The packaged build's `Info.plist` declares the scheme.
+- The restore marker is a journal that names what the restore moves, and recovery decides from it. A crash matrix in `apps/desktop/src/standalone/restore.test.ts` is the evidence.
+- Not run by any task so far, and moved to Task 13's acceptance run with the signed build: a sign-in through the real system browser, the local connector port from a real AI client, and whether macOS hands `aios:/auth/callback#token=…` to the app exactly as sent. Run that last check first: if macOS rewrites the link, every real sign-in is ignored.
+
 ## Calls made in this plan
 
 The spec and the research do not settle these. Each is open to the owner's correction.
 
-1. **Schemes.** The window is `app://aios`. The app's own pages (mode choice, settings, restore) are `app://shell`, on a second session. The sign-in link is `aios:/auth/callback`. The bundle id is `com.example.aios` until the owner supplies the real one in Task 12.
+1. **Schemes.** The window is `app://aios`. The app's own pages (mode choice, settings, restore) are `app://shell`, on a second session. The sign-in link is `aios:/auth/callback`. The bundle id is `net.matherly.aios` (owner's decision, 2026-12-01, the `net.matherly.<app>` pattern of the owner's other apps). It was `com.example.aios` in Task 1 and changed before any build left this Mac.
 2. **Connect mode uses the same handler as standalone**, with the organization's server as the upstream. The web UI comes from that server, so its version always matches. The window never loads an `https` page directly. The consequence: in connect mode the signed app runs whatever web UI the server sends, as a browser does. Phase 4's vault promises more than that, so its pages will have to ship inside the app.
 3. **Desktop sign-in is on for every deployment**, and `AUTH_DESKTOP_SIGN_IN=false` turns it off. The approval page is a new web page, `/desktop-approve`. A sign-in request that carries the desktop query is refused, so the approve button is the only way to a code.
 4. **The local connector port does not use OAuth.** It serves `POST /mcp` only, to a caller that sends the connector token as a bearer token. The token is new at each launch, so the person pastes it into their client again after each launch. This follows the spec's "per-launch token" to the letter. A browser sign-in cannot work here, because the standalone person has no password to type.
@@ -28,6 +37,7 @@ The spec and the research do not settle these. Each is open to the owner's corre
 6. **The backup key is kept in secure storage as well as shown once.** The app needs it to write each backup. "Shown once" is about the screen. The whole backup file is encrypted under it, not only the pepper. The stored key gives a thief nothing new: whoever can read it can read the pepper beside it. A backup file alone opens for nobody without the key.
 7. **Backups** are made on request, and daily at launch once the person picks a folder. The newest 7 made under the same backup key are kept, and a backup made under another key is never removed. No backup is written until the person has seen the key. A restore never deletes: it moves the old data folder and its keys aside together.
 8. **PGlite moves from 0.6.0 to 0.6.1**, for the `syncToFs()` fix.
+8b. **Better Auth moves from 1.7.28 to 1.7.29** (owner's decision, 2026-12-01). `@better-auth/electron` 1.7.29 requires `better-auth` 1.7.29, so the server's five packages move together in Task 1b.
 9. **macOS builds are Apple Silicon only.** The spec marks Intel "Not recommended".
 10. **Automatic updates run on macOS only.** An unsigned Windows build cannot check an update's signature, so on Windows the app shows a notice with a link to the release page.
 11. **Packaging stages the app with `pnpm deploy` and a hoisted layout**, and compiles with `tsc`, with no bundler. Task 1 proves it or replaces it.
@@ -36,7 +46,7 @@ The spec and the research do not settle these. Each is open to the owner's corre
 
 ## Global Constraints
 
-- **Pinned versions.** `electron` 45.5.0 exactly. Not 46: `@better-auth/electron` calls the synchronous `safeStorage` functions that 46 removes. `@better-auth/electron` 1.7.28, matching `better-auth`. `electron-builder` 26.18.0. `electron-updater` at the exact version `npm view electron-updater version` prints on the day of Task 11, written into this line then. `@electric-sql/pglite` 0.6.1. `@playwright/test` 1.65.1, as `apps/web`.
+- **Pinned versions.** `electron` 45.5.0 exactly. Not 46: the app's own secure-storage calls are the synchronous `safeStorage` functions that 46 removes (Revision 4). `better-auth` and every `@better-auth/*` package the server uses, `@better-auth/electron` among them, at 1.7.29, all the same version (Task 1b moves the server from 1.7.28). `apps/desktop` does not depend on `@better-auth/electron`. `electron-builder` 26.18.0. `electron-updater` 6.8.11 exactly (what `npm view electron-updater version` printed on 2026-12-01, Task 11). `@electric-sql/pglite` 0.6.1. `@playwright/test` 1.65.1, as `apps/web`.
 - **One codebase.** `apps/desktop` holds no route, no query and no copy of server code. Standalone starts only through `startStandalone` (Task 3). No file under `apps/server/src/http/` or `apps/server/src/connector/` reads a mode flag. The seams are: `createApp`'s `webRoot` option, `mcpCalls`, `dumpDatabase` and `restoreDatabase`, the session role, and `Config.desktopSignIn`.
 - **No TCP port by default.** In standalone the server listens on a socket or pipe only. The connector port opens only after the person turns it on.
 - **The socket.** On macOS: `s.sock` inside a folder made with `mkdtemp`, mode 0700, and a path of at most 103 bytes. On Windows: `\\.\pipe\aios-` followed by 32 random hex characters. A name already taken is an error, and the app picks another.
@@ -82,7 +92,7 @@ Failure modes the spec implies and a person would hit. Each has a test in the ta
 ## Landing Order
 
 ```
-1 → 2 → 3 → 4 → 5 → 6 → 8 → 9 → 11 → 12 → 13
+1 → 1b → 2 → 3 → 4 → 5 → 6 → 8 → 9 → 11 → 12 → 13
 2 → 7 → 10        (7 before 8, 10 before 11)
 ```
 
@@ -151,14 +161,14 @@ No packager has been run against this pnpm workspace, and PGlite has not been op
 - Produces:
   - Package `@aios/desktop`, private, `"main": "dist/main.js"`, `"type": "module"`, scripts `build` (`tsc -p tsconfig.build.json`, then copy `src/shell/` to `dist/shell/`), `typecheck`, `test` (`vitest run`), `e2e`, `stage`, `package:dir` (`pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web`, so the staged server and web UI are never stale, then `stage`, then `electron-builder --dir`), `package` and `check:packaged`.
   - `socketName(platform: NodeJS.Platform, tmp: string): { path: string; cleanup(): void }` in `transport/socket.ts`. On `win32` it returns the pipe name and a no-op cleanup.
-  - `scripts/check-packaged.mjs <path to the packaged app>`: starts it with a fresh `--user-data-dir` and `--mode=standalone`, waits up to 60 s for the line `standalone ready` in `logs/app.log`, lists the listening TCP sockets of the app's processes (`lsof -nP -iTCP -sTCP:LISTEN -a -p <pids>` on macOS, `Get-NetTCPConnection -State Listen -OwningProcess <pid>` on Windows), quits it, and exits non-zero when the line is missing or any socket is listed.
+  - `scripts/check-packaged.mjs <path to the packaged app>`: starts it with a fresh `--user-data-dir` and `--mode=standalone`, waits up to 60 s for the line `standalone ready` in `logs/app.log` (as built: there is no `--mode` switch; the check passes `--check-only` and waits for `window loaded`), lists the listening TCP sockets of the app's processes (`lsof -nP -iTCP -sTCP:LISTEN -a -p <pids>` on macOS, `Get-NetTCPConnection -State Listen -OwningProcess <pid>` on Windows), quits it, and exits non-zero when the line is missing or any socket is listed.
 
 Decisions:
 - `vitest.config.ts` merges `vitest.base.ts`, as `repo-rules.test.ts` requires.
 - `turbo.json` needs no new task: `build` and `test` already depend on `^build`.
 - `stage.mjs` runs `pnpm --filter @aios/desktop deploy --prod` into `apps/desktop/stage/` with a hoisted `node_modules`, then copies `apps/web/dist/` to `stage/web/`. `electron-builder.yml` packs `stage/`. `@aios/server`, `@aios/core` and `@aios/skills` arrive as real folders with their `dist/`.
 - `electron-builder.yml` in this task: `appId: com.example.aios`, `productName: AIOS`, `directories.output: release`, `asar: true`, the fuses from Global Constraints, `mac.target` `dir` and `win.target` `dir`. Signing is off: `CSC_IDENTITY_AUTO_DISCOVERY=false`.
-- The app honours `--mode=standalone` or `--mode=connect` only when no mode is saved yet. Tests and `check-packaged.mjs` use it. It is documented in `DESKTOP.md`.
+- The app honours `--mode=standalone` or `--mode=connect` only when no mode is saved yet. Tests and `check-packaged.mjs` use it. It is documented in `DESKTOP.md`. (As built: there is no `--mode` switch; the check waits for `window loaded`.)
 - **Spike first**, each answered by running it and recorded:
   1. `allowBuilds` in `pnpm-workspace.yaml` lets `electron` run its install script on pnpm 12.23.0 (the plan review ran a scratch install). Confirm it in this workspace.
   2. `pnpm deploy` with a hoisted layout produces a folder electron-builder packs with no symbolic link pointing outside it. If not, bundle `main.ts`, the preloads and `server-process.ts` with `esbuild`, keep `@electric-sql/pglite` external, and say so in "Calls made in this plan".
@@ -183,6 +193,28 @@ Tests (`socket.test.ts`):
 - [ ] **Step 4:** `pnpm --filter @aios/desktop package:dir`. Run spikes 2 to 8 against the result. Apply the matching decision for each failure.
 - [ ] **Step 5:** `pnpm --filter @aios/desktop check:packaged` exits 0 and lists no TCP socket. Break it once (make the server process listen on a port) and see it exit non-zero.
 - [ ] **Step 6:** Whole suite, typecheck, lint. Record every spike in the research record. Commit: "Add the desktop package and prove a packaged build runs the server".
+
+### Task 1b: Better Auth 1.7.29
+
+The server runs Better Auth 1.7.28. `@better-auth/electron` 1.7.29 requires `better-auth` 1.7.29, and Tasks 3, 7 and 8 build on Better Auth. This task moves the server first, alone, so a failure has one cause.
+
+**Files:**
+- Modify: `apps/server/package.json` (`better-auth`, `@better-auth/cimd`, `@better-auth/mcp`, `@better-auth/oauth-provider`, `@better-auth/sso`, each exactly `1.7.29`), `pnpm-lock.yaml`, `apps/server/src/migrate-all.ts` (the comment's version), `deploy/README.md` (the `@better-auth/sso` line's version, after checking it), `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
+
+Decisions:
+- Nothing under `docs/superpowers/research/` scripts or the phase 1 and 2 plans changes: they record what was run at 1.7.28.
+- What 1.7.29 changes, read from its release notes on 2026-12-01 (inferred from the notes, not run): bug fixes only. `createVerificationValue` and `updateVerificationByIdentifier` may now return `null`; nothing under `apps/` or `packages/` calls either. The Electron transfer and the single sign-on and OAuth provider flows fail with an error, not a code, when a `verification.create.before` hook blocks the write; this server sets no such hook.
+- **Check, each recorded in the research record with "Ran it":**
+  1. The lockfile holds one copy of `better-auth` and one of `@better-auth/core`, both 1.7.29 (`pnpm why better-auth`, `pnpm why @better-auth/core`).
+  2. `authStatements` (`apps/server/src/migrate-all.ts`) accepts every statement 1.7.29 emits, on a fresh database on both engines. If 1.7.29 emits a statement the list refuses, stop and report: a schema change in a patch release needs a look before it is allowed.
+  3. The auth migrations run against a database that already holds phase 2 data: a scratch database migrated and seeded on `main` at 1.7.28, then migrated at 1.7.29. Expected: no statement runs, or only ones `authStatements` allows.
+  4. `deploy/README.md` says "`@better-auth/sso` 1.7.28 sends no `nonce`". Read the installed 1.7.29 and correct the version, or the sentence if it no longer holds, and say how it is known.
+- No test is added: no behaviour of this server changes. If the suite needs a change to pass, that change and its reason go in the report.
+
+- [ ] **Step 1:** Set the five versions. `pnpm install`. Run check 1.
+- [ ] **Step 2:** The whole suite on both engines, one package at a time, then typecheck, lint and `pnpm --filter @aios/web e2e`. Expected: the same counts as `main`. If not, stop and report.
+- [ ] **Step 3:** Checks 2 to 4. Update the comment and the README line.
+- [ ] **Step 4:** Commit: "Move Better Auth to 1.7.29".
 
 ### Task 2: The restricted session role on PGlite
 
@@ -313,7 +345,7 @@ Tests:
   - `a redirect to the upstream's own origin is rewritten to app://aios`, and `a redirect elsewhere is left as sent`, and `a redirect to https://notes.example.com.evil.example is left as sent` with upstream `https://notes.example.com`.
   - `a 204 has no body`.
 - `harden.test.ts`: `mayNavigate` is true for `app://aios/notes` with own `app://aios`, false for `app://shell/`, `https://example.com/` and `file:///etc/passwd`; `mayOpenExternally` is true for `https://notes.example.com/sign-in` with that server, false for `https://evil.example.com/`, `file:///x`, `javascript:alert(1)` and `aios:/auth/callback`.
-- `transport.spec.ts` (the unpackaged app, `--mode=standalone`, a fresh data folder, and for this task a fixed test account passed by `AIOS_E2E_ACCOUNT` that only an unpackaged build reads):
+- `transport.spec.ts` (the unpackaged app, `--mode=standalone` (as built: there is no `--mode` switch; the specs choose "On this computer only"), a fresh data folder, and for this task a fixed test account passed by `AIOS_E2E_ACCOUNT` that only an unpackaged build reads):
   - `the window loads the web UI from app://aios`: `location.origin` is `app://aios`, `isSecureContext` is true, and the page's heading is the web UI's.
   - `the page cannot see a cookie`: after a sign-in posted from the page, `document.cookie` is `""` and `GET /api/me` answers 200.
   - `the page has no Node`: `typeof require` and `typeof process` are both `"undefined"`.
@@ -491,8 +523,8 @@ The research read `@better-auth/electron` and ran it against a bare Better Auth.
   - Web route `/desktop-approve`.
 
 Decisions:
-- `electron()` is added to `plugins` after `buildSso`. When `config.desktopSignIn` is true, `trustedOrigins` gains `DESKTOP_ORIGIN`. When it is false, every `/electron/*` path is in `disabledPaths`. `/electron/init-oauth-proxy` is in `disabledPaths` always: this plan does not use it.
-- **What the package does, read at 1.7.28** (`dist/index.mjs`, `dist/client.mjs`):
+- `electron()` is added to `plugins` after `buildSso`. When `config.desktopSignIn` is true, `trustedOrigins` gains `DESKTOP_ORIGIN` (as built: removed in the final fixes; the desktop routes check `Origin` themselves, and the server and connect tests pass without it). When it is false, every `/electron/*` path is in `disabledPaths`. `/electron/init-oauth-proxy` is in `disabledPaths` always: this plan does not use it.
+- **What the package does, read at 1.7.28** (`dist/index.mjs`, `dist/client.mjs`). The installed package is 1.7.29: spike 3 reads each line below again there before any code rests on it:
   - `/electron/transfer-user` answers `{ url, redirect, electron_authorization_code }`. `url` is the request's `callbackURL` or null. It never returns an `aios:` address.
   - The app's client accepts only `aios:/auth/callback#token=<t>`, where `<t>` is the base64url of the JSON `{ "identifier": <code>, "state": <state> }`.
   - The plugin's after-hook issues a code on any path that starts with `/sign-in`, `/sign-up`, `/callback`, `/magic-link/verify`, `/email-otp/verify-email`, `/verify-email`, `/one-tap/callback`, `/passkey/verify-authentication` or `/phone-number/verify`, when a new session is made and either the query names the client or a signed `better-auth.transfer_token` cookie is present. On `/sign-in` and `/sign-up` it sets that cookie from the query.
@@ -500,7 +532,7 @@ Decisions:
 - **Spike first**, against the installed package, each recorded:
   1. Every endpoint the plugin adds, and whether any checks a password. Any endpoint this plan does not use goes in `disabledPaths`. A password check would need a `WRONG_PASSWORD` row.
   2. Whether the plugin adds tables or columns. If it does, `authStatements` must still accept every statement, and `desktop.test.ts` gains "the auth migrations run on a database that holds phase 2 data".
-  3. The body and query `/electron/transfer-user` takes, and that the shapes under "What the package does" above still hold in the installed copy.
+  3. The body and query `/electron/transfer-user` takes, and that every line under "What the package does" above still holds in the installed 1.7.29: the response shape, the callback format, the nine path prefixes and the cookie the after-hook issues a code on, and the `Origin` check. A line that no longer holds is corrected here and its decision below is looked at again before Step 2.
   6. Whether `aios:/` in `trustedOrigins` lets an `aios:` address through as a `callbackURL` or `redirectTo` on the password-reset and verify-email routes. If it does, refuse a `callbackURL` or `redirectTo` that starts with `aios:` in `hooks.before` on every path, and add the test.
   4. That a global `hooks.before` runs before the plugin on `/sign-in/email` and on `/sso/callback/:providerId`, and that a throw there stops the plugin's own hook.
   5. Whether `/electron/token` and `/electron/transfer-user` fall under a Better Auth limit of 3 per window.
@@ -556,7 +588,7 @@ Tests:
 
 **Files:**
 - Create: `apps/desktop/src/connect/address.ts`, `address.test.ts`, `connect/client.ts`, `client.test.ts`, `apps/desktop/e2e/connect.spec.ts`, `apps/desktop/e2e/server.ts`
-- Modify: `apps/desktop/package.json` (`@better-auth/electron` 1.7.28, `better-auth` 1.7.28), `src/main.ts`, `src/ipc.ts`, `src/preload-shell.ts`, `shell/shell.ts`, `src/settings.ts`, `src/transport/handler.ts`
+- Modify: `apps/desktop/package.json` (`@better-auth/electron` 1.7.29, `better-auth` 1.7.29), `src/main.ts`, `src/ipc.ts`, `src/preload-shell.ts`, `shell/shell.ts`, `src/settings.ts`, `src/transport/handler.ts`
 
 **Interfaces:**
 - Consumes: `DESKTOP_SCHEME`, `DESKTOP_CALLBACK` from `@aios/core/desktop`; the main-process client of `@better-auth/electron`; `Upstream`, `CookieJar`, `mayOpenExternally`; `Vault`; `seed` from `apps/web/e2e/seed.ts`; Task 7's routes.
@@ -735,10 +767,10 @@ Tests (`update.test.ts`):
 **This task needs the owner.** It cannot finish without the owner's Apple Developer account and a decision to publish. Tasks 1 to 11 do not depend on it.
 
 **The owner supplies:**
-- The app's real bundle id, to replace `com.example.aios`.
+- The app's bundle id. Done: `net.matherly.aios`, set before Task 12.
 - A Developer ID Application certificate, exported as a `.p12` with a password.
 - An App Store Connect API key: the `.p8` file, its key id and the issuer id.
-- These as repository secrets: `MAC_CERTIFICATE` (the `.p12` in base64), `MAC_CERTIFICATE_PASSWORD`, `APPLE_API_KEY` (the `.p8` contents), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`.
+- These as repository secrets, under the names the owner's other projects already use (owner's decision, 2026-12-01; the mapping below is read from `llm-router`'s `release.yml`, which also signs through electron-builder): `MACOS_CERT_P12` (the `.p12` in base64, one line), `MACOS_CERT_PASSWORD`, `APPLE_API_KEY_P8` (the `.p8` file's contents as they are, not base64), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`.
 - The click that publishes a draft release.
 
 **Files:**
@@ -746,14 +778,14 @@ Tests (`update.test.ts`):
 - Modify: `apps/desktop/electron-builder.yml`, `apps/desktop/package.json` (version), `deploy/DESKTOP.md`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
 
 Decisions:
-- `desktop-release.yml` runs on a tag `desktop-v*`. The macOS job maps the secrets to `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (written to a file on the runner), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, and runs `package -- --publish always`. The Windows job runs the same with signing off. Both upload to one **draft** release, with a `SHA256SUMS.txt` that lists every file, and the release notes carry the Windows installer's line from it. Nothing is public until the owner publishes it.
+- `desktop-release.yml` runs on a tag `desktop-v*`. The macOS job maps `MACOS_CERT_P12` to `CSC_LINK`, `MACOS_CERT_PASSWORD` to `CSC_KEY_PASSWORD`, `APPLE_API_KEY_P8` to a file on the runner whose path goes in `APPLE_API_KEY`, `APPLE_API_KEY_ID` to `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` to `APPLE_API_ISSUER`, and runs `package -- --publish always`. The Windows job runs the same with signing off. Both upload to one **draft** release, with a `SHA256SUMS.txt` that lists every file, and the release notes carry the Windows installer's line from it. Nothing is public until the owner publishes it.
 - **Spike first:** the names electron-builder 26.18.0 reads for notarization with an API key, from its documentation. The research read the `electron/notarize` page, not electron-builder's.
 - No secret is printed. The workflow never runs on a pull request from a fork.
 - After the bundle id changes, `secrets.bin` made under the old id is still read: `safeStorage` on macOS keys on the app's name, not its id. **Spike first:** confirm with a build under each id. If it is not so, say in `DESKTOP.md` that testers of unsigned builds must restore from a backup.
 - The app's version is `apps/desktop/package.json`'s. The tag must match it, and the workflow fails when it does not.
 
-- [ ] **Step 1:** Owner: create the certificate and the API key, and add the five secrets. Give the bundle id.
-- [ ] **Step 2:** Set the bundle id. Run the two spikes. Write `desktop-release.yml`.
+- [x] **Step 1:** Owner: create the certificate and the API key, and add the five secrets. Give the bundle id. Done 2026-12-01: the five secrets are set on the repository (`gh secret list`, names only), and the bundle id is `net.matherly.aios`.
+- [ ] **Step 2:** Run the two spikes. Write `desktop-release.yml`. The bundle id is already set (a packaged build's `Info.plist` reads `net.matherly.aios`, checked 2026-12-01).
 - [ ] **Step 3:** Tag `desktop-v0.1.0`. Read the run. On this Mac, download the DMG from the draft and run `codesign --verify --deep --strict`, `spctl --assess --type execute` and `xcrun stapler validate` on the app. Expected: all three pass.
 - [ ] **Step 4:** Install from the DMG by double-click on this Mac. Expected: no Gatekeeper warning to override. Run `check:packaged` against the installed app.
 - [ ] **Step 5:** Owner: publish the draft.
@@ -822,6 +854,10 @@ Places where the spec, the research and the skeleton disagreed or pointed at the
 - The spec asks for "a per-launch token" on the local connector port, while phase 2 made `/mcp` answer only to an OAuth token from a browser sign-in. The standalone person has no password for that sign-in. This plan resolves it with call 4.
 - The research says a standalone entry point "posts `/api/setup` itself". `completeWithToken` is exported from `apps/server/src/auth/bootstrap.ts`, so Task 3 calls it and no request is needed.
 - The phase 3 row's "The same test suite passes against PostgreSQL and PGlite" cannot be met to the letter: the lock-wait tests need two connections, and PGlite has one. Task 13 records them as not applicable.
+
+## Revision 3
+
+- The owner chose to move to Better Auth 1.7.29 on this branch (2026-12-01). Added Task 1b, moved the pins, and made Task 7's spike 3 read the 1.7.28 facts again at 1.7.29. Nobody has reviewed this revision.
 
 ## Review, revision 2
 

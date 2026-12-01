@@ -5,6 +5,7 @@ import { Audit } from "./pages/Audit";
 import { ChangePassword } from "./pages/ChangePassword";
 import { Connections } from "./pages/Connections";
 import { Consent } from "./pages/Consent";
+import { DesktopApprove } from "./pages/DesktopApprove";
 import { Invite } from "./pages/Invite";
 import { Members } from "./pages/Members";
 import { NoteEdit, NoteNew } from "./pages/NoteEdit";
@@ -29,6 +30,7 @@ void fetch("/api/auth/get-session", { credentials: "same-origin" }).catch(
 const router = createBrowserRouter([
   { path: "/sign-in", element: <SignIn /> },
   { path: "/consent", element: <Consent /> },
+  { path: "/desktop-approve", element: <DesktopApprove /> },
   { path: "/setup", element: <Setup /> },
   { path: "/invite/:id", element: <Invite /> },
   { path: "/change-password", element: <ChangePassword /> },

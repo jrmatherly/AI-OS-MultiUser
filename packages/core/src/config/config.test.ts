@@ -72,3 +72,16 @@ test("AUTH_OAUTH_CLIENTS is read, and unset lists no client", () => {
       .oauthClients,
   ).toEqual(clients);
 });
+
+test("AUTH_DESKTOP_SIGN_IN is true unset, false when false, and refused otherwise", () => {
+  expect(loadConfig(base).desktopSignIn).toBe(true);
+  expect(
+    loadConfig({ ...base, AUTH_DESKTOP_SIGN_IN: "false" }).desktopSignIn,
+  ).toBe(false);
+  expect(() => loadConfig({ ...base, AUTH_DESKTOP_SIGN_IN: "no" })).toThrow(
+    ConfigError,
+  );
+  expect(() => loadConfig({ ...base, AUTH_DESKTOP_SIGN_IN: "no" })).toThrow(
+    /AUTH_DESKTOP_SIGN_IN/,
+  );
+});

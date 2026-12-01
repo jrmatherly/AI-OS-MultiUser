@@ -7,8 +7,10 @@ import {
   sql,
   withSystem,
 } from "@aios/core";
+import { DESKTOP_ORIGIN } from "@aios/core/desktop";
 import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { electron } from "@better-auth/electron";
 import { mcp } from "@better-auth/mcp";
 import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
 import { betterAuth, getCurrentAdapter } from "better-auth";
@@ -71,6 +73,30 @@ const USER_CHANGES = new Set([
 ]);
 
 const ROLE_CHANGE = "/organization/update-member-role";
+
+/** The approval page's route, the only one that hands the desktop app a code. */
+const DESKTOP_APPROVE = "/electron/transfer-user";
+const DESKTOP_EXCHANGE = "/electron/token";
+const DESKTOP_PATHS = [
+  DESKTOP_APPROVE,
+  DESKTOP_EXCHANGE,
+  "/electron/init-oauth-proxy",
+];
+// The plugin issues a code after any sign-in that carries one of these.
+const DESKTOP_CLIENT_ID = "electron";
+// The names the plugin reads (no cookiePrefix is set here). getCookie treats
+// an empty value as absent: every sign-in answers with this cookie cleared.
+const TRANSFER_COOKIES = [
+  "better-auth.transfer_token",
+  "__Secure-better-auth.transfer_token",
+];
+// Defence in depth: Better Auth refuses an untrusted scheme itself, but skips that check under tests, so this is the one the suite sees.
+const REDIRECT_FIELDS = [
+  "callbackURL",
+  "redirectTo",
+  "errorCallbackURL",
+  "newUserCallbackURL",
+];
 
 /** Authorize refusals Better Auth sends to its error page, which the sign-in page explains instead. */
 const CLIENT_REFUSALS = new Set([
@@ -208,6 +234,7 @@ function signInMethod(
   if (path === "/sign-in/email") return { method: "password" };
   // A password change replaces the caller's session, which is recorded as a sign-in.
   if (path === "/change-password") return { method: "password change" };
+  if (path === DESKTOP_EXCHANGE) return { method: "desktop" };
   if (path?.startsWith("/sso/callback")) {
     const providerId = params?.providerId;
     return typeof providerId === "string"
@@ -263,6 +290,10 @@ export function createAuth(deps: {
     secret: secrets[0]?.value ?? "",
     now: deps.now ?? Date.now,
   });
+  const desktopOrigins: Record<string, string> = {
+    [DESKTOP_APPROVE]: new URL(config.publicUrl).origin,
+    [DESKTOP_EXCHANGE]: DESKTOP_ORIGIN,
+  };
   /** Reset requests over their limit: the endpoint answers as usual and sends no mail. */
   const throttledResets = new WeakSet<Request>();
   // Called only during a request, after the instance exists.
@@ -373,6 +404,8 @@ export function createAuth(deps: {
         "/sign-in/sso": { window: 10, max: 30 },
         "/change-password": { window: 10, max: 30 },
         "/request-password-reset": { window: 60, max: 30 },
+        [DESKTOP_EXCHANGE]: { window: 60, max: 60 },
+        [DESKTOP_APPROVE]: { window: 60, max: 60 },
       },
     },
     advanced: {
@@ -404,6 +437,8 @@ export function createAuth(deps: {
     // mails an unverified account on anyone's request, limited only per
     // address, and nothing here calls it: an invitation verifies the address.
     // /token would hand any session a JWT; connector tokens come from /oauth2/token.
+    // The desktop app signs in through the approval page only, never through
+    // the plugin's own social sign-in.
     // Clients come only from listed metadata documents and
     // AUTH_OAUTH_CLIENTS: any member could
     // otherwise create one with a name of their choosing and show it on the
@@ -449,6 +484,9 @@ export function createAuth(deps: {
       "/organization/accept-invitation",
       "/organization/reject-invitation",
       "/organization/leave",
+      ...(config.desktopSignIn
+        ? ["/electron/init-oauth-proxy"]
+        : DESKTOP_PATHS),
     ],
     databaseHooks: {
       session: {
@@ -486,6 +524,44 @@ export function createAuth(deps: {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        // By exclusion, so a sign-in method added later cannot reach a code
+        // without the approval page. Only over HTTP for the cookie: the
+        // session gate passes the browser's cookies to getSession.
+        if (
+          ctx.path !== DESKTOP_APPROVE &&
+          ctx.path !== DESKTOP_EXCHANGE &&
+          ([ctx.query?.client_id].flat().includes(DESKTOP_CLIENT_ID) ||
+            (ctx.request !== undefined &&
+              TRANSFER_COOKIES.some((name) => ctx.getCookie(name))))
+        ) {
+          throw APIError.from("BAD_REQUEST", {
+            code: "DESKTOP_APPROVAL_REQUIRED",
+            message: "Approve the desktop app from the approval page",
+          });
+        }
+        for (const field of REDIRECT_FIELDS) {
+          for (const value of [ctx.body?.[field], ctx.query?.[field]]) {
+            if (typeof value === "string" && /^aios:/i.test(value)) {
+              throw APIError.from("FORBIDDEN", {
+                code: "INVALID_CALLBACK_URL",
+                message: `Invalid ${field}`,
+              });
+            }
+          }
+        }
+        // Better Auth checks Origin only with a cookie, which the app's
+        // exchange lacks, and would let a trusted provider origin approve.
+        const ownOrigin = desktopOrigins[ctx.path];
+        if (
+          ownOrigin !== undefined &&
+          ctx.request !== undefined &&
+          ctx.request.headers.get("origin") !== ownOrigin
+        ) {
+          throw APIError.from("FORBIDDEN", {
+            code: "INVALID_ORIGIN",
+            message: "Invalid origin",
+          });
+        }
         // Better Auth keeps the other sessions unless the body asks, so whoever
         // knew the old password would stay signed in.
         const revoke =
@@ -534,7 +610,7 @@ export function createAuth(deps: {
           );
           throw wrongPassword();
         }
-        if (ctx.path === "/oauth2/consent") {
+        if (ctx.path === "/oauth2/consent" || ctx.path === DESKTOP_APPROVE) {
           const userId = (await getSessionFromCtx(ctx))?.user.id;
           // With no session the endpoint refuses on its own.
           if (
@@ -684,6 +760,11 @@ export function createAuth(deps: {
           | { user?: { id?: unknown } }
           | undefined;
         if (returned === undefined || isAPIError(returned)) return;
+        if (ctx.path === DESKTOP_APPROVE) {
+          const actorId = (await getSessionFromCtx(ctx))?.user.id;
+          await deps.audit({ type: "desktop.approved", actorId });
+          return;
+        }
         // Clears only the counter this attempt was charged to: a sign-in from
         // a known browser leaves an attacker's count on the account in place.
         const { attempt } = ctx as { attempt?: { rule: Rule; id: string } };
@@ -772,6 +853,7 @@ export function createAuth(deps: {
         adminRoles: ["admin"],
       }),
       buildSso({ config, audit: deps.audit, auth: (): SsoAuth => auth }),
+      electron(),
       jwt({ disableSettingJwtHeader: true }),
       mcp({
         loginPage: "/sign-in",

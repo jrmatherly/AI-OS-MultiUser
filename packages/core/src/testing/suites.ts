@@ -148,9 +148,7 @@ export function rlsSuite(ctx: EngineCtx, seed: RlsSeed): void {
     );
   });
 
-  it("an aios_app query outside a transaction sees 0 rows in every app table", async (t) => {
-    // PGlite's one connection is the superuser until a transaction drops the role.
-    if (ctx.db.engine === "pglite") t.skip();
+  it("an aios_app query outside a transaction sees 0 rows in every app table", async () => {
     await expectNoRows((table) =>
       asBareApp(
         ctx.db,
@@ -598,5 +596,11 @@ export function catalogSuite(
     expect(r.rows).toEqual(
       [...allow.views].sort().map((name) => ({ name, invoker: true })),
     );
+  });
+
+  it("a bare schema change is refused", async () => {
+    await expect(
+      asBareApp(ctx.db, sql`create table app.x (a int)`),
+    ).rejects.toThrow(/permission denied/);
   });
 }

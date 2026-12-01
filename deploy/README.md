@@ -161,6 +161,7 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `BETTER_AUTH_SECRETS`                               | none        | Signing secrets as `<version>:<secret>`, comma-separated, current first. To rotate, put a new entry with a higher version first and keep the old one after it. |
 | `AUTH_PASSWORD_LOGIN`                               | `true`      | `false` turns off email and password sign-in. Then at least one provider must be set.                                                                          |
 | `AUTH_OIDC_PROVIDERS`                               | none        | A JSON array of OpenID Connect providers. See the next section.                                                                                                |
+| `AUTH_DESKTOP_SIGN_IN`                              | `true`      | `false` turns off sign-in from the desktop app. See **Desktop app sign-in**.                                                                                   |
 | `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                       |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                  |
 | `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                               |
@@ -173,6 +174,20 @@ The app reads each variable `NAME` from the environment, or from the file named 
 `compose.yaml` passes `AUTH_OAUTH_CLIENT_HOSTS` and `AUTH_OAUTH_CLIENTS` from `deploy/.env` to the app. Compose passes an unset variable as an empty string, and the app reads an empty value as unset, so each keeps its default. A value set in the shell that runs `up.sh` wins over `deploy/.env` (checked with `podman compose config`).
 
 PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`. No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
+
+## Desktop app sign-in
+
+Installing, testing and building the desktop app itself is in [`DESKTOP.md`](DESKTOP.md).
+
+The desktop app signs in to this server through the person's browser. It opens `/sign-in` with its own request in the address. After the person signs in, with a password or single sign-on, the browser shows `/desktop-approve`: it names the signed-in account, says the app's personal space starts locked, and has Approve and Cancel. Only Approve gives the app anything: a one-time code that the page hands to the app as an `aios:/auth/callback` link. The app exchanges the code for a session of its own, separate from the browser's. Every desktop sign-in shows this page, also when the browser is already signed in. (Checked here: `apps/server/src/auth/desktop.test.ts` for the server, `apps/web/e2e/desktop-sign-in.spec.ts` for the page.)
+
+- The server refuses the app's request on every Better Auth route except the approval and the exchange, so no other route gives the app a session. A person who is not a member, is banned or must change their password cannot approve. (Checked here: `desktop.test.ts`.)
+- Removing a member ends the app's session as it ends the browser's. (Checked here: `desktop.test.ts`.)
+- Each approval writes a `desktop.approved` audit entry, and the app's session writes a sign-in entry with method `desktop`. (Checked here: `desktop.test.ts`.)
+- `AUTH_DESKTOP_SIGN_IN=false` turns it off: both routes answer `404`. (Checked here: `desktop.test.ts`.)
+- `compose.yaml` passes it from `deploy/.env` to the app, as it passes the OAuth variables, so set `AUTH_DESKTOP_SIGN_IN=false` in `deploy/.env`. Unset or empty keeps it on. (Read from `compose.yaml` and the config loader, which reads an empty value as unset; the stack was not started with it.)
+- The standalone desktop app turns it off for its own embedded server. (Read from `apps/desktop/src/standalone/first-run.ts`; checked here for the server side by `apps/server/src/standalone.test.ts`.)
+- Approvals and exchanges are each limited to 60 a minute from one client address. (Checked here: `apps/server/src/auth/attempt-limits.test.ts`.)
 
 ## Single sign-on
 
@@ -256,7 +271,7 @@ Consequences:
 
 - An account made through one provider is never linked to by another. The person gets `ACCOUNT_EXISTS` at the second provider until an administrator steps in. That includes an untrusted provider that verified an address and created the account before the real owner arrived through a trusted one. It is a lockout, not a takeover.
 - The provider's ID token is stored unencrypted in `auth.account`. Access and refresh tokens are encrypted.
-- `@better-auth/sso` 1.7.28 sends no `nonce`. PKCE is enforced.
+- `@better-auth/sso` 1.7.29 sends no `nonce` (read in its installed `dist`: neither call to `createAuthorizationURL` passes one). PKCE is enforced.
 - Microsoft Entra ID: neither Microsoft's ID token claims reference nor its optional claims reference lists an `email_verified` claim (inferred: both pages, read 2026-11-30). The nearest is the optional `xms_edov`, which says whether the email's domain owner is verified, and the server does not read it. So, under the rules above, an Entra provider never counts an email as verified. Linking (step 4) never happens, and an untrusted Entra provider admits no new user (`EMAIL_NOT_VERIFIED`). A trusted one admits new users in its domains. Microsoft also says its `email` claim is mutable and not to be used for authorization, so mark an Entra provider trusted only if your tenant controls every address in its domains. A real Entra sign-in has not been run.
 
 ## Mail

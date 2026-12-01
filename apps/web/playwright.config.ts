@@ -4,6 +4,8 @@ import { PORTS } from "./e2e/global-setup";
 // One worker: the tests share the seeded servers and change their data.
 export default defineConfig({
   testDir: "e2e",
+  // e2e/*.test.ts are Vitest tests of the set-up's helpers.
+  testMatch: "**/*.spec.ts",
   globalSetup: "./e2e/global-setup.ts",
   workers: 1,
   forbidOnly: !!process.env.CI,

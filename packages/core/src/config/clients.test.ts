@@ -68,3 +68,9 @@ test.each([
   expect(() => parseClients(json)).toThrow(ConfigError);
   expect(() => parseClients(json)).toThrow(/AUTH_OAUTH_CLIENTS/);
 });
+
+test("parseClients refuses the id electron", () => {
+  const json = JSON.stringify([{ ...CURSOR, id: "electron" }]);
+  expect(() => parseClients(json)).toThrow(ConfigError);
+  expect(() => parseClients(json)).toThrow(/AUTH_OAUTH_CLIENTS/);
+});

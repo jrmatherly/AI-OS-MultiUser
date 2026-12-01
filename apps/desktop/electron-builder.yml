@@ -1,0 +1,50 @@
+appId: net.matherly.aios
+productName: AIOS
+# The packed package.json's name names the data folder, the keychain entry, the updater cache and the Windows install folder.
+extraMetadata:
+  name: aios
+  productName: AIOS
+directories:
+  app: stage
+  output: release
+files:
+  - dist/**
+  - web/**
+  - package.json
+asar: true
+protocols:
+  - name: AIOS
+    schemes:
+      - aios
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  resetAdHocDarwinSignature: true
+# The update feed. The `package` script passes --publish never; publishing is a separate script the signing task (Task 12) adds.
+publish:
+  provider: github
+  owner: jrmatherly
+  repo: AI-OS-MultiUser
+mac:
+  target:
+    - target: dmg
+      arch: arm64
+    - target: zip
+      arch: arm64
+  # Unsigned until signing is set up; the fuse step re-signs ad hoc so Apple Silicon runs it.
+  identity: null
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+win:
+  target:
+    - target: nsis
+      arch: x64
+# Per user, no administrator: one click installs into the person's own folder.
+nsis:
+  oneClick: true
+  perMachine: false
+  packElevateHelper: false

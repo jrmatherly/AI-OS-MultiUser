@@ -31,6 +31,7 @@ const config: Config = {
   clientIpHeader: "x-real-ip",
   oauthClientHosts: ["client.test"],
   oauthClients: [],
+  desktopSignIn: true,
 };
 
 const PASSWORD = "a-long-test-password";

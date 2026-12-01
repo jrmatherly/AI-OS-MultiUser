@@ -1,0 +1,94 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { loadSettings, type Settings, saveSettings } from "./settings.js";
+
+const fresh = () => mkdtempSync(join(tmpdir(), "aios-settings-"));
+
+test("a missing file gives the defaults", () => {
+  expect(loadSettings(fresh())).toEqual({
+    connector: { enabled: false, port: 47800 },
+  });
+});
+
+test("save then load round-trips", () => {
+  const dir = fresh();
+  const s: Settings = {
+    mode: "standalone",
+    connector: { enabled: true, port: 47801 },
+    backupDir: "/Users/example/Backups",
+    lastBackupAt: "2026-12-01T10:00:00.000Z",
+  };
+  saveSettings(dir, s);
+  expect(loadSettings(dir)).toEqual(s);
+});
+
+test("a file with connector null gives the default connector", () => {
+  const dir = fresh();
+  writeFileSync(
+    join(dir, "settings.json"),
+    JSON.stringify({ mode: "standalone", connector: null, backupDir: 7 }),
+  );
+  expect(loadSettings(dir)).toEqual({
+    mode: "standalone",
+    connector: { enabled: false, port: 47800 },
+  });
+  writeFileSync(
+    join(dir, "settings.json"),
+    JSON.stringify({ mode: "elsewhere", connector: { enabled: 1, port: 0 } }),
+  );
+  expect(loadSettings(dir)).toEqual({
+    connector: { enabled: false, port: 47800 },
+  });
+});
+
+test("a settings file that cannot be read gives the defaults and is left where it is", () => {
+  const dir = fresh();
+  mkdirSync(join(dir, "settings.json"));
+  expect(loadSettings(dir)).toEqual({
+    connector: { enabled: false, port: 47800 },
+  });
+  expect(statSync(join(dir, "settings.json")).isDirectory()).toBe(true);
+  expect(existsSync(join(dir, "settings.json.bad"))).toBe(false);
+});
+
+test("a save after a failed read keeps the unread file as settings.json.unread", () => {
+  const dir = fresh();
+  mkdirSync(join(dir, "settings.json"));
+  const s = loadSettings(dir);
+  saveSettings(dir, { ...s, mode: "connect" });
+  expect(statSync(join(dir, "settings.json.unread")).isDirectory()).toBe(true);
+  expect(loadSettings(dir).mode).toBe("connect");
+  // Once only: the next save replaces the file as usual.
+  saveSettings(dir, s);
+  expect(loadSettings(dir).mode).toBeUndefined();
+});
+
+test("JSON that is not an object gives the defaults and is kept as settings.json.bad", () => {
+  const dir = fresh();
+  writeFileSync(join(dir, "settings.json"), "7");
+  expect(loadSettings(dir)).toEqual({
+    connector: { enabled: false, port: 47800 },
+  });
+  expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe("7");
+});
+
+test("a file that is not JSON gives the defaults and is kept as settings.json.bad", () => {
+  const dir = fresh();
+  writeFileSync(join(dir, "settings.json"), "{ not json");
+  expect(loadSettings(dir)).toEqual({
+    connector: { enabled: false, port: 47800 },
+  });
+  expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe(
+    "{ not json",
+  );
+  expect(existsSync(join(dir, "settings.json"))).toBe(false);
+});

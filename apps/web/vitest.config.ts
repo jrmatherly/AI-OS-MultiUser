@@ -4,7 +4,10 @@ import base from "../../vitest.base.js";
 export default mergeConfig(
   base,
   defineConfig({
-    // jsdom is the DOM DOMPurify documents support for; e2e/ is Playwright's.
-    test: { environment: "jsdom", include: ["src/**/*.test.ts"] },
+    // jsdom is the DOM DOMPurify documents support for. Playwright runs e2e/*.spec.ts; e2e/*.test.ts test its helpers.
+    test: {
+      environment: "jsdom",
+      include: ["src/**/*.test.ts", "e2e/**/*.test.ts"],
+    },
   }),
 );

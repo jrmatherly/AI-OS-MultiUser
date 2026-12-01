@@ -1,0 +1,94 @@
+name: Desktop
+
+# pull_request, never pull_request_target: a fork's pull request gets a read-only token and no secrets.
+# This workflow uses no secrets.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - apps/desktop/**
+      - apps/server/**
+      - apps/web/**
+      - packages/**
+      - pnpm-lock.yaml
+      - .github/workflows/desktop.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      # Each runner reports, so a macOS failure does not hide the Windows result.
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # Electron fetches its binary on first use, which would otherwise fall inside the first test's timeout.
+      - run: pnpm --filter @aios/desktop exec electron --version
+      # connect.spec.ts drives a Chromium page as the system browser. --with-deps as in ci.yml: Windows' media pack, nothing on macOS.
+      - run: pnpm --filter @aios/desktop exec playwright install --with-deps chromium
+      - run: pnpm --filter @aios/desktop test
+      # The real secure storage. If a runner's keychain refuses it, the fallback is AIOS_TEST_VAULT=plain here, with "plain vault" in the job's name.
+      # Runs after a unit failure too, so that failure does not hide what the browser tests say.
+      - if: ${{ !cancelled() }}
+        run: pnpm --filter @aios/desktop e2e
+
+  package:
+    name: package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aios/desktop exec electron --version
+      # The script itself passes --publish never.
+      - run: pnpm --filter @aios/desktop package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      # --check-only: a throwaway folder and in-memory secrets, so an unsigned build never touches the runner's keychain.
+      - run: pnpm --filter @aios/desktop check:packaged
+      - run: pnpm --filter @aios/desktop checksums
+      # Only from main: a fork's pull request would otherwise publish unsigned installers under this repository's runs.
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: aios-${{ runner.os }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+            apps/desktop/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

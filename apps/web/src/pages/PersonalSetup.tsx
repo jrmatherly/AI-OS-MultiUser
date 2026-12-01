@@ -5,8 +5,12 @@ import { chosenPassphrase, codesSeen, setUp } from "../personal";
 import { focusOnMount, KeyForm, NewPassphraseFields } from "./PersonalUnlock";
 import { useMe } from "./Shell";
 
-/** The 8 codes, numbered, until the user types one of them back. */
-export function RecoveryCodes(props: { codes: string[]; onConfirmed(): void }) {
+/** The 8 codes, numbered, until the user types one of them back. The desktop app's backup key, when given, shows beneath them. */
+export function RecoveryCodes(props: {
+  codes: string[];
+  backupKey?: string;
+  onConfirmed(): void;
+}) {
   const me = useMe();
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +41,18 @@ export function RecoveryCodes(props: { codes: string[]; onConfirmed(): void }) {
           </li>
         ))}
       </ol>
+      {props.backupKey !== undefined && (
+        <>
+          <h2>Backup key</h2>
+          <p className="secret">
+            <code>{props.backupKey}</code>
+          </p>
+          <p>
+            A backup of this computer's notes can only be opened with this key.
+            Keep it with your recovery codes. It is shown once.
+          </p>
+        </>
+      )}
       <form onSubmit={onSubmit}>
         <label>
           Type one of the codes
@@ -59,6 +75,7 @@ export function RecoveryCodes(props: { codes: string[]; onConfirmed(): void }) {
 export function PersonalSetup(props: { onDone(): void }) {
   const me = useMe();
   const [codes, setCodes] = useState<string[] | null>(null);
+  const [backupKey, setBackupKey] = useState<string | null>(null);
 
   if (codes !== null) {
     return (
@@ -66,7 +83,15 @@ export function PersonalSetup(props: { onDone(): void }) {
         <h1 key="codes" tabIndex={-1} ref={focusOnMount}>
           Save your recovery codes
         </h1>
-        <RecoveryCodes codes={codes} onConfirmed={props.onDone} />
+        <RecoveryCodes
+          codes={codes}
+          backupKey={backupKey ?? undefined}
+          onConfirmed={async () => {
+            if (backupKey !== null)
+              await window.aiosDesktop?.backupKeySeen().catch(() => {});
+            props.onDone();
+          }}
+        />
       </main>
     );
   }
@@ -84,11 +109,18 @@ export function PersonalSetup(props: { onDone(): void }) {
       <KeyForm
         submit="Set up"
         wait="Setting up your personal space. This takes a few seconds."
-        onSubmit={async (form) =>
-          setCodes(
-            await setUp(chosenPassphrase(form, me.user.email), me.user.id),
-          )
-        }
+        onSubmit={async (form) => {
+          const made = await setUp(
+            chosenPassphrase(form, me.user.email),
+            me.user.id,
+          );
+          // The space is set up by now, so a failed call must not hide the codes.
+          setBackupKey(
+            (await window.aiosDesktop?.takeBackupKey().catch(() => null)) ??
+              null,
+          );
+          setCodes(made);
+        }}
       >
         <NewPassphraseFields />
       </KeyForm>

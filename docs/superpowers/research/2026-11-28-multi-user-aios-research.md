@@ -191,7 +191,7 @@ Done before the phase 3 plan was written. The labels are those of the phase 2 se
 | Single sign-on does not produce the code: the plugin hooks `/callback*` and this server's route is `/sso/callback/:providerId`. The sign-in page must call `/electron/transfer-user` after the provider returns | both packages' `dist` | Read. Not run through single sign-on |
 | A second app that registers the same scheme and takes the deep link gets 400 without the verifier. The code is spent before the verifier is checked, so the real app then gets 404. The result is a blocked sign-in, not a stolen one | `electron-sign-in.mjs` | Ran it |
 | An app that starts its own sign-in is not stopped: `/electron/transfer-user` hands it a session from a browser that is already signed in, with no page shown | `electron-sign-in.mjs` | Ran it |
-| `/electron/transfer-user` answers `{ url, redirect, electron_authorization_code }` and no `aios:` address. The app's client accepts only `<scheme>:/auth/callback#token=`, the base64url of JSON holding the code and the state | `@better-auth/electron` 1.7.28 `dist/index.mjs:182-189`, `dist/client.mjs:240-252` | Read here, in the plan review |
+| `/electron/transfer-user` answers `{ url, redirect, electron_authorization_code }` and no `aios:` address. The app's client accepts only `<scheme>:/auth/callback#token=`, the base64url of JSON holding the code and the state | `@better-auth/electron` 1.7.28 `dist/index.mjs:182-189`, `dist/client.mjs:240-252` | Read here, in the plan review. Corrected in Task 7: the client accepts `<scheme>://auth/callback#token=`, not the single-slash form |
 | The plugin's hook issues a code on nine path prefixes, `/sign-up`, `/verify-email` and `/passkey/verify-authentication` among them, from the query or from a signed `transfer_token` cookie | `dist/index.mjs:200`, `:247-282` | Read here, in the plan review |
 | Better Auth checks `Origin` only on a request that carries a cookie, or on an endpoint that forces the check. The app's exchange carries none | `better-auth` 1.7.28 `dist/api/middlewares/origin-check.mjs` | Read here, in the plan review |
 | Universal links and app links need a domain the app is entitled to, which a self-hosted server cannot supply | RFC 8252 and platform rules | Inferred, not checked |
@@ -205,13 +205,13 @@ Done before the phase 3 plan was written. The labels are those of the phase 2 se
 | `safeStorage` on Windows does not protect a value from other programs of the same user. On macOS an unsigned or ad-hoc signed build gets inconsistent `safeStorage` and no automatic update | Electron `docs/api/safe-storage.md`, Electron code-signing page | Read |
 | First run needs no change to `bootstrap.ts`. A standalone entry point calls `prepareBootstrap`, keeps the returned token in the process and calls the exported `completeWithToken` itself. `main()` cannot be reused, because it listens on TCP | `apps/server/src/auth/bootstrap.ts`, `apps/server/src/main.ts` | Reported |
 | On PGlite, Better Auth runs on the same superuser connection as the application, through the public `authDialect` field. The guard the design names, an unexported query handle, does not cover it | `packages/core/src/db/connect.ts:56` | Read here |
-| After one `set role` to a role that is not a superuser and is a member of `aios_app` and `aios_auth`, a bare query sees 0 rows, auth tables still read, `set local role aios_app` still works and schema changes are refused. `reset role` undoes it, so it stops a mistake and not hostile code | `pglite-role.mjs`, PGlite 0.6.0, a toy table | Ran it, twice. Not run against the real migrations |
+| After one `set role` to a role that is not a superuser and is a member of `aios_app` and `aios_auth`, a bare query sees 0 rows, auth tables still read, `set local role aios_app` still works and schema changes are refused. `reset role` undoes it, so it stops a mistake and not hostile code | `pglite-role.mjs`, PGlite 0.6.0, a toy table; then `packages/core/src/db/session-role.test.ts`, `catalogSuite` and `rlsSuite` on PGlite 0.6.1 | Ran it, twice. Ran against the real migrations in Task 2 (2026-12-01): the server suite passed with Better Auth under the role, and a folder migrated with rows on 0.6.0 before the change opened as `aios_embedded`, migrated again and read its rows back |
 
 ### The local database
 
 | Finding | Source | Status |
 |---|---|---|
-| The repository pins PGlite 0.6.0. 0.6.1 came out on 2026-11-27 and fixes `syncToFs()` resolving early | `packages/core/package.json`, `npm view`, the changelog | Ran it; the changelog is read |
+| The repository pinned PGlite 0.6.0 and moved to 0.6.1 in Task 2. 0.6.1 came out on 2026-11-27 and fixes `syncToFs()` resolving early | `packages/core/package.json`, `npm view`, the changelog | Ran it; the changelog is read. On 0.6.1, `check:packaged` passed on a fresh packaged build |
 | The upstream change that recovered a corrupt write-ahead log, pull request 994, was closed unmerged on 2026-05-25. | `gh api repos/electric-sql/pglite/pulls/994` | Ran it, twice |
 | An open upstream issue (1107) says PGlite starts with fsync off and its Node file system never syncs to the host | github.com/electric-sql/pglite | Reported. Power loss is still not tested |
 | `dumpDataDir('gzip')` then `loadDataDir` into a fresh folder returns every row, also after a reopen. `pgDump` from `@electric-sql/pglite-tools` 0.5.0 replays into a fresh folder with the same rows | `pglite-backup.mjs` | Ran it, twice |
@@ -220,16 +220,15 @@ Done before the phase 3 plan was written. The labels are those of the phase 2 se
 | Kysely 0.29.9 ships its own `PGliteDialect` and declares no PGlite version range. The design's line about a forced install is out of date | `packages/core/src/db/connect.ts:2`, `packages/core/package.json` | Read here |
 | Export and import already move a person's notes to another server: each scope's current notes as a Markdown zip, personal notes decrypted with the key entered again and encrypted again on import. Revisions, deleted notes, ids, authors, timestamps and audit rows do not move. Limits are 5,000 notes and 50 MiB per scope | `packages/core/src/transfer/export.ts` | Reported. Not run between two instances |
 
-Tests that run on one engine today:
+Tests that ran on one engine when the research was written:
 
 | Test | Engine | Closing it |
 |---|---|---|
-| `apps/server/src/http/canary.test.ts` | PostgreSQL, needs `pg_dump` | Search a `pgDump` or a data-folder archive on PGlite |
-| Every Playwright spec, `xss.spec.ts` included | PGlite, Chromium | A second run with `DATABASE_URL` set |
-| "an aios_app query outside a transaction sees 0 rows", `packages/core/src/testing/suites.ts:153` | PostgreSQL | The session role above, then remove the skip |
+| `apps/server/src/http/canary.test.ts` | PostgreSQL, needs `pg_dump` | Closed in Task 10: on PGlite it dumps with `dumpSql` (`pgDump` from `@electric-sql/pglite-tools` 0.5.1). Ran it on both engines |
+| Every Playwright spec, `xss.spec.ts` included | PGlite, Chromium | Closed in Task 10: with `E2E_PG_URL` set, every server of the run gets its own PostgreSQL database. Ran it both ways here; the CI step "Browser tests on PostgreSQL" is not run yet |
 | Lock-wait tests in `purge.test.ts`, `transfer.test.ts` and `personal-recovery.test.ts` | PostgreSQL | Does not apply: one connection cannot wait on itself |
 
-The list is reported from one researcher's read, apart from the `suites.ts` skip, which was read here.
+The list is reported from one researcher's read. The `suites.ts` skip it also held was removed in Task 2.
 
 ### Packaging, updates and signing
 
@@ -248,16 +247,148 @@ Prices were read on 2026-12-01.
 | Later background running costs little: a `window-all-closed` handler, a tray and `setLoginItemSettings`. Worth doing now: `requestSingleInstanceLock`, and a server lifetime tied to the app and not the window | electronjs.org/docs/latest/api/app | Read |
 | Electron's security checklist adds to the skeleton's list: a permission handler that denies by default, no new windows, an allowlist for `shell.openExternal`, a sender check on every IPC message, and fuses (`runAsNode`, `nodeOptions` and `nodeCliInspect` off, asar integrity and `onlyLoadAppFromAsar` on) | electronjs.org/docs/latest/tutorial/security, /fuses | Read |
 
+### Task 1 spikes: a packaged build (2026-12-01)
+
+Run on macOS 27.2 on Apple Silicon, pnpm 12.23.0, Electron 45.5.0, electron-builder 26.18.0, PGlite 0.6.0, by the session that built `apps/desktop` in Task 1. Nothing here was run on Windows.
+
+| Finding | Source | Status |
+|---|---|---|
+| Electron 45.5.0 declares no install script. It downloads its binary on first use (`index.js` calls `install.js`). `allowBuilds` for `electron` has nothing to allow, and `ELECTRON_SKIP_BINARY_DOWNLOAD` is read by neither `install.js` nor `@electron/get` | `pnpm install`, `node_modules/electron/package.json`, `grep` | Ran it |
+| pnpm 12.23.0 fails the install with `ERR_PNPM_IGNORED_BUILDS` for `electron-winstaller` 5.4.0, which electron-builder brings. Its script picks a 7-Zip binary for Squirrel.Windows. `allowBuilds: { electron-winstaller: false }` lets the install pass without running it | `pnpm install` | Ran it |
+| `pnpm --filter @aios/desktop deploy --prod --config.node-linker=hoisted stage` gives real folders: `@aios/server`, `@aios/core` and `@aios/skills` with their `dist/`, and two symbolic links, both in `node_modules/.bin` and pointing inside. The packed `app.asar` holds 3,953 files and no link. No bundler is needed | `stage.mjs`, `@electron/asar` header walk | Ran it |
+| `pnpm stage` is a built-in pnpm 12 command, so the script runs as `pnpm run stage` | `pnpm --filter @aios/desktop stage` failed with `ERR_PNPM_STAGE_SUBCOMMAND_REQUIRED` | Ran it |
+| PGlite opens and writes its data folder from inside `app.asar` with no `asarUnpack`: two launches of the packaged build left two rows, read back afterwards with PGlite from Node | packaged build, `--user-data-dir` | Ran it |
+| electron-builder 26.18.0 sets the fuses from `electronFuses` in its own configuration; no `afterPack` hook. `@electron/fuses read` shows `RunAsNode`, `EnableNodeOptionsEnvironmentVariable` and `EnableNodeCliInspectArguments` disabled, `EnableEmbeddedAsarIntegrityValidation` and `OnlyLoadAppFromAsar` enabled | build log, `@electron/fuses` 1.8.0 | Ran it |
+| With signing off, the flipped fuses leave an invalid signature and macOS kills the app at start (exit 137). `resetAdHocDarwinSignature: true` re-signs it ad hoc and it starts | packaged build | Ran it |
+| `utilityProcess.fork` starts the server with all five fuses set. `ELECTRON_RUN_AS_NODE=1 AIOS -e "process.exit(7)"` started the app instead and did not exit with 7 | packaged build | Ran it |
+| A page on `session.fromPartition("other")` does not reach a handler registered with `protocol.handle` on the product session: `fetch` rejects, a form post does not navigate, `loadURL` fails with `ERR_FAILED`. A page on the product session itself reaches it all three ways | `spike6` script, unpackaged Electron 45.5.0 | Ran it |
+| `safeStorage` encrypts and decrypts with no prompt under Playwright's `_electron.launch` and in the first unsigned packaged build | Playwright 1.65.1, packaged build | Ran it |
+| A second unsigned packaged build, made after a code change and started on the first build's data folder, stopped at a login keychain password prompt on its first `safeStorage` call. The prompt was not answered and the app was quit | packaged build | Ran it. Prompted |
+| `open "aios:/auth/callback?x=1"` fails with `kLSApplicationNotFoundErr` until electron-builder's `protocols` key adds `CFBundleURLTypes`. With it, the running packaged build gets the link in `open-url` and no second instance starts | packaged build | Ran it |
+| A blob download from the `app://aios` window raises `will-download` on the product session with the name and size. Saved to a set path, the file arrived whole (1,000 bytes). The default save dialog was not driven | packaged build | Ran it; the dialog not run |
+| `check:packaged` passes on the packaged build and lists no TCP listener among its five processes. With the server also listening on `127.0.0.1:0`, it fails and prints the `lsof` line | `scripts/check-packaged.mjs` | Ran it |
+
 Not run, and what would settle each:
 
 - The real server and Better Auth behind the handler, the plugin inside `createAuth` with its hooks, the ban check and the device cookie, and the plugin through single sign-on. A test with the mock provider settles the last two.
-- Whether a handler registered on one session is unreachable from another. Repeat the foreign-page test from a second session.
 - Anything on Windows: the pipe's access list in practice, a pipe name taken first by another program, the deep link, the installer.
 - Another macOS account against the 0700 folder.
-- A packaged build: either packager against this pnpm workspace, PGlite's files inside the archive, fuses with the utility process, the deep link, a blob download for export.
-- The session role against the real migrations. Run `catalogSuite` with it.
-- Rate limits when no client address exists, as over a socket.
+- A packaged build's default save dialog for a download, and a packaged build signed with a Developer ID.
+- Rate limits when no client address exists, as over a socket. Run in Task 3; see below.
 - Power loss.
+
+### Task 1b: Better Auth 1.7.29 (2026-12-01)
+
+The server moved from 1.7.28 to 1.7.29 (`better-auth`, `@better-auth/cimd`, `@better-auth/mcp`, `@better-auth/oauth-provider`, `@better-auth/sso`). Run on macOS with pnpm 12.23.0 and PostgreSQL in `aios-test-pg`. The release notes say bug fixes only; that part is read, not run.
+
+| Finding | Source | Status |
+|---|---|---|
+| The lockfile holds one `better-auth` and one `@better-auth/core`, both 1.7.29, and no `1.7.28` anywhere | `pnpm why better-auth`, `pnpm why @better-auth/core`, `grep` of `pnpm-lock.yaml` | Ran it |
+| Test counts are the same before and after: core 435 passed and 1 skipped, server 1,008 and 17, web 86, skills 13, desktop 4, browser tests 96 and 4. Typecheck and lint pass | each package's suite with `TEST_PG_URL`, `pnpm --filter @aios/web e2e` | Ran it. The core and server "before" counts are Task 1's run at 1.7.28; only the browser-test "before" was run in Task 1b |
+| On a fresh database 1.7.29 emits 44 statements for schema `auth`, the same on PGlite and PostgreSQL, and `authStatements` accepts all of them. The text is identical to what 1.7.28 emits | a throwaway test that records `authMigrationsFor`'s output under `forEachEngine`, run at both versions and diffed | Ran it |
+| On a database migrated and seeded at 1.7.28, migrating at 1.7.29 runs no Better Auth statement, only the two `if not exists` indexes of `migrate-all.ts`. Every seeded row remains | a scratch database seeded on `main`: 6 users, 1 organization, 2 teams, an org, a team and a personal note, 2 invitations, 1 OAuth client | Ran it, on PostgreSQL only |
+| `@better-auth/sso` 1.7.29 sends no `nonce`. Its `dist` never mentions the word, both calls to `createAuthorizationURL` pass none, and `@better-auth/core` 1.7.29 sets the parameter only when given one and refuses it in `additionalParams` | `@better-auth/sso/dist/index.mjs`, `@better-auth/core/dist/oauth2/create-authorization-url.mjs` | Read here |
+
+### Task 3 spike: rate limits with no client address (2026-12-01)
+
+Run on macOS with Better Auth 1.7.29 and PGlite 0.6.1, by the session that wrote `startStandalone`. The script built the real server (`buildDeps`, `createApp`, a migrated PGlite folder) behind `createAdaptorServer` on a Unix socket, under plain Node with `NODE_ENV` and `TEST` unset. Under Vitest, Better Auth uses `127.0.0.1` when it finds no address, so a test cannot show this.
+
+| Finding | Source | Status |
+|---|---|---|
+| Five `POST /api/auth/sign-in/email` with a wrong password and no `x-real-ip` each answered 401 `INVALID_EMAIL_OR_PASSWORD`, and a sixth with the right password answered 200. Nothing was refused for the missing address | the spike script | Ran it |
+| The limiter keyed all six on one row, `no-trusted-ip\|/sign-in/email`, count 6: one bucket per path shared by every request without an address, under the same ceiling as a single address (30 in 10 s for this path) | `auth."rateLimit"` read through the adapter; the bucket key from `better-auth/dist/api/rate-limiter/index.mjs` `resolveRateLimitConfig`, whose built-in sign-in rule is 3 in 10 s; the 30 from `rateLimit.customRules` in `apps/server/src/auth/auth.ts` | Ran it; the source is read |
+| Better Auth falls back to `127.0.0.1` only when `NODE_ENV` is `test` or `development`, or `TEST` is set | `@better-auth/core/dist/utils/ip.mjs` `getIP` | Read here |
+
+Consequence: over the socket the app is the only client, so a shared bucket and a bucket for `127.0.0.1` behave the same. `startStandalone` does not refuse a request without `x-real-ip`. The handler still sets it (Task 4).
+
+### Task 4 spike: `net.fetch` or `net.request` for the https upstream (2026-12-01)
+
+Run on macOS on Apple Silicon with unpackaged Electron 45.5.0, by the session that wrote the handler. A script in the main process sent requests to a Node HTTP server on `127.0.0.1` that recorded what arrived. A second script drove the compiled `httpsSender` and `registerHandler` from a sandboxed `app://aios` window against the same kind of server. Neither script is kept in the repository.
+
+| Finding | Source | Status |
+|---|---|---|
+| `net.fetch` with `redirect: "manual"` does not pass a 302 through: it rejects with `Redirect was cancelled` | spike script | Ran it |
+| `net.fetch` with the default `credentials` stored a cookie from a redirect's `set-cookie` in the default session. With `credentials: "omit"` it sent no stored cookie; with `"include"` it sent both | spike script | Ran it |
+| A streamed `net.fetch` body without `duplex: "half"` throws `duplex option is required`. With it, 4 MiB arrived whole | spike script | Ran it |
+| `net.fetch` fails a request that sets `Origin` to another origin (`net::ERR_FAILED`) and one that sets `Host`, even to the URL's own host (`net::ERR_INVALID_ARGUMENT`). A set `Cookie` arrives as set | spike script, one header per request | Ran it |
+| So the https upstream uses `net.request` on `session.fromPartition("upstream")` with `credentials: "omit"` and `redirect: "manual"`. `Origin` and `Cookie` arrive as set, a 4 MiB written body arrives whole, a planted cookie in that session is not sent, and a response's `set-cookie` is not stored there | spike script | Ran it |
+| `net.request` also refuses a set `Host` (`net::ERR_INVALID_ARGUMENT`). Chromium sets it from the URL, which is the upstream's origin, so the handler leaves it out on that path | spike script | Ran it |
+| The `redirect` event of `net.request` gives the status and `location` but no `set-cookie`. `webRequest.onHeadersReceived` on the upstream session sees it | spike script | Ran it |
+| Through the handler: a page's `POST` of 3 MiB to `/login`, answered with a 302 to the upstream's own `/home` and a `set-cookie`, arrived whole; the page followed to `app://aios/home`; that request carried the cookie from the jar and `Origin` and `Host` of the upstream; `document.cookie` stayed empty and the upstream session's store stayed empty | second script, compiled `dist/transport/handler.js` | Ran it, over HTTP on `127.0.0.1`. Not run against an HTTPS server or a real AIOS server in connect mode |
+
+### Task 6 spike: a dump while notes are written (2026-12-01)
+
+Run on macOS on Apple Silicon with PGlite 0.6.1 and Node 24.22.3, by the session that wrote backups. The script is not kept in the repository: one PGlite folder on disk, two writers in a loop (one through `pglite.transaction()` with two statements and a pause between them, as Kysely's dialect runs a transaction, one with bare inserts), and eight `dumpDataDir("gzip")` calls 150 ms apart, each unpacked with `loadDataDir` into a fresh folder and read back.
+
+| Finding | Source | Status |
+|---|---|---|
+| Every row committed before each `dumpDataDir` call was in the restored folder, in all eight rounds (196 to 2,640 rows). No restored row was one whose transaction had not committed when the dump returned, and no transaction was half applied, although a transaction was open at each call | the spike script | Ran it |
+| `dumpDataDir` takes PGlite's query mutex (`runExclusive`) itself, in `dist/chunk-GE4YWJAD.js` | the PGlite 0.6.1 bundle | Read here |
+| So `dumpDatabase` does not wrap the dump in anything more | | Decided from the two rows above |
+| Through the real server: a dump taken while a loop posts org notes over the socket restores into a folder that starts, answers `/readyz` 200 and returns every note saved before the dump. The account signs in with its password; the personal space's key material opens with the same pepper, and with another pepper `key-material` answers 500 `DECRYPT_FAILED` | `apps/server/src/standalone.test.ts` | Ran it |
+| A restored folder opens as `aios_embedded`, as a migrated one does | `packages/core/src/db/dump.test.ts` | Ran it |
+| `dialog.showOpenDialog` and `dialog.showSaveDialog` can be replaced from Playwright's `app.evaluate`, and the app's own calls then get the replacement, so the browser tests need no dialog hook in the app | `apps/desktop/e2e/backup.spec.ts` | Ran it, unpackaged |
+| The product window had no minimum size: `getMinimumSize()` was `[0, 0]` and `setSize(1, 1)` made it 1 by 1. It now has `minWidth` 390 and `minHeight` 480; at that size the codes page with the backup key has no sideways scroll (`scrollWidth` 390) and the key wraps between its groups | Task 6 step 4, a Playwright screenshot | Ran it, unpackaged |
+
+Not run: a database near 1 GiB, power loss during a restore, a restore on Windows.
+
+### Task 7 spikes: desktop sign-in on the server (2026-12-01)
+
+Run on macOS with `@better-auth/electron` 1.7.29 and `better-auth` 1.7.29, by the session that added the approval page. The spike script drove a bare Better Auth with the plugin, a memory adapter and `aios:/` trusted, as `electron-sign-in.mjs` does; it is not kept in the repository. Paths below are inside the installed packages' `dist/`.
+
+| Finding | Source | Status |
+|---|---|---|
+| 1.7.28 and 1.7.29 differ in one place: `handleTransfer` now throws `FAILED_TO_CREATE_VERIFICATION` when the code's row is not written. Every line the plan read at 1.7.28 holds in 1.7.29 | `npm pack` of both versions, `diff -r` of `dist` | Ran it |
+| Spike 1. The plugin adds three endpoints: `POST /electron/token`, `GET /electron/init-oauth-proxy` and `POST /electron/transfer-user`. None checks a password, so `WRONG_PASSWORD` gains nothing. `init-oauth-proxy` is not used and is in `disabledPaths` | `index.mjs:36-190`; the endpoint list of an instance with and without the plugin | Ran it |
+| Spike 2. The plugin adds no table and no column: `getAuthTables` is the same with and without it. It stores codes in `verification` as `electron:<code>` | `getAuthTables` compared; `index.mjs:213-221` | Ran it. A database migrated and seeded before the change then migrated with it ran no Better Auth statement (PostgreSQL) |
+| Spike 3. `/electron/transfer-user` takes `client_id`, `state` and `code_challenge` in the query and an optional `callbackURL` in the body, needs a session and answers `{ url, redirect, electron_authorization_code }`. `url` is the body's `callbackURL` or null, so it holds an `aios:` address only when the caller sends one | `index.mjs:147-190`; a run with `callbackURL: "aios://evil/x"` echoed it | Ran it |
+| Spike 3. The package's own deep-link handler does not accept `aios:/auth/callback#token=`: it compares `"/" + hostname + pathname` with `/auth/callback`, and Node's URL gives `//auth/callback` for that address. It accepts `aios://auth/callback#token=`. The token is the base64url of JSON `{ identifier, state }`, decoded after `decodeURIComponent` | `client.mjs:234-253`, `:179`; `new URL` in Node 24.22.3 | Ran it. Corrects the row above that says the client accepts `<scheme>:/auth/callback`. The plan's app parses the link itself (Task 8), so `DESKTOP_CALLBACK` stays `aios:/auth/callback`; the package's `handleDeepLink` cannot be used with it |
+| Spike 3. The package's client sends `Origin: aios:/` (its scheme plus `:/`) and the stored cookies on every request, the exchange included | `client.mjs:583-593` | Read here |
+| Spike 3. The after-hook issues a code on the nine prefixes the plan lists, when a new session is made and the query names the client or a signed `better-auth.transfer_token` cookie is present. On `/sign-in` and `/sign-up` it sets that cookie from the query before it looks for a session, so a wrong password with the desktop query still sets it. A cookie alone then gets a code from the next sign-in | `index.mjs:200-202`, `:245-279`; both ran | Ran it |
+| Spike 3. A second after-hook, on every other path, renews the transfer cookie when a session is made, and the first one clears it after every new session on its paths, so every sign-in answers with `better-auth.transfer_token=; Max-Age=0` | `index.mjs:237-244`, `:259-263`; seen in the kit's cookie header | Ran it. The refusal therefore treats an empty value as no cookie |
+| Spike 3. Better Auth checks `Origin` only when the request has a cookie or the endpoint forces it. Without a cookie the exchange from `Origin: other:/` answered 200. Under Vitest it skips the check altogether unless `advanced.disableOriginCheck` is set | `better-auth` `api/middlewares/origin-check.mjs:96-118`, `context/create-context.mjs:212` | Ran it; read here. So the server checks `Origin` itself on both desktop routes: `aios:/` on the exchange, the server's own origin on approval |
+| Spike 6. With `aios:/` trusted, every `aios:` address passes as a `callbackURL` or `redirectTo`: the pattern has no path, so any authority and path match. `GET /reset-password/<token>?callbackURL=aios://evil/x` redirected to `aios://evil/x?token=<reset token>`, and `/verify-email` redirected too. Without `aios:/` trusted each answered 403 | `auth/trusted-origins.mjs:103-126`; the spike script | Ran it. `hooks.before` refuses `callbackURL`, `redirectTo`, `errorCallbackURL` and `newUserCallbackURL` starting with `aios:` on every path (403 `INVALID_CALLBACK_URL`) |
+| Spike 4. The global `hooks.before` runs first, then the plugins' before hooks, and the plugins' after hooks after the user's. A throw in it ends the request before the handler and every after hook. On `/sign-in/email` with the desktop query it answered 400 with no cookie, no session and no code row; on `GET /sso/callback/x` with the query it answered 400 before the SSO handler ran (without the query that handler redirected with `state_mismatch`). `ctx.path` there is the route pattern, `/sso/callback/:providerId` | `api/dispatch.mjs:158-192`, `:231`; the spike script with `@better-auth/sso` | Ran it |
+| Spike 4. A plugin's `onRequest` runs before any hook: the provider's metadata at `/.well-known/oauth-authorization-server` answers there. It makes no session. The plugin has no `onRequest`, so every code still passes through the global hook | `api/index.mjs` `onRequest`; `oauth-provider` `authorize-*.mjs:7404-7426`; the walk in `desktop.test.ts` | Ran it |
+| Spike 5. Neither desktop route falls under a 3-per-window rule. The plugin declares no `rateLimit`, and Better Auth's special rules cover `/sign-in`, `/sign-up`, `/change-password`, `/change-email` and the reset and verification mail paths. Both routes got 429 only at the 101st request in 10 seconds, the default; `/sign-in/email` at the 4th | `api/rate-limiter/index.mjs:249-262`, `:305-318`; a spike with the limiter on | Ran it. `rateLimit.customRules` holds both at 60 a minute, with a test each |
+| The rule "no code without the approval" is enforced by exclusion: every Better Auth path the server exposes, but the approval and the exchange, refuses `client_id=electron` and a non-empty `transfer_token` cookie. A walk over every endpoint with the query finds no other answer but 404 for a closed path and the metadata above | `apps/server/src/auth/desktop.test.ts`, on PGlite and PostgreSQL | Ran it |
+| Single sign-on through the mock provider with the desktop query in `callbackURL` redirects there with no code and no electron or transfer cookie; the approval then gives a code | `desktop.test.ts` | Ran it |
+
+Not run: the desktop app's side (Task 8), a packaged build against a real server, Windows, and the origin check as the deployment runs it (Vitest turns Better Auth's off, so only the server's own checks are tested).
+
+### Task 8 spike: the app's side of desktop sign-in (2026-12-01)
+
+Run on macOS on Apple Silicon with unpackaged Electron 45.5.0, `@better-auth/electron` 1.7.29 and Node 24.22.3, by the session that wrote connect mode. Paths are inside the installed package's `dist/`. The gzip script is not kept in the repository.
+
+| Finding | Source | Status |
+|---|---|---|
+| The main-process client is `electronClient(options)` from `@better-auth/electron/client`, a Better Auth client plugin for `createAuthClient`. Its options: `protocol` (the scheme), `callbackPath` (default `/auth/callback`), `signInURL`, `clientID`, `storage`, `storagePrefix`, `cookiePrefix`, `channelPrefix`. It exports `electronClient`, `handleDeepLink` and `normalizeUserOutput` | `client.mjs:553-691` | Read here |
+| It stores two items, `better-auth.cookie` (JSON of each cookie's value and expiry) and `better-auth.local_cache`, each as base64 of `safeStorage.encryptString`, through `storage.getItem` and `setItem`, which it calls without `await`. With no secure storage it keeps them in memory | `client.mjs:525-551`, `:563-565` | Read here. Confirms the phase 3 row |
+| The app gets its session cookie from the `set-cookie` of `/electron/token`: the server calls `setSessionCookie` there, and the client's fetch hook parses `set-cookie` into its storage; `getCookie()` returns a cookie string from it | server `index.mjs:74-83`; `client.mjs:601-613`, `:631-651` | Read here; the `set-cookie` path ran in `connect.spec.ts` |
+| The client cannot load under Node: `import electron, { shell } from "electron"` fails with "Named export 'shell' not found", so no unit test could import a module that imports it | `client.mjs:13`; `node -e 'import("@better-auth/electron/client")'` | Ran it |
+| `requestAuth` calls `shell.openExternal` itself, outside the app's one allowlisted call | `client.mjs:149-173` | Read here |
+| `authenticate` takes the verifier for any state left in a global map, so a link from an earlier attempt still works after a new one, and it sends the exchange through better-fetch's default `globalThis.fetch`, which in the main process is Node's, with Node's own certificate list rather than the operating system's | `client.mjs:177-206`; `@better-fetch/fetch` `dist/index.js:292-294` | Read here |
+| `setupMain` (through `registerProtocolScheme`) calls `setAsDefaultProtocolClient` in every build, takes the single-instance lock itself, rewrites the default session's CSP, and adds `ipcMain` handlers with no check of the sender | `client.mjs:215-230`, `:255-299`, `:300-337`, `:341-391` | Read here |
+| So the app uses no code of the package. `apps/desktop/src/connect/client.ts` speaks the same wire format (the desktop query, `aios:/auth/callback#token=` with base64url JSON `{ identifier, state }`, the exchange body `{ token, state, code_verifier }` with `Origin: aios:/`), keeps one pending attempt, sends the exchange through `net.request` on the upstream session, and seals its one record with `safeStorage` in the package's storage format. Neither `@better-auth/electron` nor `better-auth` is a dependency of `apps/desktop` | the rows above | Decided from them |
+| `net.request` hands over a `content-encoding: gzip` body decoded, and keeps `content-encoding: gzip` and the compressed `content-length` in its headers. Through the handler the page read the body whole and once before any change, but saw `content-encoding: gzip`; the handler now drops both headers | spike script in the main process; `transport.spec.ts` | Ran it |
+| The real exchange against the built server, from the main process with `Origin: aios:/` and no cookie, answered 200 with the session cookie; that server has `aios:/` in `trustedOrigins` (desktop sign-in on) | `connect.spec.ts` | Ran it, over HTTP on `localhost`. Not run with the entry removed |
+
+Not run: the real `aios:` link from a system browser to the app (part of the acceptance run with the packaged build), an `https` server, Windows.
+
+### Task 10 spike: `pgDump` on a PGlite database the server holds open (2026-12-01)
+
+Run on macOS with PGlite 0.6.1, `@electric-sql/pglite-tools` 0.5.1 and Node 24.22.3, by the session that closed the single-engine test gaps. A throwaway Vitest file migrated an in-memory PGlite database, which leaves the session as `aios_embedded`, and called `pgDump({ pg, args: ["--data-only"] })` on that instance; it is not kept in the repository.
+
+| Finding | Source | Status |
+|---|---|---|
+| As `aios_embedded`, `pgDump` throws `current transaction is aborted, commands ignored until end of transaction block`, and every later query on the connection fails the same way until a `rollback` | the spike script | Ran it |
+| After `reset role`, `pgDump` returns the rows of every schema: `app`, Better Auth's `auth` and `public.aios_migrations`. The session is then the superuser | the spike script; `packages/core/src/testing/dump.test.ts` | Ran it |
+| `pgDump` adds `--inserts` and `-U postgres` itself, reads `search_path` before and sets it again after | `pglite-tools` `src/pg_dump.ts`, from the package's source map | Read here |
+| So `dumpSql` runs `reset role`, dumps, runs `rollback` when the dump throws, and sets `aios_embedded` again in a `finally`. After a dump, and after one that throws, a bare `select current_user` is `aios_embedded` | `dump.test.ts` | Ran it. Removing the reset, the `rollback` or the `finally` each fails a test there |
+| On PGlite the canary's dump holds the control string `CONTROLSHARED9b2c`. With the canary title planted in the shared note's title the test fails on `CANARYTITLE7f3a`, and with `dumpSql` returning an empty string it fails on the control string | `apps/server/src/http/canary.test.ts` | Ran it |
+| The browser tests pass with `E2E_PG_URL` set, and while they run the servers hold connections as `aios_app` and `aios_auth` to three `aios_test_` databases, which are gone afterwards | `pnpm --filter @aios/web e2e`; `pg_stat_activity` read during a run | Ran it, on macOS against `postgres:18` in a container |
+
+Not run: the CI workflow's new step, and `dumpSql` on a database near 1 GiB.
 
 ## Database
 

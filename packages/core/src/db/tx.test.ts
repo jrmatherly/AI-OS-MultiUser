@@ -37,7 +37,7 @@ forEachEngine(
       ).rejects.toThrow(/permission denied/);
     });
 
-    it("the three roles have no memberships", async () => {
+    it("the three roles have no memberships but PGlite's session role", async () => {
       const r = await asOwner(
         ctx.db,
         sql<{ role: string; member: string }>`
@@ -45,9 +45,17 @@ forEachEngine(
           join pg_roles r on r.oid = a.roleid
           join pg_roles m on m.oid = a.member
           where r.rolname in ('aios_owner', 'aios_auth', 'aios_app')
-             or m.rolname in ('aios_owner', 'aios_auth', 'aios_app')`,
+             or m.rolname in ('aios_owner', 'aios_auth', 'aios_app')
+          order by 1, 2`,
       );
-      expect(r.rows).toEqual([]);
+      expect(r.rows).toEqual(
+        ctx.db.engine === "pglite"
+          ? [
+              { role: "aios_app", member: "aios_embedded" },
+              { role: "aios_auth", member: "aios_embedded" },
+            ]
+          : [],
+      );
     });
 
     it("the transaction runs as aios_app", async () => {

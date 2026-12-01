@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { type Dialect, Kysely, PGliteDialect, PostgresDialect } from "kysely";
 import pg from "pg";
@@ -11,20 +12,24 @@ export type Db = {
   close(): Promise<void>;
 };
 
+/** PGlite's session role after migrating: aios_app and aios_auth, no superuser. */
+export const EMBEDDED_ROLE = "aios_embedded";
+
 /**
  * The query handles behind a `Db`. They live only in this WeakMap, so a caller
  * holding a `Db` has no property to reach them through.
  */
 type Handles = {
-  /** PostgreSQL: a pool of `aios_app`. PGlite: the one superuser connection. */
+  /** PostgreSQL: a pool of `aios_app`. PGlite: the one connection, as `EMBEDDED_ROLE` once migrated. */
   app: Kysely<AppSchema>;
   /** PostgreSQL: a pool of `aios_owner`, present when the owner URL is set. PGlite: the same connection as `app`. */
   owner?: Kysely<unknown>;
+  pglite?: PGlite;
 };
 
 const handles = new WeakMap<Db, Handles>();
 
-/** For `packages/core/src/db` only. The package entry points never export it. */
+/** For `packages/core/src/db` and `packages/core/src/testing` only. The package entry points never export it. */
 export function handlesOf(db: Db): Handles {
   const h = handles.get(db);
   if (h === undefined) throw new Error("Not an open database");
@@ -49,6 +54,12 @@ async function openPglite(config: Config): Promise<Db> {
   entry.users++;
   const { pglite } = entry;
   await pglite.waitReady;
+  // A fresh folder has no role yet; migrate makes it and sets it.
+  const role = await pglite.query("select 1 from pg_roles where rolname = $1", [
+    EMBEDDED_ROLE,
+  ]);
+  // This stops a mistake, not hostile code: `reset role` undoes it.
+  if (role.rows.length > 0) await pglite.exec(`set role ${EMBEDDED_ROLE}`);
   const app = new Kysely<AppSchema>({ dialect: new PGliteDialect({ pglite }) });
   let closed = false;
   const db: Db = {
@@ -62,8 +73,40 @@ async function openPglite(config: Config): Promise<Db> {
       await pglite.close();
     },
   };
-  handles.set(db, { app, owner: app as Kysely<unknown> });
+  handles.set(db, { app, owner: app as Kysely<unknown>, pglite });
   return db;
+}
+
+/** The PGlite data folder as a gzipped tar. A transaction still open is left out. */
+export async function dumpDatabase(db: Db): Promise<Uint8Array> {
+  const { pglite } = handlesOf(db);
+  if (pglite === undefined) throw new Error("dumpDatabase is for PGlite");
+  return new Uint8Array(await (await pglite.dumpDataDir("gzip")).arrayBuffer());
+}
+
+/** Unpacks `archive` into `dir`, which must be missing or empty, and checks it opens. */
+export async function restoreDatabase(
+  dir: string,
+  archive: Uint8Array,
+): Promise<void> {
+  const found = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  });
+  if (found.length > 0)
+    throw Object.assign(
+      new Error("restoreDatabase needs a missing or empty folder"),
+      { name: "DATA_EXISTS" },
+    );
+  const pglite = new PGlite(dir, { loadDataDir: new Blob([archive]) });
+  try {
+    const r = await pglite.query(
+      "select name from public.aios_migrations limit 1",
+    );
+    if (r.rows.length !== 1) throw new Error("the archive has no migrations");
+  } finally {
+    await pglite.close();
+  }
 }
 
 async function openPostgres(config: Config): Promise<Db> {

@@ -3,3 +3,8 @@ packages:
   - packages/skills
   - apps/server
   - apps/web
+  - apps/desktop
+
+allowBuilds:
+  # Its install script picks a 7-Zip binary for Squirrel.Windows, a target this app does not build.
+  electron-winstaller: false
