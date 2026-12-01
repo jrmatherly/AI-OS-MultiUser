@@ -1,0 +1,22 @@
+# The throwaway build scripts/rehearse-update.mjs updates from a local feed. Everything else is electron-builder.yml.
+extends: ./electron-builder.yml
+# Its own bundle, data folder, keychain entry and updater cache: the real app's are never touched.
+appId: net.matherly.aios-rehearsal
+productName: AIOS Rehearsal
+extraMetadata:
+  name: aios-rehearsal
+  productName: AIOS Rehearsal
+# The feed's address is sealed into the signed app, so the port is fixed. rehearse-update.mjs serves it.
+# A list, so it replaces the parent's entry: as a map it would be merged with the GitHub one, which electron-builder refuses.
+publish:
+  - provider: generic
+    url: http://127.0.0.1:47811
+# The aios: link scheme stays declared: an empty `protocols` here does not replace the parent's list (checked on
+# 2026-12-01: the built Info.plist still named it), and a packaged build claims the scheme when it starts anyway.
+mac:
+  # Nothing goes to Apple.
+  notarize: false
+  # The update is the zip; no disk image is needed.
+  target:
+    - target: zip
+      arch: arm64
