@@ -97,6 +97,39 @@ forEachServerEngine("the connector's write tools", (get) => {
     ).not.toContain("unwritten.md");
   });
 
+  it("update_note without the write scope is refused and leaves the note", async () => {
+    const r = await callTool(get(), aliceRead, "update_note", {
+      id: t1Note,
+      baseRevision: 1,
+      body: "unwritten",
+    });
+    expect(r.isError).toBe(true);
+    expect(r.text).toBe(
+      "This connection may not change notes. Reconnect and approve that permission.",
+    );
+    const note = await as(get().users.alice, (trx) =>
+      getNote(trx, get().users.alice.actor, t1Note),
+    );
+    expect(note.body).not.toBe("unwritten");
+  });
+
+  it("bob, a member and not an editor, cannot update an organization note", async () => {
+    const made = (
+      await create(aliceAll, { scope: "org", path: "bob-update.md" })
+    ).structured as { id: string };
+    const r = await callTool(get(), bobAll, "update_note", {
+      id: made.id,
+      baseRevision: 1,
+      body: "bob was here",
+    });
+    expect(r.isError).toBe(true);
+    expect(r.text).toBe("You may read this note but not change it.");
+    const note = await as(get().users.alice, (trx) =>
+      getNote(trx, get().users.alice.actor, made.id),
+    );
+    expect([note.revision, note.body]).toEqual([1, "text"]);
+  });
+
   it("bob, a member and not an editor, cannot create an organization note", async () => {
     const r = await create(bobAll, { scope: "org", path: "bob-org.md" });
     expect(r.isError).toBe(true);

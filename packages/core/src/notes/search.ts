@@ -35,14 +35,16 @@ type Row = {
 };
 
 /**
- * Org notes and the actor's teams' notes that match `query`, best first. The
- * scope filter is in the SQL, so it holds with row-level security bypassed.
+ * Org notes and the actor's teams' notes that match `query`, best first, from
+ * the given `scopes` only. The scope filter is in the SQL, so it holds with
+ * row-level security bypassed, and the limit counts only notes it lets through.
  */
 export async function searchShared(
   trx: Tx,
   actor: Actor,
   query: string,
   limit = 20,
+  scopes: readonly ("org" | "team")[] = ["org", "team"],
 ): Promise<SearchHit[]> {
   const q = queryOf(query);
   if (q === undefined) return [];
@@ -57,6 +59,7 @@ export async function searchShared(
       from app.notes
       where search @@ ${tsquery}
         and deleted_at is null
+        and scope = any(${scopes}::text[])
         and (scope = 'org'
           or (scope = 'team' and team_id = any(${actor.teamIds}::text[])))
       order by rank desc, id

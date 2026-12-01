@@ -484,6 +484,12 @@ export function createAuth(deps: {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        // Better Auth keeps the other sessions unless the body asks, so whoever
+        // knew the old password would stay signed in.
+        const revoke =
+          ctx.path === "/change-password"
+            ? { body: { revokeOtherSessions: true } }
+            : {};
         const wrongPassword = WRONG_PASSWORD[ctx.path];
         // A server-side call carries no request: acceptInviteWithPassword signs
         // in with the password it has just set, under the invitation's email.
@@ -507,7 +513,9 @@ export function createAuth(deps: {
           const [rule, id] =
             device === null ? [ACCOUNT, account] : [DEVICE, device];
           const count = await limits.consume(rule, id);
-          if (count <= rule.max) return { context: { attempt: { rule, id } } };
+          if (count <= rule.max) {
+            return { context: { attempt: { rule, id }, ...revoke } };
+          }
           if (count === rule.max + 1) {
             log?.(
               rule === ACCOUNT
@@ -557,7 +565,7 @@ export function createAuth(deps: {
           }
           return;
         }
-        if (ctx.path !== ROLE_CHANGE) return;
+        if (ctx.path !== ROLE_CHANGE) return { context: revoke };
         const { adapter } = ctx.context;
         const member = await adapter.findOne<{ role: string; userId: string }>({
           model: "member",

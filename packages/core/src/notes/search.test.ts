@@ -232,6 +232,16 @@ forEachEngine(
       expect(await count(Number.NaN)).toBe(20);
     });
 
+    it("a team-only search returns a team match that org matches outrank", async () => {
+      for (let i = 0; i < 3; i++) await create(org, "pumarift pumarift");
+      const t = await create(t1, "pumarift");
+      const top = (scopes?: ("org" | "team")[]) =>
+        as(alice, (trx) => searchShared(trx, alice, "pumarift", 2, scopes));
+      expect((await top()).map((h) => h.scope)).toEqual(["org", "org"]);
+      expect((await top(["team"])).map((h) => h.id)).toEqual([t.id]);
+      expect((await top(["org"])).map((h) => h.scope)).toEqual(["org", "org"]);
+    });
+
     describe("policy alone", () => {
       // aios_owner bypasses row-level security, so only the query's own scope
       // filter stands between these notes and the caller.
