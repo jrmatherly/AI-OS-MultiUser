@@ -16,6 +16,7 @@ import {
   writeSecrets,
 } from "../secrets.js";
 import {
+  nothingHere,
   placeRestore,
   planRecovery,
   planStart,
@@ -28,6 +29,20 @@ import {
 } from "./first-run.js";
 
 const kept = newSecrets();
+
+test("nothing is here only when both the notes and their keys are absent", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aios-nothing-"));
+  expect(nothingHere(dir)).toBe(true);
+  writeFileSync(join(dir, "secrets.bin"), "");
+  // Keys without notes is a first run that stopped, and starts as one.
+  expect(nothingHere(dir)).toBe(false);
+  mkdirSync(join(dir, "data"));
+  expect(nothingHere(dir)).toBe(false);
+  const other = mkdtempSync(join(tmpdir(), "aios-nothing-"));
+  mkdirSync(join(other, "data"));
+  // Notes without keys is the missing-keys page, never this one.
+  expect(nothingHere(other)).toBe(false);
+});
 
 test("with no secure storage nothing starts, whatever is on disk", () => {
   for (const dataExists of [true, false])

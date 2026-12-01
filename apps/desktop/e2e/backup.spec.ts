@@ -437,7 +437,13 @@ test("a text file is refused", async () => {
   const text = join(dir, "notes.txt");
   writeFileSync(text, "just some notes\n");
   const before = readdirSync(install("c")).sort();
-  await restoreFrom(running, await openSettings(running), OTHER_KEY, text);
+  // With text that is not a key either: the file is named first.
+  await restoreFrom(
+    running,
+    await openSettings(running),
+    `0${OTHER_KEY.slice(1)}`,
+    text,
+  );
   const shell = await windowAt(running, "app://shell");
   await expect(shell.getByRole("alert")).toHaveText(NOT_A_BACKUP);
   expect(readdirSync(install("c")).sort()).toEqual(before);

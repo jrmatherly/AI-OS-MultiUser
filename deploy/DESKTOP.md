@@ -9,7 +9,7 @@ Each statement says how it is known:
 - **run in CI**: a GitHub Actions job ran it. Nothing is marked so yet.
 - **read here**: read in the code or a file, not run.
 - **from** a named page: read in someone else's documentation, not run.
-- **acceptance run**: done by the owner on the signed 0.1.2, downloaded from the release into a clean macOS 27.2.1 virtual machine (Apple Silicon, UTM) on 2026-12-01, with the results read from files the machine wrote.
+- **acceptance run**: done by the owner on the signed 0.1.2, downloaded from the release into a clean macOS 27.2.1 virtual machine (Apple Silicon, UTM) on 2026-12-01, with the results read from files the machine wrote, from his screenshots and from what he reported seeing.
 - **not run**: nobody has done it yet.
 
 Nothing on this page was run on Windows.
@@ -18,7 +18,7 @@ Nothing on this page was run on Windows.
 
 The first launch asks "How do you want to use AIOS?" with two choices (checked here):
 
-- **On this computer only** (standalone). The app runs its own copy of the server and keeps the notes on this computer. "Your notes stay on this computer. Nothing is sent to a server." The choice saves the mode, writes `secrets.bin`, then starts the server, which makes `data/` and a local account, `local@standalone.invalid`. The app signs that account in by itself and opens the personal space: you type only a passphrase (checked here). Standalone has two kinds of notes, organization and personal. It has no teams: the local account is the only member, and the pages for members and teams are not shown, so no team note can be written (read here: `Shell.tsx`; acceptance run).
+- **On this computer only** (standalone). The app runs its own copy of the server and keeps the notes on this computer. "Your notes stay on this computer. Nothing is sent to a server." The choice saves the mode, writes `secrets.bin`, then starts the server, which makes `data/` and a local account, `local@standalone.invalid`. The app signs that account in by itself and opens the personal space: you type only a passphrase (checked here). Standalone has two kinds of notes, organization and personal. It has no teams: the local account is the only member, and the pages for members and teams are not shown, so no team note can be written (read here: `Shell.tsx` hides the pages, and `apps/server/src/standalone.ts` makes the one account; acceptance run).
 - **Connect to my organization's server** (connect mode). The app signs in through your browser and shows that server's notes. Your notes stay on the server. See "Connect mode" below.
 
 **The personal space starts locked at each launch**, in both modes. In standalone the session cookie is never saved, so every launch is a new session and opens on the unlock page (checked here). In connect mode the app asks the server to lock it before it opens the window (checked here; details below).

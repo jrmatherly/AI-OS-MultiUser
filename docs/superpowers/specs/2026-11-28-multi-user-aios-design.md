@@ -400,7 +400,7 @@ Not run yet:
 
 From phase 3's acceptance run (2026-12-01, not finished):
 
-Run on the signed and notarized 0.1.2. The suites ran on the build Mac at `11d2122`, which differs from the 0.1.2 tag by documents only. The app steps were done by the owner in a clean macOS 27.2.1 virtual machine on Apple Silicon, with the DMG downloaded from the public release in the guest's browser, and each result read from a file the guest wrote.
+Run on the signed and notarized 0.1.2. The suites ran on the build Mac at `11d2122`, which differs from the 0.1.2 tag by documents only. The app steps were done by the owner in a clean macOS 27.2.1 virtual machine on Apple Silicon, with the DMG downloaded from the public release in the guest's browser, and each result read from a file the guest wrote, from his screenshots or from what he reported seeing.
 
 - The suites, one at a time: lint and typecheck clean; core 452 passed and 1 skipped; server 1093 passed and 15 skipped; web 89; desktop 221; the web browser tests 102 passed and 4 skipped on PGlite and the same on PostgreSQL; the desktop browser tests 68. The skips: 12 mail tests and 4 Keycloak browser tests, whose services were not started here and which CI runs; 2 timing measurements that are off by default; and 2 that run on one engine only (a purge behind a held lock, and a check of the dump on the other engine).
 - The first server run failed: the PostgreSQL half of one file stopped with "remaining connection slots are reserved". It passed twice when run again. A sampled peak on a passing run was 69 connections of the container's 100, so the suite runs near that limit. Which files hold the connections is not found.
