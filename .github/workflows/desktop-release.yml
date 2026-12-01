@@ -70,14 +70,21 @@ jobs:
           codesign -dv --verbose=2 AIOS.app 2>&1 | grep '^Authority=Developer ID Application:'
           spctl --assess --type execute AIOS.app
           xcrun stapler validate AIOS.app
+      # A signed build refuses --check-only, so it is started as a person's first run. Nothing else starts the build
+      # that carries the hardened runtime before it reaches a person.
+      - name: The signed app starts and opens its database
+        if: runner.os == 'macOS'
+        run: pnpm --filter @aios/desktop check:packaged --first-run
 
       # Windows: not signed (the owner's decision for this phase).
       - name: Package
         if: runner.os == 'Windows'
         run: pnpm --filter @aios/desktop package
-      # Not on macOS: a signed build refuses --check-only. desktop.yml runs this check on the unsigned build of the same commit.
+      # --check-only on Windows alone: a signed build refuses it.
       - if: runner.os == 'Windows'
-        run: pnpm --filter @aios/desktop check:packaged
+        run: |
+          pnpm --filter @aios/desktop check:packaged
+          pnpm --filter @aios/desktop check:packaged --first-run
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

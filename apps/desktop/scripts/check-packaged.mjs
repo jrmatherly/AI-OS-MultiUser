@@ -1,6 +1,8 @@
 // Starts a packaged build in standalone on a fresh data folder, waits until the
 // window has loaded from the server, and fails when the line never comes or any of its processes listens on TCP.
-// Usage: node scripts/check-packaged.mjs [path to AIOS.app or AIOS.exe]
+// Usage: node scripts/check-packaged.mjs [--first-run] [path to AIOS.app or AIOS.exe]
+// --first-run starts the app as a person's first standalone run, with the real secure storage and no --check-only:
+// the only way to start a release-signed build, which refuses --check-only.
 import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
@@ -8,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -98,8 +101,10 @@ if (
   entry !== undefined &&
   realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url))
 ) {
+  const args = process.argv.slice(2);
+  const firstRun = args.includes("--first-run");
   const target = resolve(
-    process.argv[2] ??
+    args.find((a) => !a.startsWith("--")) ??
       (win
         ? "release/win-unpacked/AIOS.exe"
         : `release/mac-${process.arch}/AIOS.app`),
@@ -110,9 +115,17 @@ if (
   const userData = mkdtempSync(join(tmpdir(), "aios-check-packaged-"));
   const logFile = join(userData, "logs", "app.log");
 
-  const app = spawn(exe, [`--user-data-dir=${userData}`, "--check-only"], {
-    stdio: "ignore",
-  });
+  // The mode already chosen, so the app starts the server and does not stop at "How do you want to use AIOS?".
+  if (firstRun)
+    writeFileSync(
+      join(userData, "settings.json"),
+      JSON.stringify({ mode: "standalone" }),
+    );
+  const app = spawn(
+    exe,
+    [`--user-data-dir=${userData}`, ...(firstRun ? [] : ["--check-only"])],
+    { stdio: "ignore" },
+  );
   const exited = new Promise((r) => app.once("exit", r));
 
   let ready = false;
