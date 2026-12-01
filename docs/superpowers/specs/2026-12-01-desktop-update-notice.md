@@ -1,6 +1,6 @@
 # Desktop app: telling a person an update is there
 
-**Status:** requirements and the owner's decisions, 2026-12-01. Planned in `docs/superpowers/plans/2026-12-01-desktop-update-notice.md`. Not built.
+**Status:** requirements and the owner's decisions, 2026-12-01. Built on the branch `desktop-update-notice` from `docs/superpowers/plans/2026-12-01-desktop-update-notice.md`; `deploy/DESKTOP.md`, "The update notice", says what was run. Both rehearsal runs passed on 2026-12-01.
 
 **Why this exists.** The first real update (0.1.0 to 0.1.1, 2026-12-01) worked, and showed two gaps (`deploy/DESKTOP.md`, "Updates"):
 
@@ -41,7 +41,7 @@ Shown to the owner as a list of six assumptions with the question of what to bui
 - **The release-page link is wrong today**: it names the tag `v<version>`, and the tags are `desktop-v<version>` (checked with `gh api` on 2026-12-01: 404 against the release). The plan fixes it.
 - **A release with no notes** must still show a usable window, and the release workflow should refuse a tag whose version has no changelog entry.
 - **The app icon.** The About box and the Dock show Electron's default icon. The Dock badge sits on that icon, so the icon is chosen first. Chosen by the owner on 2026-12-01 after five rounds of options: a brain with an AI spark at its centre, inside two crossing orbits that carry three points for organization, team and personal knowledge (`apps/desktop/build/icon.svg`).
-- **Not run in phase 3, still open:** an update offered from a feed whose build another developer signed, or nobody, must be refused. The owner asked on 2026-12-01 for a rehearsal on this Mac (the plan's Task 6): a throwaway signed build updated from a local feed, once with a good update and once with one nobody signed. The "another developer" half stays open.
+- **Not run in phase 3, still open:** an update offered from a feed whose build another developer signed, or nobody, must be refused. The owner asked on 2026-12-01 for a rehearsal on this Mac (the plan's Task 6): a throwaway signed build updated from a local feed, once with a good update and once with one nobody signed. Run on 2026-12-01: the update nobody signed was not installed. The "another developer" half stays open.
 
 ## What exists today, to build on
 

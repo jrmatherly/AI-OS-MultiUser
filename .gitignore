@@ -28,3 +28,5 @@ deploy/backups/
 # The desktop app: its staged dependencies and its packaged builds.
 apps/desktop/stage/
 apps/desktop/release/
+# One version's notes, cut from apps/desktop/CHANGELOG.md for a build.
+apps/desktop/build/release-notes.md

@@ -1,5 +1,10 @@
 /// <reference lib="dom" />
-import type { RestoreResult, ShellState, UpdateState } from "../ipc.js";
+import type {
+  NoteBlock,
+  RestoreResult,
+  ShellState,
+  UpdateState,
+} from "../ipc.js";
 
 declare global {
   interface Window {
@@ -231,21 +236,59 @@ function renderConnector(box: HTMLElement, c: Connector, focus = false) {
 /** Shown first in settings: the app never restarts into an update on its own. */
 function updateParts(u: UpdateState): HTMLElement[] {
   const failed = () => say("That did not work. The log says why.", "alert");
-  return u.kind === "ready"
-    ? [
-        el("p", `Version ${u.version} is ready. Restart to install.`),
-        button("Restart and install", () =>
-          window.aiosShell.installUpdate().then((r) => {
-            if (r?.error === "BUSY") say(RESTORE_ERRORS.BUSY, "alert");
-          }, failed),
-        ),
-      ]
-    : [
-        el("p", `Version ${u.version} is available.`),
-        button("Open the release page", () =>
-          window.aiosShell.openReleasePage().catch(failed),
-        ),
-      ];
+  if (u.kind !== "available") {
+    const install = button("Restart and install", () =>
+      window.aiosShell.installUpdate().then((r) => {
+        if (r?.error === "BUSY") say(RESTORE_ERRORS.BUSY, "alert");
+      }, failed),
+    );
+    install.disabled = u.kind === "downloading";
+    return [
+      el(
+        "p",
+        u.kind === "ready"
+          ? `Version ${u.version} is ready. Restart to install.`
+          : `Version ${u.version} is downloading.`,
+      ),
+      install,
+    ];
+  }
+  return [
+    el("p", `Version ${u.version} is available.`),
+    button("Open the release page", () =>
+      window.aiosShell.openReleasePage().catch(failed),
+    ),
+  ];
+}
+
+/** Release notes are untrusted: every character goes through textContent, and only headings, items and bold are drawn. */
+function notesRegion(blocks: NoteBlock[]): HTMLElement {
+  const region = el("div", "", { className: "notes", tabIndex: 0 });
+  region.setAttribute("role", "region");
+  region.setAttribute("aria-label", "Release notes");
+  let list: HTMLUListElement | undefined;
+  for (const block of blocks) {
+    const node = el(
+      block.kind === "heading" ? "h3" : block.kind === "item" ? "li" : "p",
+      "",
+    );
+    node.append(
+      ...block.parts.map((part) =>
+        el(part.bold ? "strong" : "span", part.text),
+      ),
+    );
+    if (block.kind !== "item") {
+      list = undefined;
+      region.append(node);
+      continue;
+    }
+    if (list === undefined) {
+      list = el("ul", "");
+      region.append(list);
+    }
+    list.append(node);
+  }
+  return region;
 }
 
 const restoreButton = () =>
@@ -426,6 +469,25 @@ function render(state: ShellState) {
             : window.aiosShell.chooseBackupFolder,
         );
       }),
+    );
+  } else if (state.view === "update") {
+    heading = "Update available";
+    if (state.installFailed)
+      parts.push(
+        el(
+          "p",
+          `Version ${state.update.version} did not install the last time. The log says why.`,
+          { role: "alert" },
+        ),
+      );
+    parts.push(
+      ...updateParts(state.update),
+      " ",
+      button("Not now", () => window.aiosShell.back(), true),
+      el("h2", "What's new"),
+      state.blocks.length === 0
+        ? el("p", "No release notes came with this version.")
+        : notesRegion(state.blocks),
     );
   } else {
     heading = "Settings";

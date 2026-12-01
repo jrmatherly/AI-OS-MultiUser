@@ -67,7 +67,10 @@ export function menuTemplate(
   platform: NodeJS.Platform,
   packaged: boolean,
   settingsItem: MenuItemConstructorOptions,
+  updateItem?: MenuItemConstructorOptions,
 ): MenuItemConstructorOptions[] {
+  const own =
+    updateItem === undefined ? [settingsItem] : [updateItem, settingsItem];
   return [
     platform === "darwin"
       ? {
@@ -75,7 +78,7 @@ export function menuTemplate(
           submenu: [
             { role: "about" },
             { type: "separator" },
-            settingsItem,
+            ...own,
             { type: "separator" },
             { role: "hide" },
             { role: "hideOthers" },
@@ -84,7 +87,7 @@ export function menuTemplate(
             { role: "quit" },
           ],
         }
-      : { label: "File", submenu: [settingsItem, { role: "quit" }] },
+      : { label: "File", submenu: [...own, { role: "quit" }] },
     { role: "editMenu" },
     packaged
       ? {

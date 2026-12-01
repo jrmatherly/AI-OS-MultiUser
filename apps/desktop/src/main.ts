@@ -18,6 +18,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeImage,
   net,
   protocol,
   safeStorage,
@@ -57,6 +58,7 @@ import {
   type RestoreResult,
   restoreRefusal,
   type ShellState,
+  type UpdateState,
 } from "./ipc.js";
 import { trimLog } from "./log.js";
 import {
@@ -101,7 +103,12 @@ import {
 import { CookieJar } from "./transport/jar.js";
 import { socketName } from "./transport/socket.js";
 import {
+  notesBlocks,
+  opensByItself,
   startUpdates,
+  testUpdater,
+  titleWith,
+  UPDATE_MENU_LABEL,
   type Updater,
   type Updates,
   updatePlan,
@@ -191,6 +198,13 @@ function main() {
     open: (sealed) => safeStorage.decryptString(sealed),
   };
   let updates: Updates | undefined;
+  // The update window waits here until the notes window is open, so it never replaces first run or a sign-in.
+  let updateWanted = false;
+  let updateDecided: string | undefined;
+  // The version an install was refused for before this launch. Said once, in the update window.
+  const updateFailed = settings.updateFailed;
+  // On from the first update found until the app quits: an installed update restarts it.
+  let indicating = false;
   // Connect mode: the chosen server, its sign-in, and the browser's deadline.
   let server: string | undefined;
   let connect: Connect | undefined;
@@ -266,6 +280,56 @@ function main() {
   const shellSession = () => session.fromPartition("shell");
   const product = () => session.fromPartition("aios");
 
+  function setMenu() {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate(
+        menuTemplate(
+          process.platform,
+          app.isPackaged,
+          {
+            label: "Settings…",
+            accelerator: "CmdOrCtrl+,",
+            click: openSettings,
+          },
+          indicating
+            ? { label: UPDATE_MENU_LABEL, click: openUpdate }
+            : undefined,
+        ),
+      ),
+    );
+  }
+
+  /** The update indicator on one window: its title, and on Windows the taskbar's overlay. */
+  function indicate(win: BrowserWindow) {
+    win.setTitle(titleWith(win.getTitle(), true));
+    if (process.platform === "win32")
+      win.setOverlayIcon(
+        nativeImage.createFromPath(
+          join(import.meta.dirname, "shell", "update-dot.png"),
+        ),
+        "Update available",
+      );
+  }
+
+  /** Every window comes through here, so one opened later carries the indicator too. */
+  function watchTitle(win: BrowserWindow) {
+    win.on("page-title-updated", (e, title) => {
+      if (!indicating) return;
+      e.preventDefault();
+      win.setTitle(titleWith(title, true));
+    });
+    if (indicating) indicate(win);
+  }
+
+  /** The menu item, the Dock badge and the titles. Nothing turns it off. */
+  function showIndicator() {
+    if (indicating) return;
+    indicating = true;
+    setMenu();
+    app.dock?.setBadge("1");
+    for (const win of BrowserWindow.getAllWindows()) indicate(win);
+  }
+
   function shellWindow(): BrowserWindow {
     if (shellWin !== undefined && !shellWin.isDestroyed()) return shellWin;
     const win = new BrowserWindow({
@@ -282,12 +346,24 @@ function main() {
       },
     });
     hardenWindow(win, SHELL_ORIGIN);
+    watchTitle(win);
     win.on("closed", () => {
-      if (shellWin === win) shellWin = undefined;
+      if (shellWin !== win) return;
+      shellWin = undefined;
+      // Nothing is displayed any more: a later change must not redraw, and so reopen, what the person closed.
+      displayed = status;
     });
     win.loadURL(`${SHELL_ORIGIN}/`).catch(loadFailed);
     shellWin = win;
     return win;
+  }
+
+  /** Forgotten before it closes, so nothing in between can be sent to a window that is going away. */
+  function closeShell() {
+    const win = shellWin;
+    shellWin = undefined;
+    displayed = status;
+    win?.close();
   }
 
   /** Shows `state` in the shell window, opening it when needed. */
@@ -358,6 +434,7 @@ function main() {
       },
     });
     hardenWindow(win, APP_ORIGIN);
+    watchTitle(win);
     win.on("closed", () => {
       if (productWin === win) productWin = undefined;
     });
@@ -370,13 +447,15 @@ function main() {
       win.webContents.on("did-navigate-in-page", toSignIn);
     }
     productWin = win;
-    shellWin?.close();
+    if (displayed.view !== "update") closeShell();
     try {
       await win.loadURL(`${APP_ORIGIN}/personal`);
       log("window loaded");
     } catch (e) {
       loadFailed(e);
     }
+    // Not when a sign-in or a failed load took this window away while it loaded.
+    if (updateWanted && productWin === win && !win.isDestroyed()) openUpdate();
   }
 
   async function startServer(s: Secrets, dir: string) {
@@ -574,6 +653,61 @@ function main() {
       ...(update !== undefined && { update }),
     };
   };
+  const updateView = (update: UpdateState): ShellState => ({
+    view: "update",
+    update,
+    blocks: notesBlocks(update.notes),
+    installFailed: update.version === updateFailed,
+  });
+
+  /** The update window, with the state as it is now: one that waited may meet an update that became ready meanwhile. */
+  function openUpdate() {
+    const update = updates?.state();
+    if (update === undefined) return;
+    updateWanted = false;
+    display(updateView(update));
+    log(`update window: opened ${update.version}`);
+    if (
+      settings.updateShown === update.version &&
+      settings.updateFailed === undefined
+    )
+      return;
+    const { updateFailed: _, ...rest } = settings;
+    settings = { ...rest, updateShown: update.version };
+    try {
+      saveSettings(userData, settings);
+    } catch (e) {
+      // The window may open again at the next launch, and nothing else.
+      const err = e as NodeJS.ErrnoException;
+      log(`the shown update could not be saved: ${err.code ?? err.name}`);
+    }
+  }
+
+  function onUpdate(update: UpdateState, foundAtLaunch: boolean) {
+    showIndicator();
+    if (shellWin !== undefined && !shellWin.isDestroyed()) {
+      if (displayed.view === "settings") display(settingsView());
+      else if (displayed.view === "update") display(updateView(update));
+    }
+    if (updateDecided === update.version) return;
+    updateDecided = update.version;
+    if (
+      !opensByItself(
+        foundAtLaunch,
+        update.version,
+        settings.updateShown,
+        updateFailed,
+      )
+    ) {
+      log(
+        `update window: not opened for ${update.version}: ${foundAtLaunch ? "already shown" : "found by a later check"}`,
+      );
+      return;
+    }
+    if (productWin !== undefined && !productWin.isDestroyed()) openUpdate();
+    else updateWanted = true;
+  }
+
   const keyOf = (s: Secrets) => Buffer.from(s.backupKey, "base64");
 
   /** The key, for as long as the person has not confirmed they saved it. */
@@ -923,6 +1057,7 @@ function main() {
   });
   serve("shell:install-update", async () => {
     if (starting || restoring) return { error: "BUSY" };
+    log("update install asked");
     await updates?.install(async () => {
       await shutDown();
       // A page that holds its unload must not keep the restart from happening.
@@ -934,11 +1069,18 @@ function main() {
     if (u?.kind === "available") await openExternal(u.url);
   });
   serve("shell:back", () => {
-    if (displayed.view !== "settings") return;
+    if (displayed.view !== "settings" && displayed.view !== "update") return;
     if (productWin !== undefined && !productWin.isDestroyed()) {
-      shellWin?.close();
+      closeShell();
       if (!background) productWin.focus();
-    } else display(status);
+    } else if (upstream !== undefined)
+      // The notes window was closed while the server runs: bring it back, as the Dock icon does. It opens before
+      // the shell closes, so some window is always open.
+      void openProduct().then((opened) => {
+        if (opened) closeShell();
+        else display(status);
+      });
+    else display(status);
   });
   serve("app:take-backup-key", takeBackupKey);
   serve("app:backup-key-seen", backupKeySeen);
@@ -1045,41 +1187,46 @@ function main() {
       },
     );
 
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate(
-        menuTemplate(process.platform, app.isPackaged, {
-          label: "Settings…",
-          accelerator: "CmdOrCtrl+,",
-          click: openSettings,
-        }),
-      ),
-    );
+    setMenu();
 
     // Never in --check-only: that run must not reach GitHub or change the app.
+    const fake = testUpdater(app.isPackaged, process.env);
     updates = startUpdates(
       checkOnly
         ? "off"
-        : updatePlan(
-            process.platform,
-            app.isPackaged,
-            // Windows ignores the signature, so it never pays for a PowerShell start here.
-            process.platform === "darwin" && app.isPackaged
-              ? signature()
-              : "unknown",
-          ),
-      (): Updater =>
-        (
-          createRequire(import.meta.url)(
-            "electron-updater",
-          ) as typeof import("electron-updater")
-        ).autoUpdater,
+        : (fake?.plan ??
+            updatePlan(
+              process.platform,
+              app.isPackaged,
+              // Windows ignores the signature, so it never pays for a PowerShell start here.
+              process.platform === "darwin" && app.isPackaged
+                ? signature()
+                : "unknown",
+            )),
+      fake?.make ??
+        ((): Updater =>
+          (
+            createRequire(import.meta.url)(
+              "electron-updater",
+            ) as typeof import("electron-updater")
+          ).autoUpdater),
       {
         log,
-        onChange: () => {
-          if (displayed.view === "settings") display(settingsView());
-        },
+        onChange: onUpdate,
         // The server is stopped: start again on this version rather than sit with nothing running.
         installFailed: () => {
+          // The next launch opens the update window to say so: otherwise the person only sees the app come back.
+          const version = updates?.state()?.version;
+          if (version !== undefined)
+            try {
+              settings = { ...settings, updateFailed: version };
+              saveSettings(userData, settings);
+            } catch (e) {
+              const err = e as NodeJS.ErrnoException;
+              log(
+                `the failed install could not be noted: ${err.code ?? err.name}`,
+              );
+            }
           app.relaunch();
           app.exit(0);
         },

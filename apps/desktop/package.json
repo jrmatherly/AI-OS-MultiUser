@@ -17,7 +17,9 @@
     "package": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --publish never -c.mac.identity=null",
     "package:signed": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --publish never",
     "check:packaged": "node scripts/check-packaged.mjs",
-    "checksums": "node scripts/checksums.mjs"
+    "checksums": "node scripts/checksums.mjs",
+    "release-notes": "node scripts/release-notes.mjs",
+    "rehearse:update": "node scripts/rehearse-update.mjs"
   },
   "dependencies": {
     "@aios/core": "workspace:*",

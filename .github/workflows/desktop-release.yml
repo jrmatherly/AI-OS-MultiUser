@@ -38,6 +38,10 @@ jobs:
       # The app's version is package.json's: a tag that names another version would publish the wrong number.
       - name: The tag matches the app's version
         run: test "$GITHUB_REF_NAME" = "desktop-v$(node -p "require('./apps/desktop/package.json').version")"
+      # Before anything is built or signed. It also leaves build/release-notes.md, which electron-builder puts into
+      # latest*.yml: the app's update window shows that text.
+      - name: The version has release notes
+        run: node apps/desktop/scripts/release-notes.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @aios/desktop exec electron --version
 
@@ -118,6 +122,7 @@ jobs:
           path: apps/desktop/release
           merge-multiple: true
       - run: node apps/desktop/scripts/checksums.mjs
+      - run: node apps/desktop/scripts/release-notes.mjs
       # A draft: nothing is public, and no app sees an update, until the owner publishes it.
       - name: Create the draft release
         working-directory: apps/desktop/release
@@ -125,6 +130,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
+            cat ../build/release-notes.md
+            echo
             echo "macOS (Apple Silicon): signed with a Developer ID and notarized."
             echo "Windows (x64): not signed. Check the installer against this line before running it:"
             echo
