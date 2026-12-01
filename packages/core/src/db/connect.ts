@@ -29,7 +29,7 @@ type Handles = {
 
 const handles = new WeakMap<Db, Handles>();
 
-/** For `packages/core/src/db` only. The package entry points never export it. */
+/** For `packages/core/src/db` and `packages/core/src/testing` only. The package entry points never export it. */
 export function handlesOf(db: Db): Handles {
   const h = handles.get(db);
   if (h === undefined) throw new Error("Not an open database");

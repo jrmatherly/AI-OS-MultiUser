@@ -100,6 +100,8 @@ jobs:
           E2E_OIDC_ISSUER: http://127.0.0.1:8180/realms/aios
       # E2E_ENGINE makes global-setup fail if E2E_PG_URL goes missing, instead of running on PGlite again.
       - name: Browser tests on PostgreSQL
+        # Runs after a failed PGlite run too, so the job always reports PostgreSQL.
+        if: ${{ !cancelled() }}
         run: pnpm --filter @aios/web e2e
         env:
           E2E_OIDC_ISSUER: http://127.0.0.1:8180/realms/aios

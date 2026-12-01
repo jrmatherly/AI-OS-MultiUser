@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTestDatabase, type TestDatabase } from "@aios/core/testing";
+import { enginePlan } from "./engine";
 import { BOOTSTRAP_ADMIN, seed } from "./seed";
 
 export const PORTS = {
@@ -161,13 +162,8 @@ async function databases(dir: string): Promise<{
   dbs: Record<"main" | "mailFails" | "bootstrap", DbEnv>;
   drop(): Promise<void>;
 }> {
-  const superUrl = process.env.E2E_PG_URL;
-  if (process.env.E2E_ENGINE === "postgres" && !superUrl) {
-    throw new Error(
-      "E2E_ENGINE is postgres but E2E_PG_URL is unset: set E2E_PG_URL to a superuser URL",
-    );
-  }
-  if (!superUrl) {
+  const plan = enginePlan(process.env);
+  if (plan.engine === "pglite") {
     await seed(dir);
     // PGlite opens a directory from one process only, so the second server gets a copy.
     await cp(join(dir, "db"), join(dir, "db-mail-fails"), { recursive: true });
@@ -186,7 +182,7 @@ async function databases(dir: string): Promise<{
   };
   try {
     const one = async () => {
-      const t = await createTestDatabase(superUrl);
+      const t = await createTestDatabase(plan.superUrl);
       made.push(t);
       return t.config;
     };
@@ -221,17 +217,34 @@ export default async function globalSetup() {
   const dir = await mkdtemp(join(tmpdir(), "aios-e2e-"));
   const { dbs, drop } = await databases(dir);
 
-  let main = await start("main", PORTS.main, dir, dbs.main, mainEnv);
-  const others = await Promise.all([
-    start("mail-fails", PORTS.mailFails, dir, dbs.mailFails, {
-      SMTP_URL: "smtp://127.0.0.1:1",
-      SMTP_FROM: "aios@example.com",
-    }),
-    start("bootstrap", PORTS.bootstrap, dir, dbs.bootstrap, {
-      BOOTSTRAP_ADMIN_EMAIL: BOOTSTRAP_ADMIN.email,
-      BOOTSTRAP_ADMIN_PASSWORD: BOOTSTRAP_ADMIN.password,
-    }),
-  ]);
+  // Every server that started, main first, so a failed start can stop the rest.
+  const up: Server[] = [];
+  const run = async (...args: Parameters<typeof start>) => {
+    const s = await start(...args);
+    up.push(s);
+    return s;
+  };
+  let main: Server;
+  try {
+    main = await run("main", PORTS.main, dir, dbs.main, mainEnv);
+    const settled = await Promise.allSettled([
+      run("mail-fails", PORTS.mailFails, dir, dbs.mailFails, {
+        SMTP_URL: "smtp://127.0.0.1:1",
+        SMTP_FROM: "aios@example.com",
+      }),
+      run("bootstrap", PORTS.bootstrap, dir, dbs.bootstrap, {
+        BOOTSTRAP_ADMIN_EMAIL: BOOTSTRAP_ADMIN.email,
+        BOOTSTRAP_ADMIN_PASSWORD: BOOTSTRAP_ADMIN.password,
+      }),
+    ]);
+    for (const r of settled) if (r.status === "rejected") throw r.reason;
+  } catch (e) {
+    // Playwright runs no teardown when the set-up throws, and a server left running holds its port.
+    await Promise.all(up.map((s) => s.stop()));
+    await drop();
+    throw e;
+  }
+  const others = up.slice(1);
 
   // restartServer() in a worker posts here: the servers belong to this process.
   const control = createServer((req, res) => {
