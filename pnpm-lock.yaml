@@ -207,8 +207,8 @@ importers:
         specifier: workspace:*
         version: link:../server
       '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
+        specifier: 0.6.1
+        version: 0.6.1
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.23)
@@ -324,8 +324,8 @@ importers:
   packages/core:
     dependencies:
       '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
+        specifier: 0.6.1
+        version: 0.6.1
       fflate:
         specifier: 0.8.3
         version: 0.8.3
@@ -538,8 +538,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@electric-sql/pglite@0.6.0':
-    resolution: {integrity: sha512-g3tAPFjRLEdN1g5FvawTl4ETo9LtmVwBRUJYnH6Erl6mhlKFRGB2mYhPABffIuXMYxki64mX0Al8U4UFUhuYDQ==}
+  '@electric-sql/pglite@0.6.1':
+    resolution: {integrity: sha512-vdKk6mgzw8uqouCyPa20eNhPafF1OI5LXTvdWBj2plJhDHT2j5ohDdVdZUClJrWwU5MZZB018z68qZec/JmjRw==}
 
   '@electron-internal/extract-zip@1.0.10':
     resolution: {integrity: sha512-3ZpfrVbqRKZ1/K0BjUfziapy3aZQzDeJX70SbsO8tc+gGlzJYnFAgZGE8LtxMV19RsoF8+Uwvd04FtIiMD4KyA==}
@@ -2685,7 +2685,7 @@ snapshots:
   '@biomejs/cli-win32-x64@2.6.9':
     optional: true
 
-  '@electric-sql/pglite@0.6.0': {}
+  '@electric-sql/pglite@0.6.1': {}
 
   '@electron-internal/extract-zip@1.0.10': {}
 

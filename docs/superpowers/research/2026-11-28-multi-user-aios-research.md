@@ -205,13 +205,13 @@ Done before the phase 3 plan was written. The labels are those of the phase 2 se
 | `safeStorage` on Windows does not protect a value from other programs of the same user. On macOS an unsigned or ad-hoc signed build gets inconsistent `safeStorage` and no automatic update | Electron `docs/api/safe-storage.md`, Electron code-signing page | Read |
 | First run needs no change to `bootstrap.ts`. A standalone entry point calls `prepareBootstrap`, keeps the returned token in the process and calls the exported `completeWithToken` itself. `main()` cannot be reused, because it listens on TCP | `apps/server/src/auth/bootstrap.ts`, `apps/server/src/main.ts` | Reported |
 | On PGlite, Better Auth runs on the same superuser connection as the application, through the public `authDialect` field. The guard the design names, an unexported query handle, does not cover it | `packages/core/src/db/connect.ts:56` | Read here |
-| After one `set role` to a role that is not a superuser and is a member of `aios_app` and `aios_auth`, a bare query sees 0 rows, auth tables still read, `set local role aios_app` still works and schema changes are refused. `reset role` undoes it, so it stops a mistake and not hostile code | `pglite-role.mjs`, PGlite 0.6.0, a toy table | Ran it, twice. Not run against the real migrations |
+| After one `set role` to a role that is not a superuser and is a member of `aios_app` and `aios_auth`, a bare query sees 0 rows, auth tables still read, `set local role aios_app` still works and schema changes are refused. `reset role` undoes it, so it stops a mistake and not hostile code | `pglite-role.mjs`, PGlite 0.6.0, a toy table; then `packages/core/src/db/session-role.test.ts`, `catalogSuite` and `rlsSuite` on PGlite 0.6.1 | Ran it, twice. Ran against the real migrations in Task 2 (2026-12-01): the server suite passed with Better Auth under the role, and a folder migrated with rows on 0.6.0 before the change opened as `aios_embedded`, migrated again and read its rows back |
 
 ### The local database
 
 | Finding | Source | Status |
 |---|---|---|
-| The repository pins PGlite 0.6.0. 0.6.1 came out on 2026-11-27 and fixes `syncToFs()` resolving early | `packages/core/package.json`, `npm view`, the changelog | Ran it; the changelog is read |
+| The repository pinned PGlite 0.6.0 and moved to 0.6.1 in Task 2. 0.6.1 came out on 2026-11-27 and fixes `syncToFs()` resolving early | `packages/core/package.json`, `npm view`, the changelog | Ran it; the changelog is read. On 0.6.1, `check:packaged` passed on a fresh packaged build |
 | The upstream change that recovered a corrupt write-ahead log, pull request 994, was closed unmerged on 2026-05-25. | `gh api repos/electric-sql/pglite/pulls/994` | Ran it, twice |
 | An open upstream issue (1107) says PGlite starts with fsync off and its Node file system never syncs to the host | github.com/electric-sql/pglite | Reported. Power loss is still not tested |
 | `dumpDataDir('gzip')` then `loadDataDir` into a fresh folder returns every row, also after a reopen. `pgDump` from `@electric-sql/pglite-tools` 0.5.0 replays into a fresh folder with the same rows | `pglite-backup.mjs` | Ran it, twice |
@@ -226,10 +226,9 @@ Tests that run on one engine today:
 |---|---|---|
 | `apps/server/src/http/canary.test.ts` | PostgreSQL, needs `pg_dump` | Search a `pgDump` or a data-folder archive on PGlite |
 | Every Playwright spec, `xss.spec.ts` included | PGlite, Chromium | A second run with `DATABASE_URL` set |
-| "an aios_app query outside a transaction sees 0 rows", `packages/core/src/testing/suites.ts:153` | PostgreSQL | The session role above, then remove the skip |
 | Lock-wait tests in `purge.test.ts`, `transfer.test.ts` and `personal-recovery.test.ts` | PostgreSQL | Does not apply: one connection cannot wait on itself |
 
-The list is reported from one researcher's read, apart from the `suites.ts` skip, which was read here.
+The list is reported from one researcher's read. The `suites.ts` skip it also held was removed in Task 2.
 
 ### Packaging, updates and signing
 
@@ -275,7 +274,6 @@ Not run, and what would settle each:
 - Anything on Windows: the pipe's access list in practice, a pipe name taken first by another program, the deep link, the installer.
 - Another macOS account against the 0700 folder.
 - A packaged build's default save dialog for a download, and a packaged build signed with a Developer ID.
-- The session role against the real migrations. Run `catalogSuite` with it.
 - Rate limits when no client address exists, as over a socket.
 - Power loss.
 

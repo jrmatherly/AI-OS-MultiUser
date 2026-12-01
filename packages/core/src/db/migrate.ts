@@ -1,7 +1,7 @@
 import { Kysely, sql, type Transaction } from "kysely";
 import type { Config } from "../config/config.js";
 import { ConfigError } from "../config/env.js";
-import { type Db, handlesOf, openDatabase } from "./connect.js";
+import { type Db, EMBEDDED_ROLE, handlesOf, openDatabase } from "./connect.js";
 import * as schemas from "./migrations/0001_schemas.js";
 import * as notes from "./migrations/0002_notes.js";
 import * as bootstrapState from "./migrations/0003_bootstrap_state.js";
@@ -42,6 +42,8 @@ export async function migrate(
     const { owner } = handlesOf(db);
     if (owner === undefined) throw new ConfigError("Set MIGRATE_DATABASE_URL");
     await owner.connection().execute(async (conn) => {
+      // A reopened PGlite folder starts as EMBEDDED_ROLE, and migrating needs the superuser.
+      if (db.engine === "pglite") await sql`reset role`.execute(conn);
       // A session lock, so a second migrate waits for the whole run, auth migrations included.
       await sql`select pg_advisory_lock(${LOCK_KEY})`.execute(conn);
       try {
@@ -58,6 +60,7 @@ export async function migrate(
         await sql`grant select on public.aios_migrations to aios_app`.execute(
           conn,
         );
+        if (db.engine === "pglite") await restrictSession(conn);
       } finally {
         await sql`select pg_advisory_unlock(${LOCK_KEY})`.execute(conn);
       }
@@ -65,6 +68,19 @@ export async function migrate(
   } finally {
     await db.close();
   }
+}
+
+/** Not a numbered migration: creating a role needs the superuser, and every migration after 0001 runs as aios_owner. */
+async function restrictSession(conn: Kysely<unknown>): Promise<void> {
+  const role = sql.raw(EMBEDDED_ROLE);
+  await sql`
+    do $$ begin
+      if not exists (select from pg_roles where rolname = '${role}') then
+        create role ${role} nologin nosuperuser nobypassrls in role aios_app, aios_auth;
+      end if;
+    end $$`.execute(conn);
+  // This stops a mistake, not hostile code: `reset role` undoes it.
+  await sql`set role ${role}`.execute(conn);
 }
 
 async function apply(

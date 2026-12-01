@@ -11,12 +11,15 @@ export type Db = {
   close(): Promise<void>;
 };
 
+/** PGlite's session role after migrating: aios_app and aios_auth, no superuser. */
+export const EMBEDDED_ROLE = "aios_embedded";
+
 /**
  * The query handles behind a `Db`. They live only in this WeakMap, so a caller
  * holding a `Db` has no property to reach them through.
  */
 type Handles = {
-  /** PostgreSQL: a pool of `aios_app`. PGlite: the one superuser connection. */
+  /** PostgreSQL: a pool of `aios_app`. PGlite: the one connection, as `EMBEDDED_ROLE` once migrated. */
   app: Kysely<AppSchema>;
   /** PostgreSQL: a pool of `aios_owner`, present when the owner URL is set. PGlite: the same connection as `app`. */
   owner?: Kysely<unknown>;
@@ -49,6 +52,12 @@ async function openPglite(config: Config): Promise<Db> {
   entry.users++;
   const { pglite } = entry;
   await pglite.waitReady;
+  // A fresh folder has no role yet; migrate makes it and sets it.
+  const role = await pglite.query("select 1 from pg_roles where rolname = $1", [
+    EMBEDDED_ROLE,
+  ]);
+  // This stops a mistake, not hostile code: `reset role` undoes it.
+  if (role.rows.length > 0) await pglite.exec(`set role ${EMBEDDED_ROLE}`);
   const app = new Kysely<AppSchema>({ dialect: new PGliteDialect({ pglite }) });
   let closed = false;
   const db: Db = {

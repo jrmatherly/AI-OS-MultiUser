@@ -1,6 +1,6 @@
 // So server tests build zips with the one zip library, which core owns.
 export { strToU8, zipSync } from "fflate";
-export { asOwner, asRawApp, sql, withOwnerTx } from "../db/tx.js";
+export { asBareApp, asOwner, asRawApp, sql, withOwnerTx } from "../db/tx.js";
 export { type EngineCtx, forEachEngine, stubAuthTables } from "./engines.js";
 export { TEST_ENV, testEnv } from "./env.js";
 export { catalogSuite, type RlsSeed, rlsSuite } from "./suites.js";

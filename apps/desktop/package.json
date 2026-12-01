@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@aios/server": "workspace:*",
-    "@electric-sql/pglite": "0.6.0",
+    "@electric-sql/pglite": "0.6.1",
     "@hono/node-server": "2.1.11",
     "hono": "4.13.23"
   },
