@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>AIOS</title>
+  <!-- The macOS app-icon grid: an 824 px rounded square centred on a clear 1024 px canvas. -->
+  <g transform="translate(100 100) scale(8.24)">
+    <rect width="100" height="100" rx="22.4" fill="#101828"/>
+    <!-- Two orbits, and on them the three kinds of knowledge: organization, team, personal. -->
+    <ellipse cx="50" cy="52" rx="38" ry="15" fill="none" stroke="#3b5bdb" stroke-width="5" transform="rotate(-28 50 52)"/>
+    <ellipse cx="50" cy="52" rx="38" ry="15" fill="none" stroke="#3b5bdb" stroke-width="5" transform="rotate(28 50 52)"/>
+    <circle cx="50" cy="52" r="22" fill="#101828"/>
+    <g transform="translate(50 52) scale(0.58) translate(-50 -49)">
+      <path d="M48 21C40 15 29 19 27 28C19 30 15 39 20 46C14 52 16 62 24 65C24 75 36 82 48 77Z" fill="#ffffff"/>
+      <path d="M52 21C60 15 71 19 73 28C81 30 85 39 80 46C86 52 84 62 76 65C76 75 64 82 52 77Z" fill="#bfdbfe"/>
+      <path d="M48 37C41 37 37 33 36 28M48 57C40 57 35 61 34 67M52 45C60 45 65 41 66 35M52 65C59 65 63 68 65 72" fill="none" stroke="#101828" stroke-width="4" stroke-linecap="round"/>
+      <path d="M50 29C51.5 42 56 47 69 49C56 51 51.5 56 50 69C48.5 56 44 51 31 49C44 47 48.5 42 50 29Z" fill="#fbbf24" stroke="#101828" stroke-width="4" stroke-linejoin="round"/>
+    </g>
+    <circle cx="83.6" cy="34.2" r="8" fill="#f59e0b"/>
+    <circle cx="16.4" cy="69.8" r="8" fill="#22c55e"/>
+    <circle cx="83.6" cy="69.8" r="8" fill="#a855f7"/>
+  </g>
+</svg>

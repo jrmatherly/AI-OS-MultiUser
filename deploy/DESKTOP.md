@@ -87,6 +87,8 @@ pnpm --filter @aios/desktop checksums                 # writes release/SHA256SUM
 pnpm --filter @aios/desktop package:dir               # the .app alone, no installer
 ```
 
+The app's icon is drawn in `apps/desktop/build/icon.svg`. `node scripts/icon.mjs` renders it to `build/icon.png`, and electron-builder makes the macOS and Windows icon files from that PNG at packaging time (checked here on 2026-12-01: an unsigned build's `Contents/Resources/icon.icns` shows the drawing; the Windows file and the Dock of a signed build are not checked yet). Both files are committed, so packaging needs no browser.
+
 `package` never publishes: the script itself passes `--publish never`. So does `package:signed`, which the release workflow runs: it differs only in leaving out `-c.mac.identity=null`, so electron-builder signs with the certificate in `CSC_LINK`. Do not run `package:signed` on your own Mac unless you mean to sign with a certificate from your keychain. The flag is in the script because a `--` is easy to get wrong: `pnpm … package -- --publish never` passes the `--` on, and electron-builder then reads `--publish never` as plain words (checked here: electron-builder 26.18.0's own argument parser gives `publish` undefined with the `--`, `never` without it). On CI, with the option lost, electron-builder would try to publish to GitHub (read here: `PublishManager.js` picks `onTagOrDraft` when it detects CI).
 
 Run on this Mac on 2026-12-01, unsigned. The Windows steps run in CI (section 4).

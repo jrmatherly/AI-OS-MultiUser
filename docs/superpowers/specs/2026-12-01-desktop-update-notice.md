@@ -36,7 +36,7 @@
 - **Log lines for the silent states**: a check that finds nothing, an update found, a download started. Then a miss and a stall no longer look alike.
 - **Release notes are untrusted text.** They are shown as text, never as markup the window would run, even though they come from this project's own release.
 - **A release with no notes** must still show a usable window, and the release workflow should refuse a tag whose version has no changelog entry.
-- **The app icon.** The About box and the Dock show Electron's default icon. The Dock badge sits on that icon, so the icon is chosen first. Five options were shown to the owner on 2026-12-01 (Scopes, Locked note, Monogram, Constellation, Prompt); none is chosen yet.
+- **The app icon.** The About box and the Dock show Electron's default icon. The Dock badge sits on that icon, so the icon is chosen first. Chosen by the owner on 2026-12-01 after five rounds of options: a brain with an AI spark at its centre, inside two crossing orbits that carry three points for organization, team and personal knowledge (`apps/desktop/build/icon.svg`).
 - **Not run in phase 3, still open:** an update offered from a feed whose build another developer signed, or nobody, must be refused.
 
 ## What exists today, to build on
