@@ -84,9 +84,12 @@ const DESKTOP_PATHS = [
 ];
 // The plugin issues a code after any sign-in that carries one of these.
 const DESKTOP_CLIENT_ID = "electron";
-// Empty is absent: every sign-in answers with this cookie cleared.
-const TRANSFER_COOKIE =
-  /(?:^|;)\s*(?:__Secure-)?better-auth\.transfer_token=[^;\s]/;
+// The names the plugin reads (no cookiePrefix is set here). getCookie treats
+// an empty value as absent: every sign-in answers with this cookie cleared.
+const TRANSFER_COOKIES = [
+  "better-auth.transfer_token",
+  "__Secure-better-auth.transfer_token",
+];
 // With aios:/ trusted, Better Auth would redirect a reset or verify token into whatever program holds the scheme.
 const REDIRECT_FIELDS = [
   "callbackURL",
@@ -529,7 +532,8 @@ export function createAuth(deps: {
           ctx.path !== DESKTOP_APPROVE &&
           ctx.path !== DESKTOP_EXCHANGE &&
           ([ctx.query?.client_id].flat().includes(DESKTOP_CLIENT_ID) ||
-            TRANSFER_COOKIE.test(ctx.request?.headers.get("cookie") ?? ""))
+            (ctx.request !== undefined &&
+              TRANSFER_COOKIES.some((name) => ctx.getCookie(name))))
         ) {
           throw APIError.from("BAD_REQUEST", {
             code: "DESKTOP_APPROVAL_REQUIRED",

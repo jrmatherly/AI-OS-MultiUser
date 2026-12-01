@@ -177,13 +177,15 @@ PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`
 
 ## Desktop app sign-in
 
-The desktop app signs in to this server through the person's browser. It opens `/sign-in` with its own request in the address. After the person signs in, with a password or single sign-on, the browser shows `/desktop-approve`: it names the signed-in account, says the app's personal space starts locked, and has Approve and Cancel. Only Approve gives the app anything: a one-time code that the page hands to the app as an `aios:/auth/callback` link. The app exchanges the code for a session of its own, separate from the browser's. Every desktop sign-in shows this page, also when the browser is already signed in. (Checked here: `apps/server/src/auth/desktop.test.ts` and `apps/web/e2e/desktop-sign-in.spec.ts`.)
+The desktop app signs in to this server through the person's browser. It opens `/sign-in` with its own request in the address. After the person signs in, with a password or single sign-on, the browser shows `/desktop-approve`: it names the signed-in account, says the app's personal space starts locked, and has Approve and Cancel. Only Approve gives the app anything: a one-time code that the page hands to the app as an `aios:/auth/callback` link. The app exchanges the code for a session of its own, separate from the browser's. Every desktop sign-in shows this page, also when the browser is already signed in. (Checked here: `apps/server/src/auth/desktop.test.ts` for the server, `apps/web/e2e/desktop-sign-in.spec.ts` for the page.)
 
-- The server refuses the app's request on every sign-in route except the approval itself, so no other route gives the app a session. A person who is not a member, is removed or must change their password cannot approve.
-- Removing a member ends the app's session as it ends the browser's.
-- Each approval writes a `desktop.approved` audit entry, and the app's session writes a sign-in entry with method `desktop`.
-- `AUTH_DESKTOP_SIGN_IN=false` turns it off: both routes answer `404`. `compose.yaml` does not pass this variable today, so add `AUTH_DESKTOP_SIGN_IN: "false"` to the app's `environment` there to set it. The standalone desktop app turns it off for its own embedded server.
-- Approvals and exchanges are each limited to 60 a minute from one client address.
+- The server refuses the app's request on every Better Auth route except the approval and the exchange, so no other route gives the app a session. A person who is not a member, is banned or must change their password cannot approve. (Checked here: `desktop.test.ts`.)
+- Removing a member ends the app's session as it ends the browser's. (Checked here: `desktop.test.ts`.)
+- Each approval writes a `desktop.approved` audit entry, and the app's session writes a sign-in entry with method `desktop`. (Checked here: `desktop.test.ts`.)
+- `AUTH_DESKTOP_SIGN_IN=false` turns it off: both routes answer `404`. (Checked here: `desktop.test.ts`.)
+- `compose.yaml` does not pass this variable today, so add `AUTH_DESKTOP_SIGN_IN: "false"` to the app's `environment` there to set it. (Read from `compose.yaml`.)
+- The standalone desktop app turns it off for its own embedded server. (Read from `apps/desktop/src/standalone/first-run.ts`; checked here for the server side by `apps/server/src/standalone.test.ts`.)
+- Approvals and exchanges are each limited to 60 a minute from one client address. (Checked here: `apps/server/src/auth/attempt-limits.test.ts`.)
 
 ## Single sign-on
 

@@ -280,20 +280,23 @@ forEachServerEngine(
     it("a transfer_token cookie is refused", async () => {
       const kit = get();
       const { alice } = kit.users;
-      for (const name of [
-        "better-auth.transfer_token",
-        "__Secure-better-auth.transfer_token",
+      // The plugin's parser trims around the "=", so these spellings count too.
+      for (const cookie of [
+        "better-auth.transfer_token=x",
+        "__Secure-better-auth.transfer_token=x",
+        "better-auth.transfer_token =x",
+        "better-auth.transfer_token= x",
       ]) {
         const before = await sessionIds(kit, alice.id);
         const r = await auth(kit, "/sign-in/email", {
           method: "POST",
-          headers: { cookie: `${name}=x` },
+          headers: { cookie },
           body: JSON.stringify({
             email: alice.email,
             password: alice.password,
           }),
         });
-        expect({ name, status: r.status }).toEqual({ name, status: 400 });
+        expect({ cookie, status: r.status }).toEqual({ cookie, status: 400 });
         expect(await sessionIds(kit, alice.id)).toEqual(before);
       }
     });
