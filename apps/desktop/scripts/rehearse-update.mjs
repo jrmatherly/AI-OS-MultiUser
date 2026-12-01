@@ -253,6 +253,8 @@ Waiting up to ${seconds} seconds.
     printed = lines.length;
     version = plist(app, "CFBundleShortVersionString");
     if (!unsignedUpdate && version === TO) break;
+    // The refusal is in the log: no need to wait out the deadline.
+    if (unsignedUpdate && log().includes("the update did not install")) break;
   }
 
   const text = log();
