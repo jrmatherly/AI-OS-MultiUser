@@ -151,6 +151,7 @@ app.whenReady().then(async () => {
     },
   });
   await win.loadURL("app://aios/");
+  log("window loaded");
 });
 
 app.on("window-all-closed", () => app.quit());

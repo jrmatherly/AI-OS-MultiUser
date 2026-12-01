@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { createAdaptorServer } from "@hono/node-server";
@@ -12,9 +13,11 @@ process.parentPort.once("message", async ({ data }: { data: Start }) => {
     "create table if not exists launches (id serial primary key, at timestamptz not null default now()); insert into launches default values;",
   );
 
+  const expected = Buffer.from(data.token);
   const app = new Hono();
   app.use(async (c, next) => {
-    if (c.req.header("x-launch-token") !== data.token)
+    const sent = Buffer.from(c.req.header("x-launch-token") ?? "");
+    if (sent.length !== expected.length || !timingSafeEqual(sent, expected))
       return c.text("no token", 401);
     await next();
   });

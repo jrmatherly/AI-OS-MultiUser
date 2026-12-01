@@ -1,5 +1,5 @@
-// Starts a packaged build in standalone on a fresh data folder, waits for the
-// server, and fails when the line never comes or any of its processes listens on TCP.
+// Starts a packaged build in standalone on a fresh data folder, waits until the
+// window has loaded from the server, and fails when the line never comes or any of its processes listens on TCP.
 // Usage: node scripts/check-packaged.mjs [path to AIOS.app or AIOS.exe]
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -32,7 +32,7 @@ for (let i = 0; i < 120 && !ready; i++) {
   await sleep(500);
   ready =
     existsSync(logFile) &&
-    readFileSync(logFile, "utf8").includes("standalone ready");
+    readFileSync(logFile, "utf8").includes("window loaded");
 }
 
 function descendants(root) {
@@ -79,11 +79,11 @@ function listening(pids) {
     return execFileSync(
       "lsof",
       ["-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-p", pids.join(",")],
-      { encoding: "utf8" },
+      { encoding: "utf8", stdio: "pipe" },
     ).trim();
   } catch (e) {
-    // lsof exits 1 when nothing matches.
-    if (e.status === 1 && !e.stdout) return "";
+    // lsof exits 1 and prints nothing when nothing matches; anything on stderr is a failed check.
+    if (e.status === 1 && !e.stdout && !e.stderr) return "";
     throw e;
   }
 }
@@ -91,7 +91,7 @@ function listening(pids) {
 let sockets = "";
 let failure = "";
 try {
-  if (!ready) failure = "no 'standalone ready' line within 60 s";
+  if (!ready) failure = "no 'window loaded' line within 60 s";
   else {
     const pids = descendants(app.pid);
     sockets = listening(pids);
@@ -109,4 +109,4 @@ if (failure) {
   console.error(`check:packaged failed: ${failure}`);
   process.exit(1);
 }
-console.log("check:packaged passed: standalone ready, no TCP listener");
+console.log("check:packaged passed: window loaded, no TCP listener");

@@ -15,9 +15,13 @@ The build is unsigned. On Apple Silicon the fuse step signs it ad hoc so it star
 
 ## Switches
 
-- `--mode=standalone` or `--mode=connect` will pick the mode when none is saved yet. Tests and `check:packaged` pass it. Today the app has only standalone and ignores it.
-- `--check-only` runs the server on a throwaway folder and writes nothing to secure storage. A build signed with a Developer ID (macOS) or a valid Authenticode signature (Windows) ignores it.
+- `--mode=standalone` or `--mode=connect` will pick the mode when none is saved yet (planned). Tests and `check:packaged` pass it. Today the app has only standalone and ignores it (checked here).
+- `--check-only` runs the server on a throwaway folder and writes nothing to secure storage (checked here, on an unsigned macOS build). A build signed with a Developer ID (macOS) or a valid Authenticode signature (Windows) is meant to ignore it. Not run: no signed build exists yet, and nothing was run on Windows.
 
 ## An unsigned macOS build cannot keep notes
 
-Secure storage holds the keys that open the data folder. An unsigned build that is rebuilt asks for the login keychain password the first time it reads them, because the keychain entry belongs to the earlier build's signature. Test on a signed build when the data must survive a rebuild. This is why `check:packaged` passes `--check-only`.
+Planned: from Task 5, secure storage holds the keys that open the data folder. This build keeps nothing there yet.
+
+Checked here: a second unsigned build, made after a code change and started on the first build's data folder, stopped at a login keychain password prompt on its first `safeStorage` call. The first build, and the app under Playwright, did not prompt.
+
+Inferred, not checked: the keychain entry belongs to the first build's ad hoc signature, so any rebuild prompts. Test on a signed build when the data must survive a rebuild. This is why `check:packaged` passes `--check-only`.
