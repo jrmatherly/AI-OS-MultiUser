@@ -64,8 +64,7 @@ export function releaseSignature(
     );
     const status = r.error === undefined ? (r.stdout ?? "").trim() : "";
     if (status === "Valid") return "signed";
-    // HashMismatch: Electron's own signature, broken when the build edits the executable and signs nothing.
-    if (status === "NotSigned" || status === "HashMismatch") return "unsigned";
+    if (status === "NotSigned") return "unsigned";
     return "unknown";
   }
   return "unsigned";

@@ -23,13 +23,12 @@ test("macOS: Developer ID is signed; ad hoc and no signature are unsigned", () =
   expect(mac("/A.app: No such file or directory\n", 1)).toBe("unknown");
 });
 
-test("Windows: Valid is signed, NotSigned and HashMismatch unsigned, anything else unknown", () => {
+test("Windows: Valid is signed, NotSigned unsigned, anything else unknown", () => {
   const win = (stdout: string) =>
     releaseSignature("win32", "C:\\A.exe", ran({ status: 0, stdout }));
   expect(win("Valid\r\n")).toBe("signed");
   expect(win("NotSigned\r\n")).toBe("unsigned");
-  expect(win("HashMismatch\r\n")).toBe("unsigned");
-  expect(win("NotTrusted\r\n")).toBe("unknown");
+  expect(win("HashMismatch\r\n")).toBe("unknown");
   expect(win("")).toBe("unknown");
 });
 
