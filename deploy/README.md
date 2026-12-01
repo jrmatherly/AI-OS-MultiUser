@@ -113,6 +113,8 @@ Anyone who can read the app's log in that hour can use the token, so finish setu
 
 When setup is complete, no later start prints a token.
 
+To connect an AI client, such as Claude Code, or to give people the kit's skills as a Claude Code plugin (`pnpm --filter @aios/skills plugin --url <PUBLIC_URL> --out <dir>`), see `CONNECTOR.md`.
+
 ## Use another address
 
 The address is set in one place: `PUBLIC_URL` in `deploy/.env`. `up.sh`, `smoke.sh`, `compose.yaml` and the `Caddyfile` all read it from there. `deploy/.env` is not in git.

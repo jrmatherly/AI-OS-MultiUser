@@ -12,7 +12,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "plugin": "node plugin.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/server": "2.4.0"
