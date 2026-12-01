@@ -1,0 +1,154 @@
+import { randomBytes } from "node:crypto";
+import { expect, test } from "vitest";
+import { newSecrets } from "../secrets.js";
+import {
+  type BackupContents,
+  BackupError,
+  backupName,
+  keyId,
+  openBackup,
+  readKey,
+  sealBackup,
+  showKey,
+  toPrune,
+} from "./backup.js";
+
+const { pepper, authSecret, password } = newSecrets();
+const contents: BackupContents = {
+  secrets: { pepper, authSecret, password },
+  archive: new Uint8Array(randomBytes(4096)),
+  appVersion: "0.1.0",
+  createdAt: "2026-12-01T10:00:00.000Z",
+};
+const key = randomBytes(32);
+
+const code = (fn: () => unknown) => {
+  try {
+    fn();
+  } catch (e) {
+    if (e instanceof BackupError) return e.code;
+    throw e;
+  }
+  return "opened";
+};
+
+test("seal then open round-trips", () => {
+  expect(openBackup(sealBackup(contents, key), key, "0.1.0")).toEqual(contents);
+});
+
+test("a wrong key is WRONG_KEY", () => {
+  const file = sealBackup(contents, key);
+  expect(code(() => openBackup(file, randomBytes(32), "0.1.0"))).toBe(
+    "WRONG_KEY",
+  );
+});
+
+test("one flipped byte in the body is WRONG_KEY", () => {
+  const file = sealBackup(contents, key);
+  for (const at of [file.length - 1, file.length - 20, file.length - 2000]) {
+    const bad = Buffer.from(file);
+    bad[at] = (bad[at] ?? 0) ^ 1;
+    expect(code(() => openBackup(bad, key, "0.1.0"))).toBe("WRONG_KEY");
+  }
+});
+
+test("a changed header line is WRONG_KEY", () => {
+  const file = sealBackup(contents, key);
+  const bad = Buffer.from(
+    file.toString("latin1").replace("2026-12-01T10", "2026-12-02T10"),
+    "latin1",
+  );
+  expect(bad.length).toBe(file.length);
+  expect(bad.equals(file)).toBe(false);
+  expect(code(() => openBackup(bad, key, "0.1.0"))).toBe("WRONG_KEY");
+});
+
+test("a text file is NOT_A_BACKUP", () => {
+  for (const text of ["", "hello\n", "AIOSBK1", "AIOSBK1\nnot json\n"])
+    expect(code(() => openBackup(Buffer.from(text), key, "0.1.0"))).toBe(
+      "NOT_A_BACKUP",
+    );
+});
+
+test("a backup from version 9.0.0 opened by 0.1.0 is NEWER_VERSION", () => {
+  const file = sealBackup({ ...contents, appVersion: "9.0.0" }, key);
+  expect(code(() => openBackup(file, key, "0.1.0"))).toBe("NEWER_VERSION");
+  // Checked before decrypting: the wrong key gives the same answer.
+  expect(code(() => openBackup(file, randomBytes(32), "0.1.0"))).toBe(
+    "NEWER_VERSION",
+  );
+  expect(code(() => openBackup(file, key, "10.0.0"))).toBe("opened");
+  expect(code(() => openBackup(sealBackup(contents, key), key, "0.10.0"))).toBe(
+    "opened",
+  );
+});
+
+test("the file does not contain the pepper's base64 or its raw bytes", () => {
+  const file = sealBackup(contents, key);
+  expect(file.includes(pepper)).toBe(false);
+  expect(file.includes(Buffer.from(pepper, "base64"))).toBe(false);
+  expect(file.includes(password)).toBe(false);
+});
+
+test("showKey and readKey round-trip, and readKey accepts lower case and spaces", () => {
+  const shown = showKey(key);
+  expect(shown).toMatch(/^([A-Z2-7]{4} ){12}[A-Z2-7]{4}$/);
+  expect(readKey(shown)).toEqual(key);
+  expect(readKey(shown.toLowerCase().replaceAll(" ", "  "))).toEqual(key);
+  expect(readKey(` ${shown.replaceAll(" ", "")}\n`)).toEqual(key);
+});
+
+test("readKey of a short string is null", () => {
+  const shown = showKey(key).replaceAll(" ", "");
+  expect(readKey(shown.slice(0, -1))).toBeNull();
+  expect(readKey("")).toBeNull();
+  expect(readKey(`${shown}A`)).toBeNull();
+  expect(readKey(`${shown.slice(0, -1)}1`)).toBeNull();
+});
+
+const names = (id: string, n: number) =>
+  Array.from({ length: n }, (_, i) =>
+    backupName(new Date(Date.UTC(2026, 11, 1 + i, 3, 4, 5)), id),
+  );
+
+test("toPrune of nine names with one id returns the oldest two", () => {
+  const nine = names("1a2b3c4d", 9);
+  expect(nine[0]).toBe("aios-backup-1a2b3c4d-20261201-030405.aiosbackup");
+  const shuffled = [...nine].reverse();
+  expect(toPrune(shuffled, "1a2b3c4d", 7).sort()).toEqual(nine.slice(0, 2));
+  expect(toPrune(nine.slice(0, 7), "1a2b3c4d", 7)).toEqual([]);
+});
+
+test("toPrune never returns a name with another id", () => {
+  const mine = names("1a2b3c4d", 9);
+  const theirs = names("99999999", 9);
+  expect(toPrune([...theirs, ...mine], "1a2b3c4d", 7).sort()).toEqual(
+    mine.slice(0, 2),
+  );
+});
+
+test("toPrune ignores names that are not backups", () => {
+  const mine = names("1a2b3c4d", 7);
+  const others = [
+    "notes.txt",
+    "aios-backup-1a2b3c4d-20201201-030405.aiosbackup.tmp",
+    "aios-backup-1a2b3c4d-2020.aiosbackup",
+    "old-aios-backup-1a2b3c4d-20201201-030405.aiosbackup",
+  ];
+  expect(toPrune([...others, ...mine], "1a2b3c4d", 7)).toEqual([]);
+});
+
+test("keyId is 8 hex characters, the same for one key and different for two", () => {
+  expect(keyId(key)).toMatch(/^[0-9a-f]{8}$/);
+  expect(keyId(Buffer.from(key))).toBe(keyId(key));
+  expect(keyId(randomBytes(32))).not.toBe(keyId(key));
+});
+
+test("keyId is not a prefix of the key in hex or base64", () => {
+  const id = keyId(key);
+  expect(key.toString("hex").startsWith(id)).toBe(false);
+  expect(key.toString("base64").startsWith(id)).toBe(false);
+  expect(showKey(key).replaceAll(" ", "").toLowerCase().startsWith(id)).toBe(
+    false,
+  );
+});

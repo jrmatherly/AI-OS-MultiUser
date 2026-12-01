@@ -316,6 +316,22 @@ Run on macOS on Apple Silicon with unpackaged Electron 45.5.0, by the session th
 | The `redirect` event of `net.request` gives the status and `location` but no `set-cookie`. `webRequest.onHeadersReceived` on the upstream session sees it | spike script | Ran it |
 | Through the handler: a page's `POST` of 3 MiB to `/login`, answered with a 302 to the upstream's own `/home` and a `set-cookie`, arrived whole; the page followed to `app://aios/home`; that request carried the cookie from the jar and `Origin` and `Host` of the upstream; `document.cookie` stayed empty and the upstream session's store stayed empty | second script, compiled `dist/transport/handler.js` | Ran it, over HTTP on `127.0.0.1`. Not run against an HTTPS server or a real AIOS server in connect mode |
 
+### Task 6 spike: a dump while notes are written (2026-12-01)
+
+Run on macOS on Apple Silicon with PGlite 0.6.1 and Node 24.22.3, by the session that wrote backups. The script is not kept in the repository: one PGlite folder on disk, two writers in a loop (one through `pglite.transaction()` with two statements and a pause between them, as Kysely's dialect runs a transaction, one with bare inserts), and eight `dumpDataDir("gzip")` calls 150 ms apart, each unpacked with `loadDataDir` into a fresh folder and read back.
+
+| Finding | Source | Status |
+|---|---|---|
+| Every row committed before each `dumpDataDir` call was in the restored folder, in all eight rounds (196 to 2,640 rows). No restored row was one whose transaction had not committed when the dump returned, and no transaction was half applied, although a transaction was open at each call | the spike script | Ran it |
+| `dumpDataDir` takes PGlite's query mutex (`runExclusive`) itself, in `dist/chunk-GE4YWJAD.js` | the PGlite 0.6.1 bundle | Read here |
+| So `dumpDatabase` does not wrap the dump in anything more | | Decided from the two rows above |
+| Through the real server: a dump taken while a loop posts org notes over the socket restores into a folder that starts, answers `/readyz` 200 and returns every note saved before the dump. The account signs in with its password; the personal space's key material opens with the same pepper, and with another pepper `key-material` answers 500 `DECRYPT_FAILED` | `apps/server/src/standalone.test.ts` | Ran it |
+| A restored folder opens as `aios_embedded`, as a migrated one does | `packages/core/src/db/dump.test.ts` | Ran it |
+| `dialog.showOpenDialog` and `dialog.showSaveDialog` can be replaced from Playwright's `app.evaluate`, and the app's own calls then get the replacement, so the browser tests need no dialog hook in the app | `apps/desktop/e2e/backup.spec.ts` | Ran it, unpackaged |
+| The product window had no minimum size: `getMinimumSize()` was `[0, 0]` and `setSize(1, 1)` made it 1 by 1. It now has `minWidth` 390 and `minHeight` 480; at that size the codes page with the backup key has no sideways scroll (`scrollWidth` 390) and the key wraps between its groups | Task 6 step 4, a Playwright screenshot | Ran it, unpackaged |
+
+Not run: a database near 1 GiB, power loss during a restore, a restore on Windows.
+
 ## Database
 
 | Finding | Status |

@@ -24,6 +24,14 @@ export function createSupervisor(deps: {
   let exited: Promise<void> = Promise.resolve();
   let expected = false;
   const exitFns: ((expected: boolean) => void)[] = [];
+  let dumping:
+    | { resolve(archive: Uint8Array): void; reject(e: Error): void }
+    | undefined;
+  const failure = (name: string, what: string) => {
+    const e = new Error(`${what}: ${name}`);
+    e.name = name;
+    return e;
+  };
 
   return {
     start(options: StartOptions): Promise<{ firstRun: boolean }> {
@@ -38,6 +46,8 @@ export function createSupervisor(deps: {
             child = undefined;
             deps.log(`server exited ${code}`);
             done();
+            dumping?.reject(new Error(`the server exited (${code})`));
+            dumping = undefined;
             if (!started) reject(new Error(`the server exited (${code})`));
             else for (const fn of exitFns) fn(expected);
           }),
@@ -47,10 +57,14 @@ export function createSupervisor(deps: {
           else if (message.type === "ready") {
             started = true;
             resolve({ firstRun: message.firstRun });
-          } else {
-            const e = new Error(`the server did not start: ${message.name}`);
-            e.name = message.name;
-            reject(e);
+          } else if (message.type === "dumped") {
+            dumping?.resolve(message.archive);
+            dumping = undefined;
+          } else if (message.type === "failed" && started) {
+            dumping?.reject(failure(message.name, "the dump failed"));
+            dumping = undefined;
+          } else if (message.type === "failed") {
+            reject(failure(message.name, "the server did not start"));
             c.kill();
           }
         });
@@ -67,6 +81,50 @@ export function createSupervisor(deps: {
       const timer = setTimeout(() => c.kill(), STOP_GRACE_MS);
       await exited;
       clearTimeout(timer);
+    },
+
+    /** The running server's database as a gzipped tar. */
+    dump(): Promise<Uint8Array> {
+      const c = child;
+      if (c === undefined || dumping !== undefined)
+        return Promise.reject(new Error("no server to dump, or a dump runs"));
+      return new Promise((resolve, reject) => {
+        dumping = { resolve, reject };
+        c.postMessage({ type: "dump" });
+      });
+    },
+
+    /** Unpacks `archive` into `dir` in a process of its own, before any start. */
+    async restore(dir: string, archive: Uint8Array): Promise<void> {
+      if (child !== undefined) throw new Error("the server is running");
+      const c = deps.fork();
+      let gone = false;
+      const exited = new Promise<number>((done) =>
+        c.once("exit", (code) => {
+          gone = true;
+          done(code);
+        }),
+      );
+      const result = new Promise<void>((resolve, reject) => {
+        c.on("message", (message) => {
+          if (message.type === "log") deps.log(message.line);
+          else if (message.type === "restored") resolve();
+          else if (message.type === "failed")
+            reject(failure(message.name, "the restore failed"));
+        });
+        exited.then((code) =>
+          reject(new Error(`the restore exited (${code})`)),
+        );
+      });
+      c.postMessage({ type: "restore", dir, archive });
+      try {
+        await result;
+      } finally {
+        if (!gone) c.postMessage({ type: "stop" });
+        const timer = setTimeout(() => c.kill(), STOP_GRACE_MS);
+        deps.log(`restore process exited ${await exited}`);
+        clearTimeout(timer);
+      }
     },
 
     onExit(fn: (expected: boolean) => void): void {

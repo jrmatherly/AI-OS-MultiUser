@@ -18,12 +18,20 @@ test("from app://aios/ it is refused", () => {
 });
 
 test("a product channel is refused in connect mode", () => {
-  // Task 6 adds the first product channel; until then a table with one stands in.
-  const table = { ...CHANNELS, "app:backup": "product" as const };
-  expect(mayCall("app:backup", PRODUCT, "standalone", table)).toBe(true);
-  expect(mayCall("app:backup", PRODUCT, "connect", table)).toBe(false);
-  expect(mayCall("app:backup", PRODUCT, undefined, table)).toBe(false);
-  expect(mayCall("app:backup", SHELL, "standalone", table)).toBe(false);
+  for (const channel of ["app:take-backup-key", "app:backup-key-seen"]) {
+    expect(mayCall(channel, PRODUCT, "standalone")).toBe(true);
+    expect(mayCall(channel, PRODUCT, "connect")).toBe(false);
+    expect(mayCall(channel, PRODUCT, undefined)).toBe(false);
+    expect(mayCall(channel, SHELL, "standalone")).toBe(false);
+    expect(mayCall(channel, "app://aios.evil/", "standalone")).toBe(false);
+    expect(mayCall(channel, "https://example.com/", "standalone")).toBe(false);
+  }
+});
+
+test("the backup key leaves to the shell only on shell channels", () => {
+  expect(mayCall("shell:take-backup-key", SHELL, "standalone")).toBe(true);
+  expect(mayCall("shell:take-backup-key", PRODUCT, "standalone")).toBe(false);
+  expect(mayCall("shell:restore", PRODUCT, "standalone")).toBe(false);
 });
 
 test("an unknown channel is refused", () => {

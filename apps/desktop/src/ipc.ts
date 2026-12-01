@@ -6,6 +6,13 @@ export const CHANNELS: Record<string, "shell" | "product"> = {
   "shell:state-changed": "shell",
   "shell:choose-standalone": "shell",
   "shell:retry": "shell",
+  "shell:take-backup-key": "shell",
+  "shell:backup-key-seen": "shell",
+  "shell:backup-now": "shell",
+  "shell:choose-backup-folder": "shell",
+  "shell:restore": "shell",
+  "app:take-backup-key": "product",
+  "app:backup-key-seen": "product",
 };
 
 export type ShellState =
@@ -17,9 +24,31 @@ export type ShellState =
         | "storage-unavailable"
         | "secrets-missing"
         | "database"
-        | "server-stopped";
+        | "server-stopped"
+        | "restore-rolled-back";
     }
-  | { view: "settings"; mode: "standalone" | "connect" };
+  | {
+      view: "settings";
+      mode: "standalone" | "connect";
+      lastBackupAt: string | null;
+      backupFailed: boolean;
+      backupDir: string | null;
+      /** Where a restore keeps the folder it replaced. */
+      appDir: string;
+    }
+  | { view: "backup-key"; key: string; then: "backup" | "folder" };
+
+/** What a restore answers the shell. */
+export type RestoreResult =
+  | { ok: true }
+  | {
+      error:
+        | "NOT_A_BACKUP"
+        | "WRONG_KEY"
+        | "NEWER_VERSION"
+        | "CANCELLED"
+        | "DATA_EXISTS";
+    };
 
 /** Shell channels serve the shell pages only; product channels serve app://aios only, and only in standalone. */
 export function mayCall(

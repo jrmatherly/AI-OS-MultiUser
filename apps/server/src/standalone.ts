@@ -1,6 +1,13 @@
 import { timingSafeEqual } from "node:crypto";
 import { chmod } from "node:fs/promises";
-import { ConfigError, type Db, loadConfig, openDatabase } from "@aios/core";
+import {
+  ConfigError,
+  type Db,
+  dumpDatabase,
+  loadConfig,
+  openDatabase,
+  restoreDatabase,
+} from "@aios/core";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { completeWithToken, prepareBootstrap } from "./auth/bootstrap.js";
 import { pruneDelistedClients, seedClients } from "./connector/clients.js";
@@ -24,6 +31,8 @@ export type StandaloneOptions = {
 export type Standalone = {
   firstRun: boolean;
   deps: ServerDeps;
+  /** The database folder as a gzipped tar, taken while the server runs. */
+  dump(): Promise<Uint8Array>;
   close(): Promise<void>;
 };
 
@@ -105,6 +114,7 @@ export async function startStandalone(
     return {
       firstRun: token !== undefined,
       deps: started,
+      dump: () => dumpDatabase(db),
       close: () => shutdown(listening, started, db),
     };
   } catch (e) {
@@ -112,6 +122,14 @@ export async function startStandalone(
     await shutdown(server, deps, db).catch(() => {});
     throw e;
   }
+}
+
+/** Unpacks a `dump()` into `dir`, which must be missing or empty. Nothing may have `dir` open. */
+export function restoreStandalone(
+  dir: string,
+  archive: Uint8Array,
+): Promise<void> {
+  return restoreDatabase(dir, archive);
 }
 
 /** Each step runs even when an earlier one fails, and a second call is harmless. */

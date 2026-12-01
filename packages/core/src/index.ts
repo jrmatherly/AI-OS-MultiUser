@@ -30,7 +30,12 @@ export {
   sealNote,
 } from "./crypto/aead.js";
 export { pepperUnwrap, pepperWrap } from "./crypto/pepper.js";
-export { type Db, openDatabase } from "./db/connect.js";
+export {
+  type Db,
+  dumpDatabase,
+  openDatabase,
+  restoreDatabase,
+} from "./db/connect.js";
 export { latestMigration, migrate } from "./db/migrate.js";
 export {
   type Dialect,

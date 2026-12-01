@@ -8,11 +8,12 @@ import { join } from "node:path";
 import { ConfigError } from "@aios/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  restoreStandalone,
   type Standalone,
   type StandaloneOptions,
   startStandalone,
 } from "./standalone.js";
-import { countUsers } from "./testing/kit.js";
+import { countUsers, personalSetupBody } from "./testing/kit.js";
 
 type Reply = { status: number; headers: IncomingHttpHeaders; text: string };
 
@@ -252,6 +253,171 @@ describe("startStandalone", () => {
       expect(JSON.parse(r.text)).toMatchObject({
         body: "kept across a restart",
       });
+    },
+    SLOW,
+  );
+
+  /** A copy of `archive` started on its own folder and socket, with `env` over the original's. */
+  const restoredCopy = async (
+    name: string,
+    archive: Uint8Array,
+    env: Record<string, string> = {},
+  ) => {
+    const folder = join(dir, `restored-${name}`);
+    await restoreStandalone(folder, archive);
+    const o = {
+      ...opts,
+      socketPath: join(dir, `${name}.sock`),
+      env: { ...opts.env, PGLITE_DIR: folder, ...env },
+    };
+    const copy = await startStandalone(o);
+    copies.push(copy);
+    const callCopy = (
+      method: string,
+      path: string,
+      headers: Record<string, string> = {},
+      body?: unknown,
+    ) =>
+      send(
+        o.socketPath,
+        method,
+        path,
+        { "x-launch-token": o.launchToken, ...headers },
+        body,
+      );
+    const signInCopy = async () => {
+      const r = await callCopy(
+        "POST",
+        "/api/auth/sign-in/email",
+        { origin: "http://localhost" },
+        ACCOUNT,
+      );
+      const cookie = (r.headers["set-cookie"] ?? [])
+        .map((c) => c.split(";")[0])
+        .join("; ");
+      return {
+        status: r.status,
+        headers: { cookie, origin: "http://localhost" },
+      };
+    };
+    return { call: callCopy, signIn: signInCopy };
+  };
+  const copies: Standalone[] = [];
+  afterAll(async () => {
+    for (const c of copies) await c.close();
+  });
+
+  it(
+    "a dump taken while notes are written restores every note saved before it",
+    async () => {
+      const running = current;
+      if (running === undefined) throw new Error("not started");
+      const headers = await signIn();
+      const saved: string[] = [];
+      let writing = true;
+      const writer = (async () => {
+        for (let i = 0; writing; i++) {
+          if (i > 10_000) throw new Error("the writer never stopped");
+          const r = await call("POST", "/api/notes", headers, {
+            scope: "org",
+            path: `loop/${i}.md`,
+            title: `Loop ${i}`,
+            body: `written in the loop ${i}`,
+          });
+          expect(r.status).toBe(201);
+          saved.push((JSON.parse(r.text) as { id: string }).id);
+        }
+      })();
+      let before: string[];
+      let archive: Uint8Array;
+      try {
+        await expect
+          .poll(() => saved.length, { timeout: SLOW })
+          .toBeGreaterThan(5);
+        before = [...saved];
+        archive = await running.dump();
+        await expect
+          .poll(() => saved.length, { timeout: SLOW })
+          .toBeGreaterThan(before.length + 2);
+      } finally {
+        writing = false;
+        await writer;
+      }
+
+      const copy = await restoredCopy("loop", archive);
+      expect((await copy.call("GET", "/readyz")).status).toBe(200);
+      const { headers: h } = await copy.signIn();
+      for (const id of before) {
+        expect((await copy.call("GET", `/api/notes/${id}`, h)).status).toBe(
+          200,
+        );
+      }
+    },
+    SLOW,
+  );
+
+  it(
+    "a restored folder starts and the account signs in with the same password",
+    async () => {
+      const running = current;
+      if (running === undefined) throw new Error("not started");
+      const copy = await restoredCopy("signin", await running.dump());
+      const { status, headers } = await copy.signIn();
+      expect(status).toBe(200);
+      const me = await copy.call("GET", "/api/me", headers);
+      expect(JSON.parse(me.text)).toMatchObject({
+        user: { email: ACCOUNT.email },
+      });
+    },
+    SLOW,
+  );
+
+  it(
+    "the personal space opens after a restore with the same pepper and not with another",
+    async () => {
+      const running = current;
+      if (running === undefined) throw new Error("not started");
+      const dek = randomBytes(32);
+      const body = await personalSetupBody(dek);
+      expect(
+        (await call("POST", "/api/personal/setup", await signIn(), body))
+          .status,
+      ).toBe(204);
+      const archive = await running.dump();
+
+      const same = await restoredCopy("same-pepper", archive);
+      const { headers } = await same.signIn();
+      const material = await same.call(
+        "GET",
+        "/api/personal/key-material",
+        headers,
+      );
+      expect(material.status).toBe(200);
+      expect(JSON.parse(material.text)).toMatchObject({
+        clientWrappedDek: body.clientWrappedDek,
+      });
+      expect(
+        (
+          await same.call("POST", "/api/personal/unlock", headers, {
+            dek: dek.toString("base64"),
+          })
+        ).status,
+      ).toBe(204);
+
+      const other = await restoredCopy("other-pepper", archive, {
+        PERSONAL_KEY_PEPPER: randomBytes(32).toString("base64"),
+      });
+      const o = await other.signIn();
+      expect(o.status).toBe(200);
+      const refused = await other.call(
+        "GET",
+        "/api/personal/key-material",
+        o.headers,
+      );
+      expect({
+        status: refused.status,
+        code: JSON.parse(refused.text).error.code,
+      }).toEqual({ status: 500, code: "DECRYPT_FAILED" });
     },
     SLOW,
   );

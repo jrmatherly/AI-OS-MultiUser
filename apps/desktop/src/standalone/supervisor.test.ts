@@ -111,3 +111,63 @@ test("an exit nobody asked for calls onExit with false", async () => {
   vi.advanceTimersByTime(60_000);
   expect(children).toHaveLength(1);
 });
+
+test("dump asks the running server and resolves with its archive", async () => {
+  const { supervisor, child } = setup();
+  const started = supervisor.start(options);
+  child().emit("message", { type: "ready", firstRun: false });
+  await started;
+  const dumped = supervisor.dump();
+  expect(child().sent.at(-1)).toEqual({ type: "dump" });
+  const archive = new Uint8Array([1, 2, 3]);
+  child().emit("message", { type: "dumped", archive });
+  await expect(dumped).resolves.toEqual(archive);
+});
+
+test("a failed dump rejects and leaves the server running", async () => {
+  const { supervisor, child, exits } = setup();
+  const started = supervisor.start(options);
+  child().emit("message", { type: "ready", firstRun: false });
+  await started;
+  const dumped = supervisor.dump();
+  child().emit("message", { type: "failed", name: "RuntimeError" });
+  await expect(dumped).rejects.toThrow("RuntimeError");
+  expect(child().killed).toBe(false);
+  expect(exits).toEqual([]);
+});
+
+test("restore runs in its own process, which stops afterwards", async () => {
+  const { supervisor, children, child, exits } = setup();
+  const archive = new Uint8Array([4, 5]);
+  const restored = supervisor.restore("/u/data.incoming", archive);
+  expect(child().sent).toEqual([
+    { type: "restore", dir: "/u/data.incoming", archive },
+  ]);
+  child().emit("message", { type: "restored" });
+  await Promise.resolve();
+  expect(child().sent.at(-1)).toEqual({ type: "stop" });
+  child().emit("exit", 0);
+  await expect(restored).resolves.toBeUndefined();
+  expect(children).toHaveLength(1);
+  expect(exits).toEqual([]);
+});
+
+test("a failed restore rejects with the name it sent", async () => {
+  const { supervisor, child } = setup();
+  const restored = supervisor.restore("/u/data.incoming", new Uint8Array());
+  child().emit("message", { type: "failed", name: "DATA_EXISTS" });
+  await Promise.resolve();
+  child().emit("exit", 0);
+  await expect(restored).rejects.toMatchObject({ name: "DATA_EXISTS" });
+});
+
+test("restore is refused while the server runs", async () => {
+  const { supervisor, child, children } = setup();
+  const started = supervisor.start(options);
+  child().emit("message", { type: "ready", firstRun: false });
+  await started;
+  await expect(
+    supervisor.restore("/u/data.incoming", new Uint8Array()),
+  ).rejects.toThrow("running");
+  expect(children).toHaveLength(1);
+});

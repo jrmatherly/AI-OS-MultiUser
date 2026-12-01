@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { type Dialect, Kysely, PGliteDialect, PostgresDialect } from "kysely";
 import pg from "pg";
@@ -23,6 +24,7 @@ type Handles = {
   app: Kysely<AppSchema>;
   /** PostgreSQL: a pool of `aios_owner`, present when the owner URL is set. PGlite: the same connection as `app`. */
   owner?: Kysely<unknown>;
+  pglite?: PGlite;
 };
 
 const handles = new WeakMap<Db, Handles>();
@@ -71,8 +73,40 @@ async function openPglite(config: Config): Promise<Db> {
       await pglite.close();
     },
   };
-  handles.set(db, { app, owner: app as Kysely<unknown> });
+  handles.set(db, { app, owner: app as Kysely<unknown>, pglite });
   return db;
+}
+
+/** The PGlite data folder as a gzipped tar. A transaction still open is left out. */
+export async function dumpDatabase(db: Db): Promise<Uint8Array> {
+  const { pglite } = handlesOf(db);
+  if (pglite === undefined) throw new Error("dumpDatabase is for PGlite");
+  return new Uint8Array(await (await pglite.dumpDataDir("gzip")).arrayBuffer());
+}
+
+/** Unpacks `archive` into `dir`, which must be missing or empty, and checks it opens. */
+export async function restoreDatabase(
+  dir: string,
+  archive: Uint8Array,
+): Promise<void> {
+  const found = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  });
+  if (found.length > 0)
+    throw Object.assign(
+      new Error("restoreDatabase needs a missing or empty folder"),
+      { name: "DATA_EXISTS" },
+    );
+  const pglite = new PGlite(dir, { loadDataDir: new Blob([archive]) });
+  try {
+    const r = await pglite.query(
+      "select name from public.aios_migrations limit 1",
+    );
+    if (r.rows.length !== 1) throw new Error("the archive has no migrations");
+  } finally {
+    await pglite.close();
+  }
 }
 
 async function openPostgres(config: Config): Promise<Db> {

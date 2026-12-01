@@ -2,15 +2,20 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { extname, join } from "node:path";
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   type MenuItemConstructorOptions,
@@ -21,13 +26,31 @@ import {
   utilityProcess,
 } from "electron";
 import { abortedByNavigation, hardenSession, hardenWindow } from "./harden.js";
-import { mayCall, type ShellState } from "./ipc.js";
+import { mayCall, type RestoreResult, type ShellState } from "./ipc.js";
 import { trimLog } from "./log.js";
-import { newSecrets, type Secrets, type Vault } from "./secrets.js";
+import {
+  newSecrets,
+  type Secrets,
+  type Vault,
+  writeSecrets,
+} from "./secrets.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import {
+  type BackupContents,
+  BackupError,
+  backupName,
+  keyId,
+  openBackup,
+  readKey,
+  sealBackup,
+  showKey,
+  toPrune,
+} from "./standalone/backup.js";
+import {
   LOCAL_ACCOUNT_EMAIL,
+  placeRestore,
   prepareStart,
+  recoverRestore,
   type StartPlan,
   signInLocal,
   standaloneEnv,
@@ -65,6 +88,10 @@ const SHELL_FILES: Record<string, string> = {
   "/shell.js": "shell.js",
   "/shell.css": "shell.css",
 };
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BACKUPS_KEPT = 7;
+const BACKUP_FILTER = { name: "AIOS backup", extensions: ["aiosbackup"] };
+
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -115,6 +142,16 @@ function main() {
   let productWin: BrowserWindow | undefined;
   let exitCode = 0;
   let removeCheckData = () => {};
+  let backupFailed = false;
+  let restoring = false;
+  const vault: Vault = {
+    available: () => safeStorage.isEncryptionAvailable(),
+    seal: (text) => safeStorage.encryptString(text),
+    open: (sealed) => safeStorage.decryptString(sealed),
+  };
+  // A test stops a restore halfway here. app.isPackaged comes first, so a packaged build never reads the variable.
+  const stopAfterMove =
+    !app.isPackaged && process.env.AIOS_TEST_STOP_AFTER_MOVE === "1";
 
   const supervisor = createSupervisor({
     fork: () => {
@@ -220,6 +257,9 @@ function main() {
     const win = new BrowserWindow({
       width: 1100,
       height: 800,
+      // The narrowest width the web UI's browser tests check.
+      minWidth: 390,
+      minHeight: 480,
       webPreferences: {
         session: product(),
         sandbox: true,
@@ -288,16 +328,12 @@ function main() {
       return;
     }
     await openProduct();
+    await backUpAtLaunch();
   }
 
   /** Decides by `prepareStart`, and starts the server or says why not. */
   async function begin() {
     show({ view: "starting" });
-    const vault: Vault = {
-      available: () => safeStorage.isEncryptionAvailable(),
-      seal: (text) => safeStorage.encryptString(text),
-      open: (sealed) => safeStorage.decryptString(sealed),
-    };
     let plan: StartPlan;
     try {
       plan = prepareStart(userData, dataDir, vault);
@@ -317,13 +353,219 @@ function main() {
     await startServer(plan.secrets, dataDir);
   }
 
-  const serve = (channel: string, fn: () => unknown) =>
-    ipcMain.handle(channel, (e) => {
+  /** Settles a restore a crash interrupted, then starts or asks. */
+  function launch() {
+    let recovered: ReturnType<typeof recoverRestore>;
+    try {
+      recovered = recoverRestore(userData);
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      log(
+        `an unfinished restore could not be settled: ${err.code ?? err.name}`,
+      );
+      show({ view: "blocked", reason: "database" });
+      return;
+    }
+    if (recovered !== "none") log(`an unfinished restore: ${recovered}`);
+    if (recovered === "roll-back")
+      show({ view: "blocked", reason: "restore-rolled-back" });
+    else if (settings.mode === "standalone") void begin();
+    else show({ view: "choose" });
+  }
+
+  const settingsView = (): ShellState => ({
+    view: "settings",
+    mode: settings.mode ?? "standalone",
+    lastBackupAt: settings.lastBackupAt ?? null,
+    backupFailed,
+    backupDir: settings.backupDir ?? null,
+    appDir: userData,
+  });
+  const keyOf = (s: Secrets) => Buffer.from(s.backupKey, "base64");
+
+  /** The key, for as long as the person has not confirmed they saved it. */
+  const takeBackupKey = () =>
+    !checkOnly && secrets !== undefined && !secrets.backupKeySeen
+      ? showKey(keyOf(secrets))
+      : null;
+
+  function backupKeySeen() {
+    if (checkOnly || secrets === undefined || secrets.backupKeySeen) return;
+    secrets = { ...secrets, backupKeySeen: true };
+    writeSecrets(userData, vault, secrets);
+    if (displayed.view === "backup-key") display(settingsView());
+  }
+
+  /** Dumps the running database and writes it, sealed, to `path`. */
+  async function writeBackup(path: string, s: Secrets) {
+    const archive = await supervisor.dump();
+    const at = new Date();
+    const { pepper, authSecret, password } = s;
+    const file = sealBackup(
+      {
+        secrets: { pepper, authSecret, password },
+        archive,
+        appVersion: app.getVersion(),
+        createdAt: at.toISOString(),
+      },
+      keyOf(s),
+    );
+    // A crash mid-write leaves a name no backup has, so a half file is never taken for one.
+    const partial = `${path}.partial`;
+    try {
+      writeFileSync(partial, file, { mode: 0o600, flush: true });
+      renameSync(partial, path);
+    } catch (e) {
+      rmSync(partial, { force: true });
+      throw e;
+    }
+    settings = { ...settings, lastBackupAt: at.toISOString() };
+    saveSettings(userData, settings);
+  }
+
+  async function backUpAtLaunch() {
+    const dir = settings.backupDir;
+    const s = secrets;
+    if (checkOnly || dir === undefined || s === undefined) return;
+    if (Date.now() - Date.parse(settings.lastBackupAt ?? "") < DAY_MS) {
+      log("automatic backup: not due");
+      return;
+    }
+    if (!s.backupKeySeen) {
+      log("automatic backup: waiting until the backup key has been seen");
+      return;
+    }
+    const id = keyId(keyOf(s));
+    try {
+      await writeBackup(join(dir, backupName(new Date(), id)), s);
+      for (const name of toPrune(readdirSync(dir), id, BACKUPS_KEPT))
+        rmSync(join(dir, name));
+      backupFailed = false;
+      log("automatic backup written");
+    } catch (e) {
+      backupFailed = true;
+      const err = e as NodeJS.ErrnoException;
+      log(`automatic backup failed: ${err.code ?? err.name}`);
+    }
+  }
+
+  async function backupNow(): Promise<{ path: string } | { cancelled: true }> {
+    const s = secrets;
+    if (checkOnly || s === undefined)
+      throw new Error("the server is not running");
+    if (!s.backupKeySeen) {
+      // biome-ignore lint/suspicious/noThenProperty: the state's field is named in the plan, and nothing awaits it.
+      display({ view: "backup-key", key: showKey(keyOf(s)), then: "backup" });
+      return { cancelled: true };
+    }
+    const folder = settings.backupDir ?? app.getPath("documents");
+    const picked = await dialog.showSaveDialog({
+      defaultPath: join(folder, backupName(new Date(), keyId(keyOf(s)))),
+      filters: [BACKUP_FILTER],
+    });
+    if (picked.canceled || !picked.filePath) return { cancelled: true };
+    await writeBackup(picked.filePath, s);
+    display(settingsView());
+    return { path: picked.filePath };
+  }
+
+  async function chooseBackupFolder(): Promise<string | null> {
+    const s = secrets;
+    if (checkOnly || s === undefined) return null;
+    if (!s.backupKeySeen) {
+      // biome-ignore lint/suspicious/noThenProperty: the state's field is named in the plan, and nothing awaits it.
+      display({ view: "backup-key", key: showKey(keyOf(s)), then: "folder" });
+      return null;
+    }
+    const picked = await dialog.showOpenDialog({
+      defaultPath: settings.backupDir ?? app.getPath("documents"),
+      properties: ["openDirectory", "createDirectory"],
+    });
+    const dir = picked.canceled ? undefined : picked.filePaths[0];
+    if (dir === undefined) return null;
+    settings = { ...settings, backupDir: dir };
+    saveSettings(userData, settings);
+    display(settingsView());
+    return dir;
+  }
+
+  /** Opens the backup first, so a wrong file or key changes nothing. Then the steps in `placeRestore`. */
+  async function restore(typed: unknown): Promise<RestoreResult> {
+    if (checkOnly || restoring) return { error: "CANCELLED" };
+    if (
+      existsSync(join(userData, "data.incoming")) ||
+      existsSync(join(userData, "secrets.bin.incoming"))
+    )
+      return { error: "DATA_EXISTS" };
+    const picked = await dialog.showOpenDialog({
+      defaultPath: settings.backupDir ?? app.getPath("documents"),
+      properties: ["openFile"],
+      filters: [BACKUP_FILTER],
+    });
+    const path = picked.canceled ? undefined : picked.filePaths[0];
+    if (path === undefined) return { error: "CANCELLED" };
+    // A key that does not parse is still tried: no key opens a file that is not a backup.
+    const key = readKey(String(typed)) ?? randomBytes(32);
+    let contents: BackupContents;
+    try {
+      contents = openBackup(readFileSync(path), key, app.getVersion());
+    } catch (e) {
+      if (e instanceof BackupError) return { error: e.code };
+      const err = e as NodeJS.ErrnoException;
+      log(`a backup could not be read: ${err.code ?? err.name}`);
+      return { error: "NOT_A_BACKUP" };
+    }
+    restoring = true;
+    try {
+      show({ view: "starting" });
+      productWin?.close();
+      await supervisor.stop();
+      stopUsingServer();
+      secrets = undefined;
+      const placed = await placeRestore(
+        userData,
+        {
+          secrets: {
+            ...contents.secrets,
+            backupKey: key.toString("base64"),
+            backupKeySeen: true,
+          },
+          vault,
+          database: (into) => supervisor.restore(into, contents.archive),
+        },
+        stopAfterMove
+          ? async () => {
+              log("stopping after the move, for a test");
+              app.exit(1);
+              await new Promise(() => {});
+            }
+          : undefined,
+      );
+      if (placed === "DATA_EXISTS") throw new Error("DATA_EXISTS");
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      log(`the restore did not finish: ${err.code ?? err.name}`);
+      show({ view: "blocked", reason: "restore-rolled-back" });
+      throw new Error("the restore did not finish");
+    } finally {
+      restoring = false;
+    }
+    log("restored from a backup");
+    if (settings.mode !== "standalone") {
+      settings = { ...settings, mode: "standalone" };
+      saveSettings(userData, settings);
+    }
+    void begin();
+    return { ok: true };
+  }
+
+  const serve = (channel: string, fn: (...args: unknown[]) => unknown) =>
+    ipcMain.handle(channel, (e, ...args: unknown[]) => {
       if (!mayCall(channel, e.senderFrame?.url ?? "", mode())) {
         log(`refused IPC ${channel}`);
         throw new Error("refused");
       }
-      return fn();
+      return fn(...args);
     });
   serve("shell:state", () => displayed);
   serve("shell:choose-standalone", () => {
@@ -333,13 +575,23 @@ function main() {
     void begin();
   });
   serve("shell:retry", () => {
-    if (status.view === "blocked" && status.reason === "server-stopped")
-      void begin();
+    if (status.view !== "blocked") return;
+    if (status.reason === "server-stopped") void begin();
+    else if (status.reason === "restore-rolled-back") {
+      if (settings.mode === "standalone") void begin();
+      else show({ view: "choose" });
+    }
   });
+  serve("shell:take-backup-key", takeBackupKey);
+  serve("shell:backup-key-seen", backupKeySeen);
+  serve("shell:backup-now", backupNow);
+  serve("shell:choose-backup-folder", chooseBackupFolder);
+  serve("shell:restore", restore);
+  serve("app:take-backup-key", takeBackupKey);
+  serve("app:backup-key-seen", backupKeySeen);
 
   function openSettings() {
-    const m = settings.mode;
-    display(m === undefined ? status : { view: "settings", mode: m });
+    display(settings.mode === undefined ? status : settingsView());
   }
 
   function focusSomething() {
@@ -439,7 +691,6 @@ function main() {
       const dir = mkdtempSync(join(app.getPath("temp"), "aios-run-"));
       removeCheckData = () => rmSync(dir, { recursive: true, force: true });
       void startServer(newSecrets(), dir);
-    } else if (settings.mode === "standalone") void begin();
-    else show({ view: "choose" });
+    } else launch();
   });
 }
