@@ -8,6 +8,15 @@ export const SCOPE_COPY: Record<string, string> = {
 
 export const READ_SCOPES = ["notes:org:read", "notes:team:read"];
 
+/** `URL.parse` without its browser floor (Chrome or Firefox 126, Safari 18). */
+export function parseUrl(s: string): URL | null {
+  try {
+    return new URL(s);
+  } catch {
+    return null;
+  }
+}
+
 const isLoopback = (host: string) =>
   host === "localhost" ||
   host.endsWith(".localhost") ||
@@ -27,9 +36,9 @@ export function describeClient(
   returnsTo: string;
   local: boolean;
 } {
-  const id = URL.parse(clientId);
+  const id = parseUrl(clientId);
   const registered = id?.protocol !== "https:";
-  const redirect = URL.parse(redirectUri);
+  const redirect = parseUrl(redirectUri);
   const web = redirect?.protocol === "https:" || redirect?.protocol === "http:";
   return {
     identifiesAs: registered || id === null ? clientId : id.hostname,

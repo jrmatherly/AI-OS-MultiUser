@@ -112,12 +112,14 @@ export async function seedClients(
       !r.disabled &&
       !configured.some((c) => c.id === r.clientId),
   );
+  // Grants go first: a disabled client is skipped on the next start, so a
+  // stop between the two writes must leave it enabled to be finished then.
   for (const { clientId } of removed) {
+    await deleteGrants(adapter, [{ field: "clientId", value: clientId }]);
     await adapter.update({
       model: "oauthClient",
       where: [{ field: "clientId", value: clientId }],
       update: { disabled: true, updatedAt: now },
     });
-    await deleteGrants(adapter, [{ field: "clientId", value: clientId }]);
   }
 }

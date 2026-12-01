@@ -18,6 +18,7 @@ import {
   getSessionFromCtx,
   isAPIError,
 } from "better-auth/api";
+import { stripAccessTokenAuthorizationScheme } from "better-auth/oauth2";
 import { admin } from "better-auth/plugins/admin";
 import { jwt } from "better-auth/plugins/jwt";
 import { organization } from "better-auth/plugins/organization";
@@ -130,7 +131,7 @@ function orgChange(
  * undefined. A refresh is not recorded: with five-minute tokens it would add a
  * row per connected client every five minutes.
  */
-async function connectorEvent(
+export async function connectorEvent(
   path: string,
   body: Record<string, unknown> | undefined,
   returned: unknown,
@@ -138,11 +139,21 @@ async function connectorEvent(
 ): Promise<Parameters<AuditSink>[0] | undefined> {
   const clientId = body?.client_id;
   if (isAPIError(returned) || typeof clientId !== "string") return undefined;
+  // The provider strips a "Bearer " or "DPoP " prefix before its lookup.
   const stored = async (model: string, token: unknown) =>
     typeof token === "string"
-      ? adapter.findOne<{ userId: string; revoked?: Date | null }>({
+      ? adapter.findOne<{
+          userId: string;
+          clientId?: string;
+          revoked?: Date | null;
+        }>({
           model,
-          where: [{ field: "token", value: storedToken(token) }],
+          where: [
+            {
+              field: "token",
+              value: storedToken(stripAccessTokenAuthorizationScheme(token)),
+            },
+          ],
         })
       : null;
   if (path === "/oauth2/token") {
@@ -164,7 +175,8 @@ async function connectorEvent(
   // Revoke answers 200 when a client presents another's token and nothing is
   // revoked, so the row says whether the token went.
   const row = await stored("oauthRefreshToken", body?.token);
-  if (row?.revoked == null) return undefined;
+  // Another client's revoke can land after the owner's revoked the row.
+  if (row?.revoked == null || row.clientId !== clientId) return undefined;
   return {
     type: "connector.disconnected",
     subjectId: row.userId,

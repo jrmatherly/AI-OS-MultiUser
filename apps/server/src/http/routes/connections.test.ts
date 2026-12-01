@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { connectorEvent } from "../../auth/auth.js";
 import {
   auditRows,
   forEachServerEngine,
@@ -226,6 +227,25 @@ forEachServerEngine(
       expect(await list(kit(), m)).toEqual([]);
     });
 
+    it('a revoke whose token carries a "Bearer " prefix is recorded once', async () => {
+      const m = await newMember(kit(), "member");
+      const client = testClient(kit());
+      const { refreshToken } = await connect(kit(), client, m, SCOPES);
+
+      expect(
+        (await revoke(kit(), client, `Bearer ${refreshToken ?? ""}`)).status,
+      ).toBe(200);
+      expect((await refresh(kit(), client, refreshToken ?? "")).status).toBe(
+        400,
+      );
+      const rows = rowsAbout(kit(), "connector.disconnected", m.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        subjectId: m.id,
+        data: { client: client.clientId, by: "client" },
+      });
+    });
+
     it("/api/audit/verify stays ok after all of the above", async () => {
       const r = await kit().request(
         kit().users.owner,
@@ -238,3 +258,21 @@ forEachServerEngine(
   },
   { withMail: true },
 );
+
+// The provider refuses another client's revoke of a revoked token and revokes
+// nothing for a live one, so a row revoked under another client reaches the
+// hook only when the owner's revoke lands between the endpoint and the hook.
+// That race is not reachable from a request, so the guard is called directly.
+it("a revoke is not recorded for a client that does not own the row", async () => {
+  const row = { userId: "u1", clientId: "client-a", revoked: new Date() };
+  const adapter = { findOne: async () => row } as unknown as Parameters<
+    typeof connectorEvent
+  >[3];
+  const revokedBy = (client_id: string) =>
+    connectorEvent("/oauth2/revoke", { client_id, token: "t" }, null, adapter);
+  expect(await revokedBy("client-b")).toBeUndefined();
+  expect(await revokedBy("client-a")).toMatchObject({
+    type: "connector.disconnected",
+    data: { client: "client-a", by: "client" },
+  });
+});

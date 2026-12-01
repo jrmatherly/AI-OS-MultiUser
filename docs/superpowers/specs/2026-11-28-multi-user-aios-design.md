@@ -97,7 +97,7 @@ The owner did not decide these. Each is open to correction.
   - Every connection asks for approval. No consent is kept, because a kept one would let any program on the person's computer reconnect an approved client with no page shown.
   - Only client hosts an administrator lists may identify a client by metadata document. The default list is `claude.ai`.
   - A password change or reset ends that person's connections, as removal does.
-  - The audit log records consent, the first token of each connection and each disconnect. A token refresh is not recorded: with five-minute tokens it would add a row per client every five minutes.
+  - The audit log records consent, the first token of each connection and a disconnect by the person, by the app, by removal and by a password change or reset. A token refresh is not recorded: with five-minute tokens it would add a row per client every five minutes. Two kinds of disconnect write no row: a connection the provider ends because a refresh token was used again (run in the branch review, on PGlite), and a connection ended at start-up because its client or its client's host left the configuration (read in `apps/server/src/connector/clients.ts`).
   - A person may approve a connection with fewer permissions than the client asked for.
 
 ## Architecture
@@ -368,6 +368,11 @@ Run by an agent on a scratch copy of the compose stack at `https://aios.localhos
 - Signing out of the web UI did not end that connection: the next call succeeded. A connection made without `offline_access` ends when its five-minute token does. The plan had said sign-out ends it.
 - The authorization-server document advertises an introspection endpoint that answers `404`, since the route is disabled.
 - Anthropic's outbound address page now lists `153.61.208.0/20` beside `160.79.104.0/21`.
+
+Not recorded in the audit log yet:
+
+- A connection the provider ends because a refresh token was used again. Reuse is the event that can mean a stolen token. Run in the branch review, on PGlite: the connection ended and no row was written.
+- A connection ended at start-up because its client left `AUTH_OAUTH_CLIENTS` or its host left `AUTH_OAUTH_CLIENT_HOSTS`. Read in `apps/server/src/connector/clients.ts`.
 
 Not run yet, and needing a person with a signed-in Claude Code:
 

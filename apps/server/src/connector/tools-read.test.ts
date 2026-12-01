@@ -308,7 +308,7 @@ forEachServerEngine("the connector's read tools", (get) => {
     expect(r.structured).toEqual({ hits: [] });
   });
 
-  it("every read tool's description ends with UNTRUSTED_NOTE", async () => {
+  it("every note tool's description ends with UNTRUSTED_NOTE", async () => {
     const r = await postMcp(get(), aliceBoth, {
       jsonrpc: "2.0",
       id: 1,
@@ -326,7 +326,14 @@ forEachServerEngine("the connector's read tools", (get) => {
       };
     };
     const byName = new Map(result.tools.map((t) => [t.name, t.description]));
-    for (const name of ["list_notes", "read_note", "search_notes"]) {
+    // The write tools answer with a stored title, which is note text too.
+    for (const name of [
+      "list_notes",
+      "read_note",
+      "search_notes",
+      "create_note",
+      "update_note",
+    ]) {
       expect(byName.get(name)?.endsWith(UNTRUSTED_NOTE), name).toBe(true);
     }
     // The schema is still advertised, though tool() does the checking.

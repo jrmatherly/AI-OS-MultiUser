@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { EXPIRED_CONNECTION } from "../copy";
+import { parseUrl } from "./consent-details";
 
 type SignInOptions = {
   password: boolean;
@@ -74,7 +75,7 @@ export function SignIn() {
     const clientError = CLIENT_ERRORS.get(code);
     if (clientError !== undefined) {
       return clientError(
-        URL.parse(params.get("client_id") ?? "")?.hostname ?? "",
+        parseUrl(params.get("client_id") ?? "")?.hostname ?? "",
       );
     }
     return (

@@ -317,7 +317,7 @@ export function registerTools(
 
   add(
     "create_note",
-    "Creates an organization or team note at a path that ends in .md.",
+    `Creates an organization or team note at a path that ends in .md. ${UNTRUSTED_NOTE}`,
     createInput,
     async ({ scope, teamId, path, title, body }) => {
       const target: Target =
@@ -333,7 +333,7 @@ export function registerTools(
 
   add(
     "update_note",
-    "Saves a new body, and optionally a new title or path, on top of baseRevision, the revision last read. A stale base is refused with the current revision.",
+    `Saves a new body, and optionally a new title or path, on top of baseRevision, the revision last read. A stale base is refused with the current revision. ${UNTRUSTED_NOTE}`,
     updateInput,
     async ({ id, baseRevision, ...fields }) => {
       if (!UUID.test(id)) throw new NotFoundError();

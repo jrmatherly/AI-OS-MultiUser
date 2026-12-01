@@ -6,6 +6,7 @@ Each statement says how it is known:
 
 - **Run here** means it was run on 2026-11-30 against a scratch copy of this stack at `https://aios.localhost:9443`, with a scripted client (Node's `fetch`) that used a client from `AUTH_OAUTH_CLIENTS`. The scripted client is not a real AI client.
 - **From the tests** means the project's test suite checks it. It was not run again for this page.
+- **Run in the branch review** means the review of the connector's branch ran it on 2026-11-30 on the embedded test database (PGlite). No test checks it.
 - **Inferred** means read in this repository's code or in `README.md`, and not run.
 - **From the research record** means `docs/superpowers/research/2026-11-28-multi-user-aios-research.md` records it as run.
 - **From the vendor** means it was read on the vendor's page named beside it, and not run here.
@@ -24,13 +25,13 @@ When a person connects an app, the server shows a consent page that names the ap
 | Create and change notes you may edit | `notes:write`     | "Create and change notes you may edit"   |
 | Stay connected                       | `offline_access`  | "Stay connected until you disconnect it" |
 
-- A client must ask for at least one note permission. A token with no permission is refused (from the tests).
+- A client need not ask for a note permission. A token holding only "Stay connected" is served and reaches the skills (from the tests). It reaches `whoami` and no notes (inferred: `whoami` checks no permission and each note tool checks a read permission, read in `apps/server/src/connector/tools.ts`). A token with no permission at all was refused once while the connector was built. No test checks that.
 - Personal notes are never available to a connected app. No tool takes a personal note, and a personal note's id answers "Not found." (run here, as for another team's note).
 - Writes need the permission and the person's own right to edit, as in the web UI. A member wrote a team note through the scripted client (run here).
 - Every connection shows the consent page. The server keeps no consent after the code is exchanged, so nothing is remembered between connections (from the tests).
 - A connection request expires after 10 minutes. The page then says "This connection request has expired. Start it again from the app." (from the tests).
 - A note written through a connection records the client on its revision. The scripted client's note had `"client":"scratch-cli"` on revision 1 (run here). The web UI shows it after "via" on the note's history (inferred: read in `apps/web/src/pages/NoteView.tsx`). Seeing "via claude.ai" there is acceptance Step 3, not run.
-- The audit log records the consent and the connection (run here: `connector.consented` and `connector.connected`, both naming the client). It records a disconnection too (from the tests). A token refresh is not recorded (from the tests).
+- The audit log records the consent and the connection (run here: `connector.consented` and `connector.connected`, both naming the client). It records a disconnection by the person, by the app, by removal and by a password change or reset (from the tests). A token refresh is not recorded (from the tests). Two kinds of disconnection write no row: a connection the server ends because a refresh token was used again (run in the branch review), and a connection ended at start-up because its client or its client's host left the settings below (inferred: read in `apps/server/src/connector/clients.ts`).
 
 **Disconnecting.** A person ends a connection under **Connected apps** in the web UI (from the tests). Access tokens last 5 minutes and cannot be revoked, so the app can keep working for up to 5 minutes after a disconnect (from the tests; the token's `expires_in` was `300`, run here).
 
@@ -225,7 +226,7 @@ An address allowlist says the call came from the vendor. It does not say which p
 
 From the tests:
 
-- 120 tool calls per person per minute. A call over the limit answers `429` with `Retry-After: 60` (inferred: read in `apps/server/src/connector/mount.ts`).
+- 120 requests to `/mcp` per person per minute. Every request counts, `initialize` and `tools/list` too, not only tool calls. A request over the limit answers `429` with `Retry-After: 60` (inferred: read in `apps/server/src/connector/mount.ts`).
 - One call per request. A JSON array body, a batch, is refused.
 - A request body is at most 8 MiB. A note is at most 1 MiB.
 - `list_notes` returns at most 200 notes. `search_notes` returns at most 50.
