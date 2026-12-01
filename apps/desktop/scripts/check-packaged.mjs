@@ -19,6 +19,12 @@ const win = process.platform === "win32";
 const powershell = (command) =>
   execFileSync("powershell", ["-NoProfile", "-Command", command], {
     encoding: "utf8",
+    // Without PSModulePath: under PowerShell 7 the inherited one breaks Windows PowerShell's own modules.
+    env: Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([k]) => k.toLowerCase() !== "psmodulepath",
+      ),
+    ),
   });
 
 /** Windows PowerShell's ConvertTo-Json prints one object without an array, and nothing at all when the listing failed. */
@@ -146,11 +152,12 @@ if (
     console.error(`check:packaged failed: ${failure}`);
     console.error(`exit code ${app.exitCode}, signal ${app.signalCode}`);
     console.error(`app.log:\n${appLog || "(none)"}`);
-    if (win)
-      console.error(
-        `signature: ${powershell(`(Get-AuthenticodeSignature -LiteralPath '${exe}').Status`)}`,
-      );
-    process.exit(1);
   }
+  // What the app's own check reads, so a run's log says which answer an unsigned build gives.
+  if (win)
+    console.log(
+      `signature: ${powershell(`(Get-AuthenticodeSignature -LiteralPath '${exe}').Status`).trim()}`,
+    );
+  if (failure) process.exit(1);
   console.log("check:packaged passed: window loaded, no TCP listener");
 }

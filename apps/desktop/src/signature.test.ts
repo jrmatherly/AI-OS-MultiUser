@@ -33,6 +33,23 @@ test("Windows: Valid is signed, NotSigned and HashMismatch unsigned, anything el
   expect(win("")).toBe("unknown");
 });
 
+test("Windows: PowerShell gets the app's path and no inherited PSModulePath", () => {
+  let seen: NodeJS.ProcessEnv | undefined;
+  releaseSignature(
+    "win32",
+    "C:\\A.exe",
+    (_c, _a, o) => {
+      seen = o.env;
+      return { status: 0, stdout: "Valid" };
+    },
+    { PSModulePath: "C:\\pwsh7\\Modules", SystemRoot: "C:\\Windows" },
+  );
+  expect(seen).toEqual({
+    SystemRoot: "C:\\Windows",
+    AIOS_EXE_PATH: "C:\\A.exe",
+  });
+});
+
 test("a tool that cannot start is unknown, not a throw", () => {
   expect(releaseSignature("darwin", "/A.app", failedToStart)).toBe("unknown");
   expect(releaseSignature("win32", "C:\\A.exe", failedToStart)).toBe("unknown");

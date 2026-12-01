@@ -51,7 +51,15 @@ export function releaseSignature(
       {
         encoding: "utf8",
         timeout: TIMEOUT_MS,
-        env: { ...env, AIOS_EXE_PATH: execPath },
+        // Without PSModulePath: one inherited from PowerShell 7 stops Windows PowerShell loading the module that holds this command (CI, 2026-12-01).
+        env: {
+          ...Object.fromEntries(
+            Object.entries(env).filter(
+              ([k]) => k.toLowerCase() !== "psmodulepath",
+            ),
+          ),
+          AIOS_EXE_PATH: execPath,
+        },
       },
     );
     const status = r.error === undefined ? (r.stdout ?? "").trim() : "";
