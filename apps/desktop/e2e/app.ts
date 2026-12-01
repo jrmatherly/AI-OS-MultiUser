@@ -44,13 +44,12 @@ export async function appListeners(
     join(userData, "DevToolsActivePort"),
     "utf8",
   ).split("\n")[0];
-  const main = String(app.process().pid);
   const all = listening(descendants(app.process().pid)).split("\n").slice(1);
   // Playwright's two are always there: none at all means lsof saw nothing.
   if (all.length === 0) throw new Error("lsof listed no listener");
+  // By port alone: a port has one listener, and on Windows matching the process id as well kept both lines.
   return all.filter(
     (line: string) =>
-      line.split(/\s+/)[1] !== main ||
       !(
         line.endsWith(`:${inspector} (LISTEN)`) ||
         line.endsWith(`:${devtools} (LISTEN)`)

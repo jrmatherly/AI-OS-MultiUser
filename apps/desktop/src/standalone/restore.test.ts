@@ -71,6 +71,7 @@ function snapshot(dir: string): Record<string, string> {
   for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
     const path = join(e.parentPath, e.name)
       .slice(dir.length + 1)
+      .replaceAll("\\", "/")
       .replace(/^replaced-\d{8}-\d{6}/, "replaced");
     out[e.isDirectory() ? `${path}/` : path] = e.isDirectory()
       ? ""

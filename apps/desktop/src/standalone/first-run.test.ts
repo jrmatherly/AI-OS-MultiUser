@@ -222,7 +222,10 @@ function files(root: string): Record<string, string> {
   for (const e of readdirSync(root, { recursive: true, withFileTypes: true }))
     if (e.isFile()) {
       const path = join(e.parentPath, e.name);
-      out[path.slice(root.length + 1)] = readFileSync(path, "latin1");
+      out[path.slice(root.length + 1).replaceAll("\\", "/")] = readFileSync(
+        path,
+        "latin1",
+      );
     }
   return out;
 }

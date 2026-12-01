@@ -119,7 +119,9 @@ if (
 
   let sockets = "";
   let failure = "";
+  let appLog = "";
   try {
+    if (existsSync(logFile)) appLog = readFileSync(logFile, "utf8");
     if (!ready) failure = "no 'window loaded' line within 60 s";
     else {
       const pids = descendants(app.pid);
@@ -142,6 +144,8 @@ if (
 
   if (failure) {
     console.error(`check:packaged failed: ${failure}`);
+    console.error(`exit code ${app.exitCode}, signal ${app.signalCode}`);
+    console.error(`app.log:\n${appLog || "(none)"}`);
     process.exit(1);
   }
   console.log("check:packaged passed: window loaded, no TCP listener");

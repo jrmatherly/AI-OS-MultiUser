@@ -133,8 +133,8 @@ function main() {
   // An unsigned macOS build cannot rely on secure storage (a rebuild prompts for
   // the keychain), so the packaged check runs the server on a throwaway folder
   // with secrets made in memory.
-  const checkOnly =
-    app.commandLine.hasSwitch("check-only") && honoursCheckOnly(signature());
+  const asked = app.commandLine.hasSwitch("check-only");
+  const checkOnly = asked && honoursCheckOnly(signature());
   if (!checkOnly) registerLinkScheme(app);
 
   const logFile = join(userData, "logs", "app.log");
@@ -142,6 +142,7 @@ function main() {
   trimLog(logFile);
   const log = (line: string) =>
     appendFileSync(logFile, `${new Date().toISOString()} ${line.trimEnd()}\n`);
+  if (asked && !checkOnly) log("--check-only refused: not an unsigned build");
 
   protocol.registerSchemesAsPrivileged([
     {

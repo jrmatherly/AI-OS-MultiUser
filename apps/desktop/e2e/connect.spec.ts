@@ -60,20 +60,22 @@ async function recorder(answer: string, delay = 0) {
   return { origin: `http://127.0.0.1:${port}`, hits, close: () => s.close() };
 }
 
+const relaunchedFile = () => join(userData, "relaunched");
+
 /** The app, with the browser and the relaunch replaced so the test plays both. */
 async function start(): Promise<ElectronApplication> {
   const a = await launch(userData);
-  await a.evaluate(({ app, shell }) => {
-    const g = globalThis as { opened?: string[]; relaunched?: number };
+  await a.evaluate(({ app, shell }, marker) => {
+    const g = globalThis as { opened?: string[] };
     g.opened = [];
-    g.relaunched = 0;
     shell.openExternal = async (url: string) => {
       g.opened?.push(url);
     };
+    // To a file: the app quits right after, too soon to be asked.
     app.relaunch = () => {
-      g.relaunched = (g.relaunched ?? 0) + 1;
+      process.getBuiltinModule("node:fs").appendFileSync(marker, "1");
     };
-  });
+  }, relaunchedFile());
   app = a;
   return a;
 }
@@ -465,13 +467,9 @@ test("switching to standalone and back keeps the server address", async () => {
   await expect(shell.getByText(/^Connected to /)).toBeVisible();
   let closed = app.waitForEvent("close");
   await shell.getByRole("button", { name: "Switch mode" }).click();
-  expect(
-    await app.evaluate(
-      () => (globalThis as { relaunched?: number }).relaunched,
-    ),
-  ).toBe(1);
   await closed;
   app = undefined;
+  expect(readFileSync(relaunchedFile(), "utf8")).toBe("1");
   expect(savedSettings()).toMatchObject({
     mode: "standalone",
     serverUrl: address,
