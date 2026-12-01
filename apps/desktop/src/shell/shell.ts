@@ -12,6 +12,10 @@ declare global {
       backupNow(): Promise<{ path: string } | { cancelled: true }>;
       chooseBackupFolder(): Promise<string | null>;
       restore(typedKey: string): Promise<RestoreResult>;
+      chooseConnect(address: string): Promise<void>;
+      signIn(): Promise<void>;
+      forgetServer(): Promise<void>;
+      switchMode(): Promise<void>;
       onState(fn: (state: ShellState) => void): void;
     };
   }
@@ -75,6 +79,8 @@ const KEY_SENTENCE =
 
 const view = document.getElementById("view") as HTMLElement;
 
+const hostOf = (origin: string) => new URL(origin).host;
+
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   text: string,
@@ -88,14 +94,15 @@ function el<K extends keyof HTMLElementTagNameMap>(
 function button(text: string, onClick: () => unknown, secondary = false) {
   const b = el("button", text, { type: "button" });
   if (secondary) b.className = "secondary";
-  b.addEventListener("click", () => {
-    if (b.getAttribute("aria-disabled") !== "true") onClick();
-  });
+  b.addEventListener("click", () => onClick());
   return b;
 }
 
 let ids = 0;
 let current: ShellState = { view: "starting" };
+/** What the address form shows again after the main process refuses an address, and where Back goes. */
+let typedAddress = "";
+let addressBack: ShellState | undefined;
 
 function choice(b: HTMLButtonElement, text: string) {
   const id = `choice-${++ids}`;
@@ -163,14 +170,89 @@ function renderRestore(back: ShellState) {
   input.focus();
 }
 
+/** The server's address, with the reason the last one was refused tied to the field. */
+function renderAddress(
+  state: Extract<ShellState, { view: "connect-address" }>,
+) {
+  const input = el("input", "", {
+    id: "server-address",
+    type: "text",
+    autocomplete: "off",
+    spellcheck: false,
+    value: typedAddress,
+  });
+  input.setAttribute("autocapitalize", "off");
+  const described = ["address-hint"];
+  const form = el("form", "");
+  form.append(
+    el("label", "Server address", { htmlFor: "server-address" }),
+    input,
+    el(
+      "p",
+      "The address your organization gave you, such as notes.example.com.",
+      { id: "address-hint" },
+    ),
+  );
+  if (state.error !== undefined) {
+    form.append(el("p", state.error, { id: "address-error", role: "alert" }));
+    described.push("address-error");
+    input.setAttribute("aria-invalid", "true");
+  }
+  input.setAttribute("aria-describedby", described.join(" "));
+  form.append(el("button", "Connect", { type: "submit" }));
+  const back = addressBack;
+  if (back !== undefined)
+    form.append(
+      " ",
+      button("Back", () => render(back), true),
+    );
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    typedAddress = input.value;
+    say("Checking the server.");
+    try {
+      await window.aiosShell.chooseConnect(input.value);
+    } catch {
+      say("The address could not be checked. Try again.", "alert");
+    }
+  });
+  return form;
+}
+
 function render(state: ShellState) {
   current = state;
+  if (state.view !== "connect-address") addressBack = undefined;
   const parts: (HTMLElement | string)[] = [];
   let heading: string;
-  if (state.view === "choose") {
+  if (state.view === "connect-address") {
+    heading = "Connect to your organization's server";
+    parts.push(renderAddress(state));
+  } else if (state.view === "signed-out") {
+    heading = "Sign in";
+    parts.push(
+      el(
+        "p",
+        `AIOS is connected to ${hostOf(state.server)}. Sign in with your browser, and approve this app there.`,
+      ),
+    );
+    if (state.error !== undefined)
+      parts.push(el("p", state.error, { role: "alert" }));
+    else if (state.waiting)
+      parts.push(
+        el(
+          "p",
+          "Waiting for your browser. Approve the sign-in there, and AIOS opens.",
+          { role: "status" },
+        ),
+      );
+    parts.push(
+      button(
+        state.error === undefined ? "Sign in with your browser" : "Try again",
+        () => window.aiosShell.signIn(),
+      ),
+    );
+  } else if (state.view === "choose") {
     heading = "How do you want to use AIOS?";
-    const later = button("Connect to my organization's server", () => {}, true);
-    later.setAttribute("aria-disabled", "true");
     parts.push(
       choice(
         button("On this computer only", () =>
@@ -178,7 +260,17 @@ function render(state: ShellState) {
         ),
         LOCAL_ONLY,
       ),
-      choice(later, "Available in a later version."),
+      choice(
+        button(
+          "Connect to my organization's server",
+          () => {
+            addressBack = state;
+            render({ view: "connect-address" });
+          },
+          true,
+        ),
+        "Sign in with your browser. Your notes stay on the server.",
+      ),
       choice(restoreButton(), "From a backup file and its backup key."),
     );
   } else if (state.view === "starting") {
@@ -250,6 +342,38 @@ function render(state: ShellState) {
         el(
           "p",
           `A restore does not delete the notes it replaces. It moves them, with the keys that open them, into a folder named replaced- and the date, in ${state.appDir}.`,
+        ),
+        el("h2", "Mode"),
+        choice(
+          button("Switch mode", () => window.aiosShell.switchMode(), true),
+          "Use AIOS with your organization's server instead. AIOS restarts. The notes on this computer are kept for when you switch back.",
+        ),
+      );
+    } else {
+      parts.push(
+        el(
+          "p",
+          state.server === null
+            ? "No server is chosen yet."
+            : `Connected to ${hostOf(state.server)}.`,
+        ),
+      );
+      if (state.server !== null)
+        parts.push(
+          choice(
+            button(
+              "Forget this server",
+              () => window.aiosShell.forgetServer(),
+              true,
+            ),
+            "Signs this app out and removes the address. Your notes stay on the server.",
+          ),
+        );
+      parts.push(
+        el("h2", "Mode"),
+        choice(
+          button("Switch mode", () => window.aiosShell.switchMode(), true),
+          "Use AIOS on this computer only. AIOS restarts. The server's address is kept for when you switch back.",
         ),
       );
     }

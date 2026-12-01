@@ -356,6 +356,25 @@ Run on macOS with `@better-auth/electron` 1.7.29 and `better-auth` 1.7.29, by th
 
 Not run: the desktop app's side (Task 8), a packaged build against a real server, Windows, and the origin check as the deployment runs it (Vitest turns Better Auth's off, so only the server's own checks are tested).
 
+### Task 8 spike: the app's side of desktop sign-in (2026-12-01)
+
+Run on macOS on Apple Silicon with unpackaged Electron 45.5.0, `@better-auth/electron` 1.7.29 and Node 24.22.3, by the session that wrote connect mode. Paths are inside the installed package's `dist/`. The gzip script is not kept in the repository.
+
+| Finding | Source | Status |
+|---|---|---|
+| The main-process client is `electronClient(options)` from `@better-auth/electron/client`, a Better Auth client plugin for `createAuthClient`. Its options: `protocol` (the scheme), `callbackPath` (default `/auth/callback`), `signInURL`, `clientID`, `storage`, `storagePrefix`, `cookiePrefix`, `channelPrefix`. It exports `electronClient`, `handleDeepLink` and `normalizeUserOutput` | `client.mjs:553-691` | Read here |
+| It stores two items, `better-auth.cookie` (JSON of each cookie's value and expiry) and `better-auth.local_cache`, each as base64 of `safeStorage.encryptString`, through `storage.getItem` and `setItem`, which it calls without `await`. With no secure storage it keeps them in memory | `client.mjs:525-551`, `:563-565` | Read here. Confirms the phase 3 row |
+| The app gets its session cookie from the `set-cookie` of `/electron/token`: the server calls `setSessionCookie` there, and the client's fetch hook parses `set-cookie` into its storage; `getCookie()` returns a cookie string from it | server `index.mjs:74-83`; `client.mjs:601-613`, `:631-651` | Read here; the `set-cookie` path ran in `connect.spec.ts` |
+| The client cannot load under Node: `import electron, { shell } from "electron"` fails with "Named export 'shell' not found", so no unit test could import a module that imports it | `client.mjs:13`; `node -e 'import("@better-auth/electron/client")'` | Ran it |
+| `requestAuth` calls `shell.openExternal` itself, outside the app's one allowlisted call | `client.mjs:149-173` | Read here |
+| `authenticate` takes the verifier for any state left in a global map, so a link from an earlier attempt still works after a new one, and it sends the exchange through better-fetch's default `globalThis.fetch`, which in the main process is Node's, with Node's own certificate list rather than the operating system's | `client.mjs:177-206`; `@better-fetch/fetch` `dist/index.js:292-294` | Read here |
+| `setupMain` (through `registerProtocolScheme`) calls `setAsDefaultProtocolClient` in every build, takes the single-instance lock itself, rewrites the default session's CSP, and adds `ipcMain` handlers with no check of the sender | `client.mjs:215-230`, `:255-299`, `:300-337`, `:341-391` | Read here |
+| So the app uses no code of the package. `apps/desktop/src/connect/client.ts` speaks the same wire format (the desktop query, `aios:/auth/callback#token=` with base64url JSON `{ identifier, state }`, the exchange body `{ token, state, code_verifier }` with `Origin: aios:/`), keeps one pending attempt, sends the exchange through `net.request` on the upstream session, and seals its one record with `safeStorage` in the package's storage format. Neither `@better-auth/electron` nor `better-auth` is a dependency of `apps/desktop` | the rows above | Decided from them |
+| `net.request` hands over a `content-encoding: gzip` body decoded, and keeps `content-encoding: gzip` and the compressed `content-length` in its headers. Through the handler the page read the body whole and once before any change, but saw `content-encoding: gzip`; the handler now drops both headers | spike script in the main process; `transport.spec.ts` | Ran it |
+| The real exchange against the built server, from the main process with `Origin: aios:/` and no cookie, answered 200 with the session cookie; that server has `aios:/` in `trustedOrigins` (desktop sign-in on) | `connect.spec.ts` | Ran it, over HTTP on `localhost`. Not run with the entry removed |
+
+Not run: the real `aios:` link from a system browser to the app (part of the acceptance run with the packaged build), an `https` server, Windows.
+
 ## Database
 
 | Finding | Status |

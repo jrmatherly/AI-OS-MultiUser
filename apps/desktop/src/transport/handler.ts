@@ -55,13 +55,19 @@ export function httpsSender(
         resolve({ status, headers, body: null });
         req.abort();
       });
-      req.on("response", (res) =>
+      req.on("response", (res) => {
+        // The body arrives decoded, so these describe bytes the page never gets.
+        const {
+          "content-encoding": _encoding,
+          "content-length": _length,
+          ...headers
+        } = res.headers;
         resolve({
           status: res.statusCode,
-          headers: res.headers,
+          headers,
           body: Readable.toWeb(res as unknown as Readable) as ReadableStream,
-        }),
-      );
+        });
+      });
       req.on("error", reject);
       if (init.body) {
         Readable.fromWeb(init.body as NodeReadableStream)

@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld("aiosShell", {
   chooseBackupFolder: () => ipcRenderer.invoke("shell:choose-backup-folder"),
   restore: (typedKey: string) =>
     ipcRenderer.invoke("shell:restore", String(typedKey)),
+  chooseConnect: (address: string) =>
+    ipcRenderer.invoke("shell:choose-connect", String(address)),
+  signIn: () => ipcRenderer.invoke("shell:sign-in"),
+  forgetServer: () => ipcRenderer.invoke("shell:forget-server"),
+  switchMode: () => ipcRenderer.invoke("shell:switch-mode"),
   onState: (fn: (state: unknown) => void) => {
     ipcRenderer.on("shell:state-changed", (_e, state) => fn(state));
   },

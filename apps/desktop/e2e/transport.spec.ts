@@ -3,7 +3,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { crc32 } from "node:zlib";
+import { crc32, gzipSync } from "node:zlib";
 import {
   type ElectronApplication,
   expect,
@@ -280,6 +280,67 @@ test("a redirect off the window's origin is refused", async () => {
   expect(target.hits).toEqual([]);
   expect(outcome.loaded).toBe("refused");
   expect(outcome.url).not.toContain(target.origin);
+});
+
+test("a gzip-encoded upstream response arrives at the page decoded exactly once", async () => {
+  const text = "decoded once ".repeat(200);
+  const packed = gzipSync(text);
+  // The compressed length, as a proxy that compresses a whole body sends it.
+  const gzip = await serve((_, res) =>
+    res
+      .writeHead(200, {
+        "content-type": "text/plain",
+        "content-encoding": "gzip",
+        "content-length": String(packed.length),
+      })
+      .end(packed),
+  );
+  try {
+    const outcome = await app.evaluate(
+      async ({ BrowserWindow, net, session }, { dist, origin }) => {
+        const require = process
+          .getBuiltinModule("node:module")
+          .createRequire(`${dist}/`);
+        const { httpsSender, registerHandler } = require(
+          `${dist}/transport/handler.js`,
+        );
+        const { CookieJar } = require(`${dist}/transport/jar.js`);
+        const ses = session.fromPartition("gzip-test");
+        const jar = new CookieJar();
+        registerHandler(
+          ses,
+          () => ({ kind: "https", origin }),
+          jar,
+          httpsSender(net, session.fromPartition("gzip-upstream"), jar),
+        );
+        const win = new BrowserWindow({
+          show: false,
+          webPreferences: {
+            session: ses,
+            sandbox: true,
+            contextIsolation: true,
+          },
+        });
+        try {
+          await win.loadURL("app://aios/page");
+          return await win.webContents.executeJavaScript(
+            `fetch("/text").then(async (r) => ({ status: r.status, encoding: r.headers.get("content-encoding"), length: r.headers.get("content-length"), body: await r.text() }), (e) => ({ error: String(e) }))`,
+          );
+        } finally {
+          win.destroy();
+        }
+      },
+      { dist: join(import.meta.dirname, "..", "dist"), origin: gzip.origin },
+    );
+    expect(outcome).toEqual({
+      status: 200,
+      encoding: null,
+      length: null,
+      body: text,
+    });
+  } finally {
+    gzip.close();
+  }
 });
 
 test("a load that a newer load replaces is told apart from a failed load", async () => {

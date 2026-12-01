@@ -203,6 +203,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@aios/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@aios/server':
         specifier: workspace:*
         version: link:../server

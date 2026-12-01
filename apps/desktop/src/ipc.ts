@@ -11,6 +11,10 @@ export const CHANNELS: Record<string, "shell" | "product"> = {
   "shell:backup-now": "shell",
   "shell:choose-backup-folder": "shell",
   "shell:restore": "shell",
+  "shell:choose-connect": "shell",
+  "shell:sign-in": "shell",
+  "shell:forget-server": "shell",
+  "shell:switch-mode": "shell",
   "app:take-backup-key": "product",
   "app:backup-key-seen": "product",
 };
@@ -37,8 +41,12 @@ export type ShellState =
       backupDir: string | null;
       /** Where a restore keeps the folder it replaced. */
       appDir: string;
+      /** The organization's server, kept in either mode. */
+      server: string | null;
     }
-  | { view: "backup-key"; key: string; then: "backup" | "folder" };
+  | { view: "backup-key"; key: string; then: "backup" | "folder" }
+  | { view: "connect-address"; error?: string }
+  | { view: "signed-out"; server: string; waiting: boolean; error?: string };
 
 /** What a restore answers the shell. */
 export type RestoreResult =

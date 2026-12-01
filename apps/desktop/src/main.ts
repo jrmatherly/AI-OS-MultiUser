@@ -22,9 +22,33 @@ import {
   protocol,
   safeStorage,
   session,
+  shell,
   utilityProcess,
 } from "electron";
-import { abortedByNavigation, hardenSession, hardenWindow } from "./harden.js";
+import {
+  ADDRESS_ERRORS,
+  parseAddress,
+  probe,
+  probeMessage,
+} from "./connect/address.js";
+import {
+  type Connect,
+  createConnect,
+  createFileStorage,
+  linkFromArgs,
+  loadSession,
+  registerLinkScheme,
+  saveSession,
+  sealed,
+  signedOutState,
+  WAIT_MS,
+} from "./connect/client.js";
+import {
+  abortedByNavigation,
+  hardenSession,
+  hardenWindow,
+  mayOpenExternally,
+} from "./harden.js";
 import {
   mayCall,
   type RestoreResult,
@@ -63,7 +87,11 @@ import {
 } from "./standalone/first-run.js";
 import { createSupervisor } from "./standalone/supervisor.js";
 import { APP_ORIGIN, type Upstream } from "./transport/forward.js";
-import { httpsSender, registerHandler } from "./transport/handler.js";
+import {
+  httpsSender,
+  registerHandler,
+  type SendHttps,
+} from "./transport/handler.js";
 import { CookieJar } from "./transport/jar.js";
 import { socketName } from "./transport/socket.js";
 
@@ -114,6 +142,7 @@ function main() {
   // with secrets made in memory.
   const checkOnly =
     app.commandLine.hasSwitch("check-only") && !signedForRelease();
+  if (!checkOnly) registerLinkScheme(app);
 
   const logFile = join(userData, "logs", "app.log");
   mkdirSync(join(userData, "logs"), { recursive: true });
@@ -154,6 +183,13 @@ function main() {
     seal: (text) => safeStorage.encryptString(text),
     open: (sealed) => safeStorage.decryptString(sealed),
   };
+  // Connect mode: the chosen server, its sign-in, and the browser's deadline.
+  let server: string | undefined;
+  let connect: Connect | undefined;
+  let giveUp: NodeJS.Timeout | undefined;
+  let sendHttps: SendHttps = () => Promise.reject(new Error("not ready"));
+  const sessionStore = () =>
+    sealed(createFileStorage(join(userData, "connect.json")), vault);
   // A test stops a restore halfway here. app.isPackaged comes first, so a packaged build never reads the variable.
   const stopAfterMove =
     !app.isPackaged && process.env.AIOS_TEST_STOP_AFTER_MOVE === "1";
@@ -280,6 +316,14 @@ function main() {
     win.on("closed", () => {
       if (productWin === win) productWin = undefined;
     });
+    if (mode() === "connect") {
+      // The web UI goes to /sign-in after a 401 or a sign-out; signing in happens in the browser.
+      const toSignIn = (_e: unknown, url: string) => {
+        if (URL.parse(url)?.pathname === "/sign-in") signedOut();
+      };
+      win.webContents.on("did-navigate", toSignIn);
+      win.webContents.on("did-navigate-in-page", toSignIn);
+    }
     productWin = win;
     shellWin?.close();
     try {
@@ -384,7 +428,75 @@ function main() {
     if (recovered === "roll-back")
       show({ view: "blocked", reason: "restore-rolled-back" });
     else if (settings.mode === "standalone") void begin();
-    else show({ view: "choose" });
+    else if (settings.mode === "connect") {
+      const parsed = parseAddress(settings.serverUrl ?? "");
+      if ("error" in parsed) show({ view: "connect-address" });
+      else void useServer(parsed.origin);
+    } else show({ view: "choose" });
+  }
+
+  /** The one call of shell.openExternal: the chosen server's pages and the release page only. */
+  async function openExternal(url: string) {
+    if (!mayOpenExternally(url, server === undefined ? {} : { server }))
+      throw new Error("refused");
+    await shell.openExternal(url);
+  }
+
+  function showSignedOut(error?: string) {
+    if (server === undefined || connect === undefined) return;
+    const state = signedOutState(server, connect);
+    show(error === undefined ? state : { ...state, error });
+  }
+
+  /** Connects to `origin`, with the session saved for it if there is one. */
+  async function useServer(origin: string) {
+    server = origin;
+    upstream = { kind: "https", origin };
+    connect = createConnect({
+      origin,
+      storage: sessionStore(),
+      openExternal,
+      jar,
+      now: Date.now,
+      send: sendHttps,
+    });
+    const saved = loadSession(sessionStore(), origin).toJSON();
+    jar.clear();
+    jar.store(Object.entries(saved).map(([k, v]) => `${k}=${v}`));
+    if (!connect.signedIn()) {
+      showSignedOut();
+      return;
+    }
+    // A saved session may still hold the personal space's key on the server.
+    try {
+      const r = await sendHttps(`${origin}/api/personal/lock`, {
+        method: "POST",
+        headers: { origin, cookie: jar.header() ?? "" },
+        body: null,
+      });
+      await r.body?.cancel();
+      log(`the personal space was locked at launch: ${r.status}`);
+    } catch (e) {
+      log(`the personal space could not be locked: ${(e as Error).name}`);
+    }
+    await openProduct();
+  }
+
+  function signedOut() {
+    connect?.forget();
+    showSignedOut();
+    productWin?.close();
+  }
+
+  async function onLink(url: string) {
+    if (connect === undefined) return;
+    const result = await connect.handleCallback(url);
+    log(`sign-in link: ${result}`);
+    if (result === "signed-in") {
+      clearTimeout(giveUp);
+      await openProduct();
+    } else if (result === "failed")
+      showSignedOut("The sign-in did not finish. Try again.");
   }
 
   const settingsView = (): ShellState => ({
@@ -394,6 +506,7 @@ function main() {
     backupFailed,
     backupDir: settings.backupDir ?? null,
     appDir: userData,
+    server: settings.serverUrl ?? null,
   });
   const keyOf = (s: Secrets) => Buffer.from(s.backupKey, "base64");
 
@@ -631,6 +744,62 @@ function main() {
   serve("shell:backup-now", backupNow);
   serve("shell:choose-backup-folder", chooseBackupFolder);
   serve("shell:restore", restore);
+  serve("shell:choose-connect", async (typed) => {
+    if (status.view !== "choose" && status.view !== "connect-address") return;
+    const parsed = parseAddress(String(typed));
+    if ("error" in parsed) {
+      show({ view: "connect-address", error: ADDRESS_ERRORS[parsed.error] });
+      return;
+    }
+    const answer = await probe(parsed.origin, (url, init) =>
+      session.fromPartition("upstream").fetch(String(url), {
+        ...init,
+        credentials: "omit",
+      }),
+    );
+    if (answer !== "ok") {
+      show({
+        view: "connect-address",
+        error: probeMessage(answer, parsed.origin),
+      });
+      return;
+    }
+    settings = { ...settings, mode: "connect", serverUrl: parsed.origin };
+    saveSettings(userData, settings);
+    await useServer(parsed.origin);
+  });
+  serve("shell:sign-in", async () => {
+    if (status.view !== "signed-out" || connect === undefined) return;
+    await connect.signIn();
+    showSignedOut();
+    clearTimeout(giveUp);
+    giveUp = setTimeout(() => {
+      if (status.view === "signed-out") showSignedOut();
+    }, WAIT_MS);
+  });
+  serve("shell:forget-server", () => {
+    if (settings.mode !== "connect") return;
+    connect?.forget();
+    connect = undefined;
+    server = undefined;
+    upstream = undefined;
+    const { serverUrl: _, ...rest } = settings;
+    settings = rest;
+    saveSettings(userData, settings);
+    show({ view: "connect-address" });
+    productWin?.close();
+  });
+  // Each mode keeps its own state: the data folder and the saved server both stay.
+  serve("shell:switch-mode", () => {
+    if (settings.mode === undefined || starting || restoring) return;
+    settings = {
+      ...settings,
+      mode: settings.mode === "standalone" ? "connect" : "standalone",
+    };
+    saveSettings(userData, settings);
+    app.relaunch();
+    app.quit();
+  });
   serve("app:take-backup-key", takeBackupKey);
   serve("app:backup-key-seen", backupKeySeen);
 
@@ -641,7 +810,11 @@ function main() {
   function focusSomething() {
     const win = productWin ?? shellWin;
     if (win === undefined || win.isDestroyed()) {
-      if (upstream !== undefined) void openProduct();
+      if (
+        upstream !== undefined &&
+        (mode() === "standalone" || connect?.signedIn())
+      )
+        void openProduct();
       else if (!checkOnly) display(status);
       return;
     }
@@ -650,9 +823,16 @@ function main() {
     win.focus();
   }
 
-  app.on("second-instance", () => {
+  app.on("second-instance", (_e, argv) => {
     log("a second copy was started; this one comes forward");
     focusSomething();
+    // Windows hands the sign-in link to a second copy; macOS sends open-url.
+    const link = linkFromArgs(argv);
+    if (link !== undefined) void onLink(link);
+  });
+  app.on("open-url", (e, url) => {
+    e.preventDefault();
+    void onLink(url);
   });
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) focusSomething();
@@ -666,6 +846,18 @@ function main() {
   app.on("before-quit", (e) => {
     if (stopped) return;
     e.preventDefault();
+    // The jar takes the server's refreshed cookies as the app runs. After a
+    // restore it holds the local session instead, which must not be saved.
+    if (
+      server !== undefined &&
+      upstream?.kind === "https" &&
+      connect?.signedIn()
+    )
+      try {
+        saveSession(sessionStore(), server, jar);
+      } catch (e) {
+        log(`the session could not be saved: ${(e as Error).name}`);
+      }
     supervisor.stop().then(() => {
       stopped = true;
       stopUsingServer();
@@ -690,11 +882,12 @@ function main() {
       );
     });
     hardenSession(product());
+    sendHttps = httpsSender(net, session.fromPartition("upstream"), jar);
     registerHandler(
       product(),
       () => upstream,
       jar,
-      httpsSender(net, session.fromPartition("upstream"), jar),
+      sendHttps,
       async () => {
         if (upstream !== undefined && secrets !== undefined)
           await signInLocal(upstream, jar, secrets.password);

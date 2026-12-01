@@ -30,7 +30,10 @@ describe("mayOpenExternally", () => {
     ).toBe(true);
   });
 
-  it("allows http on localhost or 127.0.0.1 when that is the server", () => {
+  it("allows http on localhost, 127.0.0.1 or [::1] when that is the server", () => {
+    expect(
+      mayOpenExternally("http://[::1]:3000/x", { server: "http://[::1]:3000" }),
+    ).toBe(true);
     expect(
       mayOpenExternally("http://localhost:3000/x", {
         server: "http://localhost:3000",
