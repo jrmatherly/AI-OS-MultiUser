@@ -390,6 +390,21 @@ Run on macOS with PGlite 0.6.1, `@electric-sql/pglite-tools` 0.5.1 and Node 24.2
 
 Not run: the CI workflow's new step, and `dumpSql` on a database near 1 GiB.
 
+### Task 12 spikes: signing and notarization (2026-12-01)
+
+Read on macOS in the installed `app-builder-lib` 26.18.0 and `electron-updater` 6.8.11, and run with `electron-builder` 26.18.0.
+
+| Finding | Source | Status |
+|---|---|---|
+| Notarization with an API key reads `APPLE_API_KEY` (a path to the `.p8` file), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, and runs whenever they are set and `mac.notarize` is not `false` | `out/mac/MacTargetHelper.js` lines 236 to 269; `out/options/macOptions.d.ts` | Read here |
+| The certificate comes from `CSC_LINK` and its password from `CSC_KEY_PASSWORD` | `out/platformPackager.js`, `getCscLink` and `doGetCscPassword` | Read here |
+| `mac.identity: null` in the configuration makes a build skip signing whatever the environment holds, so a release cannot keep it. `-c.mac.identity=null` on the command line does the same for one build | `out/macPackager.js` line 329; `pnpm --filter @aios/desktop package:dir` logged "skipped macOS code signing reason=identity explicitly is set to null", and `codesign -dv` said `Signature=adhoc` | Ran it |
+| When signing or notarization is skipped electron-builder logs a line and carries on, so the release workflow checks the app itself | `MacTargetHelper.js`, `handleNullIdentity` and `notarizeIfProvided` | Read here |
+| The updater takes the release's tag from the repository's release feed and downloads from that tag, so a tag named `desktop-v<version>` needs no setting | `electron-updater` `out/providers/GitHubProvider.js` | Read here |
+| `--publish never` still writes `latest-mac.yml` beside the installers | `apps/desktop/release/` after `package` | Ran it |
+
+Not run: a signed or notarized build, the release workflow, and an update from one release to the next. Not run and no longer needed: a build under the old bundle id reading `secrets.bin`. The id changed before any build left this Mac, so no tester holds data made under the old one.
+
 ## Database
 
 | Finding | Status |

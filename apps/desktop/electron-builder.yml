@@ -23,7 +23,7 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
   resetAdHocDarwinSignature: true
-# The update feed. The `package` script passes --publish never; publishing is a separate script the signing task (Task 12) adds.
+# The update feed. Every script passes --publish never: desktop-release.yml uploads the files to a draft release itself.
 publish:
   provider: github
   owner: jrmatherly
@@ -34,8 +34,8 @@ mac:
       arch: arm64
     - target: zip
       arch: arm64
-  # Unsigned until signing is set up; the fuse step re-signs ad hoc so Apple Silicon runs it.
-  identity: null
+  # No `identity` here: the `package` scripts pass -c.mac.identity=null (unsigned, and the fuse step re-signs
+  # ad hoc so Apple Silicon runs it), and `package:signed` leaves it out so the release workflow's certificate signs.
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
@@ -45,6 +45,8 @@ win:
       arch: x64
 # Per user, no administrator: one click installs into the person's own folder.
 nsis:
+  # No space in the name: GitHub turns a space in an uploaded file's name into a dot, and SHA256SUMS.txt would then name a file the release page does not list.
+  artifactName: AIOS-Setup-${version}.${ext}
   oneClick: true
   perMachine: false
   packElevateHelper: false
