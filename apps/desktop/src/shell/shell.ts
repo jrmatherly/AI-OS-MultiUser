@@ -17,6 +17,9 @@ declare global {
   }
 }
 
+const LEFTOVERS =
+  "An earlier restore that did not finish left files in the app's folder: data.incoming, secrets.bin.incoming or restore-pending.json.tmp. Move them elsewhere, then try again.";
+
 type Blocked = Extract<ShellState, { view: "blocked" }>["reason"];
 
 const LOCAL_ONLY =
@@ -43,6 +46,14 @@ const BLOCKED: Record<Blocked, { heading: string; text: string }> = {
     heading: "The restore did not finish",
     text: "The restore did not finish. Your earlier notes are unchanged. Try again.",
   },
+  "restore-unfinished": {
+    heading: "The restore stopped partway",
+    text: "AIOS could not settle an earlier restore, so it starts nothing. Your earlier notes and their keys are in place or in a folder named replaced- and the date, in the app's folder. Nothing has been deleted. Choose Start again to try once more.",
+  },
+  "restore-leftovers": {
+    heading: "Files from an earlier restore",
+    text: LEFTOVERS,
+  },
 };
 
 const RESTORE_ERRORS: Record<
@@ -53,8 +64,10 @@ const RESTORE_ERRORS: Record<
   WRONG_KEY: "The backup key does not open this file.",
   NEWER_VERSION:
     "This backup was made by a newer version of AIOS. Update the app, then restore.",
-  DATA_EXISTS:
-    "An earlier restore left files named data.incoming or secrets.bin.incoming in the app's folder. Move them elsewhere, then try again.",
+  DATA_EXISTS: LEFTOVERS,
+  BUSY: "AIOS is starting or restoring. Wait until it has finished, then try again.",
+  UNFINISHED:
+    "An earlier restore has not been settled, so this one cannot begin. Nothing was changed. Choose Start again on the page about it.",
 };
 
 const KEY_SENTENCE =
@@ -176,7 +189,7 @@ function render(state: ShellState) {
     parts.push(el("p", BLOCKED[state.reason].text));
     if (
       state.reason === "server-stopped" ||
-      state.reason === "restore-rolled-back"
+      state.reason.startsWith("restore-")
     )
       parts.push(
         button("Start again", () => window.aiosShell.retry()),
@@ -184,7 +197,7 @@ function render(state: ShellState) {
       );
     if (
       state.reason !== "storage-unavailable" &&
-      state.reason !== "server-stopped"
+      state.reason !== "restore-unfinished"
     )
       parts.push(restoreButton());
   } else if (state.view === "backup-key") {

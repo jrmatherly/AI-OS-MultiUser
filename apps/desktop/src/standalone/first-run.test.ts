@@ -30,13 +30,19 @@ const kept = newSecrets();
 test("with no secure storage nothing starts, whatever is on disk", () => {
   for (const dataExists of [true, false])
     for (const secrets of [kept, "missing", "unreadable"] as const)
-      expect(planStart({ dataExists, secrets, vaultAvailable: false })).toEqual(
-        { kind: "blocked", reason: "storage-unavailable" },
-      );
+      expect(
+        planStart({
+          restorePending: false,
+          dataExists,
+          secrets,
+          vaultAvailable: false,
+        }),
+      ).toEqual({ kind: "blocked", reason: "storage-unavailable" });
 });
 
 test("no data and no secrets: a first run with new secrets", () => {
   const plan = planStart({
+    restorePending: false,
     dataExists: false,
     secrets: "missing",
     vaultAvailable: true,
@@ -49,26 +55,42 @@ test("no data and no secrets: a first run with new secrets", () => {
 
 test("no data but secrets: a first run with those secrets", () => {
   expect(
-    planStart({ dataExists: false, secrets: kept, vaultAvailable: true }),
+    planStart({
+      restorePending: false,
+      dataExists: false,
+      secrets: kept,
+      vaultAvailable: true,
+    }),
   ).toEqual({ kind: "start", secrets: kept, firstRun: true });
 });
 
 test("data and secrets: a start with those secrets", () => {
   expect(
-    planStart({ dataExists: true, secrets: kept, vaultAvailable: true }),
+    planStart({
+      restorePending: false,
+      dataExists: true,
+      secrets: kept,
+      vaultAvailable: true,
+    }),
   ).toEqual({ kind: "start", secrets: kept, firstRun: false });
 });
 
 test("data but no readable secrets: blocked, and no new secrets", () => {
   for (const secrets of ["missing", "unreadable"] as const)
     expect(
-      planStart({ dataExists: true, secrets, vaultAvailable: true }),
+      planStart({
+        restorePending: false,
+        dataExists: true,
+        secrets,
+        vaultAvailable: true,
+      }),
     ).toEqual({ kind: "blocked", reason: "secrets-missing" });
 });
 
 test("no data and unreadable secrets: blocked", () => {
   expect(
     planStart({
+      restorePending: false,
       dataExists: false,
       secrets: "unreadable",
       vaultAvailable: true,
@@ -131,6 +153,7 @@ test("prepareStart reuses the secrets on disk", () => {
 
 const marker: RestoreMarker = {
   replaced: "replaced-20261201-100000",
+  moved: ["data", "secrets"],
   startedAt: "2026-12-01T10:00:00.000Z",
 };
 const found = {
@@ -139,6 +162,8 @@ const found = {
   secrets: true,
   incomingData: false,
   incomingSecrets: false,
+  keptData: true,
+  keptSecrets: true,
 };
 
 test("planRecovery is none with no marker", () => {
@@ -158,6 +183,18 @@ test("planRecovery is roll-back with a marker and data/ absent", () => {
 
 test("planRecovery is roll-back with a marker and secrets.bin.incoming still present", () => {
   expect(planRecovery({ ...found, incomingSecrets: true })).toBe("roll-back");
+});
+
+test("planRecovery is roll-back when a moved original is no longer in the replaced folder", () => {
+  expect(planRecovery({ ...found, keptData: false })).toBe("roll-back");
+  // Not moved, so not looked for.
+  expect(
+    planRecovery({
+      ...found,
+      marker: { ...marker, moved: ["secrets"] },
+      keptData: false,
+    }),
+  ).toBe("finish");
 });
 
 /** Every file under `root` and its text, so a test can say nothing changed. */
@@ -325,4 +362,99 @@ test("recoverRestore with no marker changes nothing", () => {
   expect(recoverRestore(dir)).toBe("none");
   expect(files(dir)).toEqual(before);
   expect(existsSync(join(dir, "data.incoming"))).toBe(true);
+});
+
+test("a pending restore marker never yields a start plan, whatever is on disk", () => {
+  for (const dataExists of [true, false])
+    for (const secrets of [kept, "missing", "unreadable"] as const)
+      expect(
+        planStart({
+          dataExists,
+          secrets,
+          vaultAvailable: true,
+          restorePending: true,
+        }),
+      ).toEqual({ kind: "blocked", reason: "restore-unfinished" });
+});
+
+test("prepareStart with a marker and nothing in place makes no keys", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aios-prepare-"));
+  writeFileSync(join(dir, "restore-pending.json"), JSON.stringify(marker));
+  expect(prepareStart(dir, join(dir, "data"), vault)).toEqual({
+    kind: "blocked",
+    reason: "restore-unfinished",
+  });
+  expect(readdirSync(dir)).toEqual(["restore-pending.json"]);
+});
+
+/** An install holding only `names` of data/ and secrets.bin, each with recognisable contents. */
+function installWith(names: ("data" | "secrets.bin")[]) {
+  const dir = mkdtempSync(join(tmpdir(), "aios-restore-"));
+  if (names.includes("data")) {
+    mkdirSync(join(dir, "data"));
+    writeFileSync(join(dir, "data", "PG_VERSION"), "old notes\n");
+  }
+  if (names.includes("secrets.bin"))
+    writeFileSync(join(dir, "secrets.bin"), Buffer.from([9, 8, 7]));
+  return dir;
+}
+
+/** Runs placeRestore on `dir` and returns a copy of the folder as a crash after `renamed` of step 5 leaves it. */
+async function crashAfterRenames(dir: string, renamed: string[]) {
+  let left = "";
+  await expect(
+    placeRestore(dir, { secrets: restored, vault, database }, async () => {
+      left = mkdtempSync(join(tmpdir(), "aios-crash-"));
+      for (const [path, text] of Object.entries(files(dir))) {
+        mkdirSync(join(left, path, ".."), { recursive: true });
+        writeFileSync(join(left, path), text, "latin1");
+      }
+      throw new Error("crashed");
+    }),
+  ).rejects.toThrow("crashed");
+  const { renameSync } = await import("node:fs");
+  for (const name of renamed)
+    renameSync(join(left, `${name}.incoming`), join(left, name));
+  return left;
+}
+
+test("with only secrets.bin before, a crash after the data rename rolls back to exactly that", async () => {
+  const dir = installWith(["secrets.bin"]);
+  const before = files(dir);
+  const left = await crashAfterRenames(dir, ["data"]);
+  expect(recoverRestore(left)).toBe("roll-back");
+  expect(files(left)).toEqual(before);
+  expect(readdirSync(left)).toEqual(["secrets.bin"]);
+});
+
+test("with only data/ before, a crash after the data rename rolls back to exactly that", async () => {
+  const dir = installWith(["data"]);
+  const before = files(dir);
+  const left = await crashAfterRenames(dir, ["data"]);
+  expect(recoverRestore(left)).toBe("roll-back");
+  expect(files(left)).toEqual(before);
+  expect(readdirSync(left)).toEqual(["data"]);
+});
+
+test("with only data/ before, a crash after the secrets rename finishes and keeps the old data", async () => {
+  const dir = installWith(["data"]);
+  const before = files(dir);
+  const left = await crashAfterRenames(dir, ["data", "secrets.bin"]);
+  expect(recoverRestore(left)).toBe("finish");
+  expect(readSecrets(left, vault)).toEqual(restored);
+  const kept = readdirSync(left).filter((n) => n.startsWith("replaced-"));
+  expect(kept).toHaveLength(1);
+  expect(files(join(left, kept[0] as string))).toEqual(before);
+});
+
+test("a leftover temporary file from an earlier restore is DATA_EXISTS and stays", async () => {
+  for (const name of ["restore-pending.json.tmp"]) {
+    const dir = installWithUnreadableSecrets();
+    writeFileSync(join(dir, name), "left");
+    const before = files(dir);
+    expect(
+      await placeRestore(dir, { secrets: restored, vault, database }),
+    ).toBe("DATA_EXISTS");
+    expect(files(dir)).toEqual(before);
+  }
 });

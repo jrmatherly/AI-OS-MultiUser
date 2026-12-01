@@ -6,6 +6,7 @@ import {
   BackupError,
   backupName,
   keyId,
+  launchBackup,
   openBackup,
   readKey,
   sealBackup,
@@ -151,4 +152,107 @@ test("keyId is not a prefix of the key in hex or base64", () => {
   expect(showKey(key).replaceAll(" ", "").toLowerCase().startsWith(id)).toBe(
     false,
   );
+});
+
+test("a backup from a prerelease opens in the same release and later ones, not earlier", () => {
+  const beta = sealBackup({ ...contents, appVersion: "0.2.0-beta.1" }, key);
+  expect(code(() => openBackup(beta, key, "0.2.0"))).toBe("opened");
+  expect(code(() => openBackup(beta, key, "9.9.9"))).toBe("opened");
+  expect(code(() => openBackup(beta, key, "0.1.0"))).toBe("NEWER_VERSION");
+  const build = sealBackup({ ...contents, appVersion: "0.2.0+build.5" }, key);
+  expect(code(() => openBackup(build, key, "0.2.0"))).toBe("opened");
+});
+
+test("a prerelease running version compares by its release", () => {
+  const newer = sealBackup({ ...contents, appVersion: "0.3.0" }, key);
+  expect(code(() => openBackup(newer, key, "0.3.0-beta.2"))).toBe("opened");
+  expect(code(() => openBackup(newer, key, "0.2.0-beta.1"))).toBe(
+    "NEWER_VERSION",
+  );
+  expect(code(() => openBackup(newer, key, "dev"))).toBe("NEWER_VERSION");
+});
+
+test("sealBackup refuses a version with no major.minor.patch", () => {
+  for (const appVersion of ["dev", "1.2", "v1.2.3", ""])
+    expect(() => sealBackup({ ...contents, appVersion }, key)).toThrow(
+      "major.minor.patch",
+    );
+});
+
+const NOW = new Date(Date.UTC(2026, 11, 20, 8, 0, 0));
+const hoursAgo = (h: number) =>
+  new Date(NOW.getTime() - h * 3_600_000).toISOString();
+const folder = { backupDir: "/backups" };
+
+test("launchBackup with no folder writes nothing", () => {
+  expect(launchBackup({}, true, [], "1a2b3c4d", NOW)).toEqual({
+    write: false,
+    reason: "no folder",
+  });
+});
+
+test("launchBackup within 24 hours of the last backup is not due", () => {
+  expect(
+    launchBackup(
+      { ...folder, lastBackupAt: hoursAgo(23) },
+      true,
+      [],
+      "1a2b3c4d",
+      NOW,
+    ),
+  ).toEqual({ write: false, reason: "not due" });
+});
+
+test("launchBackup when due and the key was seen writes one, named for now", () => {
+  expect(
+    launchBackup(
+      { ...folder, lastBackupAt: hoursAgo(25) },
+      true,
+      [],
+      "1a2b3c4d",
+      NOW,
+    ),
+  ).toEqual({
+    write: true,
+    name: "aios-backup-1a2b3c4d-20261220-080000.aiosbackup",
+    prune: [],
+  });
+});
+
+test("launchBackup when due and the key was not seen writes nothing", () => {
+  expect(
+    launchBackup(
+      { ...folder, lastBackupAt: hoursAgo(48) },
+      false,
+      [],
+      "1a2b3c4d",
+      NOW,
+    ),
+  ).toEqual({
+    write: false,
+    reason: "waiting until the backup key has been seen",
+  });
+});
+
+test("launchBackup with a lastBackupAt that does not parse is due", () => {
+  for (const lastBackupAt of [undefined, "", "yesterday"])
+    expect(
+      launchBackup({ ...folder, lastBackupAt }, true, [], "1a2b3c4d", NOW)
+        .write,
+    ).toBe(true);
+});
+
+test("launchBackup prunes only this key's oldest, counting the new one", () => {
+  const plan = (mine: number) =>
+    launchBackup(
+      folder,
+      true,
+      [...names("99999999", 9), ...names("1a2b3c4d", mine), "notes.txt"],
+      "1a2b3c4d",
+      NOW,
+    );
+  // Nine of this key and the new one make ten: the three oldest go.
+  expect(plan(9)).toMatchObject({ prune: names("1a2b3c4d", 3) });
+  // Eight and the new one make nine: the two oldest go.
+  expect(plan(8)).toMatchObject({ prune: names("1a2b3c4d", 2) });
 });

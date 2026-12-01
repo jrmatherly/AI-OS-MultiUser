@@ -31,6 +31,10 @@ const KEY_SENTENCE =
   "A backup of this computer's notes can only be opened with this key. Keep it with your recovery codes. It is shown once.";
 const WRONG_KEY = "The backup key does not open this file.";
 const NOT_A_BACKUP = "That file is not an AIOS backup.";
+const UNFINISHED_PAGE =
+  "AIOS could not settle an earlier restore, so it starts nothing. Your earlier notes and their keys are in place or in a folder named replaced- and the date, in the app's folder. Nothing has been deleted. Choose Start again to try once more.";
+const UNFINISHED =
+  "An earlier restore has not been settled, so this one cannot begin. Nothing was changed. Choose Start again on the page about it.";
 const ROLLED_BACK =
   "The restore did not finish. Your earlier notes are unchanged. Try again.";
 // A key in the right form that opens nothing here.
@@ -321,6 +325,27 @@ test("an interrupted restore rolls back", async () => {
   expect(existsSync(join(a, "restore-pending.json"))).toBe(false);
   expect(readdirSync(a).filter((n) => n.endsWith(".incoming"))).toEqual([]);
   expect(replacedIn(a)).toEqual(replacedBefore);
+
+  // As a roll-back that itself failed leaves it: the marker, and the originals in their folder.
+  const stuck = "replaced-20000101-000000";
+  mkdirSync(join(a, stuck));
+  for (const name of ["data", "secrets.bin"])
+    renameSync(join(a, name), join(a, stuck, name));
+  writeFileSync(
+    join(a, "restore-pending.json"),
+    JSON.stringify({
+      replaced: stuck,
+      moved: ["data", "secrets"],
+      startedAt: new Date().toISOString(),
+    }),
+  );
+  // Start again settles the marker first: the originals come back, and no new keys are made.
+  await shell.getByRole("button", { name: "Start again" }).click();
+  await expect
+    .poll(() => existsSync(join(a, "restore-pending.json")))
+    .toBe(false);
+  expect(existsSync(join(a, stuck))).toBe(false);
+  await expect(shell.getByText(ROLLED_BACK)).toBeVisible();
   await shell.getByRole("button", { name: "Start again" }).click();
   page = await windowAt(app, "app://aios");
   await unlock(page);
@@ -384,4 +409,46 @@ test("a text file is refused", async () => {
   const shell = await windowAt(running, "app://shell");
   await expect(shell.getByRole("alert")).toHaveText(NOT_A_BACKUP);
   expect(readdirSync(install("c")).sort()).toEqual(before);
+});
+
+test("a journal that cannot be read blocks the start and changes nothing", async () => {
+  await quit();
+  const d = install("d");
+  mkdirSync(d);
+  writeFileSync(join(d, "settings.json"), '{ "mode": "standalone" }\n');
+  writeFileSync(join(d, "restore-pending.json"), "{ not a journal");
+  // Electron makes folders of its own in userData; these are the app's.
+  const files = () => ({
+    names: readdirSync(d).filter(
+      (n) =>
+        n === "data" ||
+        n.startsWith("secrets.bin") ||
+        n.startsWith("replaced-") ||
+        n.includes("incoming") ||
+        n.startsWith("restore-pending"),
+    ),
+    journal: readFileSync(join(d, "restore-pending.json"), "utf8"),
+    settings: readFileSync(join(d, "settings.json"), "utf8"),
+  });
+  const before = files();
+  app = await launch(d);
+  let shell = await windowAt(app, "app://shell");
+  await expect(shell.getByText(UNFINISHED_PAGE)).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(
+    shell.getByRole("button", { name: "Restore from a backup" }),
+  ).toHaveCount(0);
+  await shell.getByRole("button", { name: "Start again" }).click();
+  await expect(shell.getByText(UNFINISHED_PAGE)).toBeVisible();
+  // Settings still offers a restore, and it is refused before any dialog.
+  shell = await openSettings(app);
+  await restoreFrom(app, shell, keyA, join(dir, "backups", "a.aiosbackup"));
+  await expect(shell.getByRole("alert")).toHaveText(UNFINISHED);
+  expect(await dialogCalls(app)).toEqual([]);
+  await quit();
+  expect(files()).toEqual(before);
+  expect(existsSync(join(d, "secrets.bin"))).toBe(false);
+  expect(existsSync(join(d, "data"))).toBe(false);
+  expect(logOf(d)).toContain("an unfinished restore could not be settled");
 });

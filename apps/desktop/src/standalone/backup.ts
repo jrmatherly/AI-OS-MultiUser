@@ -24,7 +24,12 @@ export class BackupError extends Error {
 const MAGIC = Buffer.from("AIOSBK1\n");
 const NONCE = 12;
 const TAG = 16;
-const VERSION_RE = /^\d+\.\d+\.\d+$/;
+// A prerelease or build suffix is allowed and ignored when comparing.
+const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
+
+/** major, minor and patch, or null when the version does not start with them. */
+const release = (v: string) =>
+  VERSION_RE.exec(v)?.slice(1, 4).map(Number) ?? null;
 
 /** Everything before the nonce is associated data, so a changed header line fails to open. */
 export function sealBackup(
@@ -32,6 +37,9 @@ export function sealBackup(
   backupKey: Buffer,
 ): Buffer {
   const { appVersion, createdAt } = contents;
+  // A file openBackup would refuse is never written.
+  if (release(appVersion) === null)
+    throw new Error("the app version does not start with major.minor.patch");
   const header = Buffer.concat([
     MAGIC,
     Buffer.from(`${JSON.stringify({ appVersion, createdAt })}\n`),
@@ -52,13 +60,11 @@ export function sealBackup(
   return Buffer.concat([header, nonce, body, cipher.getAuthTag()]);
 }
 
-const newer = (a: string, b: string) => {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number)) as [
-    number[],
-    number[],
-  ];
-  const i = x.findIndex((n, k) => n !== y[k]);
-  return i >= 0 && (x[i] ?? 0) > (y[i] ?? 0);
+/** A running version that does not parse counts as 0.0.0, so it opens nothing newer. */
+const newer = (a: number[], running: string) => {
+  const b = release(running) ?? [0, 0, 0];
+  const i = a.findIndex((n, k) => n !== b[k]);
+  return i >= 0 && (a[i] ?? 0) > (b[i] ?? 0);
 };
 
 const text = (v: unknown, k: string) =>
@@ -86,8 +92,9 @@ export function openBackup(
     appVersion: string;
     createdAt: string;
   };
-  if (!VERSION_RE.test(appVersion)) throw notABackup;
-  if (newer(appVersion, runningVersion)) throw new BackupError("NEWER_VERSION");
+  const made = release(appVersion);
+  if (made === null) throw notABackup;
+  if (newer(made, runningVersion)) throw new BackupError("NEWER_VERSION");
 
   const body = file.subarray(end + 1);
   if (body.length < NONCE + 4 + TAG) throw notABackup;
@@ -192,4 +199,37 @@ export function toPrune(names: string[], id: string, keep: number): string[] {
   const ours = new RegExp(`^aios-backup-${id}-\\d{8}-\\d{6}\\.aiosbackup$`);
   const mine = names.filter((n) => ours.test(n)).sort();
   return mine.slice(0, Math.max(0, mine.length - keep));
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const KEPT = 7;
+
+/** At launch: whether to write a backup into the folder, and which older ones of this key to remove after. */
+export function launchBackup(
+  settings: { backupDir?: string; lastBackupAt?: string },
+  keySeen: boolean,
+  names: string[],
+  id: string,
+  now: Date,
+):
+  | {
+      write: false;
+      reason:
+        | "no folder"
+        | "not due"
+        | "waiting until the backup key has been seen";
+    }
+  | { write: true; name: string; prune: string[] } {
+  if (settings.backupDir === undefined)
+    return { write: false, reason: "no folder" };
+  // A date that does not parse is NaN, and NaN < DAY_MS is false: due.
+  if (now.getTime() - Date.parse(settings.lastBackupAt ?? "") < DAY_MS)
+    return { write: false, reason: "not due" };
+  if (!keySeen)
+    return {
+      write: false,
+      reason: "waiting until the backup key has been seen",
+    };
+  const name = backupName(now, id);
+  return { write: true, name, prune: toPrune([...names, name], id, KEPT) };
 }

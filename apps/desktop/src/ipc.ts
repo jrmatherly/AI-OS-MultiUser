@@ -25,7 +25,9 @@ export type ShellState =
         | "secrets-missing"
         | "database"
         | "server-stopped"
-        | "restore-rolled-back";
+        | "restore-rolled-back"
+        | "restore-unfinished"
+        | "restore-leftovers";
     }
   | {
       view: "settings";
@@ -47,7 +49,9 @@ export type RestoreResult =
         | "WRONG_KEY"
         | "NEWER_VERSION"
         | "CANCELLED"
-        | "DATA_EXISTS";
+        | "DATA_EXISTS"
+        | "BUSY"
+        | "UNFINISHED";
     };
 
 /** Shell channels serve the shell pages only; product channels serve app://aios only, and only in standalone. */
@@ -62,4 +66,19 @@ export function mayCall(
   if (kind === "product")
     return senderUrl.startsWith("app://aios/") && mode === "standalone";
   return false;
+}
+
+/** Why a restore may not begin now, or null when it may. */
+export function restoreRefusal(now: {
+  starting: boolean;
+  restoring: boolean;
+  pending: boolean;
+  leftovers: boolean;
+}): RestoreResult | null {
+  // A start in progress could still show its own page in the middle of the restore.
+  if (now.starting || now.restoring) return { error: "BUSY" };
+  // A second restore would replace the journal the earlier one still needs.
+  if (now.pending) return { error: "UNFINISHED" };
+  if (now.leftovers) return { error: "DATA_EXISTS" };
+  return null;
 }

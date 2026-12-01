@@ -64,13 +64,8 @@ export function readSecrets(
 }
 
 /** A temporary file, flushed, then a rename: a crash leaves the old file or the new one. */
-export function writeSecrets(
-  dir: string,
-  vault: Vault,
-  s: Secrets,
-  name = FILE,
-): void {
-  const file = join(dir, name);
+export function writeSecrets(dir: string, vault: Vault, s: Secrets): void {
+  const file = join(dir, FILE);
   const tmp = `${file}.tmp`;
   // A leftover from a crash keeps its mode; a fresh file gets 0600.
   rmSync(tmp, { force: true });

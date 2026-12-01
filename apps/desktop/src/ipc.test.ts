@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { CHANNELS, mayCall } from "./ipc.js";
+import { CHANNELS, mayCall, restoreRefusal } from "./ipc.js";
 
 const SHELL = "app://shell/";
 const PRODUCT = "app://aios/personal";
@@ -56,4 +56,26 @@ test("the preloads use exactly the table's channels, each from its own preload",
     );
   expect(used("preload-shell.cts")).toEqual(byKind("shell"));
   expect(used("preload-app.cts")).toEqual(byKind("product"));
+});
+
+test("a restore is refused while the app starts or another restore runs, over an unsettled journal, and over leftovers", () => {
+  const idle = {
+    starting: false,
+    restoring: false,
+    pending: false,
+    leftovers: false,
+  };
+  expect(restoreRefusal(idle)).toBeNull();
+  expect(restoreRefusal({ ...idle, starting: true })).toEqual({
+    error: "BUSY",
+  });
+  expect(restoreRefusal({ ...idle, restoring: true })).toEqual({
+    error: "BUSY",
+  });
+  expect(restoreRefusal({ ...idle, pending: true, leftovers: true })).toEqual({
+    error: "UNFINISHED",
+  });
+  expect(restoreRefusal({ ...idle, leftovers: true })).toEqual({
+    error: "DATA_EXISTS",
+  });
 });

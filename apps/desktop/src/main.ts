@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -26,7 +25,12 @@ import {
   utilityProcess,
 } from "electron";
 import { abortedByNavigation, hardenSession, hardenWindow } from "./harden.js";
-import { mayCall, type RestoreResult, type ShellState } from "./ipc.js";
+import {
+  mayCall,
+  type RestoreResult,
+  restoreRefusal,
+  type ShellState,
+} from "./ipc.js";
 import { trimLog } from "./log.js";
 import {
   newSecrets,
@@ -40,17 +44,19 @@ import {
   BackupError,
   backupName,
   keyId,
+  launchBackup,
   openBackup,
   readKey,
   sealBackup,
   showKey,
-  toPrune,
 } from "./standalone/backup.js";
 import {
   LOCAL_ACCOUNT_EMAIL,
   placeRestore,
   prepareStart,
   recoverRestore,
+  restoreLeftovers,
+  restorePending,
   type StartPlan,
   signInLocal,
   standaloneEnv,
@@ -88,8 +94,6 @@ const SHELL_FILES: Record<string, string> = {
   "/shell.js": "shell.js",
   "/shell.css": "shell.css",
 };
-const DAY_MS = 24 * 60 * 60 * 1000;
-const BACKUPS_KEPT = 7;
 const BACKUP_FILTER = { name: "AIOS backup", extensions: ["aiosbackup"] };
 
 const TYPES: Record<string, string> = {
@@ -144,6 +148,7 @@ function main() {
   let removeCheckData = () => {};
   let backupFailed = false;
   let restoring = false;
+  let starting = false;
   const vault: Vault = {
     available: () => safeStorage.isEncryptionAvailable(),
     seal: (text) => safeStorage.encryptString(text),
@@ -333,6 +338,15 @@ function main() {
 
   /** Decides by `prepareStart`, and starts the server or says why not. */
   async function begin() {
+    starting = true;
+    try {
+      await planAndStart();
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function planAndStart() {
     show({ view: "starting" });
     let plan: StartPlan;
     try {
@@ -363,7 +377,7 @@ function main() {
       log(
         `an unfinished restore could not be settled: ${err.code ?? err.name}`,
       );
-      show({ view: "blocked", reason: "database" });
+      show({ view: "blocked", reason: "restore-unfinished" });
       return;
     }
     if (recovered !== "none") log(`an unfinished restore: ${recovered}`);
@@ -427,19 +441,20 @@ function main() {
     const dir = settings.backupDir;
     const s = secrets;
     if (checkOnly || dir === undefined || s === undefined) return;
-    if (Date.now() - Date.parse(settings.lastBackupAt ?? "") < DAY_MS) {
-      log("automatic backup: not due");
-      return;
-    }
-    if (!s.backupKeySeen) {
-      log("automatic backup: waiting until the backup key has been seen");
-      return;
-    }
-    const id = keyId(keyOf(s));
     try {
-      await writeBackup(join(dir, backupName(new Date(), id)), s);
-      for (const name of toPrune(readdirSync(dir), id, BACKUPS_KEPT))
-        rmSync(join(dir, name));
+      const plan = launchBackup(
+        settings,
+        s.backupKeySeen,
+        readdirSync(dir),
+        keyId(keyOf(s)),
+        new Date(),
+      );
+      if (!plan.write) {
+        log(`automatic backup: ${plan.reason}`);
+        return;
+      }
+      await writeBackup(join(dir, plan.name), s);
+      for (const name of plan.prune) rmSync(join(dir, name));
       backupFailed = false;
       log("automatic backup written");
     } catch (e) {
@@ -491,12 +506,16 @@ function main() {
 
   /** Opens the backup first, so a wrong file or key changes nothing. Then the steps in `placeRestore`. */
   async function restore(typed: unknown): Promise<RestoreResult> {
-    if (checkOnly || restoring) return { error: "CANCELLED" };
-    if (
-      existsSync(join(userData, "data.incoming")) ||
-      existsSync(join(userData, "secrets.bin.incoming"))
-    )
-      return { error: "DATA_EXISTS" };
+    if (checkOnly) return { error: "CANCELLED" };
+    const refusal = () =>
+      restoreRefusal({
+        starting,
+        restoring,
+        pending: restorePending(userData),
+        leftovers: restoreLeftovers(userData),
+      });
+    const refused = refusal();
+    if (refused !== null) return refused;
     const picked = await dialog.showOpenDialog({
       defaultPath: settings.backupDir ?? app.getPath("documents"),
       properties: ["openFile"],
@@ -515,7 +534,11 @@ function main() {
       log(`a backup could not be read: ${err.code ?? err.name}`);
       return { error: "NOT_A_BACKUP" };
     }
+    // Again: a start or a restore may have begun while the dialog was open.
+    const late = refusal();
+    if (late !== null) return late;
     restoring = true;
+    let refusedLate = false;
     try {
       show({ view: "starting" });
       productWin?.close();
@@ -541,11 +564,34 @@ function main() {
             }
           : undefined,
       );
-      if (placed === "DATA_EXISTS") throw new Error("DATA_EXISTS");
+      if (placed !== "done") {
+        // Found after the checks above; placeRestore changed nothing.
+        log(`the restore was refused: ${placed}`);
+        show({
+          view: "blocked",
+          reason:
+            placed === "DATA_EXISTS"
+              ? "restore-leftovers"
+              : "restore-unfinished",
+        });
+        refusedLate = true;
+        throw new Error(placed);
+      }
     } catch (e) {
+      if (refusedLate) throw e;
       const err = e as NodeJS.ErrnoException;
       log(`the restore did not finish: ${err.code ?? err.name}`);
-      show({ view: "blocked", reason: "restore-rolled-back" });
+      // placeRestore has put everything back unless its own roll-back failed: then the marker is still there.
+      let settled = true;
+      try {
+        recoverRestore(userData);
+      } catch {
+        settled = false;
+      }
+      show({
+        view: "blocked",
+        reason: settled ? "restore-rolled-back" : "restore-unfinished",
+      });
       throw new Error("the restore did not finish");
     } finally {
       restoring = false;
@@ -577,10 +623,8 @@ function main() {
   serve("shell:retry", () => {
     if (status.view !== "blocked") return;
     if (status.reason === "server-stopped") void begin();
-    else if (status.reason === "restore-rolled-back") {
-      if (settings.mode === "standalone") void begin();
-      else show({ view: "choose" });
-    }
+    // A restore's own pages settle any marker first, as a launch does.
+    else if (status.reason.startsWith("restore-")) launch();
   });
   serve("shell:take-backup-key", takeBackupKey);
   serve("shell:backup-key-seen", backupKeySeen);
