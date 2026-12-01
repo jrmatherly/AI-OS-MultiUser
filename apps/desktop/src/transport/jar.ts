@@ -37,6 +37,11 @@ export class CookieJar {
     this.#cookies.clear();
   }
 
+  /** Every cookie replaced by `saved`. */
+  replace(saved: Record<string, string>): void {
+    this.#cookies = new Map(Object.entries(saved));
+  }
+
   toJSON(): Record<string, string> {
     return Object.fromEntries(this.#cookies);
   }

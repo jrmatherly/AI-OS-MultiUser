@@ -20,6 +20,8 @@ export type Storage = {
 
 const SESSION = "session";
 export const WAIT_MS = 120_000;
+export const LOCK_UNCONFIRMED =
+  "The server did not confirm that your personal space is locked, so AIOS did not open it. Try again.";
 export const BROWSER_DID_NOT_RETURN =
   "The browser did not return to AIOS. Another program may have taken the link, or the tab was closed.";
 
@@ -147,6 +149,8 @@ export function createConnect(deps: {
 }) {
   // One attempt at a time: a new one replaces the last, whose link is then ignored.
   let pending: { state: string; verifier: string; at: number } | undefined;
+  // Bumped by forget(), so an exchange that answers afterwards keeps nothing.
+  let forgets = 0;
   return {
     async signIn(): Promise<void> {
       const verifier = randomBytes(32).toString("base64url");
@@ -171,6 +175,7 @@ export function createConnect(deps: {
       const token = readToken(url.slice(prefix.length));
       if (token === null || token.state !== attempt.state) return "ignored";
       pending = undefined;
+      const forgetsBefore = forgets;
       try {
         const reply = await deps.send(
           `${deps.origin}/api/auth/electron/token`,
@@ -191,12 +196,15 @@ export function createConnect(deps: {
           },
         );
         await reply.body?.cancel();
+        if (forgets !== forgetsBefore) return "ignored";
         if (reply.status !== 200) return "failed";
-        deps.jar.clear();
+        // Saved first, so a save that throws leaves the app signed out.
+        const session = new CookieJar();
         for (const [k, v] of Object.entries(reply.headers))
-          if (k.toLowerCase() === "set-cookie") deps.jar.store([v].flat());
-        if (deps.jar.header() === undefined) return "failed";
-        saveSession(deps.storage, deps.origin, deps.jar);
+          if (k.toLowerCase() === "set-cookie") session.store([v].flat());
+        if (session.header() === undefined) return "failed";
+        saveSession(deps.storage, deps.origin, session);
+        deps.jar.replace(session.toJSON());
         return "signed-in";
       } catch {
         return "failed";
@@ -212,6 +220,7 @@ export function createConnect(deps: {
     },
 
     forget(): void {
+      forgets += 1;
       pending = undefined;
       deps.storage.removeItem(SESSION);
       deps.jar.clear();
@@ -230,4 +239,17 @@ export function signedOutState(
     waiting: status === "waiting",
     ...(status === "timed-out" && { error: BROWSER_DID_NOT_RETURN }),
   };
+}
+
+/**
+ * What the launch does after asking the server to lock a saved session's
+ * personal space: `status` is the answer's, or null when none came.
+ */
+export function launchLock(
+  status: number | null,
+): "open" | "signed-out" | "unconfirmed" {
+  if (status === 401) return "signed-out";
+  return status !== null && status >= 200 && status < 300
+    ? "open"
+    : "unconfirmed";
 }

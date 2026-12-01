@@ -40,11 +40,14 @@ const savedSettings = () =>
 const connectFile = () => join(userData, "connect.json");
 
 /** A local HTTP server that records each request's headers. */
-async function recorder(answer: string) {
+async function recorder(answer: string, delay = 0) {
   const hits: IncomingHttpHeaders[] = [];
   const s = createServer((req, res) => {
     hits.push(req.headers);
-    res.writeHead(200, { "content-type": "text/html" }).end(answer);
+    setTimeout(
+      () => res.writeHead(200, { "content-type": "text/html" }).end(answer),
+      delay,
+    );
   });
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
   const { port } = s.address() as AddressInfo;
@@ -213,6 +216,37 @@ test("an address that is not an AIOS server is refused with its message", async 
   }
 });
 
+test("a second address while one is being checked is not probed", async () => {
+  if (!app) throw new Error("the app is not running");
+  const slow = await recorder("<!doctype html><title>Slow</title>", 1_500);
+  const other = await recorder("<!doctype html><title>Other</title>");
+  try {
+    const shell = await windowAt(app, "app://shell");
+    await shell.evaluate(
+      ([a, b]) => {
+        const s = (
+          window as unknown as {
+            aiosShell: { chooseConnect(x: string): Promise<void> };
+          }
+        ).aiosShell;
+        return Promise.all([
+          s.chooseConnect(a ?? ""),
+          s.chooseConnect(b ?? ""),
+        ]);
+      },
+      [slow.origin, other.origin],
+    );
+    expect(slow.hits.length).toBeGreaterThan(0);
+    expect(other.hits).toEqual([]);
+    await expect(shell.getByRole("alert")).toHaveText(
+      `${new URL(slow.origin).host} answered, but it is not an AIOS server.`,
+    );
+  } finally {
+    slow.close();
+    other.close();
+  }
+});
+
 test("enter an address, sign in through the browser, land on the notes", async () => {
   if (!app) throw new Error("the app is not running");
   const shell = await windowAt(app, "app://shell");
@@ -374,6 +408,19 @@ test("a changed server address signs the app out", async () => {
       settingsFile(),
       JSON.stringify({ ...savedSettings(), serverUrl: other.origin }),
     );
+    // First with a store that cannot be written: the launch still shows its view.
+    const tmp = `${connectFile()}.tmp`;
+    mkdirSync(tmp);
+    await start();
+    await expect(
+      h1(await windowAt(app as ElectronApplication, "app://shell"), "Sign in"),
+    ).toBeVisible();
+    expect(readFileSync(join(userData, "logs", "app.log"), "utf8")).toMatch(
+      /the saved session could not be read: [A-Z_]+\n/,
+    );
+    await quit();
+    rmSync(tmp, { recursive: true });
+
     const a = await start();
     const shell = await windowAt(a, "app://shell");
     await expect(h1(shell, "Sign in")).toBeVisible();

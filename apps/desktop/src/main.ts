@@ -35,6 +35,8 @@ import {
   type Connect,
   createConnect,
   createFileStorage,
+  LOCK_UNCONFIRMED,
+  launchLock,
   linkFromArgs,
   loadSession,
   registerLinkScheme,
@@ -187,6 +189,7 @@ function main() {
   let server: string | undefined;
   let connect: Connect | undefined;
   let giveUp: NodeJS.Timeout | undefined;
+  let checkingAddress = false;
   let sendHttps: SendHttps = () => Promise.reject(new Error("not ready"));
   const sessionStore = () =>
     sealed(createFileStorage(join(userData, "connect.json")), vault);
@@ -460,14 +463,23 @@ function main() {
       now: Date.now,
       send: sendHttps,
     });
-    const saved = loadSession(sessionStore(), origin).toJSON();
-    jar.clear();
-    jar.store(Object.entries(saved).map(([k, v]) => `${k}=${v}`));
+    try {
+      jar.replace(loadSession(sessionStore(), origin).toJSON());
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      log(`the saved session could not be read: ${err.code ?? err.name}`);
+      jar.clear();
+    }
     if (!connect.signedIn()) {
       showSignedOut();
       return;
     }
-    // A saved session may still hold the personal space's key on the server.
+    await lockThenOpen(origin);
+  }
+
+  /** A saved session may still hold the personal space's key on the server, so it is locked first. */
+  async function lockThenOpen(origin: string) {
+    let status: number | null = null;
     try {
       const r = await sendHttps(`${origin}/api/personal/lock`, {
         method: "POST",
@@ -475,11 +487,15 @@ function main() {
         body: null,
       });
       await r.body?.cancel();
-      log(`the personal space was locked at launch: ${r.status}`);
+      status = r.status;
     } catch (e) {
-      log(`the personal space could not be locked: ${(e as Error).name}`);
+      log(`the personal space lock was not sent: ${(e as Error).name}`);
     }
-    await openProduct();
+    const next = launchLock(status);
+    log(`the personal space lock at launch: ${status ?? "no answer"}, ${next}`);
+    if (next === "open") await openProduct();
+    else if (next === "signed-out") signedOut();
+    else showSignedOut(LOCK_UNCONFIRMED);
   }
 
   function signedOut() {
@@ -746,13 +762,23 @@ function main() {
   serve("shell:restore", restore);
   serve("shell:choose-connect", async (typed) => {
     if (status.view !== "choose" && status.view !== "connect-address") return;
+    if (checkingAddress) return;
+    checkingAddress = true;
+    try {
+      await chooseConnect(String(typed));
+    } finally {
+      checkingAddress = false;
+    }
+  });
+  async function chooseConnect(typed: string) {
     const parsed = parseAddress(String(typed));
     if ("error" in parsed) {
       show({ view: "connect-address", error: ADDRESS_ERRORS[parsed.error] });
       return;
     }
+    // Its own partition: the upstream's takes redirect cookies into the jar.
     const answer = await probe(parsed.origin, (url, init) =>
-      session.fromPartition("upstream").fetch(String(url), {
+      session.fromPartition("probe").fetch(String(url), {
         ...init,
         credentials: "omit",
       }),
@@ -767,9 +793,14 @@ function main() {
     settings = { ...settings, mode: "connect", serverUrl: parsed.origin };
     saveSettings(userData, settings);
     await useServer(parsed.origin);
-  });
+  }
   serve("shell:sign-in", async () => {
     if (status.view !== "signed-out" || connect === undefined) return;
+    // A saved session whose lock was not confirmed: ask the server again.
+    if (connect.signedIn() && server !== undefined) {
+      await lockThenOpen(server);
+      return;
+    }
     await connect.signIn();
     showSignedOut();
     clearTimeout(giveUp);
@@ -882,7 +913,12 @@ function main() {
       );
     });
     hardenSession(product());
-    sendHttps = httpsSender(net, session.fromPartition("upstream"), jar);
+    sendHttps = httpsSender(
+      net,
+      session.fromPartition("upstream"),
+      jar,
+      () => upstream?.origin,
+    );
     registerHandler(
       product(),
       () => upstream,

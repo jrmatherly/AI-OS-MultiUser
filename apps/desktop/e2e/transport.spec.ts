@@ -257,7 +257,12 @@ test("a redirect off the window's origin is refused", async () => {
         ses,
         () => ({ kind: "https", origin }),
         jar,
-        httpsSender(net, session.fromPartition("redirect-upstream"), jar),
+        httpsSender(
+          net,
+          session.fromPartition("redirect-upstream"),
+          jar,
+          () => origin,
+        ),
       );
       const win = new BrowserWindow({
         show: false,
@@ -282,6 +287,46 @@ test("a redirect off the window's origin is refused", async () => {
   expect(outcome.url).not.toContain(target.origin);
 });
 
+/** What a page in a hardened window over its own handler reads from `origin`'s `/text`. */
+const fetchThroughHandler = (origin: string, name: string) =>
+  app.evaluate(
+    async ({ BrowserWindow, net, session }, { dist, origin, name }) => {
+      const require = process
+        .getBuiltinModule("node:module")
+        .createRequire(`${dist}/`);
+      const { httpsSender, registerHandler } = require(
+        `${dist}/transport/handler.js`,
+      );
+      const { CookieJar } = require(`${dist}/transport/jar.js`);
+      const ses = session.fromPartition(name);
+      const jar = new CookieJar();
+      registerHandler(
+        ses,
+        () => ({ kind: "https", origin }),
+        jar,
+        httpsSender(
+          net,
+          session.fromPartition(`${name}-upstream`),
+          jar,
+          () => origin,
+        ),
+      );
+      const win = new BrowserWindow({
+        show: false,
+        webPreferences: { session: ses, sandbox: true, contextIsolation: true },
+      });
+      try {
+        await win.loadURL("app://aios/page");
+        return await win.webContents.executeJavaScript(
+          `fetch("/text").then(async (r) => ({ status: r.status, encoding: r.headers.get("content-encoding"), length: r.headers.get("content-length"), body: await r.text() }), (e) => ({ error: String(e) }))`,
+        );
+      } finally {
+        win.destroy();
+      }
+    },
+    { dist: join(import.meta.dirname, "..", "dist"), origin, name },
+  );
+
 test("a gzip-encoded upstream response arrives at the page decoded exactly once", async () => {
   const text = "decoded once ".repeat(200);
   const packed = gzipSync(text);
@@ -296,43 +341,7 @@ test("a gzip-encoded upstream response arrives at the page decoded exactly once"
       .end(packed),
   );
   try {
-    const outcome = await app.evaluate(
-      async ({ BrowserWindow, net, session }, { dist, origin }) => {
-        const require = process
-          .getBuiltinModule("node:module")
-          .createRequire(`${dist}/`);
-        const { httpsSender, registerHandler } = require(
-          `${dist}/transport/handler.js`,
-        );
-        const { CookieJar } = require(`${dist}/transport/jar.js`);
-        const ses = session.fromPartition("gzip-test");
-        const jar = new CookieJar();
-        registerHandler(
-          ses,
-          () => ({ kind: "https", origin }),
-          jar,
-          httpsSender(net, session.fromPartition("gzip-upstream"), jar),
-        );
-        const win = new BrowserWindow({
-          show: false,
-          webPreferences: {
-            session: ses,
-            sandbox: true,
-            contextIsolation: true,
-          },
-        });
-        try {
-          await win.loadURL("app://aios/page");
-          return await win.webContents.executeJavaScript(
-            `fetch("/text").then(async (r) => ({ status: r.status, encoding: r.headers.get("content-encoding"), length: r.headers.get("content-length"), body: await r.text() }), (e) => ({ error: String(e) }))`,
-          );
-        } finally {
-          win.destroy();
-        }
-      },
-      { dist: join(import.meta.dirname, "..", "dist"), origin: gzip.origin },
-    );
-    expect(outcome).toEqual({
+    expect(await fetchThroughHandler(gzip.origin, "gzip-test")).toEqual({
       status: 200,
       encoding: null,
       length: null,
@@ -340,6 +349,75 @@ test("a gzip-encoded upstream response arrives at the page decoded exactly once"
     });
   } finally {
     gzip.close();
+  }
+});
+
+test("an uncompressed response keeps its content-length", async () => {
+  const text = "plain text";
+  const plain = await serve((_, res) =>
+    res
+      .writeHead(200, {
+        "content-type": "text/plain",
+        "content-length": String(text.length),
+      })
+      .end(text),
+  );
+  try {
+    expect(await fetchThroughHandler(plain.origin, "plain-test")).toEqual({
+      status: 200,
+      encoding: null,
+      length: String(text.length),
+      body: text,
+    });
+  } finally {
+    plain.close();
+  }
+});
+
+test("a redirect's cookie reaches the jar only from the upstream's own origin", async () => {
+  const redirecting = () =>
+    serve((path, res) =>
+      path === "/elsewhere"
+        ? res.end("landed")
+        : res
+            .writeHead(302, {
+              location: "/elsewhere",
+              "set-cookie": "planted=1; Path=/",
+            })
+            .end(),
+    );
+  const own = await redirecting();
+  const other = await redirecting();
+  try {
+    const jar = await app.evaluate(
+      async ({ net, session }, { dist, own, other }) => {
+        const require = process
+          .getBuiltinModule("node:module")
+          .createRequire(`${dist}/`);
+        const { httpsSender } = require(`${dist}/transport/handler.js`);
+        const { CookieJar } = require(`${dist}/transport/jar.js`);
+        const ses = session.fromPartition("redirect-cookies");
+        const jar = new CookieJar();
+        const send = httpsSender(net, ses, jar, () => own);
+        // Another request on the same session, as a probe of another address would be.
+        await ses
+          .fetch(`${other}/readyz`, { credentials: "omit" })
+          .catch(() => undefined);
+        const fromOther = jar.header() ?? null;
+        await send(`${own}/go`, { method: "GET", headers: {}, body: null });
+        return { fromOther, fromOwn: jar.header() ?? null };
+      },
+      {
+        dist: join(import.meta.dirname, "..", "dist"),
+        own: own.origin,
+        other: other.origin,
+      },
+    );
+    expect(other.hits).toEqual(["/readyz", "/elsewhere"]);
+    expect(jar).toEqual({ fromOther: null, fromOwn: "planted=1" });
+  } finally {
+    own.close();
+    other.close();
   }
 });
 

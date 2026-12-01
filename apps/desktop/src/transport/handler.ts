@@ -31,10 +31,16 @@ export function httpsSender(
   net: Pick<Net, "request">,
   ses: Session,
   jar: CookieJar,
+  upstreamOrigin: () => string | undefined,
 ): SendHttps {
-  // A redirect's headers reach the "redirect" event without set-cookie; this sees them.
+  // A redirect's headers reach the "redirect" event without set-cookie; this
+  // sees them, and any other request on the session, so it checks the origin.
   ses.webRequest.onHeadersReceived((details, callback) => {
-    if (details.statusCode >= 300 && details.statusCode < 400) {
+    if (
+      details.statusCode >= 300 &&
+      details.statusCode < 400 &&
+      URL.parse(details.url)?.origin === upstreamOrigin()
+    ) {
       for (const [k, v] of Object.entries(details.responseHeaders ?? {}))
         if (k.toLowerCase() === "set-cookie") jar.store(v);
     }
@@ -56,12 +62,12 @@ export function httpsSender(
         req.abort();
       });
       req.on("response", (res) => {
+        const headers = { ...res.headers };
         // The body arrives decoded, so these describe bytes the page never gets.
-        const {
-          "content-encoding": _encoding,
-          "content-length": _length,
-          ...headers
-        } = res.headers;
+        if (headers["content-encoding"] !== undefined) {
+          delete headers["content-encoding"];
+          delete headers["content-length"];
+        }
         resolve({
           status: res.statusCode,
           headers,

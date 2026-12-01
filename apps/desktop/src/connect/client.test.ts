@@ -11,9 +11,11 @@ import {
   BROWSER_DID_NOT_RETURN,
   createConnect,
   createFileStorage,
+  launchLock,
   linkFromArgs,
   loadSession,
   registerLinkScheme,
+  type Storage,
   saveSession,
   sealed,
   signedOutState,
@@ -27,11 +29,16 @@ const fresh = () =>
 type Sent = { url: string; headers: Record<string, string>; body: string };
 
 /** A connect client whose browser and network are recorded. */
-function setUp(answer = 200) {
+function setUp(
+  answer = 200,
+  {
+    storage = createFileStorage(fresh()),
+    gate = Promise.resolve(),
+  }: { storage?: Storage; gate?: Promise<void> } = {},
+) {
   const opened: string[] = [];
   const sent: Sent[] = [];
   let clock = 1_000_000;
-  const storage = createFileStorage(fresh());
   const jar = new CookieJar();
   const send: SendHttps = async (url, init) => {
     sent.push({
@@ -39,6 +46,7 @@ function setUp(answer = 200) {
       headers: init.headers,
       body: init.body ? await new Response(init.body).text() : "",
     });
+    await gate;
     return {
       status: answer,
       headers: (answer === 200
@@ -249,6 +257,57 @@ test("forget empties the storage and the jar", async () => {
   expect(storage.getItem("session")).toBeNull();
   expect(jar.header()).toBeUndefined();
   expect(connect.signedIn()).toBe(false);
+
+  // A pending attempt goes too: its link no longer signs in.
+  await connect.signIn();
+  const pending = opened(urls[1] ?? "").get("state");
+  connect.forget();
+  expect(
+    await connect.handleCallback(link({ identifier: "c", state: pending })),
+  ).toBe("ignored");
+});
+
+test("forget during the exchange keeps nothing from it", async () => {
+  let answer = () => {};
+  const gate = new Promise<void>((r) => {
+    answer = r;
+  });
+  const { connect, opened: urls, jar, storage, sent } = setUp(200, { gate });
+  await connect.signIn();
+  const state = opened(urls[0] ?? "").get("state");
+  const result = connect.handleCallback(link({ identifier: "c", state }));
+  await expect.poll(() => sent.length).toBe(1);
+  connect.forget();
+  answer();
+  expect(await result).toBe("ignored");
+  expect(jar.header()).toBeUndefined();
+  expect(storage.getItem("session")).toBeNull();
+});
+
+test("a session that cannot be saved leaves the app signed out", async () => {
+  const storage: Storage = {
+    getItem: () => null,
+    setItem: () => {
+      throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+    },
+    removeItem: () => {},
+  };
+  const { connect, opened: urls, jar } = setUp(200, { storage });
+  await connect.signIn();
+  const state = opened(urls[0] ?? "").get("state");
+  expect(await connect.handleCallback(link({ identifier: "c", state }))).toBe(
+    "failed",
+  );
+  expect(jar.header()).toBeUndefined();
+  expect(connect.signedIn()).toBe(false);
+});
+
+test("the launch opens the window only once the server confirms the lock", () => {
+  expect(launchLock(204)).toBe("open");
+  expect(launchLock(200)).toBe("open");
+  expect(launchLock(401)).toBe("signed-out");
+  for (const status of [403, 404, 429, 500, 502, 503, null])
+    expect(launchLock(status), String(status)).toBe("unconfirmed");
 });
 
 test("a session saved for one server is not loaded for another", () => {
