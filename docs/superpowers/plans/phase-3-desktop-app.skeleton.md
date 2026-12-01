@@ -3,7 +3,7 @@
 **Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Desktop app" and "Platform support".
-**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Database" and "Packaging and prior art".
+**Research:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Phase 3 research (2026-12-01)", which answers the questions under "To research before planning" below. Also "Database" and "Packaging and prior art". The owner's four decisions from that research are in the spec's "Owner decisions" table, and they replace any line here that differs: Windows builds are unsigned in this phase, and Better Auth's Electron plugin already encrypts what it stores.
 **Depends on:** Phase 1 complete. Phase 2 for the local connector option.
 
 ## Goal
@@ -20,7 +20,7 @@ One packaged app for macOS and Windows that either connects to an organization's
   - An opt-in local connector port for the user's own AI client, bound to 127.0.0.1, with Origin and Host checks and a per-launch token.
   - First-run setup that creates the single local user and organization with no bootstrap token.
   - Backup and export, because the data lives in one local folder.
-- Signed and notarized builds for macOS, signed builds for Windows, and signed automatic updates.
+- Signed and notarized builds for macOS with signed automatic updates. Unsigned builds for Windows with written steps for testers (owner decision, 2026-12-01).
 - Installers, and a download page or release process.
 - The phase 1 test suite running against PGlite as the standalone database.
 
@@ -46,7 +46,7 @@ One packaged app for macOS and Windows that either connects to an organization's
 
 - The same test suite passes against PostgreSQL and PGlite.
 - Standalone opens no TCP port by default.
-- A signed build installs and updates on macOS and Windows without a security warning the user must override.
+- A signed build installs and updates on macOS without a security warning the user must override. Windows signing is a later task.
 
 ## To research before planning
 

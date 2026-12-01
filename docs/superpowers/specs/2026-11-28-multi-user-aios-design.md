@@ -80,6 +80,10 @@ Each is verified at the source named, unless marked.
 | Skills through the connector (2026-11-30) | A Claude Code plugin and the MCP skills extension. No MCP prompts, which only Claude Code shows and which cannot carry a skill's files |
 | Clients without a metadata document (2026-11-30) | Pre-registered public clients from deploy-time configuration. Dynamic registration stays off |
 | Hosted AI clients (2026-11-30) | Documented only. They call from the vendor's cloud and need a public endpoint. No tunnel is built or tested |
+| Windows signing (2026-12-01) | Phase 3 ships Windows builds unsigned, with written steps for testers. Signing is a later task. Every signing route warns about a new publisher at first, so no route meets "no warning" on day one |
+| macOS signing (2026-12-01) | Signed and notarized from the first build, with the owner's existing Apple Developer account |
+| Standalone backup (2026-12-01) | A backup carries the pepper, encrypted under a random backup key shown once with the recovery codes |
+| Standalone sign-in (2026-12-01) | No sign-in screen. The app creates the account at first run, keeps a generated password in the operating system's secure storage and signs in itself. The person types only the passphrase |
 
 ## Calls made in this design
 
@@ -99,6 +103,14 @@ The owner did not decide these. Each is open to correction.
   - A password change or reset ends that person's connections, as removal does.
   - The audit log records consent, the first token of each connection and a disconnect by the person, by the app, by removal and by a password change or reset. A token refresh is not recorded: with five-minute tokens it would add a row per client every five minutes. Two kinds of disconnect write no row: a connection the provider ends because a refresh token was used again (run in the branch review, on PGlite), and a connection ended at start-up because its client or its client's host left the configuration (read in `apps/server/src/connector/clients.ts`).
   - A person may approve a connection with fewer permissions than the client asked for.
+- **Desktop app, from the phase 3 research (2026-12-01):**
+  - electron-builder with electron-updater, and updates from this repository's public GitHub Releases.
+  - Electron 45, until Better Auth's Electron plugin stops calling the secure-storage functions Electron 46 removes.
+  - The window loads from a custom scheme whose handler forwards to the socket, keeps cookies in the main process and adds the `Origin` header. The handler sits on a session that loads nothing else.
+  - Every desktop sign-in shows an approval page in the browser, as a connector connection does. A session is never handed to the app silently.
+  - On PGlite the connection drops to a restricted role once after migrating, so a query outside a transaction sees no rows.
+  - PGlite takes no lock on its folder, so the app allows one instance.
+  - No tray or login item in phase 3. Phase 6 adds them.
 
 ## Architecture
 
@@ -235,7 +247,7 @@ One Electron app with two modes, chosen at first launch.
 - **Connect.** The user enters their organization's server address and signs in through the system browser. Tokens are stored with the operating system's secure storage, not in a plain file.
 - **Standalone.** The same server runs in an Electron utility process with PGlite. The window reaches it over a local socket or named pipe, not an open TCP port. The socket or pipe is restricted to the current user by operating system permissions and also requires a per-launch token. A local connector port for the user's own AI client is opt-in, bound to 127.0.0.1, with Origin and Host checks and a per-launch token.
 
-Electron hardening follows its security checklist: context isolation, sandboxed renderers, no Node integration, restricted navigation, and a custom protocol instead of file URLs. Builds are signed and notarized, and updates are signed.
+Electron hardening follows its security checklist: context isolation, sandboxed renderers, no Node integration, restricted navigation, and a custom protocol instead of file URLs. macOS builds are signed and notarized, and their updates are signed. Windows builds are unsigned in phase 3 and do not update themselves.
 
 ### Deployment
 
@@ -284,7 +296,7 @@ Each phase gets its own implementation plan, written when its turn comes. Phase 
 |---|---|---|---|
 | 1 | Knowledge core | Monorepo, server, Better Auth with organization, teams and invitations, OpenID Connect single sign-on, optional SMTP, deploy-time configuration, bootstrap, the data model with both enforcement layers, Standard-tier personal-space encryption with passphrase unlock and recovery codes, the web UI, Markdown import and export, the audit log, a container image and compose file | A fresh install reaches a working sign-in from one command. Every test in "Phase 1 tests" passes on both PostgreSQL and PGlite |
 | 2 | Connector | The MCP endpoint, OAuth through Better Auth, scopes, skills through the skills extension, the Claude Code plugin | Claude Code signs in and reads only what that user may read. A removed member's token stops working |
-| 3 | Desktop app | The Electron shell, connect mode, standalone mode on PGlite, signing and updates | The same test suite passes against PostgreSQL and PGlite. Standalone opens no TCP port by default |
+| 3 | Desktop app | The Electron shell, connect mode, standalone mode on PGlite, macOS signing and updates, unsigned Windows builds | The same test suite passes against PostgreSQL and PGlite. Standalone opens no TCP port by default |
 | 4 | Hardening | The Helm chart, SAML and SCIM, passkey sign-in, the escrow recovery mode, the vault | A Helm install passes its probes. The server never receives a vault key, shown by inspecting every request the desktop app sends |
 | 5 | Assistant | The sandbox interface, OpenShell on Kubernetes and Apple Silicon, the organization key proxy, the chat UI, the leak-prevention rules, skill approval, budgets | A planted instruction in a team note cannot move a personal note to a shared scope or the network |
 | 6 | Cadence | Schedules, the Automation folder, finish on next unlock, the private inbox | A morning brief runs with the user signed out and reads nothing outside its allowed set |
@@ -330,8 +342,7 @@ None of the assistant design has been run end to end. Each needs a pass before t
 
 - OpenShell is pre-1.0 and at the CNCF's entry tier. Pin its release and match the SDK version to the gateway.
 - OpenShell's memory use per sandbox is not measured. Its virtual machine driver uses a fixed 2 GiB.
-- PGlite's behaviour on power loss is not verified. An open upstream change adds recovery for a corrupt write-ahead log, which points to a real failure mode. Standalone needs a backup and export habit.
-- The PGlite Kysely dialect declares support for an older PGlite than the one tested. It worked, with a forced install.
+- PGlite's behaviour on power loss is not verified. An upstream change that added recovery for a corrupt write-ahead log was closed unmerged on 2026-05-25, so a corrupt log has no repair. Standalone needs a backup and export habit.
 - Passkey unlock is unproven in Electron on Windows and across synced devices.
 - How several server replicas would share unlock state.
 
@@ -353,7 +364,7 @@ From phase 1's acceptance run (2026-11-30):
   | macOS, machine, any | gvproxy | `127.0.0.1` | `192.168.127.1`, shared by every local client | no |
 
   The bundled proxy now takes `TRUSTED_PROXIES` for a proxy in front of it. Not run: a second device on the LAN, Windows, this stack's own compose file under the pasta forwarder, a rootful machine, and Kubernetes.
-- On PGlite a query outside a transaction runs as the superuser and bypasses row-level security, because the one connection drops to the application role only inside a transaction. The guard is that the query handle is not exported. Phase 3 runs standalone on PGlite and should decide whether that is enough.
+- On PGlite a query outside a transaction runs as the superuser and bypasses row-level security, because the one connection drops to the application role only inside a transaction. The guard is that the query handle is not exported, but Better Auth runs on the same connection through `authDialect`. Phase 3 adds a restricted session role (see "Calls made in this design").
 - Three clauses of "Phase 1 tests" hold in part. The canary test runs on PostgreSQL only, since it needs `pg_dump`. No route moves a note between teams, and the database refuses the change. Hostile input runs in Chromium against PGlite only.
 - Measured on an Apple Silicon Mac: the compose stack reaches ready in about 13 s on a first run and 11 s on a restart, and unlock in Chromium takes about 150 ms at the default Argon2id settings. Slower clients were not measured.
 - A recovery code whose answer is lost in transit is spent. Whether the server should allow a second take is undecided.

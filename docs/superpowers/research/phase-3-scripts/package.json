@@ -1,0 +1,14 @@
+{
+  "name": "phase-3-scripts",
+  "private": true,
+  "main": "transport-main.cjs",
+  "dependencies": {
+    "@better-auth/electron": "1.7.28",
+    "@electric-sql/pglite": "0.6.0",
+    "@electric-sql/pglite-tools": "0.5.0",
+    "@hono/node-server": "2.1.11",
+    "better-auth": "1.7.28",
+    "electron": "45.5.0",
+    "hono": "4.13.23"
+  }
+}

@@ -160,6 +160,105 @@ From phase 2's acceptance run (2026-11-30): the built image in a scratch compose
 
 Not run: acceptance Steps 2 to 6, which need a signed-in Claude Code or the other clients, and every hosted client.
 
+## Phase 3 research (2026-12-01)
+
+Done before the phase 3 plan was written. The labels are those of the phase 2 section. A row marked "Ran it, twice" was run by a researcher and again by the session that wrote this section. The scripts are in `phase-3-scripts/`: `npm install` there, then `SCHEME=app COOKIES=jar npx electron .` for the transport prototype (`COOKIES=native` shows the cookie loss) and `node <name>.mjs` for the others.
+
+### The window and the embedded server
+
+| Finding | Source | Status |
+|---|---|---|
+| A sandboxed, context-isolated window loaded from `app://aios` reaches a Hono server in a utility process over a Unix socket, through `protocol.handle` in the main process. No process of the app listens on TCP | `transport-main.cjs`, Electron 45.5.0, `lsof` | Ran it, twice |
+| `app://aios` is a secure context: `crypto.subtle` is present, WebAssembly compiles, the server's content security policy loads the page and blocks an outside fetch, and client-side routes survive a reload | same | Ran it, twice |
+| Bodies of 8 MiB and 50 MiB arrive with a matching SHA-256. 51 MiB gets the server's 413. A multipart upload of an 8 MiB file from disk arrives intact. A streamed response arrives chunk by chunk | same | Ran it, twice |
+| Chromium stores no cookie from a response the handler returns, for `app://` and for an intercepted `https://` host. A cookie jar in the main process works and keeps the session cookie out of the page | same, `COOKIES=native` against `COOKIES=jar` | Ran it, twice |
+| The handler receives no `Origin`, `Referer` or `Sec-Fetch-Site`. The server refuses any unsafe method whose `Origin` is not its own, so the handler must add it | prototype; `apps/server/src/http/app.ts:75` | Ran it; the server line read here |
+| `new URL("app://aios").origin` is `"null"` in Node. Keeping `PUBLIC_URL=http://localhost` and mapping `app://aios` onto it in the handler keeps the server's localhost rules for cookies and unlock | prototype; `packages/core/src/config/env.ts` | Reported |
+| A foreign page in the same Electron session reached the handler with a `fetch` and with a form post, and the jar would have attached the cookies. The handler cannot tell callers apart, so it belongs on a session of its own that loads nothing else | prototype (`foreignReachedHandler`) | Ran it, twice |
+| A request to the socket without the per-launch token gets 401 | prototype | Ran it |
+| On macOS a socket with mode 000 still accepts its owner. The control is a 0700 parent folder made with `mkdtemp`. A socket path may be at most 103 bytes | prototype; nodejs.org/api/net.html | Ran it; the limit is read |
+| On Windows a named pipe's default access list gives full control to SYSTEM, administrators and the creator, and read to everyone. Node sets no security descriptor. An administrator can write to the pipe, so the token is the remaining guard | learn.microsoft.com, named pipe security and access rights | Read. Nothing was run on Windows |
+
+### Sign-in from the desktop app
+
+| Finding | Source | Status |
+|---|---|---|
+| Better Auth's Electron support is `@better-auth/electron` 1.7.28: a server plugin `electron()`, a main-process client, a proxy client for the sign-in page and a preload helper | better-auth.com/docs/integrations/electron, `npm view` | Read |
+| The app makes a PKCE verifier and a state value, opens the web sign-in page in the system browser, receives a one-time code on `<scheme>:/auth/callback` and exchanges it at `/electron/token`. The app gets a session of its own, different from the browser's, so its personal space starts locked | `electron-sign-in.mjs`, against a bare Better Auth with the plugin | Ran it |
+| The plugin encrypts what it stores with `safeStorage` before it calls the storage we supply. The storage must be synchronous: the plugin does not await it, and the documented async example would read nothing | `@better-auth/electron` 1.7.28 `dist/client.mjs:525-551` | Read here. The async failure is reported |
+| The plugin calls the synchronous `safeStorage` functions, which Electron 46 removes. Plugin 1.7.29 and 1.8.0-beta.12 still call them. Phase 3 pins Electron 45 | Electron `docs/breaking-changes.md`, `npm view` | Reported |
+| The server refuses the exchange with 403 `INVALID_ORIGIN` until `<scheme>:/` is in `trustedOrigins` | `electron-origin.mjs` | Ran it |
+| Single sign-on does not produce the code: the plugin hooks `/callback*` and this server's route is `/sso/callback/:providerId`. The sign-in page must call `/electron/transfer-user` after the provider returns | both packages' `dist` | Read. Not run through single sign-on |
+| A second app that registers the same scheme and takes the deep link gets 400 without the verifier. The code is spent before the verifier is checked, so the real app then gets 404. The result is a blocked sign-in, not a stolen one | `electron-sign-in.mjs` | Ran it |
+| An app that starts its own sign-in is not stopped: `/electron/transfer-user` hands it a session from a browser that is already signed in, with no page shown | `electron-sign-in.mjs` | Ran it |
+| `/electron/transfer-user` answers `{ url, redirect, electron_authorization_code }` and no `aios:` address. The app's client accepts only `<scheme>:/auth/callback#token=`, the base64url of JSON holding the code and the state | `@better-auth/electron` 1.7.28 `dist/index.mjs:182-189`, `dist/client.mjs:240-252` | Read here, in the plan review |
+| The plugin's hook issues a code on nine path prefixes, `/sign-up`, `/verify-email` and `/passkey/verify-authentication` among them, from the query or from a signed `transfer_token` cookie | `dist/index.mjs:200`, `:247-282` | Read here, in the plan review |
+| Better Auth checks `Origin` only on a request that carries a cookie, or on an endpoint that forces the check. The app's exchange carries none | `better-auth` 1.7.28 `dist/api/middlewares/origin-check.mjs` | Read here, in the plan review |
+| Universal links and app links need a domain the app is entitled to, which a self-hosted server cannot supply | RFC 8252 and platform rules | Inferred, not checked |
+
+### Standalone: secrets, first run and the database role
+
+| Finding | Source | Status |
+|---|---|---|
+| The pepper wraps the passphrase wrap and every recovery-code wrap. Without it the personal space cannot be opened, and recovery codes do not help | `packages/core/src/keys/user-keys.ts:168,175`, `deploy/README.md` | Reported |
+| `loadConfig` takes an environment object, so the app can pass the pepper and generated secrets without putting them in the process environment | `packages/core/src/config/config.ts` | Reported |
+| `safeStorage` on Windows does not protect a value from other programs of the same user. On macOS an unsigned or ad-hoc signed build gets inconsistent `safeStorage` and no automatic update | Electron `docs/api/safe-storage.md`, Electron code-signing page | Read |
+| First run needs no change to `bootstrap.ts`. A standalone entry point calls `prepareBootstrap`, keeps the returned token in the process and calls the exported `completeWithToken` itself. `main()` cannot be reused, because it listens on TCP | `apps/server/src/auth/bootstrap.ts`, `apps/server/src/main.ts` | Reported |
+| On PGlite, Better Auth runs on the same superuser connection as the application, through the public `authDialect` field. The guard the design names, an unexported query handle, does not cover it | `packages/core/src/db/connect.ts:56` | Read here |
+| After one `set role` to a role that is not a superuser and is a member of `aios_app` and `aios_auth`, a bare query sees 0 rows, auth tables still read, `set local role aios_app` still works and schema changes are refused. `reset role` undoes it, so it stops a mistake and not hostile code | `pglite-role.mjs`, PGlite 0.6.0, a toy table | Ran it, twice. Not run against the real migrations |
+
+### The local database
+
+| Finding | Source | Status |
+|---|---|---|
+| The repository pins PGlite 0.6.0. 0.6.1 came out on 2026-11-27 and fixes `syncToFs()` resolving early | `packages/core/package.json`, `npm view`, the changelog | Ran it; the changelog is read |
+| The upstream change that recovered a corrupt write-ahead log, pull request 994, was closed unmerged on 2026-05-25. | `gh api repos/electric-sql/pglite/pulls/994` | Ran it, twice |
+| An open upstream issue (1107) says PGlite starts with fsync off and its Node file system never syncs to the host | github.com/electric-sql/pglite | Reported. Power loss is still not tested |
+| `dumpDataDir('gzip')` then `loadDataDir` into a fresh folder returns every row, also after a reopen. `pgDump` from `@electric-sql/pglite-tools` 0.5.0 replays into a fresh folder with the same rows | `pglite-backup.mjs` | Ran it, twice |
+| PGlite takes no lock on its folder. A second process opened a held folder with no error, read stale rows, and the row it committed was gone after both closed. The app must allow one instance per data folder itself | `pglite-backup.mjs` | Ran it, twice |
+| `@electric-sql/pglite-tools` 0.5.0 declares PGlite 0.6.0 exactly as its peer, and 0.5.1 declares 0.6.1 | `npm view` | Ran it, in the plan review |
+| Kysely 0.29.9 ships its own `PGliteDialect` and declares no PGlite version range. The design's line about a forced install is out of date | `packages/core/src/db/connect.ts:2`, `packages/core/package.json` | Read here |
+| Export and import already move a person's notes to another server: each scope's current notes as a Markdown zip, personal notes decrypted with the key entered again and encrypted again on import. Revisions, deleted notes, ids, authors, timestamps and audit rows do not move. Limits are 5,000 notes and 50 MiB per scope | `packages/core/src/transfer/export.ts` | Reported. Not run between two instances |
+
+Tests that run on one engine today:
+
+| Test | Engine | Closing it |
+|---|---|---|
+| `apps/server/src/http/canary.test.ts` | PostgreSQL, needs `pg_dump` | Search a `pgDump` or a data-folder archive on PGlite |
+| Every Playwright spec, `xss.spec.ts` included | PGlite, Chromium | A second run with `DATABASE_URL` set |
+| "an aios_app query outside a transaction sees 0 rows", `packages/core/src/testing/suites.ts:153` | PostgreSQL | The session role above, then remove the skip |
+| Lock-wait tests in `purge.test.ts`, `transfer.test.ts` and `personal-recovery.test.ts` | PostgreSQL | Does not apply: one connection cannot wait on itself |
+
+The list is reported from one researcher's read, apart from the `suites.ts` skip, which was read here.
+
+### Packaging, updates and signing
+
+Prices were read on 2026-12-01.
+
+| Finding | Source | Status |
+|---|---|---|
+| Electron 45.5.0 is current, with Node 24.22.3 and Chrome 156. The repository pins Node 24. Electron 46, due about 2027-01-05, moves to Node 26 | `npm view`, releases.electronjs.org/schedule | Ran it; the schedule is read |
+| electron-builder 26.18.0 with electron-updater builds NSIS, DMG and zip, checks the signature on both platforms and updates from GitHub Releases, S3 or any HTTPS host | electron.build/docs/features/auto-update | Read |
+| Electron Forge 8.0.1 needs `node-linker=hoisted` under pnpm and updates through update.electronjs.org, which needs a public repository | electronforge.io, electronjs.org/docs/latest/tutorial/updates | Read |
+| This repository is public | `gh repo view` | Ran it |
+| Azure Artifact Signing, once Trusted Signing: 9.99 USD a month for 5,000 signatures. Open to organizations in the US, Canada, the EU, the UK and others, and to individuals in the US and Canada only. Identity validation takes 1 to 30 business days. CI signs with a service principal, no hardware token | azure.microsoft.com pricing, learn.microsoft.com/azure/artifact-signing/quickstart | Read |
+| SSL.com: an organization-validated certificate at 129 USD a year or extended validation at 349, plus a hardware key or cloud signing from 180 USD a year | ssl.com | Read |
+| SmartScreen warns about a new publisher under every route until reputation builds over weeks and hundreds of installs. Extended validation lost its bypass in 2024. An unsigned build shows "Windows protected your PC" with Run anyway, and Smart App Control blocks it outright | learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation | Read |
+| macOS: the Apple Developer Program at 99 USD a year, a Developer ID Application certificate, the hardened runtime with `com.apple.security.cs.allow-jit`, and `notarytool` with an App Store Connect key. A build that is not notarized is blocked until the person allows it in System Settings | developer.apple.com, the `electron/osx-sign` and `electron/notarize` READMEs, support.apple.com | Read |
+| Later background running costs little: a `window-all-closed` handler, a tray and `setLoginItemSettings`. Worth doing now: `requestSingleInstanceLock`, and a server lifetime tied to the app and not the window | electronjs.org/docs/latest/api/app | Read |
+| Electron's security checklist adds to the skeleton's list: a permission handler that denies by default, no new windows, an allowlist for `shell.openExternal`, a sender check on every IPC message, and fuses (`runAsNode`, `nodeOptions` and `nodeCliInspect` off, asar integrity and `onlyLoadAppFromAsar` on) | electronjs.org/docs/latest/tutorial/security, /fuses | Read |
+
+Not run, and what would settle each:
+
+- The real server and Better Auth behind the handler, the plugin inside `createAuth` with its hooks, the ban check and the device cookie, and the plugin through single sign-on. A test with the mock provider settles the last two.
+- Whether a handler registered on one session is unreachable from another. Repeat the foreign-page test from a second session.
+- Anything on Windows: the pipe's access list in practice, a pipe name taken first by another program, the deep link, the installer.
+- Another macOS account against the 0700 folder.
+- A packaged build: either packager against this pnpm workspace, PGlite's files inside the archive, fuses with the utility process, the deep link, a blob download for export.
+- The session role against the real migrations. Run `catalogSuite` with it.
+- Rate limits when no client address exists, as over a socket.
+- Power loss.
+
 ## Database
 
 | Finding | Status |
@@ -171,7 +270,7 @@ Not run: acceptance Steps 2 to 6, which need a signed-in Claude Code or the othe
 | PGlite and `node:sqlite` run inside Electron 45.5 with no native rebuild | Ran it |
 | Hono serving Better Auth and an MCP Streamable HTTP endpoint runs inside an Electron utility process | Ran it |
 | PGlite is one connection shared between callers | Reported |
-| An open upstream change adds recovery for a corrupt write-ahead log in PGlite's Node file system | Reported |
+| An upstream change that added recovery for a corrupt write-ahead log in PGlite's Node file system was closed unmerged on 2026-05-25 (see "Phase 3 research") | Ran it |
 | Behaviour on power loss | Not verified |
 
 PostgreSQL 18.7, in a throwaway container, with `postgres-18-checks.sql`:
