@@ -12,6 +12,7 @@ import type { AppEnv } from "../http/session.js";
 import { connectorActor } from "./actor.js";
 import { createLimiter } from "./limit.js";
 import { MCP_RESOURCE } from "./resource.js";
+import { skillsCatalog } from "./skills.js";
 import { registerTools } from "./tools.js";
 
 const CALLS_PER_MINUTE = 120;
@@ -37,11 +38,14 @@ export function connectorRoutes(deps: ServerDeps): Hono<AppEnv> {
     app.get(path, (c) => deps.auth.handler(c.req.raw));
   }
 
+  // Read from disk once; each request's server attaches the same catalog.
+  const catalog = skillsCatalog();
   // The SDK's 4 MiB default would refuse a 1 MiB note whose JSON escapes grow it.
   const handler = createMcpHandler(
-    (ctx) => {
+    async (ctx) => {
       const server = new McpServer({ name: "aios", version: "0.1.0" });
       registerTools(server, deps, actorOf(ctx.authInfo));
+      (await catalog).attach(server);
       return server;
     },
     {

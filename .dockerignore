@@ -4,6 +4,8 @@
 !pnpm-workspace.yaml
 !tsconfig.base.json
 !packages/core
+!packages/skills
+!.claude/skills
 !apps/server
 !apps/web
 **/node_modules

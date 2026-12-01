@@ -19,6 +19,36 @@ export async function postMcp(
   });
 }
 
+// The legacy transport answers as an event stream with one `data:` line.
+const dataOf = (raw: string) => raw.match(/^data: (.*)$/m)?.[1] ?? raw;
+
+/** One JSON-RPC call of any method: the status, the result if any, and the parsed body. */
+export async function rpc<T>(
+  kit: Kit,
+  accessToken: string | null,
+  method: string,
+  params: Record<string, unknown> = {},
+): Promise<{ status: number; result: T | undefined; body: unknown }> {
+  const r = await postMcp(kit, accessToken, {
+    jsonrpc: "2.0",
+    id: 1,
+    method,
+    params,
+  });
+  const raw = await r.text();
+  let body: unknown;
+  try {
+    body = JSON.parse(dataOf(raw));
+  } catch {
+    body = raw;
+  }
+  return {
+    status: r.status,
+    result: (body as { result?: T } | undefined)?.result,
+    body,
+  };
+}
+
 export const toolCall = (
   id: number,
   name: string,
@@ -48,8 +78,7 @@ export async function callTool(
 }> {
   const r = await postMcp(kit, accessToken, toolCall(1, name, args));
   const raw = await r.text();
-  // The legacy transport answers as an event stream with one `data:` line.
-  const data = raw.match(/^data: (.*)$/m)?.[1] ?? raw;
+  const data = dataOf(raw);
   let body: unknown;
   try {
     body = JSON.parse(data);
