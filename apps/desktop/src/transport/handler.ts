@@ -65,7 +65,11 @@ export function httpsSender(
       req.on("error", reject);
       if (init.body) {
         Readable.fromWeb(init.body as NodeReadableStream)
-          .on("error", () => req.abort())
+          // abort() emits "abort" and "close", never "error", so reject here.
+          .on("error", (e) => {
+            reject(e);
+            req.abort();
+          })
           .pipe(req as unknown as NodeJS.WritableStream);
       } else req.end();
     });

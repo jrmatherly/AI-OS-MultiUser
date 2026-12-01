@@ -44,15 +44,6 @@ function signedForRelease(): boolean {
 const checkOnly =
   app.commandLine.hasSwitch("check-only") && !signedForRelease();
 
-// The browser tests' fixed account. A packaged build never reads it.
-const e2eAccount =
-  !app.isPackaged && process.env.AIOS_E2E_ACCOUNT
-    ? (JSON.parse(process.env.AIOS_E2E_ACCOUNT) as {
-        email: string;
-        password: string;
-      })
-    : undefined;
-
 const logDir = join(app.getPath("userData"), "logs");
 mkdirSync(logDir, { recursive: true });
 const log = (line: string) =>
@@ -76,15 +67,34 @@ protocol.registerSchemesAsPrivileged([
 const secret = (encoding: "base64" | "base64url") =>
   randomBytes(32).toString(encoding);
 
+type Account = { email: string; password: string };
+
+/** The browser tests' fixed account, which a packaged build never reads. */
+function e2eAccount(): Account | undefined | "malformed" {
+  const raw = process.env.AIOS_E2E_ACCOUNT;
+  if (app.isPackaged || !raw) return undefined;
+  try {
+    const a = JSON.parse(raw) as Partial<Account>;
+    if (typeof a.email === "string" && typeof a.password === "string")
+      return { email: a.email, password: a.password };
+  } catch {}
+  return "malformed";
+}
+
 app.whenReady().then(() => {
-  if (!checkOnly && e2eAccount === undefined) {
+  const account = e2eAccount();
+  if (account === "malformed") {
+    log('AIOS_E2E_ACCOUNT is not {"email","password"} JSON; quitting');
+    app.exit(1);
+    return;
+  }
+  if (!checkOnly && account === undefined) {
     log("standalone needs a first run, which this build does not have yet");
     app.quit();
     return;
   }
-  const dataDir = checkOnly
-    ? mkdtempSync(join(app.getPath("temp"), "aios-check-"))
-    : app.getPath("userData");
+  // Secrets made in memory never meet a database from an earlier launch.
+  const dataDir = mkdtempSync(join(app.getPath("temp"), "aios-run-"));
   const { path: socketPath, cleanup } = socketName(
     process.platform,
     app.getPath("temp"),
@@ -121,10 +131,10 @@ app.whenReady().then(() => {
     exited = true;
     log(`server exited ${code}`);
     cleanup();
-    if (checkOnly) rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
     if (stopping) app.quit();
     else {
-      log("the server stopped on its own; quitting");
+      log("quitting with exit code 1");
       app.exit(1);
     }
   });
@@ -159,8 +169,14 @@ app.whenReady().then(() => {
         },
       });
       hardenWindow(win, APP_ORIGIN);
-      await win.loadURL(`${APP_ORIGIN}/`);
-      log("window loaded");
+      try {
+        await win.loadURL(`${APP_ORIGIN}/`);
+        log("window loaded");
+      } catch (e) {
+        // The URL is fixed, so the message carries no query or value.
+        log(`the window did not load: ${e instanceof Error ? e.message : e}`);
+        child.kill();
+      }
     }
   });
 
@@ -175,7 +191,7 @@ app.whenReady().then(() => {
       },
       socketPath,
       launchToken: token,
-      account: e2eAccount ?? {
+      account: account ?? {
         email: "you@example.com",
         password: secret("base64url"),
       },

@@ -1,4 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
@@ -23,7 +25,33 @@ let app: ElectronApplication;
 let page: Page;
 let dir: string;
 
+type Local = { origin: string; hits: string[]; close(): void };
+
+/** A server in the test process, so not one of the app's processes. */
+async function serve(answer: (path: string, res: ServerResponse) => void) {
+  const hits: string[] = [];
+  const server = createServer((req, res) => {
+    hits.push(req.url ?? "");
+    answer(req.url ?? "", res);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    hits,
+    close: () => server.close(),
+  } satisfies Local;
+}
+
+// target: where a refused navigation or redirect would land. upstream: answers /go with a 302 to target.
+let target: Local;
+let upstream: Local;
+
 test.beforeAll(async () => {
+  target = await serve((_, res) => res.end("<title>outside</title>"));
+  upstream = await serve((_, res) =>
+    res.writeHead(302, { location: `${target.origin}/landed` }).end(),
+  );
   dir = mkdtempSync(join(tmpdir(), "aios-e2e-"));
   app = await electron.launch({
     args: [
@@ -41,6 +69,8 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await app?.close();
+  target?.close();
+  upstream?.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -149,18 +179,22 @@ test("a page on another session cannot reach the handler", async () => {
 });
 
 test("every permission is denied", async () => {
+  // Asked and checked first: if requests were granted, getUserMedia would open the microphone.
   expect(
     await page.evaluate(async () => ({
+      notifications: await Notification.requestPermission(),
       geolocation: (await navigator.permissions.query({ name: "geolocation" }))
         .state,
-      microphone: await navigator.mediaDevices
-        .getUserMedia({ audio: true })
-        .then(
-          () => "granted",
-          () => "rejected",
-        ),
     })),
-  ).toEqual({ geolocation: "denied", microphone: "rejected" });
+  ).toEqual({ notifications: "denied", geolocation: "denied" });
+  expect(
+    await page.evaluate(() =>
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(
+        () => "granted",
+        () => "rejected",
+      ),
+    ),
+  ).toBe("rejected");
 });
 
 test("no process of the app listens on TCP", async () => {
@@ -176,13 +210,17 @@ test("no process of the app listens on TCP", async () => {
     join(dir, "user-data", "DevToolsActivePort"),
     "utf8",
   ).split("\n")[0];
+  const main = String(app.process().pid);
   const all = listening(pids).split("\n").slice(1);
   expect(all.length).toBeGreaterThan(0);
   expect(
     all.filter(
       (line: string) =>
-        !line.endsWith(`:${inspector} (LISTEN)`) &&
-        !line.endsWith(`:${devtools} (LISTEN)`),
+        line.split(/\s+/)[1] !== main ||
+        !(
+          line.endsWith(`:${inspector} (LISTEN)`) ||
+          line.endsWith(`:${devtools} (LISTEN)`)
+        ),
     ),
   ).toEqual([]);
 });
@@ -218,13 +256,87 @@ test("a 50 MiB import arrives whole and a 51 MiB one gets the server's 413", asy
   expect(over.body.error.code).toBe("IMPORT_TOO_LARGE");
 });
 
-// Last: Playwright waits on the refused navigation before its next file action.
+test("a redirect off the window's origin is refused", async () => {
+  // A second hardened window whose upstream answers 302 to another origin: the standalone server never does.
+  const outcome = await app.evaluate(
+    async ({ BrowserWindow, net, session }, { dist, origin }) => {
+      const require = process
+        .getBuiltinModule("node:module")
+        .createRequire(`${dist}/`);
+      const { hardenWindow } = require(`${dist}/harden.js`);
+      const { httpsSender, registerHandler } = require(
+        `${dist}/transport/handler.js`,
+      );
+      const { CookieJar } = require(`${dist}/transport/jar.js`);
+      const ses = session.fromPartition("redirect-test");
+      const jar = new CookieJar();
+      registerHandler(
+        ses,
+        () => ({ kind: "https", origin }),
+        jar,
+        httpsSender(net, session.fromPartition("redirect-upstream"), jar),
+      );
+      const win = new BrowserWindow({
+        show: false,
+        webPreferences: { session: ses, sandbox: true, contextIsolation: true },
+      });
+      try {
+        hardenWindow(win, "app://aios");
+        const loaded = await win.loadURL("app://aios/go").then(
+          () => "loaded",
+          () => "refused",
+        );
+        return { loaded, url: win.webContents.getURL() };
+      } finally {
+        win.destroy();
+      }
+    },
+    { dist: join(import.meta.dirname, "..", "dist"), origin: upstream.origin },
+  );
+  expect(upstream.hits).toEqual(["/go"]);
+  expect(target.hits).toEqual([]);
+  expect(outcome.loaded).toBe("refused");
+  expect(outcome.url).not.toContain(target.origin);
+});
+
+// Last: Playwright waits on the refused navigation before its next page action.
 test("navigation away is refused", async () => {
+  const to = `${target.origin}/navigated`;
+  await app.evaluate(({ session, BrowserWindow }) => {
+    const product = BrowserWindow.getAllWindows().find(
+      (w) => w.webContents.session === session.fromPartition("aios"),
+    );
+    const g = globalThis as { tried?: Promise<string>; committed?: string[] };
+    g.committed = [];
+    // did-start-navigation fires before will-navigate refuses; did-navigate only on commit.
+    product?.webContents.on("did-navigate", (_e, url) => {
+      g.committed?.push(url);
+    });
+    // Added after hardenWindow's listener, so it runs once the decision is made.
+    g.tried = new Promise((resolve) =>
+      product?.webContents.once("will-navigate", (e) => resolve(e.url)),
+    );
+  });
   await page
-    .evaluate(() => {
-      location.href = "https://example.com";
-    })
+    .evaluate((url) => {
+      location.href = url;
+    }, to)
     .catch(() => undefined);
-  await page.waitForTimeout(1_000);
-  expect(await page.evaluate(() => location.origin)).toBe("app://aios");
+  expect(
+    await app.evaluate(() => (globalThis as { tried?: Promise<string> }).tried),
+  ).toBe(to);
+  // An allowed navigation reaches the local server within milliseconds.
+  await expect
+    .poll(() => target.hits.length, { timeout: 2_000 })
+    .toBeGreaterThan(0)
+    .catch(() => undefined);
+  expect(target.hits).toEqual([]);
+  const after = await app.evaluate(({ session, BrowserWindow }) => ({
+    url: BrowserWindow.getAllWindows()
+      .find((w) => w.webContents.session === session.fromPartition("aios"))
+      ?.webContents.getURL(),
+    committed: (globalThis as { committed?: string[] }).committed,
+  }));
+  expect(after.committed).toEqual([]);
+  expect(after.url).toMatch(/^app:\/\/aios\//);
 });

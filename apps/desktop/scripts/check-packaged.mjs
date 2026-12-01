@@ -2,10 +2,17 @@
 // window has loaded from the server, and fails when the line never comes or any of its processes listens on TCP.
 // Usage: node scripts/check-packaged.mjs [path to AIOS.app or AIOS.exe]
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const win = process.platform === "win32";
 
@@ -62,8 +69,13 @@ export function listening(pids) {
   }
 }
 
-// Imported by the browser tests for the two functions above.
-if (import.meta.main) {
+// Imported by the browser tests for the two functions above. Not import.meta.main,
+// which Node before 24.2 lacks: there the check would pass without running.
+const entry = process.argv[1];
+if (
+  entry !== undefined &&
+  realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url))
+) {
   const target = resolve(
     process.argv[2] ??
       (win
