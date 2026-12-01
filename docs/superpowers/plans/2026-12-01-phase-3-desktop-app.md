@@ -23,7 +23,7 @@
 - The `https` upstream is `net.request` on its own session, not `net.fetch`, which refuses a caller-set `Origin` and manual redirects.
 - An unpackaged build never registers itself as the handler for `aios:` links. The packaged build's `Info.plist` declares the scheme.
 - The restore marker is a journal that names what the restore moves, and recovery decides from it. A crash matrix in `apps/desktop/src/standalone/restore.test.ts` is the evidence.
-- Not run by any task so far, and moved to Task 13's acceptance run with the signed build: a sign-in through the real system browser, the local connector port from a real AI client, and whether macOS hands `aios:/auth/callback#token=…` to the app exactly as sent. Run that last check first: if macOS rewrites the link, every real sign-in is ignored.
+- Not run by any task so far, and moved to Task 13's acceptance run with the signed build: a sign-in through the real system browser, the local connector port from a real AI client, and whether macOS hands `aios:/auth/callback#token=…` to the app exactly as sent. Run that last check first: if macOS rewrites the link, every real sign-in is ignored. (2026-12-01: run on the signed 0.1.0 it showed only that the app comes forward, because 0.1.0 logs nothing about a link. From 0.1.1 the log has `a link arrived:` with the link's shape, which answers it.)
 
 ## Calls made in this plan
 

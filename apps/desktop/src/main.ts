@@ -37,6 +37,7 @@ import {
   createFileStorage,
   LOCK_UNCONFIRMED,
   linkFromArgs,
+  linkShape,
   openWhenReady,
   registerLinkScheme,
   saveSession,
@@ -537,6 +538,8 @@ function main() {
   }
 
   async function onLink(url: string) {
+    // In every mode, before anything can drop it: the one record of what the system handed over.
+    log(`a link arrived: ${linkShape(url)}`);
     if (connect === undefined) return;
     const result = await connect.handleCallback(url);
     log(`sign-in link: ${result}`);
