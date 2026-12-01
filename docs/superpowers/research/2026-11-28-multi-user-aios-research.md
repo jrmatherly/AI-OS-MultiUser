@@ -220,12 +220,12 @@ Done before the phase 3 plan was written. The labels are those of the phase 2 se
 | Kysely 0.29.9 ships its own `PGliteDialect` and declares no PGlite version range. The design's line about a forced install is out of date | `packages/core/src/db/connect.ts:2`, `packages/core/package.json` | Read here |
 | Export and import already move a person's notes to another server: each scope's current notes as a Markdown zip, personal notes decrypted with the key entered again and encrypted again on import. Revisions, deleted notes, ids, authors, timestamps and audit rows do not move. Limits are 5,000 notes and 50 MiB per scope | `packages/core/src/transfer/export.ts` | Reported. Not run between two instances |
 
-Tests that run on one engine today:
+Tests that ran on one engine when the research was written:
 
 | Test | Engine | Closing it |
 |---|---|---|
-| `apps/server/src/http/canary.test.ts` | PostgreSQL, needs `pg_dump` | Search a `pgDump` or a data-folder archive on PGlite |
-| Every Playwright spec, `xss.spec.ts` included | PGlite, Chromium | A second run with `DATABASE_URL` set |
+| `apps/server/src/http/canary.test.ts` | PostgreSQL, needs `pg_dump` | Closed in Task 10: on PGlite it dumps with `dumpSql` (`pgDump` from `@electric-sql/pglite-tools` 0.5.1). Ran it on both engines |
+| Every Playwright spec, `xss.spec.ts` included | PGlite, Chromium | Closed in Task 10: with `E2E_PG_URL` set, every server of the run gets its own PostgreSQL database. Ran it both ways here; the CI step "Browser tests on PostgreSQL" is not run yet |
 | Lock-wait tests in `purge.test.ts`, `transfer.test.ts` and `personal-recovery.test.ts` | PostgreSQL | Does not apply: one connection cannot wait on itself |
 
 The list is reported from one researcher's read. The `suites.ts` skip it also held was removed in Task 2.
@@ -374,6 +374,21 @@ Run on macOS on Apple Silicon with unpackaged Electron 45.5.0, `@better-auth/ele
 | The real exchange against the built server, from the main process with `Origin: aios:/` and no cookie, answered 200 with the session cookie; that server has `aios:/` in `trustedOrigins` (desktop sign-in on) | `connect.spec.ts` | Ran it, over HTTP on `localhost`. Not run with the entry removed |
 
 Not run: the real `aios:` link from a system browser to the app (part of the acceptance run with the packaged build), an `https` server, Windows.
+
+### Task 10 spike: `pgDump` on a PGlite database the server holds open (2026-12-01)
+
+Run on macOS with PGlite 0.6.1, `@electric-sql/pglite-tools` 0.5.1 and Node 24.22.3, by the session that closed the single-engine test gaps. A throwaway Vitest file migrated an in-memory PGlite database, which leaves the session as `aios_embedded`, and called `pgDump({ pg, args: ["--data-only"] })` on that instance; it is not kept in the repository.
+
+| Finding | Source | Status |
+|---|---|---|
+| As `aios_embedded`, `pgDump` throws `current transaction is aborted, commands ignored until end of transaction block`, and every later query on the connection fails the same way until a `rollback` | the spike script | Ran it |
+| After `reset role`, `pgDump` returns the rows of every schema: `app`, Better Auth's `auth` and `public.aios_migrations`. The session is then the superuser | the spike script; `packages/core/src/testing/dump.test.ts` | Ran it |
+| `pgDump` adds `--inserts` and `-U postgres` itself, reads `search_path` before and sets it again after | `pglite-tools` `src/pg_dump.ts`, from the package's source map | Read here |
+| So `dumpSql` runs `reset role`, dumps, runs `rollback` when the dump throws, and sets `aios_embedded` again in a `finally`. After a dump, and after one that throws, a bare `select current_user` is `aios_embedded` | `dump.test.ts` | Ran it. Removing the reset, the `rollback` or the `finally` each fails a test there |
+| On PGlite the canary's dump holds the control string `CONTROLSHARED9b2c`. With the canary title planted in the shared note's title the test fails on `CANARYTITLE7f3a`, and with `dumpSql` returning an empty string it fails on the control string | `apps/server/src/http/canary.test.ts` | Ran it |
+| The browser tests pass with `E2E_PG_URL` set, and while they run the servers hold connections as `aios_app` and `aios_auth` to three `aios_test_` databases, which are gone afterwards | `pnpm --filter @aios/web e2e`; `pg_stat_activity` read during a run | Ran it, on macOS against `postgres:18` in a container |
+
+Not run: the CI workflow's new step, and `dumpSql` on a database near 1 GiB.
 
 ## Database
 

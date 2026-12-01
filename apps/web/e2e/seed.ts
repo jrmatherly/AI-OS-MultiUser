@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Config } from "@aios/core";
 import {
   expireInvitation,
   type Kit,
@@ -54,11 +55,20 @@ async function invite(
   return (await r.json()) as { id: string; link: string };
 }
 
-/** The kit's users, teams, two notes and three invitations in a PGlite database at `dir/db`, and `dir/seed.json`. */
-export async function seed(dir: string): Promise<SeedInfo> {
+/**
+ * The kit's users, teams, two notes and three invitations, and `dir/seed.json`.
+ * In `database` when given, else in a PGlite database at `dir/db`.
+ */
+export async function seed(
+  dir: string,
+  database?: Pick<
+    Config,
+    "engine" | "databaseUrl" | "authDatabaseUrl" | "migrateDatabaseUrl"
+  >,
+): Promise<SeedInfo> {
   const ctx = await openMigrated({
     ...schemaConfig,
-    pgliteDir: join(dir, "db"),
+    ...(database ?? { pgliteDir: join(dir, "db") }),
   });
   const kit = await makeKit(ctx);
   try {

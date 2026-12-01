@@ -68,29 +68,11 @@ export function forEachEngine(
     }
     describe("postgres", () => {
       const ctx = {} as EngineCtx;
-      const database = `aios_test_${randomUUID().replaceAll("-", "")}`;
-      const urlAs = (user?: keyof typeof roles) => {
-        const url = new URL(superUrl);
-        url.pathname = `/${database}`;
-        if (user !== undefined) {
-          url.username = user;
-          url.password = roles[user];
-        }
-        return url.toString();
-      };
+      let test: TestDatabase | undefined;
       beforeAll(async () => {
-        await createDatabase(superUrl, database);
-        await asSuperuser(urlAs(), [
-          "create schema auth authorization aios_auth",
-        ]);
-        ctx.ownerUrl = urlAs("aios_owner");
-        ctx.config = {
-          ...testConfig,
-          engine: "postgres",
-          databaseUrl: urlAs("aios_app"),
-          authDatabaseUrl: urlAs("aios_auth"),
-          migrateDatabaseUrl: ctx.ownerUrl,
-        };
+        test = await createTestDatabase(superUrl);
+        ctx.ownerUrl = test.config.migrateDatabaseUrl;
+        ctx.config = { ...testConfig, ...test.config };
         await migrate(ctx.config, opts);
         ctx.db = await openDatabase(ctx.config);
       });
@@ -112,6 +94,7 @@ export function forEachEngine(
           } else {
             // Its outcome stops mattering once the drop below ends the connections.
             closing?.catch(() => {});
+            const database = new URL(ctx.ownerUrl ?? "").pathname.slice(1);
             const held = await asSuperuser(superUrl, [
               `select pid, usename, state, wait_event_type, wait_event,
                  (now() - xact_start)::text as xact_age, left(query, 200) as query
@@ -126,14 +109,61 @@ export function forEachEngine(
             );
           }
         } finally {
-          await asSuperuser(superUrl, [
-            `drop database if exists "${database}" with (force)`,
-          ]);
+          await test?.drop();
         }
       });
       body(ctx);
     });
   });
+}
+
+export type TestDatabase = {
+  config: Pick<
+    Config,
+    "engine" | "databaseUrl" | "authDatabaseUrl" | "migrateDatabaseUrl"
+  >;
+  drop(): Promise<void>;
+};
+
+/**
+ * A new, empty database `aios_test_<uuid>` on the server at `superUrl` (a
+ * superuser URL), with the shared test roles and an `auth` schema, ready to
+ * migrate. `drop()` removes the database; the roles stay for the next one.
+ */
+export async function createTestDatabase(
+  superUrl: string,
+): Promise<TestDatabase> {
+  const database = `aios_test_${randomUUID().replaceAll("-", "")}`;
+  const urlAs = (user?: keyof typeof roles) => {
+    const url = new URL(superUrl);
+    url.pathname = `/${database}`;
+    if (user !== undefined) {
+      url.username = user;
+      url.password = roles[user];
+    }
+    return url.toString();
+  };
+  const drop = async () => {
+    await asSuperuser(superUrl, [
+      `drop database if exists "${database}" with (force)`,
+    ]);
+  };
+  await createDatabase(superUrl, database);
+  try {
+    await asSuperuser(urlAs(), ["create schema auth authorization aios_auth"]);
+  } catch (e) {
+    await drop();
+    throw e;
+  }
+  return {
+    config: {
+      engine: "postgres",
+      databaseUrl: urlAs("aios_app"),
+      authDatabaseUrl: urlAs("aios_auth"),
+      migrateDatabaseUrl: urlAs("aios_owner"),
+    },
+    drop,
+  };
 }
 
 /** Makes the roles once per server, then the database. Parallel test files race here, hence the lock. */

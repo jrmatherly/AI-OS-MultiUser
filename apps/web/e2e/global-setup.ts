@@ -1,10 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createTestDatabase, type TestDatabase } from "@aios/core/testing";
 import { BOOTSTRAP_ADMIN, seed } from "./seed";
 
 export const PORTS = {
@@ -99,6 +100,9 @@ async function oidcEnv(): Promise<Record<string, string>> {
 
 type Server = { stop(): Promise<void> };
 
+/** The variables that pick a server's database: PGLITE_DIR, or PostgreSQL's three URLs. */
+type DbEnv = Record<string, string>;
+
 async function waitReady(
   url: string,
   child: ChildProcess,
@@ -121,11 +125,12 @@ async function waitReady(
 async function start(
   name: string,
   port: number,
-  pgliteDir: string,
+  dir: string,
+  db: DbEnv,
   extra: Record<string, string> = {},
 ): Promise<Server> {
   const url = `http://localhost:${port}`;
-  const log = `${pgliteDir}.${name}.log`;
+  const log = join(dir, `${name}.log`);
   const out = createWriteStream(log, { flags: "a" });
   const child = spawn(process.execPath, [MAIN_JS], {
     env: {
@@ -133,7 +138,7 @@ async function start(
       ...BASE_ENV,
       PORT: String(port),
       PUBLIC_URL: url,
-      PGLITE_DIR: pgliteDir,
+      ...db,
       ...extra,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -151,21 +156,78 @@ async function start(
   };
 }
 
+/** One database per server, seeded but for bootstrap's, on PGlite or, with `E2E_PG_URL`, on PostgreSQL. */
+async function databases(dir: string): Promise<{
+  dbs: Record<"main" | "mailFails" | "bootstrap", DbEnv>;
+  drop(): Promise<void>;
+}> {
+  const superUrl = process.env.E2E_PG_URL;
+  if (process.env.E2E_ENGINE === "postgres" && !superUrl) {
+    throw new Error(
+      "E2E_ENGINE is postgres but E2E_PG_URL is unset: set E2E_PG_URL to a superuser URL",
+    );
+  }
+  if (!superUrl) {
+    await seed(dir);
+    // PGlite opens a directory from one process only, so the second server gets a copy.
+    await cp(join(dir, "db"), join(dir, "db-mail-fails"), { recursive: true });
+    return {
+      dbs: {
+        main: { PGLITE_DIR: join(dir, "db") },
+        mailFails: { PGLITE_DIR: join(dir, "db-mail-fails") },
+        bootstrap: { PGLITE_DIR: join(dir, "db-bootstrap") },
+      },
+      drop: async () => {},
+    };
+  }
+  const made: TestDatabase[] = [];
+  const drop = async () => {
+    await Promise.all(made.map((t) => t.drop()));
+  };
+  try {
+    const one = async () => {
+      const t = await createTestDatabase(superUrl);
+      made.push(t);
+      return t.config;
+    };
+    const main = await one();
+    const mailFails = await one();
+    const bootstrap = await one();
+    await seed(dir, main);
+    // Its own folder, so its seed.json does not replace the main server's.
+    await mkdir(join(dir, "mail-fails"));
+    await seed(join(dir, "mail-fails"), mailFails);
+    const env = (c: typeof main): DbEnv => ({
+      DATABASE_URL: c.databaseUrl ?? "",
+      AUTH_DATABASE_URL: c.authDatabaseUrl ?? "",
+      MIGRATE_DATABASE_URL: c.migrateDatabaseUrl ?? "",
+    });
+    return {
+      dbs: {
+        main: env(main),
+        mailFails: env(mailFails),
+        bootstrap: env(bootstrap),
+      },
+      drop,
+    };
+  } catch (e) {
+    await drop();
+    throw e;
+  }
+}
+
 export default async function globalSetup() {
   const mainEnv = await oidcEnv();
   const dir = await mkdtemp(join(tmpdir(), "aios-e2e-"));
-  await seed(dir);
-  const mainDb = join(dir, "db");
-  // PGlite opens a directory from one process only, so the second server gets a copy.
-  await cp(mainDb, join(dir, "db-mail-fails"), { recursive: true });
+  const { dbs, drop } = await databases(dir);
 
-  let main = await start("main", PORTS.main, mainDb, mainEnv);
+  let main = await start("main", PORTS.main, dir, dbs.main, mainEnv);
   const others = await Promise.all([
-    start("mail-fails", PORTS.mailFails, join(dir, "db-mail-fails"), {
+    start("mail-fails", PORTS.mailFails, dir, dbs.mailFails, {
       SMTP_URL: "smtp://127.0.0.1:1",
       SMTP_FROM: "aios@example.com",
     }),
-    start("bootstrap", PORTS.bootstrap, join(dir, "db-bootstrap"), {
+    start("bootstrap", PORTS.bootstrap, dir, dbs.bootstrap, {
       BOOTSTRAP_ADMIN_EMAIL: BOOTSTRAP_ADMIN.email,
       BOOTSTRAP_ADMIN_PASSWORD: BOOTSTRAP_ADMIN.password,
     }),
@@ -179,7 +241,7 @@ export default async function globalSetup() {
     }
     void main
       .stop()
-      .then(() => start("main", PORTS.main, mainDb, mainEnv))
+      .then(() => start("main", PORTS.main, dir, dbs.main, mainEnv))
       .then(
         (s) => {
           main = s;
@@ -198,6 +260,7 @@ export default async function globalSetup() {
   return async () => {
     control.close();
     await Promise.all([main.stop(), ...others.map((s) => s.stop())]);
+    await drop();
     await rm(dir, { recursive: true, force: true });
   };
 }

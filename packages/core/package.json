@@ -34,6 +34,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite-tools": "0.5.1",
     "@types/pg": "8.23.1"
   }
 }
