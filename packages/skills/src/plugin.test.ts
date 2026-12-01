@@ -44,7 +44,7 @@ it("generates the four parts", () => {
   expect(existsSync(join(r.out, "skills/audit/SKILL.md"))).toBe(true);
   const description =
     "The AIOS skills, and the notes server at https://notes.example.com/mcp.";
-  // Exactly these: a version here would pin the plugin and hold back updates.
+  // Exactly these: a version here would pin installed copies and keep them from updating.
   expect(r.json(".claude-plugin/plugin.json")).toEqual({
     name: "aios",
     description,

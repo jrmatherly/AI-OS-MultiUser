@@ -84,7 +84,7 @@ write(".claude-plugin/marketplace.json", {
   owner: { name },
   plugins: [{ name, source: "./", description }],
 });
-// No version: a pinned one would hold back every update until someone raised it.
+// No version: a pinned one would keep installed copies from updating until someone raised it.
 write(".claude-plugin/plugin.json", { name, description, author: { name } });
 write(".mcp.json", { mcpServers: { [name]: { type: "http", url: mcp } } });
 for (const skill of SKILL_NAMES) {

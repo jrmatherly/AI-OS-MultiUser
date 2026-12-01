@@ -206,6 +206,8 @@ function signInMethod(
   params: Record<string, unknown> | undefined,
 ): Record<string, string> {
   if (path === "/sign-in/email") return { method: "password" };
+  // A password change replaces the caller's session, which is recorded as a sign-in.
+  if (path === "/change-password") return { method: "password change" };
   if (path?.startsWith("/sso/callback")) {
     const providerId = params?.providerId;
     return typeof providerId === "string"

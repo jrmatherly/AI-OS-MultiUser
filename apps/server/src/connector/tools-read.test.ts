@@ -354,6 +354,14 @@ forEachServerEngine("the connector's read tools", (get) => {
     expect(r.structured).toEqual({ hits: [] });
   });
 
+  it("search_notes with no read scope returns no hits", async () => {
+    const kit = get();
+    const neither = await tokenFor(kit, kit.users.alice, ["offline_access"]);
+    const r = await callTool(kit, neither, "search_notes", { query: "quokka" });
+    expect(r.isError).toBe(false);
+    expect(r.structured).toEqual({ hits: [] });
+  });
+
   it("every note tool's description ends with UNTRUSTED_NOTE", async () => {
     const r = await postMcp(get(), aliceBoth, {
       jsonrpc: "2.0",

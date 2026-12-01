@@ -835,7 +835,7 @@ forEachServerEngine("http app", (get) => {
     ).resolves.toMatchObject({ status: true });
   });
 
-  it("a password change ends the user's other sessions even when the client does not ask, and keeps the caller signed in", async () => {
+  it("a password change ends the user's other sessions even when the client asks to keep them, and keeps the caller signed in", async () => {
     const kit = get();
     const ivy = await newMember(kit, "ivy");
     const other = await signIn(kit, ivy.email, ivy.password);
@@ -848,6 +848,7 @@ forEachServerEngine("http app", (get) => {
     const r = await kit.request(ivy, "POST", "/api/auth/change-password", {
       currentPassword: ivy.password,
       newPassword: "ivy-password-2",
+      revokeOtherSessions: false,
     });
     expect(r.status).toBe(200);
     expect(await sessionOf(other)).toBeNull();
