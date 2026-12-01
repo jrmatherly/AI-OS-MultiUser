@@ -569,3 +569,72 @@ test("the journal's folder entry is flushed before anything moves, and after it 
   expect(firstMove).toBeGreaterThan(journalIn + 1);
   expect(ops.slice(-2)).toEqual(["rm restore-pending.json", "syncDir"]);
 });
+
+for (const hidden of [".DS_Store", "._data"])
+  test(`a ${hidden} file in the replaced folder does not block recovery`, async () => {
+    const { dir, before } = await interrupted();
+    const replaced = readdirSync(dir).find((n) => n.startsWith("replaced-"));
+    expect(replaced).toBeDefined();
+    const finder = join(replaced as string, hidden);
+    writeFileSync(join(dir, finder), "Finder");
+    expect(recoverRestore(dir)).toBe("roll-back");
+    expect(files(dir)).toEqual({ ...before, [finder]: "Finder" });
+    expect(readdirSync(dir).sort()).toEqual(
+      ["data", replaced, "secrets.bin", "settings.json"].sort(),
+    );
+  });
+
+/** Runs `run` with the `nth` call to `syncDir` (1-based, or "last") failing with EIO. */
+async function withFailingSync<T>(
+  nth: number | "last",
+  run: () => Promise<T>,
+): Promise<T> {
+  const real = restoreFs.syncDir;
+  let calls = 0;
+  restoreFs.syncDir = (dir: string) => {
+    calls++;
+    // placeRestore syncs twice when it succeeds: after the journal goes in, and after it goes.
+    if (calls === (nth === "last" ? 2 : nth))
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    real(dir);
+  };
+  try {
+    return await run();
+  } finally {
+    restoreFs.syncDir = real;
+  }
+}
+
+test("a failed folder sync after the journal is removed does not fail a finished restore", async () => {
+  const dir = installWithUnreadableSecrets();
+  expect(
+    await withFailingSync("last", () =>
+      placeRestore(dir, { secrets: restored, vault, database }),
+    ),
+  ).toBe("done");
+  expect(readSecrets(dir, vault)).toEqual(restored);
+  expect(readFileSync(join(dir, "data", "PG_VERSION"), "utf8")).toBe(
+    "restored notes\n",
+  );
+  expect(existsSync(join(dir, "restore-pending.json"))).toBe(false);
+});
+
+test("a failed folder sync after the journal is written stops the restore before anything moves", async () => {
+  const dir = installWithUnreadableSecrets();
+  const before = files(dir);
+  await expect(
+    withFailingSync(1, () =>
+      placeRestore(dir, { secrets: restored, vault, database }),
+    ),
+  ).rejects.toThrow("EIO");
+  const { "restore-pending.json": journal, ...rest } = files(dir);
+  expect(journal).toBeDefined();
+  expect(rest).toEqual(before);
+  expect(recoverRestore(dir)).toBe("roll-back");
+  expect(files(dir)).toEqual(before);
+  expect(readdirSync(dir).sort()).toEqual([
+    "data",
+    "secrets.bin",
+    "settings.json",
+  ]);
+});

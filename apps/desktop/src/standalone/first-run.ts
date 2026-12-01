@@ -252,11 +252,13 @@ function checkJournal(dir: string, marker: RestoreMarker): void {
   const copyInPlace = (k: "data" | "secrets") =>
     s[k].here && (!s[k].moved || s[k].kept);
   const contradiction =
-    // The replaced folder holds only what the journal says was moved.
+    // The replaced folder holds only what the journal says was moved, besides
+    // hidden files such as Finder's .DS_Store, which roll-back leaves in place.
     (kept !== null &&
       existsSync(kept) &&
       readdirSync(kept).some(
-        (n) => !marker.moved.some((key) => FILE[key] === n),
+        (n) =>
+          !n.startsWith(".") && !marker.moved.some((key) => FILE[key] === n),
       )) ||
     KEYS.some(
       (k) =>
@@ -305,8 +307,10 @@ function rollBack(dir: string, marker: RestoreMarker): void {
       recursive: true,
       force: true,
     });
+  // macOS's rmdir deletes a folder that holds only AppleDouble `._` files, so it runs only on an empty one.
+  const left = kept !== null && existsSync(kept) ? readdirSync(kept) : [];
   try {
-    if (kept !== null) restoreFs.rmdir(kept);
+    if (kept !== null && left.length === 0) restoreFs.rmdir(kept);
   } catch (e) {
     // Gone already, or holding something: either way it stays as it is.
     const code = (e as NodeJS.ErrnoException).code;
@@ -316,7 +320,11 @@ function rollBack(dir: string, marker: RestoreMarker): void {
 
 function removeJournal(dir: string): void {
   restoreFs.rm(join(dir, MARKER));
-  restoreFs.syncDir(dir);
+  try {
+    restoreFs.syncDir(dir);
+  } catch {
+    // The folder is settled either way: a lost removal only makes the next launch's recovery run again.
+  }
 }
 
 /** At launch, before `planStart`: settles a restore that stopped, from its journal. */
