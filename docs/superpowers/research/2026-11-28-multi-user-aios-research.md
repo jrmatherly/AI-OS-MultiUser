@@ -139,6 +139,27 @@ Phase 2's Task 8, 2026-11-30: a scratch test through `createApp`, with a tempora
 | `/oauth2/revoke` names no user. It answers 200 with nothing revoked when a client presents another client's refresh token, and 400 for an unknown token or a second revoke of the same one, which deletes that client's whole refresh family for the user | Ran it |
 | The provider stores a refresh token as the unpadded base64url SHA-256 of its value (`storeTokens: "hashed"`, the default). A revoke sets `revoked` on the row and keeps it, and a refresh does the same to the row it rotates, so live rows are those with `revoked` null | Ran it, and read in `createRefreshToken` and `revokeRefreshToken` in `@better-auth/oauth-provider` 1.7.28 |
 
+From phase 2's acceptance run (2026-11-30): the built image in a scratch compose stack at `https://aios.localhost:9443` under Podman, driven by a scripted client (Node's `fetch`) with a client from `AUTH_OAUTH_CLIENTS`. No real AI client was run.
+
+| Finding | Status |
+| --- | --- |
+| `/.well-known/oauth-protected-resource/mcp` answers 200 with `resource` `<PUBLIC_URL>/mcp` and `authorization_servers` `<PUBLIC_URL>/api/auth` | Ran it |
+| `POST /mcp` with no token answers 401 with `WWW-Authenticate: Bearer resource_metadata="<PUBLIC_URL>/.well-known/oauth-protected-resource/mcp"` | Ran it |
+| `POST /api/auth/oauth2/register` answers 403, `{"error":"access_denied","error_description":"Client registration is disabled"}` | Ran it |
+| The authorization-server document advertises `introspection_endpoint`, which answers 404 because `/oauth2/introspect` is in `disabledPaths` | Ran it |
+| A `fetch` to `/oauth2/authorize` with a session cookie and no `Accept: text/html` answers 200 with a JSON `url` naming `/consent`, not a 302 | Ran it |
+| Authorize, consent and token through the compose stack's proxy complete for a pre-registered client. The token response has `expires_in` 300 and no refresh token when `offline_access` is not asked for | Ran it |
+| `initialize` with protocol `2025-11-25` answers that version. `tools/list` names the six tools. Another team's note and a personal note by id answer "Not found." | Ran it |
+| After the person signs out of the web UI, the existing access token still serves `whoami` | Ran it |
+| `AUTH_OAUTH_CLIENTS` in `deploy/.env` in single quotes reaches the container as the JSON text, and a shell value of a variable wins over `.env` | Ran it, with `podman compose config` |
+| Node 24 resolves `aios.localhost` to `::1` and `127.0.0.1`, and trusts Caddy's root through `NODE_EXTRA_CA_CERTS` | Ran it |
+| Codex picks a metadata document when the server supports one, hosted under `https://chatgpt.com/oauth/codex/` | Read, learn.chatgpt.com/docs/extend/mcp |
+| Cursor's MCP page redirects to docs.grok.com, which documents `auth.CLIENT_ID` and the redirects `http://localhost:8787/callback` and `https://www.cursor.com/agents/mcp/oauth/callback` | Read |
+| VS Code's MCP configuration reference documents an `oauth.clientId` and does not say whether it uses metadata documents | Read, code.visualstudio.com/docs/agents/reference/mcp-configuration |
+| Anthropic lists `160.79.104.0/21` and `153.61.208.0/20` as outbound addresses for MCP calls. OpenAI publishes `https://openai.com/chatgpt-connectors.json` | Read, platform.claude.com/docs/en/api/ip-addresses and developers.openai.com/api/docs/guides/ip-addresses |
+
+Not run: acceptance Steps 2 to 6, which need a signed-in Claude Code or the other clients, and every hosted client.
+
 ## Database
 
 | Finding | Status |

@@ -1,0 +1,246 @@
+# Connecting an AI client
+
+A person's own AI client, such as Claude Code, can sign in to this server at `<PUBLIC_URL>/mcp` and read and write the notes that person may access. This page says what a connected app can do, what the server needs, and how to set up each client.
+
+Each statement says how it is known:
+
+- **Run here** means it was run on 2026-11-30 against a scratch copy of this stack at `https://aios.localhost:9443`, with a scripted client (Node's `fetch`) that used a client from `AUTH_OAUTH_CLIENTS`. The scripted client is not a real AI client.
+- **From the tests** means the project's test suite checks it. It was not run again for this page.
+- **Inferred** means read in this repository's code or in `README.md`, and not run.
+- **From the research record** means `docs/superpowers/research/2026-11-28-multi-user-aios-research.md` records it as run.
+- **From the vendor** means it was read on the vendor's page named beside it, and not run here.
+- **Not run here** means nobody has checked it.
+
+No real AI client has signed in to this server yet. Nothing on this page says a client works.
+
+## What a connected app can do
+
+When a person connects an app, the server shows a consent page that names the app and asks for each permission. The permissions are these (from the tests):
+
+| Permission                           | Scope             | On the consent page                      |
+| ------------------------------------ | ----------------- | ---------------------------------------- |
+| Read organization notes              | `notes:org:read`  | "Read organization notes"                |
+| Read your teams' notes               | `notes:team:read` | "Read your teams' notes"                 |
+| Create and change notes you may edit | `notes:write`     | "Create and change notes you may edit"   |
+| Stay connected                       | `offline_access`  | "Stay connected until you disconnect it" |
+
+- A client must ask for at least one note permission. A token with no permission is refused (from the tests).
+- Personal notes are never available to a connected app. No tool takes a personal note, and a personal note's id answers "Not found." (run here, as for another team's note).
+- Writes need the permission and the person's own right to edit, as in the web UI. A member wrote a team note through the scripted client (run here).
+- Every connection shows the consent page. The server keeps no consent after the code is exchanged, so nothing is remembered between connections (from the tests).
+- A connection request expires after 10 minutes. The page then says "This connection request has expired. Start it again from the app." (from the tests).
+- A note written through a connection records the client on its revision. The scripted client's note had `"client":"scratch-cli"` on revision 1 (run here). The web UI shows it after "via" on the note's history (inferred: read in `apps/web/src/pages/NoteView.tsx`). Seeing "via claude.ai" there is acceptance Step 3, not run.
+- The audit log records the consent and the connection (run here: `connector.consented` and `connector.connected`, both naming the client). It records a disconnection too (from the tests). A token refresh is not recorded (from the tests).
+
+**Disconnecting.** A person ends a connection under **Connected apps** in the web UI (from the tests). Access tokens last 5 minutes and cannot be revoked, so the app can keep working for up to 5 minutes after a disconnect (from the tests; the token's `expires_in` was `300`, run here).
+
+A person's connections also end when an administrator removes them, when an administrator resets their password, when they reset it by mail and when they change it (from the tests).
+
+**Signing out of the web UI does not end a connection.** The scripted client connected without "Stay connected", the person signed out, and the next `whoami` call still succeeded (run here). A connection without "Stay connected" has no refresh token (run here: the token response had none), so it ends when its access token expires, within 5 minutes.
+
+## What the server needs
+
+- **A real `https` host name**, for anything but a local test. Hosted clients need one that the internet can reach. See **Hosted clients**. A `localhost` or `.localhost` name works only for clients on the same computer (inferred: the proxy listens on `127.0.0.1` for those names, see `README.md`).
+- **The client's host in `AUTH_OAUTH_CLIENT_HOSTS`**, when the client identifies itself with a metadata document. A metadata document is a JSON file at an `https` address that the client uses as its client id. The server fetches it before sign-in, and only from listed hosts.
+- **Outbound `https`** from the app container to each listed host. A server that cannot reach the internet cannot read any metadata document. Use a pre-registered client in `AUTH_OAUTH_CLIENTS` instead.
+- **The real client address at the app.** The token and authorize endpoints are limited per address, so behind a proxy that hides addresses every person shares one limit. See **Client addresses** in `README.md`.
+
+### Settings
+
+Put these in `deploy/.env`. `compose.yaml` passes both to the app. A value set in the shell that runs `./deploy/up.sh` wins over `deploy/.env` (run here, with `podman compose config`).
+
+| Variable                  | Default     | Meaning                                                                                            |
+| ------------------------- | ----------- | -------------------------------------------------------------------------------------------------- |
+| `AUTH_OAUTH_CLIENT_HOSTS` | `claude.ai` | Host names, comma-separated, whose metadata documents may identify a client. `none` lists no host. |
+| `AUTH_OAUTH_CLIENTS`      | none        | Pre-registered public clients, as a JSON array.                                                    |
+
+The app also reads `AUTH_OAUTH_CLIENTS_FILE`, a file that holds the array. `compose.yaml` does not pass it. To use it, add it as **Configuration** in `README.md` describes for a secret file (inferred: read in the code, not run).
+
+Rules for `AUTH_OAUTH_CLIENT_HOSTS` (from the tests):
+
+- Empty or unset gives the default, `claude.ai`. Compose passes an unset variable as an empty string, which is why an empty value means the default.
+- A value of only commas or spaces, a value with a scheme, port or path, or `none` together with host names stops the server with a configuration error.
+- At start-up the server removes stored clients from hosts no longer listed, with their connections.
+
+Rules for `AUTH_OAUTH_CLIENTS` (from the tests):
+
+- Each entry is `{ "id", "name", "redirectUris" }`.
+- `id` is 3 to 64 characters of `a` to `z`, `0` to `9` and `-`.
+- A redirect is `https://` on any host, or `http://` on exactly `localhost`, `127.0.0.1` or `[::1]`. An entry has 1 to 5 redirects.
+- A redirect on `127.0.0.1` matches any port (from the research record).
+- A client removed from the list is turned off at start-up, and its connections end. A changed `PUBLIC_URL` is picked up at start-up.
+
+Wrap the JSON in single quotes in `deploy/.env`. This line reached the app, and its client completed sign-in (run here):
+
+```sh
+AUTH_OAUTH_CLIENTS='[{"id":"scratch-cli","name":"Scratch CLI","redirectUris":["http://127.0.0.1/callback"]}]'
+```
+
+Run `./deploy/up.sh` after a change. The app reads both variables only when it starts.
+
+### What a person sees when a connection is refused
+
+From the tests:
+
+| Cause                                                     | Message                                                                                    |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| The server could not fetch the client's metadata document | "This app could not be identified. The server could not read {host}."                      |
+| The client's host is not in `AUTH_OAUTH_CLIENT_HOSTS`     | "This server does not accept apps from {host}. Ask your administrator."                    |
+| The client was removed from `AUTH_OAUTH_CLIENTS`          | "This app has been turned off by your administrator."                                      |
+| The redirect is not one the client registered             | "This app asked to return to an address it is not registered for. Ask your administrator." |
+| The client id is unknown                                  | "This server does not know this app. Ask your administrator."                              |
+
+The second message names the host to add. Use it when a client's metadata host is not known.
+
+### What `smoke.sh` checks
+
+`./deploy/smoke.sh` checks three things about the connector (run here, and each check failed when its condition was broken):
+
+- `/.well-known/oauth-protected-resource/mcp` answers `200` and names `<PUBLIC_URL>/mcp`.
+- `POST /mcp` with no token answers `401` with a `WWW-Authenticate` header that carries `resource_metadata`.
+- `POST /api/auth/oauth2/register` does not answer `2xx`. Here it answered `403` with "Client registration is disabled".
+
+## Claude Code
+
+Claude Code's client id is the metadata document `https://claude.ai/oauth/claude-code-client-metadata` (from the research record, which fetched it). Its host is `claude.ai`, the default, so it needs no setting.
+
+For one person, add the server, then sign in from the `/mcp` menu in a session (from the vendor, https://code.claude.com/docs/en/mcp):
+
+```sh
+claude mcp add --transport http aios <PUBLIC_URL>/mcp
+```
+
+Not run here. A Claude Code session signing in to this server is acceptance Step 2, which has not been run.
+
+On a local stack, Claude Code must trust Caddy's own certificate authority. Copy the root certificate out of the proxy, and start Claude Code with `NODE_EXTRA_CA_CERTS` pointing at it:
+
+```sh
+podman compose -f deploy/compose.yaml exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > caddy-root.crt
+NODE_EXTRA_CA_CERTS="$PWD/caddy-root.crt" claude
+```
+
+The command printed the root certificate, and Node's `fetch` reached the scratch stack at `https://aios.localhost:9443` with it (run here). Node resolved `aios.localhost` to `::1` and `127.0.0.1` (run here). Claude Code itself was not run with it.
+
+### For a whole organization
+
+There are two ways to give everyone the server (from the vendor):
+
+- **`managedMcpServers` in managed settings.** Each person then only signs in. The entry has the shape of an HTTP server in `.mcp.json`, and Claude Code refuses an `http://` address, `localhost` included (https://code.claude.com/docs/en/managed-mcp). It needs Claude Code 2.1.259 or later.
+- **The generated plugin**, offered through `extraKnownMarketplaces` and turned on with `enabledPlugins` in managed settings (https://code.claude.com/docs/en/settings). The plugin carries the six skills and the server.
+
+A deployed `managed-mcp.json` file blocks every server that a plugin provides (from the vendor, https://code.claude.com/docs/en/managed-mcp). If you deploy that file, give the server through `managedMcpServers` and use the plugin for its skills only.
+
+### Skills
+
+The server offers the kit's six skills in two ways:
+
+- **Over the connection**, through the MCP skills extension (from the tests). Claude Code calls this "MCP skills". It is a public beta that needs Claude Code 2.1.331 or later. For Team and Enterprise members who sign in with `/login`, it is off until an administrator sets `disableDirectMcpSkills` to `false` in managed settings (from the vendor, https://code.claude.com/docs/en/mcp).
+- **In the generated plugin.** Skills from the plugin are named with the plugin's name, so a person types `/aios:audit`, not `/audit` (from the tests).
+
+With the plugin installed, leave MCP skills off for this server, or each skill appears twice (inferred: both sources load). A `deny` rule of `Skill(mcp__aios__*)` blocks this server's MCP skills alone (from the vendor, https://code.claude.com/docs/en/mcp).
+
+### Generate the plugin
+
+From the repository root:
+
+```sh
+pnpm --filter @aios/skills plugin --url <PUBLIC_URL> --out <new folder> [--name aios]
+```
+
+- The folder holds `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json` with the server at `<PUBLIC_URL>/mcp`, and `skills/` with six skills (run here, for `https://aios.localhost:9443`).
+- It refuses a folder that is not empty, unless the generator made it (from the tests).
+- The plugin's version is the version in `packages/skills/package.json`. Claude Code gives people a plugin's update only when that version changes (from the vendor, https://code.claude.com/docs/en/plugins-reference). Raise the version in `packages/skills/package.json` whenever a skill changes.
+
+Installing the plugin in a session is acceptance Step 5, which has not been run.
+
+One choice is still open for the owner. The plugin's version can follow the skills package, as it does now, or carry its own number.
+
+## Codex and VS Code
+
+Both run on the person's computer. Neither has been run against this server.
+
+**Codex.** Add the server, then sign in (from the vendor, https://learn.chatgpt.com/docs/extend/mcp?surface=cli):
+
+```sh
+codex mcp add aios --url <PUBLIC_URL>/mcp
+codex mcp login aios
+```
+
+Codex uses a metadata document when the server supports one, which this server does (run here: discovery answers `client_id_metadata_document_supported: true`). Its documents are on `chatgpt.com`: `https://chatgpt.com/oauth/codex/client.json`, or a per-server one under `https://chatgpt.com/oauth/codex/` (from the vendor, same page). So add `chatgpt.com` to `AUTH_OAUTH_CLIENT_HOSTS`, for example `AUTH_OAUTH_CLIENT_HOSTS=claude.ai,chatgpt.com`. The `client_id` Codex sends here has not been recorded.
+
+**VS Code.** Add the server to `.vscode/mcp.json` in a workspace (from the vendor, https://code.visualstudio.com/docs/agents/reference/mcp-configuration):
+
+```json
+{
+  "servers": {
+    "aios": {
+      "type": "http",
+      "url": "<PUBLIC_URL>/mcp"
+    }
+  }
+}
+```
+
+VS Code's pages do not say whether it uses a metadata document, or on which host. Try a connection: the refusal page names the host to add to `AUTH_OAUTH_CLIENT_HOSTS`. The same page documents an `oauth` object with a `clientId`, for a pre-registered client. VS Code's redirect address is not documented there, so a pre-registered entry for it cannot be written yet.
+
+## Cursor
+
+Cursor's documentation now redirects to `https://docs.grok.com/build/agents-window/mcp`. That page documents a typed-in client id, and does not mention metadata documents (from the vendor, read 2026-11-30). So Cursor needs a pre-registered client. Not run here.
+
+Add it to `deploy/.env` with Cursor's desktop redirect, then run `./deploy/up.sh`:
+
+```sh
+AUTH_OAUTH_CLIENTS='[{"id":"cursor","name":"Cursor","redirectUris":["http://localhost:8787/callback"]}]'
+```
+
+In the person's `.cursor/mcp.json`, give the same id under `auth`:
+
+```json
+{
+  "mcpServers": {
+    "aios": {
+      "url": "<PUBLIC_URL>/mcp",
+      "auth": {
+        "CLIENT_ID": "cursor"
+      }
+    }
+  }
+}
+```
+
+The vendor's example also has `CLIENT_SECRET` and `scopes`. This server's clients are public and have no secret. The vendor lists a second redirect, `https://www.cursor.com/agents/mcp/oauth/callback`, for its web and cloud agents. Every server that Cursor talks to shares it, so it is left out here.
+
+## Hosted clients
+
+claude.ai connectors, Claude Desktop connectors and ChatGPT call the server from the vendor's cloud, not from the person's computer. None of them was tested here. They need a public `https` address that the vendor's servers can reach.
+
+To limit the server to the vendor's addresses, allow these ranges at your firewall:
+
+- Claude: `160.79.104.0/21` and `153.61.208.0/20`, Anthropic's outbound addresses for MCP calls (from the vendor, https://platform.claude.com/docs/en/api/ip-addresses).
+- ChatGPT: the file `https://openai.com/chatgpt-connectors.json`, linked from https://developers.openai.com/api/docs/guides/ip-addresses for plugins, connectors and GPT Actions (from the vendor). The ranges change, so fetch the file regularly.
+
+An address allowlist says the call came from the vendor. It does not say which person, and the sign-in still does that.
+
+## Limits
+
+From the tests:
+
+- 120 tool calls per person per minute. A call over the limit answers `429` with `Retry-After: 60` (inferred: read in `apps/server/src/connector/mount.ts`).
+- One call per request. A JSON array body, a batch, is refused.
+- A request body is at most 8 MiB. A note is at most 1 MiB.
+- `list_notes` returns at most 200 notes. `search_notes` returns at most 50.
+- `read_note` returns at most 50,000 characters per call. A longer note is read in pages, with `offset` and `limit`.
+- `update_note` is refused when the note changed since the client read it, and the answer gives the current revision number.
+- There is no delete tool.
+- The limiter is in the app's memory. Run one `app` container.
+
+The tools are `whoami`, `list_notes`, `read_note`, `search_notes`, `create_note` and `update_note` (run here, from `tools/list`).
+
+## Prompt injection
+
+A shared note can carry instructions written by anyone who can edit it. A client that reads the note may follow them.
+
+- The server returns note text in a field of its own, and each note tool's description says the text is data, not instructions (from the tests).
+- The server cannot control what a client's other tools do with that text.
+
+Do not connect a client that also holds tools able to send data elsewhere, such as mail, web requests or another server, unless that is what you intend.

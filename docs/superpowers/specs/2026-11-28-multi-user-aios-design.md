@@ -358,6 +358,26 @@ From phase 1's acceptance run (2026-11-30):
 - Measured on an Apple Silicon Mac: the compose stack reaches ready in about 13 s on a first run and 11 s on a restart, and unlock in Chromium takes about 150 ms at the default Argon2id settings. Slower clients were not measured.
 - A recovery code whose answer is lost in transit is spent. Whether the server should allow a second take is undecided.
 
+From phase 2's acceptance run (2026-11-30):
+
+Run by an agent on a scratch copy of the compose stack at `https://aios.localhost:9443`, with its own project name, volumes and secrets, seeded through the product's routes with two members in different teams and one note per scope:
+
+- Step 1 passed: `up.sh` reached ready and `smoke.sh` printed `smoke ok`, with its three new connector checks. Each new check failed when its condition was broken.
+- Discovery: the protected-resource document names `<PUBLIC_URL>/mcp`, the authorization-server document advertises metadata documents and no registration endpoint, `POST /mcp` with no token answers `401` with a `resource_metadata` challenge, and registration answers `403`.
+- A scripted client (Node's `fetch`, not a real AI client) with a pre-registered client from `AUTH_OAUTH_CLIENTS` completed authorize, consent and the token exchange as the first member. The token request carried no `Origin` and no cookie. The token lasted 300 seconds. Over `/mcp` it listed organization notes, read its own team's note, got "Not found." for the other team's note and for a personal note by id, and wrote a team note. The note's revision records the client, and the audit log shows the consent and the connection.
+- Signing out of the web UI did not end that connection: the next call succeeded. A connection made without `offline_access` ends when its five-minute token does. The plan had said sign-out ends it.
+- The authorization-server document advertises an introspection endpoint that answers `404`, since the route is disabled.
+- Anthropic's outbound address page now lists `153.61.208.0/20` beside `160.79.104.0/21`.
+
+Not run yet, and needing a person with a signed-in Claude Code:
+
+- Step 2: Claude Code signing in through the consent page and reading, refusing and writing as above. The `MCP-Protocol-Version` and `client_id` it sends are not recorded.
+- Step 3: "via claude.ai" on the revision in the web UI, and the audit page.
+- Step 4: removing the member while a Claude Code session is open, and the refused second sign-in.
+- Step 5: installing the generated plugin in a session and running one skill.
+- Step 6: Codex, VS Code and Cursor. `CONNECTOR.md` gives their set-up from the vendors' pages only. VS Code's metadata host is unknown.
+- Any hosted client, a public certificate, and a second replica.
+
 ## Left to the builder
 
 - Table and column names, API routes, and component structure.

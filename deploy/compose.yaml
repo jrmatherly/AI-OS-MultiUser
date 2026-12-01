@@ -13,6 +13,10 @@ x-app: &app
     AUTH_DATABASE_URL_FILE: /run/secrets/auth_database_url
     BETTER_AUTH_SECRETS_FILE: /run/secrets/auth_secrets
     PERSONAL_KEY_PEPPER_FILE: /run/secrets/personal_key_pepper
+    # Connector clients, from ./.env. Compose passes an unset variable as an empty
+    # string, and the app reads an empty one as unset: hosts default to claude.ai, clients to none.
+    AUTH_OAUTH_CLIENT_HOSTS: ${AUTH_OAUTH_CLIENT_HOSTS:-}
+    AUTH_OAUTH_CLIENTS: ${AUTH_OAUTH_CLIENTS:-}
 
 services:
   db:

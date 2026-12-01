@@ -10,6 +10,23 @@ curl -fsSk "$base/readyz" | grep -q '"ok":true'
 test "$(curl -fsSk -o /dev/null -w '%{http_code}' "$base/sign-in")" = 200
 curl -fsSkI "$base/" | grep -qi '^content-security-policy:'
 if curl -fsS -m 3 "http://localhost:8787/healthz" >/dev/null 2>&1; then echo "app port is published"; exit 1; fi
+# The connector: the document a client reads first, the challenge that sends it there, and no open registration.
+if ! curl -fsSk "$base/.well-known/oauth-protected-resource/mcp" | grep -qF "\"$base/mcp\""; then
+  echo "the protected-resource document does not answer 200 or does not name $base/mcp"
+  exit 1
+fi
+mcp="$(curl -sSk -o /dev/null -D - -X POST -H 'content-type: application/json' -d '{}' "$base/mcp")"
+if ! grep -q '^HTTP/[0-9.]* 401' <<<"$mcp" || ! grep -qi '^www-authenticate:.*resource_metadata=' <<<"$mcp"; then
+  echo "POST /mcp with no token did not answer 401 with a resource_metadata challenge"
+  exit 1
+fi
+register="$(curl -sSk -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
+  -d '{"client_name":"smoke.sh","redirect_uris":["http://127.0.0.1/callback"],"token_endpoint_auth_method":"none"}' \
+  "$base/api/auth/oauth2/register")"
+if [[ "$register" == 2* ]]; then
+  echo "POST /api/auth/oauth2/register answered $register: anyone can register a client, and one named smoke.sh now exists"
+  exit 1
+fi
 uid="$(compose exec -T app id -u)"
 if [ "$uid" = 0 ]; then echo "the app runs as root"; exit 1; fi
 if compose exec -T app sh -c 'printenv MIGRATE_DATABASE_URL_FILE || printenv MIGRATE_DATABASE_URL || test -e /run/secrets/owner_database_url' >/dev/null 2>&1; then
