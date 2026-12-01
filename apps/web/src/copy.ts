@@ -9,3 +9,9 @@ export const LOCAL_APP_WARNING =
 /** When the signed request an app started is too old or was altered: on sign-in and on consent. */
 export const EXPIRED_CONNECTION =
   "This connection request has expired. Start it again from the app.";
+
+/** On the connected apps page when no app holds a connection. */
+export const NO_CONNECTIONS = "No app is connected to your notes.";
+
+/** When a person disconnects an app: its last access token outlives the disconnect. */
+export const STILL_WORKS = "It can keep working for up to 5 minutes.";

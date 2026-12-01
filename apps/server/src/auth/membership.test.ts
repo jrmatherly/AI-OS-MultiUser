@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { listConnections } from "../connector/grants.js";
 import {
   auditRows,
   findUser,
@@ -8,7 +9,10 @@ import {
   orgRoleOf,
   signIn,
 } from "../testing/kit.js";
+import { connect, refresh, testClient } from "../testing/oauth.js";
 import { adminResetPassword, removeMember } from "./membership.js";
+
+const CONNECT = ["notes:org:read", "offline_access"];
 
 const noSession = async (kit: Kit, headers: Headers) =>
   (await kit.auth.api.getSession({
@@ -166,6 +170,38 @@ forEachServerEngine("member removal and administrator reset", (get) => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.actorId).toBe(kit.users.owner.id);
     expect(kit.log.text()).not.toContain(temporaryPassword);
+  });
+
+  it("removing a member ends their connections", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const client = testClient(kit);
+    const { refreshToken } = await connect(kit, client, m, CONNECT);
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect((await refresh(kit, client, refreshToken ?? "")).status).toBe(400);
+    expect(await listConnections(kit.deps, m.id)).toEqual([]);
+    const rows = auditRows(kit, "connector.disconnected").filter(
+      (r) => r.subjectId === m.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.actorId).toBe(kit.users.admin.id);
+    expect(rows[0]?.data).toEqual({ by: "removal", count: 1 });
+  });
+
+  it("an administrator reset ends the user's connections", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const client = testClient(kit);
+    const { refreshToken } = await connect(kit, client, m, CONNECT);
+    await adminResetPassword(kit.deps, kit.users.admin, m.id);
+    expect((await refresh(kit, client, refreshToken ?? "")).status).toBe(400);
+    expect(await listConnections(kit.deps, m.id)).toEqual([]);
+    const rows = auditRows(kit, "connector.disconnected").filter(
+      (r) => r.subjectId === m.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.actorId).toBe(kit.users.admin.id);
+    expect(rows[0]?.data).toEqual({ by: "reset", count: 1 });
   });
 
   it("an organization admin without the global admin role can remove and reset", async () => {

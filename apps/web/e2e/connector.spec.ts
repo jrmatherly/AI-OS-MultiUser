@@ -216,6 +216,63 @@ test("connecting a second time asks again", async ({
   await consentShown(page);
 });
 
+test("connect, see it under Connected apps, disconnect it", async ({
+  page,
+  signInAs,
+  baseURL,
+  request,
+}) => {
+  await signInAs(page, "alice");
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await consentShown(page);
+  await page.getByRole("button", { name: "Approve" }).click();
+  const code = (await client.received).get("code") ?? "";
+  const token = await request.post("/api/auth/oauth2/token", {
+    form: {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: VERIFIER,
+      redirect_uri: client.redirectUri,
+      client_id: CLIENT_ID,
+      resource: `${baseURL}/mcp`,
+    },
+  });
+  const { refresh_token } = (await token.json()) as { refresh_token: string };
+
+  await page.goto("/");
+  await page.getByRole("link", { name: "Connected apps" }).click();
+  const app = page
+    .getByRole("list", { name: "Connected apps" })
+    .getByRole("listitem")
+    .filter({ hasText: "Test App" });
+  await expect(app).toContainText(
+    "Registered by your administrator as e2e-app",
+  );
+  await expect(app).toContainText("Read organization notes");
+  await expect(app).toContainText("Stay connected until you disconnect it");
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+
+  await app.getByRole("button", { name: "Disconnect" }).click();
+  await expect(
+    page.getByText("It can keep working for up to 5 minutes."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Disconnect Test App" }).click();
+  await expect(page.getByRole("status")).toHaveText("Disconnected Test App.");
+  await expect(
+    page.getByText("No app is connected to your notes."),
+  ).toBeVisible();
+  const refreshed = await request.post("/api/auth/oauth2/token", {
+    form: {
+      grant_type: "refresh_token",
+      refresh_token,
+      client_id: CLIENT_ID,
+      resource: `${baseURL}/mcp`,
+    },
+  });
+  expect(refreshed.status()).toBe(400);
+});
+
 test("the consent page passes axe", async ({ page, signInAs, baseURL }) => {
   await signInAs(page, "alice");
   await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));

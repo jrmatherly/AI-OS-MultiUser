@@ -23,6 +23,7 @@ import { jwt } from "better-auth/plugins/jwt";
 import { organization } from "better-auth/plugins/organization";
 import { z } from "zod";
 import { isListedClientUrl } from "../connector/clients.js";
+import { endConnections, storedToken } from "../connector/grants.js";
 import { MCP_RESOURCE, SCOPES } from "../connector/resource.js";
 import { standingOf } from "../connector/standing.js";
 import {
@@ -122,6 +123,53 @@ function orgChange(
     }
   }
   return undefined;
+}
+
+/**
+ * The audit event for a connector's first token or its own revoke, or
+ * undefined. A refresh is not recorded: with five-minute tokens it would add a
+ * row per connected client every five minutes.
+ */
+async function connectorEvent(
+  path: string,
+  body: Record<string, unknown> | undefined,
+  returned: unknown,
+  adapter: Awaited<ReturnType<typeof getCurrentAdapter>>,
+): Promise<Parameters<AuditSink>[0] | undefined> {
+  const clientId = body?.client_id;
+  if (isAPIError(returned) || typeof clientId !== "string") return undefined;
+  const stored = async (model: string, token: unknown) =>
+    typeof token === "string"
+      ? adapter.findOne<{ userId: string; revoked?: Date | null }>({
+          model,
+          where: [{ field: "token", value: storedToken(token) }],
+        })
+      : null;
+  if (path === "/oauth2/token") {
+    if (body?.grant_type !== "authorization_code") return undefined;
+    const token = (returned as { access_token?: unknown }).access_token;
+    if (typeof token !== "string") return undefined;
+    // A JWT names its user; an opaque token, issued without a resource, is a row.
+    const [, payload] = token.split(".");
+    const actorId =
+      payload === undefined
+        ? (await stored("oauthAccessToken", token))?.userId
+        : (
+            JSON.parse(Buffer.from(payload, "base64url").toString()) as {
+              sub?: string;
+            }
+          ).sub;
+    return { type: "connector.connected", actorId, data: { client: clientId } };
+  }
+  // Revoke answers 200 when a client presents another's token and nothing is
+  // revoked, so the row says whether the token went.
+  const row = await stored("oauthRefreshToken", body?.token);
+  if (row?.revoked == null) return undefined;
+  return {
+    type: "connector.disconnected",
+    subjectId: row.userId,
+    data: { client: clientId, by: "client" },
+  };
 }
 
 /**
@@ -271,6 +319,13 @@ export function createAuth(deps: {
           await limits.clear(ACCOUNT, limits.emailHash(user.email));
           keyBus.dropUser(user.id);
           await passwordChosen(user.id);
+          // Whoever knew the old password may have connected an app with it.
+          await endConnections(
+            { auth, audit: deps.audit },
+            user.id,
+            "password",
+            user.id,
+          );
         },
       }),
     },
@@ -528,11 +583,34 @@ export function createAuth(deps: {
         if (ctx.path === "/oauth2/consent") {
           const userId = (await getSessionFromCtx(ctx))?.user.id;
           if (userId !== undefined) {
-            await (await getCurrentAdapter(ctx.context.adapter)).deleteMany({
-              model: "oauthConsent",
-              where: [{ field: "userId", value: userId }],
-            });
+            const adapter = await getCurrentAdapter(ctx.context.adapter);
+            const where = [{ field: "userId", value: userId }];
+            // Only an accepted consent writes a row.
+            const consents = await adapter.findMany<{
+              clientId: string;
+              scopes: string[];
+            }>({ model: "oauthConsent", where });
+            await adapter.deleteMany({ model: "oauthConsent", where });
+            if (!isAPIError(ctx.context.returned)) {
+              for (const { clientId, scopes } of consents) {
+                await deps.audit({
+                  type: "connector.consented",
+                  actorId: userId,
+                  data: { client: clientId, scopes },
+                });
+              }
+            }
           }
+          return;
+        }
+        if (ctx.path === "/oauth2/token" || ctx.path === "/oauth2/revoke") {
+          const event = await connectorEvent(
+            ctx.path,
+            ctx.body,
+            ctx.context.returned,
+            await getCurrentAdapter(ctx.context.adapter),
+          );
+          if (event !== undefined) await deps.audit(event);
           return;
         }
         // Refusals that name the client go to sign-in, which says why. A
@@ -623,7 +701,15 @@ export function createAuth(deps: {
           : (returned.user?.id ?? (await getSessionFromCtx(ctx))?.user.id);
         if (typeof userId !== "string") return;
         keyBus.dropUser(userId);
-        if (ctx.path === "/change-password") await passwordChosen(userId);
+        if (ctx.path === "/change-password") {
+          await passwordChosen(userId);
+          await endConnections(
+            { auth, audit: deps.audit },
+            userId,
+            "password",
+            userId,
+          );
+        }
       }),
     },
     plugins: [

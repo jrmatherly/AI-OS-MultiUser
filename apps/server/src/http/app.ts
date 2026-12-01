@@ -8,6 +8,7 @@ import { connectorRoutes } from "../connector/mount.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { adminRoutes } from "./routes/admin.js";
+import { connectionRoutes } from "./routes/connections.js";
 import { healthRoutes } from "./routes/health.js";
 import { inviteRoutes } from "./routes/invite.js";
 import { meRoutes } from "./routes/me.js";
@@ -122,6 +123,7 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
   app.route("/", personalRoutes(deps));
   app.route("/", searchRoutes(deps));
   app.route("/", transferRoutes(deps));
+  app.route("/", connectionRoutes(deps));
   app.route("/", connectorRoutes(deps));
 
   // Every other path gets the single-page app, which routes on the client.

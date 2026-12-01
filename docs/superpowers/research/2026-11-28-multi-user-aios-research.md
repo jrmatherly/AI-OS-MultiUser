@@ -130,6 +130,15 @@ Phase 2's Task 4, 2026-11-30: the built `dist/main.js` on PGlite with `AUTH_OAUT
 | An after-hook sees that thrown error in `ctx.context.returned`, but a thrown `ctx.redirect` keeps the endpoint's 400: the dispatcher answers with the first status. Returning a `Response` from the hook gives the 302 | Ran it, and read in `better-auth` 1.7.28 `api/dispatch.mjs` and `better-call` 1.4.6 `toResponse` |
 | A pre-registered client's loopback redirect `http://127.0.0.1/callback` matches on any port | Ran it |
 
+Phase 2's Task 8, 2026-11-30: a scratch test through `createApp`, with a temporary branch in the global `hooks.after`, on PGlite 0.6.0 and on PostgreSQL in the test container.
+
+| Finding | Status |
+|---|---|
+| The global `hooks.after` sees `/oauth2/consent`, `/oauth2/token` and `/oauth2/revoke`. On consent the session names the user and the signed `oauth_query` names the client. On a code exchange `ctx.context.returned` is the token response, whose JWT access token carries `sub`, and `ctx.body` carries `grant_type` and `client_id`. A refusal arrives as an `APIError` | Ran it |
+| An audit write through `withSystem` from that hook completes on all three paths on PGlite: none of them holds Better Auth's transaction when the after-hooks run | Ran it, and read in `better-auth` 1.7.28 `api/dispatch.mjs` |
+| `/oauth2/revoke` names no user. It answers 200 with nothing revoked when a client presents another client's refresh token, and 400 for an unknown token or a second revoke of the same one, which deletes that client's whole refresh family for the user | Ran it |
+| The provider stores a refresh token as the unpadded base64url SHA-256 of its value (`storeTokens: "hashed"`, the default). A revoke sets `revoked` on the row and keeps it, and a refresh does the same to the row it rotates, so live rows are those with `revoked` null | Ran it, and read in `createRefreshToken` and `revokeRefreshToken` in `@better-auth/oauth-provider` 1.7.28 |
+
 ## Database
 
 | Finding | Status |

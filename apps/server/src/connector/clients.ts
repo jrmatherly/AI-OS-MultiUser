@@ -1,7 +1,6 @@
 import type { ServerDeps } from "../deps.js";
+import { deleteGrants } from "./grants.js";
 import { MCP_RESOURCE, SCOPES } from "./resource.js";
-
-type Adapter = Awaited<ServerDeps["auth"]["$context"]>["adapter"];
 
 /** Whether a metadata-document URL sits on a host in AUTH_OAUTH_CLIENT_HOSTS. */
 export function isListedClientUrl(url: string, hosts: string[]): boolean {
@@ -29,24 +28,12 @@ export async function pruneDelistedClients(
     .map((c) => c.clientId)
     .filter((id) => !isListedClientUrl(id, deps.config.oauthClientHosts));
   for (const clientId of delisted) {
-    await deleteGrants(adapter, clientId);
     const where = [{ field: "clientId", value: clientId }];
+    await deleteGrants(adapter, where);
     await adapter.deleteMany({ model: "oauthClientResource", where });
     await adapter.deleteMany({ model: "oauthClient", where });
   }
   return delisted.length;
-}
-
-/** Ends every connection a client holds: its tokens and consents. */
-async function deleteGrants(adapter: Adapter, clientId: string): Promise<void> {
-  const where = [{ field: "clientId", value: clientId }];
-  for (const model of [
-    "oauthRefreshToken",
-    "oauthAccessToken",
-    "oauthConsent",
-  ]) {
-    await adapter.deleteMany({ model, where });
-  }
 }
 
 type ClientRow = {
@@ -131,6 +118,6 @@ export async function seedClients(
       where: [{ field: "clientId", value: clientId }],
       update: { disabled: true, updatedAt: now },
     });
-    await deleteGrants(adapter, clientId);
+    await deleteGrants(adapter, [{ field: "clientId", value: clientId }]);
   }
 }

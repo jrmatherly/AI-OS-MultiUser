@@ -75,6 +75,32 @@ describe("an audit line", () => {
     expect(line).toMatch(/Signed in · by admin · method password$/);
   });
 
+  it("names a disconnected app, and counts connections rather than files", () => {
+    const removal = auditLine(
+      row({
+        type: "connector.disconnected",
+        subjectId: "u-bob",
+        data: { by: "removal", count: 2 },
+      }),
+      names,
+    );
+    expect(removal).toMatch(
+      /Disconnected an app · by admin · bob · connections 2$/,
+    );
+    const own = auditLine(
+      row({
+        type: "connector.disconnected",
+        actorId: "u-bob",
+        subjectId: "u-bob",
+        data: { client: "https://client.example.com/c.json", by: "user" },
+      }),
+      names,
+    );
+    expect(own).toMatch(
+      /Disconnected an app · by bob · app https:\/\/client\.example\.com\/c\.json$/,
+    );
+  });
+
   it("never shows an invitation's id, the bearer part of its link", () => {
     const line = auditLine(
       row({

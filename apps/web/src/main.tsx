@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { Audit } from "./pages/Audit";
 import { ChangePassword } from "./pages/ChangePassword";
+import { Connections } from "./pages/Connections";
 import { Consent } from "./pages/Consent";
 import { Invite } from "./pages/Invite";
 import { Members } from "./pages/Members";
@@ -50,6 +51,7 @@ const router = createBrowserRouter([
       { path: "/members", element: <Members /> },
       { path: "/teams", element: <Teams /> },
       { path: "/audit", element: <Audit /> },
+      { path: "/connections", element: <Connections /> },
       {
         // Setup and unlock come before any page here, so its notes are under it too.
         path: "/personal",

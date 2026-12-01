@@ -378,7 +378,7 @@ ul.activity {
   list-style: none;
 }
 
-ul.people li {
+ul.people > li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -394,6 +394,11 @@ ul.people .name {
 
 ul.people .meta {
   flex: 1 1 12rem;
+}
+
+/* An app's name, details and scopes, beside its button. */
+ul.people .connection {
+  flex: 1 1 16rem;
 }
 
 ul.activity li {
