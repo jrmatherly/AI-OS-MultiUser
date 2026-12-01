@@ -114,10 +114,11 @@ pnpm --filter @aios/desktop e2e   # builds, then drives the unpackaged app with 
 
 Each spec starts the app on a fresh `--user-data-dir` and goes through the real first run: "On this computer only", then the personal space. They use the real `safeStorage`, so on macOS they add an entry to the login keychain. No keychain prompt appeared in these runs. `standalone.spec.ts` covers the first run, the connector port, a second launch, a second copy, deleted secrets, a killed server and a broken database; `backup.spec.ts` covers backups and restores; `transport.spec.ts` covers the transport and the hardening; `connect.spec.ts` covers connect mode against a real server. The tests answer the native open and save dialogs by replacing `dialog.showOpenDialog` and `dialog.showSaveDialog` from Playwright, which a packaged build cannot be driven to do. Run on this Mac on 2026-12-01. Not run on Windows.
 
-Two switches exist for tests and are read only when `app.isPackaged` is false (read here; the second also by unit test):
+Three switches exist for tests and are read only when `app.isPackaged` is false (read here; the second also by unit test):
 
 - `AIOS_TEST_STOP_AFTER_MOVE=1` stops a restore halfway.
 - `AIOS_TEST_VAULT=plain` replaces secure storage with a vault that does not encrypt. It is a prepared fallback for a CI runner whose keychain refuses secure storage. Nothing uses it yet: no runner has shown that need.
+- `AIOS_TEST_BACKGROUND=1` keeps every window unshown and the app out of the Dock, so a test run does not take the screen or the keyboard from the person at the computer. The browser tests set it themselves outside CI; CI keeps real windows, and only there does "a second copy focuses the first" check that the window comes back. `AIOS_TEST_BACKGROUND=0 pnpm --filter @aios/desktop e2e` shows the windows on your own computer. `--check-only` does the same on any build that honours it. Checked here on macOS on 2026-12-01: the frontmost app, sampled five times a second, did not change during a whole run of the browser tests (393 samples) or during `check:packaged` (65 samples).
 
 ## 3. Install on Windows, for testers
 

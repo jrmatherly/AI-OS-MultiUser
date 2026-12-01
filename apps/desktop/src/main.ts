@@ -124,6 +124,12 @@ const TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
 };
 
+// A test run on a developer's computer: no window is shown and the app stays out of the Dock, so it never takes
+// the screen or the keyboard from the person at it. app.isPackaged comes first, so a packaged build never reads the variable.
+const testBackground =
+  !app.isPackaged && process.env.AIOS_TEST_BACKGROUND === "1";
+if (testBackground) app.dock?.hide();
+
 // First, before anything reads the data folder: a second copy only wakes the first.
 if (app.requestSingleInstanceLock()) main();
 else app.quit();
@@ -139,6 +145,9 @@ function main() {
   const signed = asked && app.isPackaged ? signature() : "unsigned";
   const checkOnly = asked && honoursCheckOnly(signed);
   if (!checkOnly) registerLinkScheme(app);
+  // --check-only is a check too: its window loads without being shown.
+  const background = testBackground || checkOnly;
+  if (checkOnly) app.dock?.hide();
 
   const logFile = join(userData, "logs", "app.log");
   mkdirSync(join(userData, "logs"), { recursive: true });
@@ -262,6 +271,7 @@ function main() {
     const win = new BrowserWindow({
       width: 560,
       height: 440,
+      show: !background,
       title: "AIOS",
       webPreferences: {
         session: shellSession(),
@@ -288,7 +298,7 @@ function main() {
     );
     const win = shellWindow();
     win.webContents.send("shell:state-changed", state);
-    win.show();
+    if (!background) win.show();
   }
   const show = (state: ShellState) => {
     status = state;
@@ -326,12 +336,13 @@ function main() {
 
   async function showProduct() {
     if (productWin !== undefined && !productWin.isDestroyed()) {
-      productWin.focus();
+      if (!background) productWin.focus();
       return;
     }
     const win = new BrowserWindow({
       width: 1100,
       height: 800,
+      show: !background,
       // The narrowest width the web UI's browser tests check.
       minWidth: 390,
       minHeight: 480,
@@ -926,7 +937,7 @@ function main() {
     if (displayed.view !== "settings") return;
     if (productWin !== undefined && !productWin.isDestroyed()) {
       shellWin?.close();
-      productWin.focus();
+      if (!background) productWin.focus();
     } else display(status);
   });
   serve("app:take-backup-key", takeBackupKey);
@@ -946,6 +957,7 @@ function main() {
       else if (!checkOnly) display(status);
       return;
     }
+    if (background) return;
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
