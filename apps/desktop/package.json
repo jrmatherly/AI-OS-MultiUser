@@ -1,0 +1,31 @@
+{
+  "name": "@aios/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node -e \"const fs = require('node:fs'); if (fs.existsSync('src/shell')) fs.cpSync('src/shell', 'dist/shell', { recursive: true })\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "e2e": "pnpm run build && playwright test --pass-with-no-tests",
+    "stage": "node scripts/stage.mjs",
+    "package:dir": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --dir",
+    "package": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder",
+    "check:packaged": "node scripts/check-packaged.mjs"
+  },
+  "dependencies": {
+    "@aios/server": "workspace:*",
+    "@electric-sql/pglite": "0.6.0",
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.23"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  }
+}

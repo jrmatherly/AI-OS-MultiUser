@@ -248,13 +248,33 @@ Prices were read on 2026-12-01.
 | Later background running costs little: a `window-all-closed` handler, a tray and `setLoginItemSettings`. Worth doing now: `requestSingleInstanceLock`, and a server lifetime tied to the app and not the window | electronjs.org/docs/latest/api/app | Read |
 | Electron's security checklist adds to the skeleton's list: a permission handler that denies by default, no new windows, an allowlist for `shell.openExternal`, a sender check on every IPC message, and fuses (`runAsNode`, `nodeOptions` and `nodeCliInspect` off, asar integrity and `onlyLoadAppFromAsar` on) | electronjs.org/docs/latest/tutorial/security, /fuses | Read |
 
+### Task 1 spikes: a packaged build (2026-12-01)
+
+Run on macOS 27.2 on Apple Silicon, pnpm 12.23.0, Electron 45.5.0, electron-builder 26.18.0, PGlite 0.6.0, by the session that built `apps/desktop` in Task 1. Nothing here was run on Windows.
+
+| Finding | Source | Status |
+|---|---|---|
+| Electron 45.5.0 declares no install script. It downloads its binary on first use (`index.js` calls `install.js`). `allowBuilds` for `electron` has nothing to allow, and `ELECTRON_SKIP_BINARY_DOWNLOAD` is read by neither `install.js` nor `@electron/get` | `pnpm install`, `node_modules/electron/package.json`, `grep` | Ran it |
+| pnpm 12.23.0 fails the install with `ERR_PNPM_IGNORED_BUILDS` for `electron-winstaller` 5.4.0, which electron-builder brings. Its script picks a 7-Zip binary for Squirrel.Windows. `allowBuilds: { electron-winstaller: false }` lets the install pass without running it | `pnpm install` | Ran it |
+| `pnpm --filter @aios/desktop deploy --prod --config.node-linker=hoisted stage` gives real folders: `@aios/server`, `@aios/core` and `@aios/skills` with their `dist/`, and two symbolic links, both in `node_modules/.bin` and pointing inside. The packed `app.asar` holds 3,953 files and no link. No bundler is needed | `stage.mjs`, `@electron/asar` header walk | Ran it |
+| `pnpm stage` is a built-in pnpm 12 command, so the script runs as `pnpm run stage` | `pnpm --filter @aios/desktop stage` failed with `ERR_PNPM_STAGE_SUBCOMMAND_REQUIRED` | Ran it |
+| PGlite opens and writes its data folder from inside `app.asar` with no `asarUnpack`: two launches of the packaged build left two rows, read back afterwards with PGlite from Node | packaged build, `--user-data-dir` | Ran it |
+| electron-builder 26.18.0 sets the fuses from `electronFuses` in its own configuration; no `afterPack` hook. `@electron/fuses read` shows `RunAsNode`, `EnableNodeOptionsEnvironmentVariable` and `EnableNodeCliInspectArguments` disabled, `EnableEmbeddedAsarIntegrityValidation` and `OnlyLoadAppFromAsar` enabled | build log, `@electron/fuses` 1.8.0 | Ran it |
+| With signing off, the flipped fuses leave an invalid signature and macOS kills the app at start (exit 137). `resetAdHocDarwinSignature: true` re-signs it ad hoc and it starts | packaged build | Ran it |
+| `utilityProcess.fork` starts the server with all five fuses set. `ELECTRON_RUN_AS_NODE=1 AIOS -e "process.exit(7)"` started the app instead and did not exit with 7 | packaged build | Ran it |
+| A page on `session.fromPartition("other")` does not reach a handler registered with `protocol.handle` on the product session: `fetch` rejects, a form post does not navigate, `loadURL` fails with `ERR_FAILED`. A page on the product session itself reaches it all three ways | `spike6` script, unpackaged Electron 45.5.0 | Ran it |
+| `safeStorage` encrypts and decrypts with no prompt under Playwright's `_electron.launch` and in the first unsigned packaged build | Playwright 1.65.1, packaged build | Ran it |
+| A second unsigned packaged build, made after a code change and started on the first build's data folder, stopped at a login keychain password prompt on its first `safeStorage` call. The prompt was not answered and the app was quit | packaged build | Ran it. Prompted |
+| `open "aios:/auth/callback?x=1"` fails with `kLSApplicationNotFoundErr` until electron-builder's `protocols` key adds `CFBundleURLTypes`. With it, the running packaged build gets the link in `open-url` and no second instance starts | packaged build | Ran it |
+| A blob download from the `app://aios` window raises `will-download` on the product session with the name and size. Saved to a set path, the file arrived whole (1,000 bytes). The default save dialog was not driven | packaged build | Ran it; the dialog not run |
+| `check:packaged` passes on the packaged build and lists no TCP listener among its five processes. With the server also listening on `127.0.0.1:0`, it fails and prints the `lsof` line | `scripts/check-packaged.mjs` | Ran it |
+
 Not run, and what would settle each:
 
 - The real server and Better Auth behind the handler, the plugin inside `createAuth` with its hooks, the ban check and the device cookie, and the plugin through single sign-on. A test with the mock provider settles the last two.
-- Whether a handler registered on one session is unreachable from another. Repeat the foreign-page test from a second session.
 - Anything on Windows: the pipe's access list in practice, a pipe name taken first by another program, the deep link, the installer.
 - Another macOS account against the 0700 folder.
-- A packaged build: either packager against this pnpm workspace, PGlite's files inside the archive, fuses with the utility process, the deep link, a blob download for export.
+- A packaged build's default save dialog for a download, and a packaged build signed with a Developer ID.
 - The session role against the real migrations. Run `catalogSuite` with it.
 - Rate limits when no client address exists, as over a socket.
 - Power loss.

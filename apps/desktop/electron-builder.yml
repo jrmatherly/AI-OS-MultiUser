@@ -1,0 +1,27 @@
+appId: com.example.aios
+productName: AIOS
+directories:
+  app: stage
+  output: release
+files:
+  - dist/**
+  - web/**
+  - package.json
+asar: true
+protocols:
+  - name: AIOS
+    schemes:
+      - aios
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  resetAdHocDarwinSignature: true
+mac:
+  target: dir
+  # Unsigned until signing is set up; the fuse step re-signs ad hoc so Apple Silicon runs it.
+  identity: null
+win:
+  target: dir

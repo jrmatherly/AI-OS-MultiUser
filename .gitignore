@@ -24,3 +24,7 @@ deploy/backups/
 
 # Worktrees that agents work in. Biome would read their config as a second root.
 .claude/worktrees/
+
+# The desktop app: its staged dependencies and its packaged builds.
+apps/desktop/stage/
+apps/desktop/release/
