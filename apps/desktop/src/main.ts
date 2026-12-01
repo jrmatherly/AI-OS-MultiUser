@@ -195,7 +195,7 @@ function main() {
   // New at each launch, so a copy an AI app keeps stops working at quit. Shown only in the settings view.
   const connectorToken = randomBytes(32).toString("base64url");
   let connectorOpen = false;
-  let connectorError: "PORT_IN_USE" | undefined;
+  let connectorError: "PORT_IN_USE" | "NOT_OPENED" | undefined;
   // A test stops a restore halfway here. app.isPackaged comes first, so a packaged build never reads the variable.
   const stopAfterMove =
     !app.isPackaged && process.env.AIOS_TEST_STOP_AFTER_MOVE === "1";
@@ -315,7 +315,8 @@ function main() {
       enabled ? { port, token: connectorToken } : null,
     );
     connectorOpen = state.open;
-    connectorError = state.error;
+    connectorError =
+      enabled && !state.open ? (state.error ?? "NOT_OPENED") : undefined;
     log(
       `connector port: ${state.open ? `open on 127.0.0.1:${port}` : (state.error ?? "closed")}`,
     );

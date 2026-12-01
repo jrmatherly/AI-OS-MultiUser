@@ -178,6 +178,8 @@ function renderConnector(box: HTMLElement, c: Connector, focus = false) {
   };
   if (c.error === "PORT_IN_USE")
     parts.push(problem(`Port ${c.port} is in use. Choose another.`));
+  else if (c.error !== undefined)
+    parts.push(problem("The port did not open. The log says why."));
   if (c.open && c.command !== undefined) {
     const command = el("textarea", "", {
       id: "connector-command",

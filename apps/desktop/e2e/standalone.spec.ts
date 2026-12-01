@@ -392,9 +392,16 @@ test("a killed server process shows the stopped page", async () => {
   const pid = await serverPid(app);
   expect(pid).toBeGreaterThan(0);
   const ready = count(logText(), "standalone ready");
+  // A page that holds its unload, after the clicks earlier tests made in it, does not keep the window.
+  await page.evaluate(() =>
+    addEventListener("beforeunload", (e) => e.preventDefault()),
+  );
   process.kill(pid as number, "SIGKILL");
   let shell = await windowAt(app, "app://shell");
   await expect(shell.getByText(STOPPED)).toBeVisible();
+  await expect
+    .poll(() => app?.windows().map((w) => w.url()))
+    .toEqual(["app://shell/"]);
   await sleep(5_000);
   expect(await serverPid(app)).toBeUndefined();
   expect(count(logText(), "standalone ready")).toBe(ready);

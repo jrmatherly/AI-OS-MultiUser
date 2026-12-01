@@ -2,7 +2,13 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, request } from "node:http";
-import { type AddressInfo, connect, createServer, Server } from "node:net";
+import {
+  type AddressInfo,
+  connect,
+  createServer,
+  Server,
+  type Socket,
+} from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigError } from "@aios/core";
@@ -25,6 +31,35 @@ const ACCOUNT = {
 const INDEX = "<p>standalone page</p>";
 // A PGlite start and its migrations take seconds under load.
 const SLOW = 60_000;
+
+/** Whether `p` settles within `ms`. */
+const within = (p: Promise<unknown>, ms: number) =>
+  Promise.race([
+    p.then(
+      () => true,
+      () => true,
+    ),
+    new Promise<boolean>((r) => setTimeout(() => r(false), ms)),
+  ]);
+
+/** A connection that sends `partial` and then nothing, as a client that holds the server can. */
+async function hold(
+  to: { path: string } | { port: number; host: string },
+  partial: string,
+): Promise<{ socket: Socket; ended: Promise<void> }> {
+  const socket = connect(to);
+  const ended = new Promise<void>((r) => socket.once("close", () => r()));
+  socket.on("error", () => {});
+  await new Promise<void>((r) => socket.once("connect", () => r()));
+  socket.write(partial);
+  return { socket, ended };
+}
+
+// 32 bytes in base64url with one character from outside the alphabet: decoding alone skips it.
+const junkTokens = () => {
+  const t = randomBytes(32).toString("base64url");
+  return [`${t.slice(0, 42)}!`, `${t} `, `${t.slice(0, 20)}.${t.slice(20)}`];
+};
 
 /** A port nothing listens on now, from the system. */
 async function freePort(): Promise<number> {
@@ -263,7 +298,11 @@ describe("startStandalone", () => {
 
   it("an empty or short launch token is refused at start", async () => {
     const socketPath = join(dir, "short.sock");
-    for (const launchToken of ["", randomBytes(16).toString("base64url")]) {
+    for (const launchToken of [
+      "",
+      randomBytes(16).toString("base64url"),
+      ...junkTokens(),
+    ]) {
       await expect(
         startStandalone({ ...opts, socketPath, launchToken }),
       ).rejects.toThrow(/32 bytes/);
@@ -303,6 +342,25 @@ describe("startStandalone", () => {
       expect(JSON.parse(r.text)).toMatchObject({
         body: "kept across a restart",
       });
+    },
+    SLOW,
+  );
+
+  it(
+    "close does not wait for a connection held open on the socket, and the folder opens again",
+    async () => {
+      const held = await hold(
+        { path: opts.socketPath },
+        "GET /healthz HTTP/1.1\r\nHost: loc",
+      );
+      try {
+        expect(await within(stop(), 1_000)).toBe(true);
+        expect(await within(held.ended, 1_000)).toBe(true);
+      } finally {
+        held.socket.destroy();
+      }
+      await start();
+      expect((await call("GET", "/healthz")).status).toBe(200);
     },
     SLOW,
   );
@@ -628,7 +686,11 @@ describe("the connector port", () => {
 
   it("an empty or short connector token is refused", async () => {
     const other = await freePort();
-    for (const t of ["", randomBytes(16).toString("base64url")]) {
+    for (const t of [
+      "",
+      randomBytes(16).toString("base64url"),
+      ...junkTokens(),
+    ]) {
       await expect(
         running.openConnector({ port: other, token: t }),
       ).rejects.toThrow(/32 bytes/);
@@ -785,6 +847,28 @@ describe("the connector port", () => {
     ).toEqual(["local"]);
   });
 
+  it("closeConnector ends held connections at once, an unfinished request's included", async () => {
+    const half = await hold(
+      { port, host: "127.0.0.1" },
+      "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1",
+    );
+    // A whole request whose body has not all come: the call is in flight.
+    const busy = await hold(
+      { port, host: "127.0.0.1" },
+      `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/json\r\nContent-Length: 1000\r\nConnection: keep-alive\r\n\r\n{"jsonrpc"`,
+    );
+    try {
+      expect(await within(running.closeConnector(), 1_000)).toBe(true);
+      expect(await within(half.ended, 1_000)).toBe(true);
+      expect(await within(busy.ended, 1_000)).toBe(true);
+    } finally {
+      half.socket.destroy();
+      busy.socket.destroy();
+    }
+    expect(await refused(port)).toBe(true);
+    await running.openConnector({ port, token });
+  });
+
   it("closeConnector closes it", async () => {
     await running.closeConnector();
     expect(await refused(port)).toBe(true);
@@ -807,5 +891,12 @@ describe("the connector port", () => {
       holder.close();
       await running.closeConnector();
     }
+  });
+
+  it("close closes the port too", async () => {
+    await running.openConnector({ port, token });
+    expect(await refused(port)).toBe(false);
+    await running.close();
+    expect(await refused(port)).toBe(true);
   });
 });

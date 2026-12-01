@@ -78,7 +78,7 @@ async function setConnector(
     if (!inUse)
       send({
         type: "log",
-        line: `the connector port did not change: ${(e as Error).name}`,
+        line: `the connector port did not change: ${(e as NodeJS.ErrnoException).code ?? (e as Error).name}`,
       });
     send({
       type: "connector-state",

@@ -47,7 +47,8 @@ export const LOCAL_CLIENT = "local";
 
 export const STANDALONE_NAMES = { name: "You", organizationName: "Personal" };
 
-const TOKEN_BYTES = 32;
+// 32 bytes in base64url. Decoding alone would skip a character outside the alphabet.
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 const NO_LAUNCH_TOKEN = {
   error: { code: "NO_LAUNCH_TOKEN", message: "Not allowed" },
@@ -128,7 +129,7 @@ export async function startStandalone(
   opts: StandaloneOptions,
 ): Promise<Standalone> {
   // An empty token would compare equal to a missing header.
-  if (Buffer.from(opts.launchToken, "base64url").length !== TOKEN_BYTES) {
+  if (!TOKEN.test(opts.launchToken)) {
     throw new ConfigError("The launch token must be 32 bytes in base64url");
   }
   const config = loadConfig(opts.env);
@@ -191,10 +192,7 @@ export async function startStandalone(
     const closeConnector = async () => {
       const open = connector;
       connector = undefined;
-      if (open?.listening)
-        await new Promise<void>((resolve, reject) =>
-          open.close((e) => (e ? reject(e) : resolve())),
-        );
+      if (open?.listening) await closeNow(open);
     };
     return {
       firstRun: token !== undefined,
@@ -202,7 +200,7 @@ export async function startStandalone(
       dump: () => dumpDatabase(db),
       async openConnector({ port, token: connectorToken }) {
         // An empty token would compare equal to a missing header.
-        if (Buffer.from(connectorToken, "base64url").length !== TOKEN_BYTES)
+        if (!TOKEN.test(connectorToken))
           throw new ConfigError(
             "The connector token must be 32 bytes in base64url",
           );
@@ -233,6 +231,10 @@ export async function startStandalone(
           server.once("error", failed);
           server.listen(port, "127.0.0.1", () => {
             server.off("error", failed);
+            // An accept error such as EMFILE must not end the process.
+            server.on("error", (e) =>
+              started.log(`error: connector port ${e.name}`),
+            );
             resolve();
           });
         });
@@ -262,6 +264,18 @@ export function restoreStandalone(
   return restoreDatabase(dir, archive);
 }
 
+/**
+ * Stops listening and ends every open connection at once: `close` alone waits
+ * for each one, which a client could hold open without any token.
+ */
+function closeNow(server: ServerType): Promise<void> {
+  const closed = new Promise<void>((resolve, reject) =>
+    server.close((e) => (e ? reject(e) : resolve())),
+  );
+  if ("closeAllConnections" in server) server.closeAllConnections();
+  return closed;
+}
+
 /** Each step runs even when an earlier one fails, and a second call is harmless. */
 async function shutdown(
   server: ServerType | undefined,
@@ -269,11 +283,7 @@ async function shutdown(
   db: Db,
 ): Promise<void> {
   try {
-    if (server?.listening) {
-      await new Promise<void>((resolve, reject) =>
-        server.close((e) => (e ? reject(e) : resolve())),
-      );
-    }
+    if (server?.listening) await closeNow(server);
   } finally {
     try {
       deps?.unlock.stop();
