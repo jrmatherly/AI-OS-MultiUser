@@ -1,6 +1,6 @@
 # Desktop app: telling a person an update is there
 
-**Status:** requirements and the owner's decisions, 2026-12-01. Planned in `docs/superpowers/plans/2026-12-01-desktop-update-notice.md`. Not built.
+**Status:** requirements and the owner's decisions, 2026-12-01. Built on the branch `desktop-update-notice` from `docs/superpowers/plans/2026-12-01-desktop-update-notice.md`; `deploy/DESKTOP.md`, "The update notice", says what was run. The rehearsal's two runs are the owner's and are not run yet.
 
 **Why this exists.** The first real update (0.1.0 to 0.1.1, 2026-12-01) worked, and showed two gaps (`deploy/DESKTOP.md`, "Updates"):
 
