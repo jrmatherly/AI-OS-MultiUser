@@ -403,7 +403,21 @@ Read on macOS in the installed `app-builder-lib` 26.18.0 and `electron-updater` 
 | The updater takes the release's tag from the repository's release feed and downloads from that tag, so a tag named `desktop-v<version>` needs no setting | `electron-updater` `out/providers/GitHubProvider.js` | Read here |
 | `--publish never` still writes `latest-mac.yml` beside the installers | `apps/desktop/release/` after `package` | Ran it |
 
-Not run: a signed or notarized build, the release workflow, and an update from one release to the next. Not run and no longer needed: a build under the old bundle id reading `secrets.bin`. The id changed before any build left this Mac, so no tester holds data made under the old one.
+### Task 12 results: the first two releases (2026-12-01)
+
+| Finding | Source | Status |
+|---|---|---|
+| The release workflow signs, notarizes and makes a draft release from a tag. Each draft held the dmg, the zip, the Windows installer, three blockmaps, `latest-mac.yml`, `latest.yml` and `SHA256SUMS.txt` | runs 46692687398 (0.1.0) and 46714368542 (0.1.1); `gh release view` | Ran it |
+| On macOS the app in each DMG passes `codesign --verify --deep --strict`, carries a Developer ID Application authority and the hardened runtime flag, is accepted by `spctl` as "Notarized Developer ID", and has a stapled ticket | the DMG downloaded from each draft, mounted read-only | Ran it |
+| The app and its four helpers carry one entitlement, `com.apple.security.cs.allow-jit`, and under the hardened runtime the local database still starts | `codesign -d --entitlements` on 0.1.0; the owner's install; `check:packaged --first-run` on the signed 0.1.1 in CI | Ran it |
+| The DMG file is itself unsigned and has no ticket. A copy downloaded with a browser, with the quarantine attribute set, still opens with Gatekeeper's "Apple checked it for malicious software and none was detected" | `codesign`, `spctl` and `stapler` on the DMG; the owner's install of 0.1.0 | Ran it |
+| The first run of the signed app made a keychain entry "AIOS Safe Storage" without a prompt, wrote `secrets.bin`, and no process of the app listened on TCP | `security find-generic-password` (attributes only), `lsof`, the app's log | Ran it |
+| An installed 0.1.0 downloads 0.1.1 by itself, shows it in Settings… only, installs it on "Restart and install", and the personal space then unlocks with the same passphrase | the owner's install; `update ready: 0.1.1` in the app's log; `Info.plist` reads 0.1.1 afterwards | Ran it |
+| A launch 33 seconds after a release was published found no update and logged nothing. The next launch, 3 minutes later, found it | the app's log and the release's `published_at` | Ran it. The cause (GitHub still answering with the older release) is inferred |
+| macOS hands `aios:/auth/callback#token=x` to the running app unchanged | `a link arrived: aios:/auth/callback#token… (7 characters)` in 0.1.1's log | Ran it |
+| A runner's keychain gives a packaged build secure storage without a prompt, signed or not | `check:packaged --first-run` in runs 46699606390 and 46714368542 | Ran it |
+
+Not run: an update from a feed whose build another developer signed, or nobody, which must be refused (the plan's tamper check; no local feed was arranged). Not run: anything in connect mode with the signed build, and any install on Windows by a person. Not run and no longer needed: a build under the old bundle id reading `secrets.bin`. The id changed before any build left this Mac, so no tester holds data made under the old one.
 
 ## Database
 
