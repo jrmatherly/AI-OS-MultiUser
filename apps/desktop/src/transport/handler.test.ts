@@ -82,3 +82,13 @@ test("a 401 on GET /api/me from the server signs the app out, and no other 401 d
   await t.request("/api/me");
   expect(t.signedOut).toEqual(["signed out"]);
 });
+
+test("a 401 on /api/me from a previous upstream does not sign the app out", async () => {
+  const t = setUp(401);
+  const reply = t.request("/api/me");
+  await expect.poll(() => t.sent).toEqual(["https://a.example.com/api/me"]);
+  t.switchTo(B);
+  t.release();
+  expect((await reply).status).toBe(401);
+  expect(t.signedOut).toEqual([]);
+});

@@ -171,3 +171,37 @@ test("restore is refused while the server runs", async () => {
   ).rejects.toThrow("running");
   expect(children).toHaveLength(1);
 });
+
+test("connector sends the port and token and resolves with the server's answer, in order", async () => {
+  const { supervisor, child } = setup();
+  const started = supervisor.start(options);
+  child().emit("message", { type: "ready", firstRun: false });
+  await started;
+  const opened = supervisor.connector({ port: 47800, token: "k" });
+  const closed = supervisor.connector(null);
+  expect(child().sent.slice(-2)).toEqual([
+    { type: "connector", port: 47800, token: "k" },
+    { type: "connector-off" },
+  ]);
+  child().emit("message", {
+    type: "connector-state",
+    open: false,
+    error: "PORT_IN_USE",
+  });
+  child().emit("message", { type: "connector-state", open: false });
+  await expect(opened).resolves.toEqual({ open: false, error: "PORT_IN_USE" });
+  await expect(closed).resolves.toEqual({ open: false });
+});
+
+test("a connector request answers closed when no server runs or it exits first", async () => {
+  const { supervisor, child } = setup();
+  await expect(supervisor.connector({ port: 1, token: "k" })).resolves.toEqual({
+    open: false,
+  });
+  const started = supervisor.start(options);
+  child().emit("message", { type: "ready", firstRun: false });
+  await started;
+  const pending = supervisor.connector({ port: 1, token: "k" });
+  child().emit("exit", 9);
+  await expect(pending).resolves.toEqual({ open: false });
+});

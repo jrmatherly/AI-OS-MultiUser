@@ -335,6 +335,10 @@ test("a restart stays signed in", async () => {
 test("signing out in the app shows the signed-out view", async () => {
   if (!app) throw new Error("the app is not running");
   const page = await windowAt(app, "app://aios");
+  // As the personal unlock page does after a recovery code: the window still closes.
+  await page.evaluate(() =>
+    addEventListener("beforeunload", (e) => e.preventDefault()),
+  );
   await page.getByRole("button", { name: "Sign out" }).click();
   const shell = await windowAt(app, "app://shell");
   await expect(h1(shell, "Sign in")).toBeVisible();

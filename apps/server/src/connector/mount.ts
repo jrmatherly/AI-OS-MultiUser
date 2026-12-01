@@ -24,20 +24,15 @@ function actorOf(info: AuthInfo | undefined): Actor {
 }
 
 /**
- * Discovery documents a client reads before it signs in, and `/mcp`. Better
- * Auth answers the documents from its request hook, which the `/api/auth/*`
- * mount never reaches.
+ * A call to `/mcp` from a caller already known: the actor, the rate limit,
+ * the batch refusal and the handler. It throws `HttpError` for a refusal.
  */
-export function connectorRoutes(deps: ServerDeps): Hono<AppEnv> {
-  const app = new Hono<AppEnv>();
-  for (const path of [
-    "/.well-known/oauth-protected-resource",
-    "/.well-known/oauth-protected-resource/mcp",
-    "/.well-known/oauth-authorization-server/api/auth",
-  ]) {
-    app.get(path, (c) => deps.auth.handler(c.req.raw));
-  }
-
+export function mcpCalls(
+  deps: ServerDeps,
+): (
+  request: Request,
+  claims: { sub: string; client_id: string; scope: string },
+) => Promise<Response> {
   // Read from disk once; each request's server attaches the same catalog.
   const catalog = skillsCatalog();
   // The SDK's 4 MiB default would refuse a 1 MiB note whose JSON escapes grow it.
@@ -60,9 +55,61 @@ export function connectorRoutes(deps: ServerDeps): Hono<AppEnv> {
     now: deps.now,
   });
 
+  return async (request, claims) => {
+    const actor = await connectorActor(deps, claims);
+    if (!limiter.take(actor.userId)) {
+      return Response.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Too many calls. Try again in a minute.",
+          },
+        },
+        { status: 429, headers: { "retry-after": "60" } },
+      );
+    }
+    // The SDK's legacy path would serve a batch, and one request would carry many calls past the limit.
+    const body: unknown = await request
+      .clone()
+      .json()
+      .catch(() => undefined);
+    if (Array.isArray(body)) {
+      throw new HttpError(
+        400,
+        "BATCH_NOT_SUPPORTED",
+        "Send one call per request",
+      );
+    }
+    return handler.fetch(request, {
+      authInfo: {
+        token: request.headers.get("authorization")?.split(" ")[1] ?? "",
+        clientId: claims.client_id,
+        scopes: [...(actor.scopes ?? [])],
+        extra: { actor },
+      },
+    });
+  };
+}
+
+/**
+ * Discovery documents a client reads before it signs in, and `/mcp`. Better
+ * Auth answers the documents from its request hook, which the `/api/auth/*`
+ * mount never reaches.
+ */
+export function connectorRoutes(deps: ServerDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+  for (const path of [
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-authorization-server/api/auth",
+  ]) {
+    app.get(path, (c) => deps.auth.handler(c.req.raw));
+  }
+
+  const calls = mcpCalls(deps);
   const serve = requireMcpAuth(
     deps.auth,
-    async (request, claims) => {
+    (request, claims) => {
       const { sub, client_id, scope = "" } = claims;
       if (
         typeof sub !== "string" ||
@@ -71,38 +118,7 @@ export function connectorRoutes(deps: ServerDeps): Hono<AppEnv> {
       ) {
         throw new HttpError(401, "INVALID_TOKEN", "The token is not valid");
       }
-      const actor = await connectorActor(deps, { sub, client_id, scope });
-      if (!limiter.take(actor.userId)) {
-        return Response.json(
-          {
-            error: {
-              code: "RATE_LIMITED",
-              message: "Too many calls. Try again in a minute.",
-            },
-          },
-          { status: 429, headers: { "retry-after": "60" } },
-        );
-      }
-      // The SDK's legacy path would serve a batch, and one request would carry many calls past the limit.
-      const body: unknown = await request
-        .clone()
-        .json()
-        .catch(() => undefined);
-      if (Array.isArray(body)) {
-        throw new HttpError(
-          400,
-          "BATCH_NOT_SUPPORTED",
-          "Send one call per request",
-        );
-      }
-      return handler.fetch(request, {
-        authInfo: {
-          token: request.headers.get("authorization")?.split(" ")[1] ?? "",
-          clientId: client_id,
-          scopes: [...(actor.scopes ?? [])],
-          extra: { actor },
-        },
-      });
+      return calls(request, { sub, client_id, scope });
     },
     { resource: MCP_RESOURCE(deps.config) },
   );

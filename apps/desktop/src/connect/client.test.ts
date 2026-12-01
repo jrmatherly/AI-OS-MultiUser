@@ -455,11 +455,27 @@ test("the product window opens in connect mode only when the session is ready", 
     opens.push("open");
   };
   for (const access of ["signed-out", "unconfirmed", undefined] as const)
-    expect(await openWhenReady("connect", access, open), String(access)).toBe(
-      false,
-    );
+    expect(
+      await openWhenReady("connect", "https", access, open),
+      String(access),
+    ).toBe(false);
   expect(opens).toEqual([]);
-  expect(await openWhenReady("connect", "ready", open)).toBe(true);
-  expect(await openWhenReady("standalone", undefined, open)).toBe(true);
+  expect(await openWhenReady("connect", "https", "ready", open)).toBe(true);
+  expect(await openWhenReady("standalone", "socket", undefined, open)).toBe(
+    true,
+  );
   expect(opens).toEqual(["open", "open"]);
+});
+
+test("an https upstream opens only when ready, whatever the settings say", async () => {
+  const opens: string[] = [];
+  const open = async () => {
+    opens.push("open");
+  };
+  for (const mode of ["standalone", undefined] as const)
+    for (const access of ["signed-out", "unconfirmed", undefined] as const)
+      expect(await openWhenReady(mode, "https", access, open)).toBe(false);
+  expect(opens).toEqual([]);
+  expect(await openWhenReady("standalone", "https", "ready", open)).toBe(true);
+  expect(opens).toEqual(["open"]);
 });

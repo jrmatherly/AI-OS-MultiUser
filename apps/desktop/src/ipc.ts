@@ -15,6 +15,8 @@ export const CHANNELS: Record<string, "shell" | "product"> = {
   "shell:sign-in": "shell",
   "shell:forget-server": "shell",
   "shell:switch-mode": "shell",
+  "shell:connector": "shell",
+  "shell:set-connector": "shell",
   "app:take-backup-key": "product",
   "app:backup-key-seen": "product",
 };

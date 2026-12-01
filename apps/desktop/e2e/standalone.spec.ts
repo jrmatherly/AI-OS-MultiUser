@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -10,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -19,7 +21,16 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import { APP_DIR, h1, launch, setUpPersonal, unlock, windowAt } from "./app.js";
+import {
+  APP_DIR,
+  appListeners,
+  h1,
+  launch,
+  openSettings,
+  setUpPersonal,
+  unlock,
+  windowAt,
+} from "./app.js";
 
 const CHOOSE = "How do you want to use AIOS?";
 const LOCAL_ONLY =
@@ -30,6 +41,11 @@ const DATABASE =
   "The local database could not be opened. Your files have not been changed.";
 const STOPPED =
   "AIOS stopped unexpectedly. Your notes are saved up to the last change.";
+const SWITCH = "Let an AI app on this computer read and change my notes";
+const CONNECTOR_TEXT =
+  "This address works until you quit AIOS. After the next start, add it again with the new token. Personal notes are never shared. Any program on this computer that has the token can use it, from any account on it. The command stores the token in that AI app's settings file.";
+const COMMAND =
+  /^claude mcp add --transport http aios http:\/\/127\.0\.0\.1:(\d+)\/mcp --header "Authorization: Bearer ([A-Za-z0-9_-]{43})"$/;
 
 test.describe.configure({ mode: "serial" });
 
@@ -61,6 +77,48 @@ function snapshot(root: string): Record<string, string> {
   }
   return out;
 }
+
+/** A port nothing listens on now, from the system. */
+async function freePort(): Promise<number> {
+  const s = createServer();
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const { port } = s.address() as AddressInfo;
+  await new Promise((r) => s.close(r));
+  return port;
+}
+
+/** whoami over the connector port, as an MCP client sends it: a bearer token and no Origin. */
+async function whoami(port: number, token: string) {
+  const r = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "whoami", arguments: {} },
+    }),
+  });
+  return { status: r.status, text: await r.text() };
+}
+
+/** The port and token in the shown command. */
+async function shownCommand(shell: Page) {
+  const command = await shell.getByLabel("Command").inputValue();
+  const m = command.match(COMMAND);
+  if (m === null) throw new Error(`not the command: ${command.slice(0, 40)}`);
+  return { command, port: Number(m[1]), token: m[2] as string };
+}
+
+const settingsText = () =>
+  readFileSync(join(userData, "settings.json"), "utf8");
+
+let connectorPort: number;
+let firstToken: string;
 
 const serverPid = (a: ElectronApplication) =>
   a.evaluate(
@@ -133,6 +191,124 @@ test("Sign out and Members are not shown", async () => {
   await expect(
     page.getByRole("link", { name: "Teams", exact: true }),
   ).toHaveCount(0);
+});
+
+test("the switch is off on first run and no TCP socket is listed", async () => {
+  if (!app) throw new Error("the app is not running");
+  const shell = await openSettings(app);
+  await expect(shell.getByRole("switch", { name: SWITCH })).toHaveAttribute(
+    "aria-checked",
+    "false",
+  );
+  await expect(shell.getByLabel("Command")).toHaveCount(0);
+  expect(JSON.parse(settingsText()).connector).toEqual({
+    enabled: false,
+    port: 47800,
+  });
+  expect(await appListeners(app, userData)).toEqual([]);
+});
+
+test("turning it on shows a command, and a tool call with that token answers", async () => {
+  if (!app) throw new Error("the app is not running");
+  const running = app;
+  const shell = await windowAt(running, "app://shell");
+  connectorPort = await freePort();
+  await shell.getByLabel("Port").fill(String(connectorPort));
+  const toggle = shell.getByRole("switch", { name: SWITCH });
+  await toggle.focus();
+  await shell.keyboard.press("Space");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toBeFocused();
+  await expect(shell.getByText(CONNECTOR_TEXT, { exact: true })).toBeVisible();
+  const { command, port, token } = await shownCommand(shell);
+  expect(port).toBe(connectorPort);
+
+  // The test puts back the text the clipboard held.
+  const kept = await running.evaluate(({ clipboard }) => clipboard.readText());
+  try {
+    await shell.getByRole("button", { name: "Copy" }).click();
+    await expect(shell.getByText("Copied.")).toBeVisible();
+    expect(
+      await running.evaluate(({ clipboard }) => clipboard.readText()),
+    ).toBe(command);
+  } finally {
+    await running.evaluate(({ clipboard }, t) => clipboard.writeText(t), kept);
+  }
+
+  const r = await whoami(connectorPort, token);
+  expect(r.status).toBe(200);
+  expect(r.text).toContain('"client":"local"');
+  const listed = await appListeners(running, userData);
+  expect(listed).toHaveLength(1);
+  expect(listed[0]).toMatch(
+    new RegExp(`TCP 127\\.0\\.0\\.1:${connectorPort} \\(LISTEN\\)$`),
+  );
+  expect(JSON.parse(settingsText()).connector).toEqual({
+    enabled: true,
+    port: connectorPort,
+  });
+  expect(settingsText()).not.toContain(token);
+  expect(logText()).not.toContain(token);
+  firstToken = token;
+});
+
+test("a port in use shows its message and leaves the switch off", async () => {
+  if (!app) throw new Error("the app is not running");
+  const shell = await windowAt(app, "app://shell");
+  const toggle = shell.getByRole("switch", { name: SWITCH });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(whoami(connectorPort, firstToken)).rejects.toThrow();
+  const holder = createServer();
+  await new Promise<void>((r) => holder.listen(0, "127.0.0.1", r));
+  const held = (holder.address() as AddressInfo).port;
+  try {
+    const field = shell.getByLabel("Port");
+    await field.fill(String(held));
+    await toggle.click();
+    await expect(
+      shell.getByText(`Port ${held} is in use. Choose another.`),
+    ).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAttribute(
+      "aria-describedby",
+      "connector-port-error",
+    );
+    expect(JSON.parse(settingsText()).connector.enabled).toBe(false);
+  } finally {
+    holder.close();
+  }
+  await shell.getByLabel("Port").fill(String(connectorPort));
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+});
+
+test("after a restart the token is different and the old one answers 401", async () => {
+  await quit();
+  app = await launch(userData);
+  page = await windowAt(app, "app://aios");
+  await expect(h1(page, "Unlock your personal space")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect
+    .poll(() =>
+      count(logText(), `connector port: open on 127.0.0.1:${connectorPort}`),
+    )
+    .toBe(3);
+  const shell = await openSettings(app);
+  const toggle = shell.getByRole("switch", { name: SWITCH });
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  const { token } = await shownCommand(shell);
+  expect(token).not.toBe(firstToken);
+  const old = await whoami(connectorPort, firstToken);
+  expect(old.status).toBe(401);
+  expect((await whoami(connectorPort, token)).status).toBe(200);
+  // Off again, and the settings window closed, for the tests after this one.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(await appListeners(app, userData)).toEqual([]);
+  await shell.close();
 });
 
 test("a session that ended signs in again on the next /api/me", async () => {
@@ -278,4 +454,37 @@ test("a database that does not open shows the database page", async () => {
   await expect(shell.getByText(DATABASE)).toBeVisible({ timeout: 60_000 });
   await quit();
   expect(snapshot(data)).toEqual(before);
+});
+
+test("--check-only never opens the connector port, whatever settings.json says", async () => {
+  const other = join(dir, "check-only");
+  mkdirSync(other);
+  writeFileSync(
+    join(other, "settings.json"),
+    JSON.stringify({
+      mode: "standalone",
+      connector: { enabled: true, port: await freePort() },
+    }),
+  );
+  const checking = await launch(other, "--check-only");
+  try {
+    await expect
+      .poll(
+        () => {
+          try {
+            return readFileSync(join(other, "logs", "app.log"), "utf8");
+          } catch {
+            return "";
+          }
+        },
+        { timeout: 60_000 },
+      )
+      .toContain("window loaded");
+    expect(await appListeners(checking, other)).toEqual([]);
+    expect(readFileSync(join(other, "logs", "app.log"), "utf8")).not.toContain(
+      "connector port",
+    );
+  } finally {
+    await checking.close();
+  }
 });

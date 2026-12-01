@@ -192,6 +192,10 @@ function main() {
   let sendHttps: SendHttps = () => Promise.reject(new Error("not ready"));
   const sessionStore = () =>
     sealed(createFileStorage(join(userData, "connect.json")), vault);
+  // New at each launch, so a copy an AI app keeps stops working at quit. Shown only in the settings view.
+  const connectorToken = randomBytes(32).toString("base64url");
+  let connectorOpen = false;
+  let connectorError: "PORT_IN_USE" | undefined;
   // A test stops a restore halfway here. app.isPackaged comes first, so a packaged build never reads the variable.
   const stopAfterMove =
     !app.isPackaged && process.env.AIOS_TEST_STOP_AFTER_MOVE === "1";
@@ -215,6 +219,7 @@ function main() {
   });
 
   const stopUsingServer = () => {
+    connectorOpen = false;
     upstream = undefined;
     socket?.cleanup();
     socket = undefined;
@@ -231,7 +236,7 @@ function main() {
     }
     // Shown before the product window closes, so some window stays open.
     show({ view: "blocked", reason: "server-stopped" });
-    productWin?.close();
+    dropProduct();
   });
 
   function fail(why: string) {
@@ -294,7 +299,31 @@ function main() {
 
   /** Every opener comes here: in connect mode the window opens only when the session is ready. */
   const openProduct = (): Promise<boolean> =>
-    openWhenReady(mode(), connect?.access(), showProduct);
+    openWhenReady(mode(), upstream?.kind, connect?.access(), showProduct);
+
+  /** The session or the server is gone: destroy, so a page's beforeunload cannot keep the window open. */
+  function dropProduct() {
+    if (productWin !== undefined && !productWin.isDestroyed())
+      productWin.destroy();
+  }
+
+  /** Opens or closes the connector port to match the settings. Standalone's own server only, never --check-only. */
+  async function applyConnector() {
+    if (checkOnly || upstream?.kind !== "socket") return;
+    const { enabled, port } = settings.connector;
+    const state = await supervisor.connector(
+      enabled ? { port, token: connectorToken } : null,
+    );
+    connectorOpen = state.open;
+    connectorError = state.error;
+    log(
+      `connector port: ${state.open ? `open on 127.0.0.1:${port}` : (state.error ?? "closed")}`,
+    );
+    if (enabled && !state.open) {
+      settings = { ...settings, connector: { enabled: false, port } };
+      saveSettings(userData, settings);
+    }
+  }
 
   async function showProduct() {
     if (productWin !== undefined && !productWin.isDestroyed()) {
@@ -383,6 +412,7 @@ function main() {
       return;
     }
     await openProduct();
+    if (settings.connector.enabled) await applyConnector();
     await backUpAtLaunch();
   }
 
@@ -505,7 +535,7 @@ function main() {
   function signedOut() {
     connect?.forget();
     showSignedOut();
-    productWin?.close();
+    dropProduct();
   }
 
   async function onLink(url: string) {
@@ -674,7 +704,7 @@ function main() {
     let refusedLate = false;
     try {
       show({ view: "starting" });
-      productWin?.close();
+      dropProduct();
       await supervisor.stop();
       stopUsingServer();
       secrets = undefined;
@@ -822,7 +852,7 @@ function main() {
     settings = rest;
     saveSettings(userData, settings);
     show({ view: "connect-address" });
-    productWin?.close();
+    dropProduct();
   });
   // Each mode keeps its own state: the data folder and the saved server both stay.
   serve("shell:switch-mode", () => {
@@ -834,6 +864,31 @@ function main() {
     saveSettings(userData, settings);
     app.relaunch();
     app.quit();
+  });
+  serve("shell:connector", () => {
+    const { enabled, port } = settings.connector;
+    return {
+      enabled,
+      port,
+      open: connectorOpen,
+      ...(connectorOpen && {
+        command: `claude mcp add --transport http aios http://127.0.0.1:${port}/mcp --header "Authorization: Bearer ${connectorToken}"`,
+      }),
+      ...(connectorError !== undefined && { error: connectorError }),
+    };
+  });
+  serve("shell:set-connector", async (enabled, port) => {
+    if (settings.mode !== "standalone" || typeof enabled !== "boolean") return;
+    const p = port === undefined ? settings.connector.port : port;
+    if (!Number.isInteger(p) || (p as number) < 1 || (p as number) > 65535)
+      throw new Error("refused");
+    settings = {
+      ...settings,
+      connector: { enabled, port: p as number },
+    };
+    saveSettings(userData, settings);
+    connectorError = undefined;
+    await applyConnector();
   });
   serve("app:take-backup-key", takeBackupKey);
   serve("app:backup-key-seen", backupKeySeen);

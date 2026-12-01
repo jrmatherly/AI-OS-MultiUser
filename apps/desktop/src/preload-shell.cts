@@ -18,6 +18,13 @@ contextBridge.exposeInMainWorld("aiosShell", {
   signIn: () => ipcRenderer.invoke("shell:sign-in"),
   forgetServer: () => ipcRenderer.invoke("shell:forget-server"),
   switchMode: () => ipcRenderer.invoke("shell:switch-mode"),
+  connector: () => ipcRenderer.invoke("shell:connector"),
+  setConnector: (enabled: boolean, port?: number) =>
+    ipcRenderer.invoke(
+      "shell:set-connector",
+      Boolean(enabled),
+      port === undefined ? undefined : Number(port),
+    ),
   onState: (fn: (state: unknown) => void) => {
     ipcRenderer.on("shell:state-changed", (_e, state) => fn(state));
   },

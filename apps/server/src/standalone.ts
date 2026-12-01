@@ -11,8 +11,11 @@ import {
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { completeWithToken, prepareBootstrap } from "./auth/bootstrap.js";
 import { pruneDelistedClients, seedClients } from "./connector/clients.js";
+import { mcpCalls } from "./connector/mount.js";
+import { SCOPES } from "./connector/resource.js";
 import type { ServerDeps } from "./deps.js";
 import { createApp } from "./http/app.js";
+import { toErrorBody } from "./http/errors.js";
 import { buildDeps } from "./main.js";
 import { migrateAll } from "./migrate-all.js";
 
@@ -33,8 +36,14 @@ export type Standalone = {
   deps: ServerDeps;
   /** The database folder as a gzipped tar, taken while the server runs. */
   dump(): Promise<Uint8Array>;
+  /** Opens the connector port on 127.0.0.1, closing any open one first. Rejects with code PORT_IN_USE when it is taken. */
+  openConnector(opts: { port: number; token: string }): Promise<void>;
+  closeConnector(): Promise<void>;
   close(): Promise<void>;
 };
+
+/** The client a revision written through the connector port records. */
+export const LOCAL_CLIENT = "local";
 
 export const STANDALONE_NAMES = { name: "You", organizationName: "Personal" };
 
@@ -43,6 +52,72 @@ const TOKEN_BYTES = 32;
 const NO_LAUNCH_TOKEN = {
   error: { code: "NO_LAUNCH_TOKEN", message: "Not allowed" },
 };
+
+const MAX_BODY = 8 * 1024 * 1024;
+
+const refuse = (status: number, code: string, message: string) =>
+  Response.json({ error: { code, message } }, { status });
+
+/** The body, or null when it is longer than `max`, read no further than that. */
+async function bodyWithin(req: Request, max: number) {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of req.body ?? []) {
+    size += chunk.length;
+    if (size > max) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * The connector port's requests: `POST /mcp` from a program on this computer
+ * that holds the token, as the local user. No page, no `/api/`, no OAuth.
+ */
+function connectorFetch(
+  deps: ServerDeps,
+  calls: ReturnType<typeof mcpCalls>,
+  userId: string,
+  port: number,
+  token: string,
+) {
+  const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  const expected = Buffer.from(`Bearer ${token}`);
+  return async (req: Request): Promise<Response> => {
+    if (req.method !== "POST" || new URL(req.url).pathname !== "/mcp")
+      return refuse(404, "NOT_FOUND", "Not found");
+    // Another name for this address is DNS rebinding: a web page's script aimed at the port.
+    if (!hosts.has(req.headers.get("host") ?? ""))
+      return refuse(403, "BAD_HOST", "Not allowed");
+    // An MCP client sends no Origin; a browser always does on a POST.
+    if (req.headers.has("origin"))
+      return refuse(403, "BAD_ORIGIN", "The request came from another site");
+    const sent = Buffer.from(req.headers.get("authorization") ?? "");
+    if (sent.length !== expected.length || !timingSafeEqual(sent, expected))
+      return refuse(401, "INVALID_TOKEN", "The token is not valid");
+    const body = await bodyWithin(req, MAX_BODY);
+    if (body === null)
+      return refuse(413, "PAYLOAD_TOO_LARGE", "The request body is too large");
+    try {
+      const r = await calls(
+        new Request(req.url, { method: "POST", headers: req.headers, body }),
+        { sub: userId, client_id: LOCAL_CLIENT, scope: SCOPES.join(" ") },
+      );
+      const out = new Response(r.body, r);
+      out.headers.set("cache-control", "no-store");
+      return out;
+    } catch (e) {
+      // No Hono here to turn a throw into the server's answer, so this does.
+      const [status, body] = toErrorBody(e);
+      if (status === 500)
+        deps.log(`error: connector port ${(e as Error).name}`);
+      return Response.json(body, {
+        status,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+  };
+}
 
 /**
  * The whole server for one person on this machine: PGlite, an account made on
@@ -111,11 +186,66 @@ export async function startStandalone(
     if (process.platform === "darwin") await chmod(opts.socketPath, 0o600);
 
     const started = deps;
+    let connector: ServerType | undefined;
+    let calls: ReturnType<typeof mcpCalls> | undefined;
+    const closeConnector = async () => {
+      const open = connector;
+      connector = undefined;
+      if (open?.listening)
+        await new Promise<void>((resolve, reject) =>
+          open.close((e) => (e ? reject(e) : resolve())),
+        );
+    };
     return {
       firstRun: token !== undefined,
       deps: started,
       dump: () => dumpDatabase(db),
-      close: () => shutdown(listening, started, db),
+      async openConnector({ port, token: connectorToken }) {
+        // An empty token would compare equal to a missing header.
+        if (Buffer.from(connectorToken, "base64url").length !== TOKEN_BYTES)
+          throw new ConfigError(
+            "The connector token must be 32 bytes in base64url",
+          );
+        await closeConnector();
+        const found = await (
+          await started.auth.$context
+        ).internalAdapter.findUserByEmail(opts.account.email);
+        if (found === null) throw new Error("standalone: no local account");
+        calls ??= mcpCalls(started);
+        const server = createAdaptorServer({
+          fetch: connectorFetch(
+            started,
+            calls,
+            found.user.id,
+            port,
+            connectorToken,
+          ),
+        });
+        await new Promise<void>((resolve, reject) => {
+          const failed = (e: NodeJS.ErrnoException) =>
+            reject(
+              e.code === "EADDRINUSE"
+                ? Object.assign(new Error(`Port ${port} is in use`), {
+                    code: "PORT_IN_USE",
+                  })
+                : e,
+            );
+          server.once("error", failed);
+          server.listen(port, "127.0.0.1", () => {
+            server.off("error", failed);
+            resolve();
+          });
+        });
+        connector = server;
+      },
+      closeConnector,
+      close: async () => {
+        try {
+          await closeConnector();
+        } finally {
+          await shutdown(listening, started, db);
+        }
+      },
     };
   } catch (e) {
     // The start error is the one that matters, not a cleanup failure.

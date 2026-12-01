@@ -9,6 +9,10 @@ export type UtilityLike = {
 };
 
 type StartOptions = Extract<ToServer, { type: "start" }>["options"];
+export type ConnectorState = Omit<
+  Extract<FromServer, { type: "connector-state" }>,
+  "type"
+>;
 
 const STOP_GRACE_MS = 5_000;
 
@@ -24,6 +28,8 @@ export function createSupervisor(deps: {
   let exited: Promise<void> = Promise.resolve();
   let expected = false;
   const exitFns: ((expected: boolean) => void)[] = [];
+  // The server answers connector requests one by one, in the order sent.
+  const connectorWaits: ((state: ConnectorState) => void)[] = [];
   let dumping:
     | { resolve(archive: Uint8Array): void; reject(e: Error): void }
     | undefined;
@@ -48,6 +54,8 @@ export function createSupervisor(deps: {
             done();
             dumping?.reject(new Error(`the server exited (${code})`));
             dumping = undefined;
+            for (const answer of connectorWaits.splice(0))
+              answer({ open: false });
             if (!started) reject(new Error(`the server exited (${code})`));
             else for (const fn of exitFns) fn(expected);
           }),
@@ -57,6 +65,9 @@ export function createSupervisor(deps: {
           else if (message.type === "ready") {
             started = true;
             resolve({ firstRun: message.firstRun });
+          } else if (message.type === "connector-state") {
+            const { type: _, ...state } = message;
+            connectorWaits.shift()?.(state);
           } else if (message.type === "dumped") {
             dumping?.resolve(message.archive);
             dumping = undefined;
@@ -91,6 +102,22 @@ export function createSupervisor(deps: {
       return new Promise((resolve, reject) => {
         dumping = { resolve, reject };
         c.postMessage({ type: "dump" });
+      });
+    },
+
+    /** Opens the connector port with `open`, or closes it with null. */
+    connector(
+      open: { port: number; token: string } | null,
+    ): Promise<ConnectorState> {
+      const c = child;
+      if (c === undefined) return Promise.resolve({ open: false });
+      return new Promise((resolve) => {
+        connectorWaits.push(resolve);
+        c.postMessage(
+          open === null
+            ? { type: "connector-off" }
+            : { type: "connector", ...open },
+        );
       });
     },
 

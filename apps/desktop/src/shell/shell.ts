@@ -16,10 +16,25 @@ declare global {
       signIn(): Promise<void>;
       forgetServer(): Promise<void>;
       switchMode(): Promise<void>;
+      connector(): Promise<Connector>;
+      setConnector(enabled: boolean, port?: number): Promise<void>;
       onState(fn: (state: ShellState) => void): void;
     };
   }
 }
+
+type Connector = {
+  enabled: boolean;
+  port: number;
+  open: boolean;
+  command?: string;
+  error?: string;
+};
+
+const CONNECTOR_SWITCH =
+  "Let an AI app on this computer read and change my notes";
+const CONNECTOR_TEXT =
+  "This address works until you quit AIOS. After the next start, add it again with the new token. Personal notes are never shared. Any program on this computer that has the token can use it, from any account on it. The command stores the token in that AI app's settings file.";
 
 const LEFTOVERS =
   "An earlier restore that did not finish left files in the app's folder: data.incoming, secrets.bin.incoming or restore-pending.json.tmp. Move them elsewhere, then try again.";
@@ -113,6 +128,12 @@ function choice(b: HTMLButtonElement, text: string) {
   return div;
 }
 
+function connectorBox() {
+  const box = el("div", "", { className: "connector" });
+  window.aiosShell.connector().then((c) => renderConnector(box, c));
+  return box;
+}
+
 /** A line that says how an action went, in place of the last one. */
 function say(text: string, role: "status" | "alert" = "status") {
   document.getElementById("said")?.remove();
@@ -127,6 +148,79 @@ async function backUp(action: () => Promise<unknown>) {
   } catch {
     say("The backup was not written. The log says why.", "alert");
   }
+}
+
+/** The connector switch, the port, and when it is open the command to copy. */
+function renderConnector(box: HTMLElement, c: Connector, focus = false) {
+  const sw = el("button", "", { type: "button", id: "connector-switch" });
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-checked", String(c.enabled));
+  const track = el("span", "", { className: "track" });
+  track.setAttribute("aria-hidden", "true");
+  sw.append(track, CONNECTOR_SWITCH);
+  const port = el("input", "", {
+    id: "connector-port",
+    type: "text",
+    inputMode: "numeric",
+    autocomplete: "off",
+    value: String(c.port),
+    readOnly: c.enabled,
+  });
+  const parts: HTMLElement[] = [
+    sw,
+    el("label", "Port", { htmlFor: "connector-port" }),
+    port,
+  ];
+  const problem = (text: string) => {
+    port.setAttribute("aria-invalid", "true");
+    port.setAttribute("aria-describedby", "connector-port-error");
+    return el("p", text, { id: "connector-port-error", role: "alert" });
+  };
+  if (c.error === "PORT_IN_USE")
+    parts.push(problem(`Port ${c.port} is in use. Choose another.`));
+  if (c.open && c.command !== undefined) {
+    const command = el("textarea", "", {
+      id: "connector-command",
+      readOnly: true,
+      rows: 4,
+      spellcheck: false,
+      value: c.command,
+    });
+    parts.push(
+      el("label", "Command", { htmlFor: "connector-command" }),
+      command,
+      button("Copy", () => {
+        command.select();
+        // The clipboard API asks for a permission the shell's session refuses; a copy from a click needs none.
+        say(
+          document.execCommand("copy")
+            ? "Copied."
+            : "Select the command and copy it.",
+        );
+      }),
+      el("p", CONNECTOR_TEXT),
+    );
+  }
+  sw.addEventListener("click", async () => {
+    const wanted = Number(port.value.trim());
+    if (
+      !c.enabled &&
+      !(Number.isInteger(wanted) && wanted >= 1 && wanted <= 65535)
+    ) {
+      box.querySelector("#connector-port-error")?.remove();
+      port.after(problem("Choose a port from 1 to 65535."));
+      port.focus();
+      return;
+    }
+    try {
+      await window.aiosShell.setConnector(!c.enabled, wanted);
+    } catch {
+      say("The setting was not saved. The log says why.", "alert");
+    }
+    renderConnector(box, await window.aiosShell.connector(), true);
+  });
+  box.replaceChildren(...parts);
+  if (focus) sw.focus();
 }
 
 const restoreButton = () =>
@@ -343,6 +437,8 @@ function render(state: ShellState) {
           "p",
           `A restore does not delete the notes it replaces. It moves them, with the keys that open them, into a folder named replaced- and the date, in ${state.appDir}.`,
         ),
+        el("h2", "AI apps"),
+        connectorBox(),
         el("h2", "Mode"),
         choice(
           button("Switch mode", () => window.aiosShell.switchMode(), true),

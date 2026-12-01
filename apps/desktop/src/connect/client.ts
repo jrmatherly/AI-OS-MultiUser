@@ -8,6 +8,7 @@ import {
 import type { App } from "electron";
 import type { ShellState } from "../ipc.js";
 import type { Vault } from "../secrets.js";
+import type { Upstream } from "../transport/forward.js";
 import type { SendHttps } from "../transport/handler.js";
 import { CookieJar } from "../transport/jar.js";
 
@@ -285,10 +286,12 @@ export function launchLock(
 /** The one way to the product window: in connect mode, only once the session is ready. */
 export async function openWhenReady(
   mode: "standalone" | "connect" | undefined,
+  upstream: Upstream["kind"] | undefined,
   access: Access | undefined,
   open: () => Promise<void>,
 ): Promise<boolean> {
-  if (mode === "connect" && access !== "ready") return false;
+  if ((mode === "connect" || upstream === "https") && access !== "ready")
+    return false;
   await open();
   return true;
 }

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, request } from "node:http";
-import { Server } from "node:net";
+import { type AddressInfo, connect, createServer, Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigError } from "@aios/core";
@@ -14,6 +14,7 @@ import {
   startStandalone,
 } from "./standalone.js";
 import { countUsers, personalSetupBody } from "./testing/kit.js";
+import { toolCall } from "./testing/mcp.js";
 
 type Reply = { status: number; headers: IncomingHttpHeaders; text: string };
 
@@ -24,6 +25,42 @@ const ACCOUNT = {
 const INDEX = "<p>standalone page</p>";
 // A PGlite start and its migrations take seconds under load.
 const SLOW = 60_000;
+
+/** A port nothing listens on now, from the system. */
+async function freePort(): Promise<number> {
+  const s = createServer();
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const { port } = s.address() as AddressInfo;
+  await new Promise((r) => s.close(r));
+  return port;
+}
+
+/** One request over TCP to 127.0.0.1:`port`. `headers.host` replaces the one node sets. */
+function sendTcp(
+  port: number,
+  method: string,
+  path: string,
+  headers: Record<string, string>,
+  body?: string,
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const r = request(
+      { host: "127.0.0.1", port, method, path, headers },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          text += chunk;
+        });
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, text }),
+        );
+      },
+    );
+    r.on("error", reject);
+    r.end(body);
+  });
+}
 
 function send(
   socketPath: string,
@@ -461,4 +498,314 @@ describe("startStandalone", () => {
     },
     SLOW,
   );
+});
+
+describe("the connector port", () => {
+  let dir: string;
+  let opts: StandaloneOptions;
+  let running: Standalone;
+  let port: number;
+  const token = randomBytes(32).toString("base64url");
+
+  const call = (
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+    body?: unknown,
+  ) =>
+    send(
+      opts.socketPath,
+      method,
+      path,
+      { "x-launch-token": opts.launchToken, ...headers },
+      body,
+    );
+  const signIn = async () => {
+    const r = await call(
+      "POST",
+      "/api/auth/sign-in/email",
+      { origin: "http://localhost" },
+      ACCOUNT,
+    );
+    const cookie = (r.headers["set-cookie"] ?? [])
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    return { cookie, origin: "http://localhost" };
+  };
+  /** POST /mcp on the port, as an MCP client sends it: the bearer token, no Origin. */
+  const mcp = (
+    body: unknown,
+    headers: Record<string, string> = {},
+    bearer: string | null = token,
+  ) =>
+    sendTcp(
+      port,
+      "POST",
+      "/mcp",
+      {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(bearer !== null && { authorization: `Bearer ${bearer}` }),
+        ...headers,
+      },
+      typeof body === "string" ? body : JSON.stringify(body),
+    );
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const r = await mcp(toolCall(1, name, args));
+    const data = r.text.match(/^data: (.*)$/m)?.[1] ?? r.text;
+    const result = JSON.parse(data).result as {
+      isError?: boolean;
+      structuredContent?: Record<string, unknown>;
+      content: { text: string }[];
+    };
+    return { reply: r, result };
+  };
+  const refused = (p: number) =>
+    new Promise<boolean>((resolve) => {
+      const s = connect(p, "127.0.0.1");
+      s.once("connect", () => {
+        s.destroy();
+        resolve(false);
+      });
+      s.once("error", (e: NodeJS.ErrnoException) =>
+        resolve(e.code === "ECONNREFUSED"),
+      );
+    });
+  const bodyOf = (r: Reply) => JSON.parse(r.text) as unknown;
+  const error = (code: string, message: string) => ({
+    error: { code, message },
+  });
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "aios-sa-port-"));
+    opts = {
+      env: {
+        PUBLIC_URL: "http://localhost",
+        PGLITE_DIR: join(dir, "db"),
+        BETTER_AUTH_SECRETS: `1:${randomBytes(32).toString("base64url")}`,
+        PERSONAL_KEY_PEPPER: randomBytes(32).toString("base64"),
+        AUTH_DESKTOP_SIGN_IN: "false",
+      },
+      socketPath: join(dir, "s.sock"),
+      launchToken: randomBytes(32).toString("base64url"),
+      account: ACCOUNT,
+      webRoot: join(dir, "web"),
+      log: () => {},
+    };
+    running = await startStandalone(opts);
+    port = await freePort();
+  }, SLOW);
+
+  afterAll(async () => {
+    await running?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("no connector port is open until asked", async () => {
+    expect(await refused(port)).toBe(true);
+    const listen = vi.spyOn(Server.prototype, "listen");
+    try {
+      await running.openConnector({ port, token });
+      expect(listen.mock.contexts.length).toBe(1);
+    } finally {
+      listen.mockRestore();
+    }
+    expect(await refused(port)).toBe(false);
+  });
+
+  it("the port is bound to 127.0.0.1 only", async () => {
+    await running.closeConnector();
+    const listen = vi.spyOn(Server.prototype, "listen");
+    try {
+      await running.openConnector({ port, token });
+      expect(
+        (listen.mock.contexts as Server[]).map((s) => s.address()),
+      ).toEqual([{ address: "127.0.0.1", family: "IPv4", port }]);
+    } finally {
+      listen.mockRestore();
+    }
+  });
+
+  it("an empty or short connector token is refused", async () => {
+    const other = await freePort();
+    for (const t of ["", randomBytes(16).toString("base64url")]) {
+      await expect(
+        running.openConnector({ port: other, token: t }),
+      ).rejects.toThrow(/32 bytes/);
+      expect(await refused(other)).toBe(true);
+    }
+    // The refusal left the open port as it was.
+    expect(await refused(port)).toBe(false);
+  });
+
+  it("a tool call with the token works", async () => {
+    const me = await call("GET", "/api/me", await signIn());
+    const { reply, result } = await tool("whoami", {});
+    expect(reply.status).toBe(200);
+    expect(reply.headers["cache-control"]).toBe("no-store");
+    expect(result.structuredContent).toMatchObject({
+      userId: (JSON.parse(me.text) as { user: { id: string } }).user.id,
+      orgRole: "owner",
+      client: "local",
+    });
+    // localhost names the same port.
+    const local = await mcp(toolCall(1, "whoami", {}), {
+      host: `localhost:${port}`,
+    });
+    expect(local.status).toBe(200);
+  });
+
+  it("a batch on the port answers 400 with the server's error body, not 500", async () => {
+    const r = await mcp([toolCall(1, "whoami", {}), toolCall(2, "whoami", {})]);
+    expect({ status: r.status, body: bodyOf(r) }).toEqual({
+      status: 400,
+      body: error("BATCH_NOT_SUPPORTED", "Send one call per request"),
+    });
+  });
+
+  it("no token, and a wrong token of the same length, answer 401", async () => {
+    for (const bearer of [null, randomBytes(32).toString("base64url")]) {
+      const r = await mcp(toolCall(1, "whoami", {}), {}, bearer);
+      expect({ status: r.status, body: bodyOf(r) }).toEqual({
+        status: 401,
+        body: error("INVALID_TOKEN", "The token is not valid"),
+      });
+    }
+    const raw = await mcp(toolCall(1, "whoami", {}), { authorization: token });
+    expect(raw.status).toBe(401);
+  });
+
+  it("a Host of evil.example.com answers 403", async () => {
+    for (const host of ["evil.example.com", `evil.example.com:${port}`]) {
+      const r = await mcp(toolCall(1, "whoami", {}), { host });
+      expect({ host, status: r.status, body: bodyOf(r) }).toEqual({
+        host,
+        status: 403,
+        body: error("BAD_HOST", "Not allowed"),
+      });
+    }
+  });
+
+  it("any Origin answers 403", async () => {
+    for (const origin of [
+      `http://127.0.0.1:${port}`,
+      "https://evil.example.com",
+      "null",
+    ]) {
+      const r = await mcp(toolCall(1, "whoami", {}), { origin });
+      expect({ origin, status: r.status, body: bodyOf(r) }).toEqual({
+        origin,
+        status: 403,
+        body: error("BAD_ORIGIN", "The request came from another site"),
+      });
+    }
+  });
+
+  it("GET / and POST /api/auth/sign-in/email answer 404 on the port", async () => {
+    const authorization = `Bearer ${token}`;
+    for (const [method, path, body] of [
+      ["GET", "/", undefined],
+      ["GET", "/mcp", undefined],
+      ["POST", "/api/auth/sign-in/email", JSON.stringify(ACCOUNT)],
+      ["GET", "/.well-known/oauth-protected-resource/mcp", undefined],
+    ] as const) {
+      const r = await sendTcp(
+        port,
+        method,
+        path,
+        { authorization, "content-type": "application/json" },
+        body,
+      );
+      expect({ path, status: r.status, body: bodyOf(r) }).toEqual({
+        path,
+        status: 404,
+        body: error("NOT_FOUND", "Not found"),
+      });
+    }
+  });
+
+  it("a body over 8 MiB answers 413", async () => {
+    const pad = "x".repeat(8 * 1024 * 1024);
+    const r = await mcp(toolCall(1, "whoami", { pad }));
+    expect({ status: r.status, body: bodyOf(r) }).toEqual({
+      status: 413,
+      body: error("PAYLOAD_TOO_LARGE", "The request body is too large"),
+    });
+  });
+
+  it("a personal note's id is Not found.", async () => {
+    const headers = await signIn();
+    const dek = randomBytes(32);
+    expect(
+      (
+        await call(
+          "POST",
+          "/api/personal/setup",
+          headers,
+          await personalSetupBody(dek),
+        )
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await call("POST", "/api/personal/unlock", headers, {
+          dek: dek.toString("base64"),
+        })
+      ).status,
+    ).toBe(204);
+    const created = await call("POST", "/api/notes", headers, {
+      scope: "personal",
+      path: "secret.md",
+      title: "Secret",
+      body: "only mine",
+    });
+    expect(created.status).toBe(201);
+    const { id } = JSON.parse(created.text) as { id: string };
+    const { result } = await tool("read_note", { id });
+    expect({ isError: result.isError, text: result.content[0]?.text }).toEqual({
+      isError: true,
+      text: "Not found.",
+    });
+  });
+
+  it("a note created through the port records the client local", async () => {
+    const { result } = await tool("create_note", {
+      scope: "org",
+      path: "from-port.md",
+      title: "From the port",
+      body: "written by an AI app",
+    });
+    expect(result.isError).toBeFalsy();
+    const { id } = result.structuredContent as { id: string };
+    const r = await call("GET", `/api/notes/${id}/revisions`, await signIn());
+    expect(
+      (
+        JSON.parse(r.text) as { revisions: { client?: string }[] }
+      ).revisions.map((v) => v.client),
+    ).toEqual(["local"]);
+  });
+
+  it("closeConnector closes it", async () => {
+    await running.closeConnector();
+    expect(await refused(port)).toBe(true);
+    await expect(running.closeConnector()).resolves.toBeUndefined();
+  });
+
+  it("a port in use reports PORT_IN_USE and the socket keeps serving", async () => {
+    const holder = createServer();
+    await new Promise<void>((r) => holder.listen(0, "127.0.0.1", r));
+    const held = (holder.address() as AddressInfo).port;
+    try {
+      await expect(
+        running.openConnector({ port: held, token }),
+      ).rejects.toMatchObject({ code: "PORT_IN_USE" });
+      expect((await call("GET", "/healthz")).status).toBe(200);
+      // A free port opens after the refusal.
+      await running.openConnector({ port, token });
+      expect((await tool("whoami", {})).reply.status).toBe(200);
+    } finally {
+      holder.close();
+      await running.closeConnector();
+    }
+  });
 });
