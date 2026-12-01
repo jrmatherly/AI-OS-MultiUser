@@ -16,17 +16,35 @@ import { fileURLToPath } from "node:url";
 
 const win = process.platform === "win32";
 
+const powershell = (command) =>
+  execFileSync("powershell", ["-NoProfile", "-Command", command], {
+    encoding: "utf8",
+  });
+
+/** Windows PowerShell's ConvertTo-Json prints one object without an array, and nothing at all when the listing failed. */
+export function jsonRows(text) {
+  if (text.trim() === "") throw new Error("the listing printed nothing");
+  return [JSON.parse(text)].flat();
+}
+
+/** Every TCP listener on the computer owned by `pids`, as lsof prints them: a header, then a line per listener whose second field is the process id. */
+export function windowsListeners(json, pids) {
+  const lines = jsonRows(json)
+    .filter((r) => pids.includes(r.OwningProcess))
+    .map(
+      (r) =>
+        `AIOS ${r.OwningProcess} TCP ${r.LocalAddress}:${r.LocalPort} (LISTEN)`,
+    );
+  return lines.length === 0
+    ? ""
+    : ["COMMAND PID NODE NAME", ...lines].join("\n");
+}
+
 export function descendants(root) {
   const rows = win
-    ? JSON.parse(
-        execFileSync(
-          "powershell",
-          [
-            "-NoProfile",
-            "-Command",
-            "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json",
-          ],
-          { encoding: "utf8" },
+    ? jsonRows(
+        powershell(
+          "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json",
         ),
       ).map((p) => [p.ProcessId, p.ParentProcessId])
     : execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
@@ -46,16 +64,14 @@ export function descendants(root) {
 }
 
 export function listening(pids) {
+  // Every listener on the computer, filtered here: asked for by process, a listing with no match is an error PowerShell cannot tell from a failed one.
   if (win)
-    return execFileSync(
-      "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        `Get-NetTCPConnection -State Listen -OwningProcess ${pids.join(",")} -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String`,
-      ],
-      { encoding: "utf8" },
-    ).trim();
+    return windowsListeners(
+      powershell(
+        "Get-NetTCPConnection -State Listen -ErrorAction Stop | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json",
+      ),
+      pids,
+    );
   try {
     return execFileSync(
       "lsof",

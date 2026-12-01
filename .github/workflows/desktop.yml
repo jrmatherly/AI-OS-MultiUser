@@ -1,0 +1,73 @@
+name: Desktop
+
+# pull_request, never pull_request_target: a fork's pull request gets a read-only token and no secrets.
+# This workflow uses no secrets.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - apps/desktop/**
+      - apps/server/**
+      - apps/web/**
+      - packages/**
+      - pnpm-lock.yaml
+      - .github/workflows/desktop.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      # Each runner reports, so a macOS failure does not hide the Windows result.
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @aios/desktop test
+      # The real secure storage. If a runner's keychain refuses it, the fallback is AIOS_TEST_VAULT=plain here, with "plain vault" in the job's name.
+      - run: pnpm --filter @aios/desktop e2e
+
+  package:
+    name: package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aios/desktop package --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      # --check-only: a throwaway folder and in-memory secrets, so an unsigned build never touches the runner's keychain.
+      - run: pnpm --filter @aios/desktop check:packaged
+      - run: pnpm --filter @aios/desktop checksums
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aios-${{ runner.os }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+            apps/desktop/release/SHA256SUMS.txt
+          if-no-files-found: error

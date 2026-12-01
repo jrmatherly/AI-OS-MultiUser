@@ -177,6 +177,8 @@ PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`
 
 ## Desktop app sign-in
 
+Installing, testing and building the desktop app itself is in [`DESKTOP.md`](DESKTOP.md).
+
 The desktop app signs in to this server through the person's browser. It opens `/sign-in` with its own request in the address. After the person signs in, with a password or single sign-on, the browser shows `/desktop-approve`: it names the signed-in account, says the app's personal space starts locked, and has Approve and Cancel. Only Approve gives the app anything: a one-time code that the page hands to the app as an `aios:/auth/callback` link. The app exchanges the code for a session of its own, separate from the browser's. Every desktop sign-in shows this page, also when the browser is already signed in. (Checked here: `apps/server/src/auth/desktop.test.ts` for the server, `apps/web/e2e/desktop-sign-in.spec.ts` for the page.)
 
 - The server refuses the app's request on every Better Auth route except the approval and the exchange, so no other route gives the app a session. A person who is not a member, is banned or must change their password cannot approve. (Checked here: `desktop.test.ts`.)

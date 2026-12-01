@@ -1,6 +1,6 @@
 import type { BrowserWindow, Session } from "electron";
 
-const RELEASES = "/jrmatherly/AI-OS-MultiUser/releases";
+export const RELEASES = "/jrmatherly/AI-OS-MultiUser/releases";
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Same scheme and host. Node gives every app:// URL the origin "null", so origins cannot be compared. */

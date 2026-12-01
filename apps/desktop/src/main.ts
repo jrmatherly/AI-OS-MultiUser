@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { extname, join } from "node:path";
 import {
   app,
@@ -60,6 +61,7 @@ import { trimLog } from "./log.js";
 import {
   newSecrets,
   type Secrets,
+  testVault,
   type Vault,
   writeSecrets,
 } from "./secrets.js";
@@ -95,6 +97,12 @@ import {
 } from "./transport/handler.js";
 import { CookieJar } from "./transport/jar.js";
 import { socketName } from "./transport/socket.js";
+import {
+  startUpdates,
+  type Updater,
+  type Updates,
+  updatePlan,
+} from "./update.js";
 
 // A release build ignores --check-only, so it cannot be told to run without its data.
 function signedForRelease(): boolean {
@@ -109,9 +117,13 @@ function signedForRelease(): boolean {
         [
           "-NoProfile",
           "-Command",
-          `(Get-AuthenticodeSignature -LiteralPath '${process.execPath}').Status`,
+          // From the environment, so no character of the install path is read as PowerShell.
+          "(Get-AuthenticodeSignature -LiteralPath $env:AIOS_EXE_PATH).Status",
         ],
-        { encoding: "utf8" },
+        {
+          encoding: "utf8",
+          env: { ...process.env, AIOS_EXE_PATH: process.execPath },
+        },
       ).stdout.trim() === "Valid"
     );
   return false;
@@ -179,11 +191,12 @@ function main() {
   let backupFailed = false;
   let restoring = false;
   let starting = false;
-  const vault: Vault = {
+  const vault: Vault = testVault(app.isPackaged, process.env) ?? {
     available: () => safeStorage.isEncryptionAvailable(),
     seal: (text) => safeStorage.encryptString(text),
     open: (sealed) => safeStorage.decryptString(sealed),
   };
+  let updates: Updates | undefined;
   // Connect mode: the chosen server, its sign-in, and the browser's deadline.
   let server: string | undefined;
   let connect: Connect | undefined;
@@ -550,15 +563,19 @@ function main() {
       showSignedOut("The sign-in did not finish. Try again.");
   }
 
-  const settingsView = (): ShellState => ({
-    view: "settings",
-    mode: settings.mode ?? "standalone",
-    lastBackupAt: settings.lastBackupAt ?? null,
-    backupFailed,
-    backupDir: settings.backupDir ?? null,
-    appDir: userData,
-    server: settings.serverUrl ?? null,
-  });
+  const settingsView = (): ShellState => {
+    const update = updates?.state();
+    return {
+      view: "settings",
+      mode: settings.mode ?? "standalone",
+      lastBackupAt: settings.lastBackupAt ?? null,
+      backupFailed,
+      backupDir: settings.backupDir ?? null,
+      appDir: userData,
+      server: settings.serverUrl ?? null,
+      ...(update !== undefined && { update }),
+    };
+  };
   const keyOf = (s: Secrets) => Buffer.from(s.backupKey, "base64");
 
   /** The key, for as long as the person has not confirmed they saved it. */
@@ -891,6 +908,18 @@ function main() {
     connectorError = undefined;
     await applyConnector();
   });
+  serve("shell:install-update", async () => {
+    if (starting || restoring) return;
+    await updates?.install(async () => {
+      await shutDown();
+      // A page that holds its unload must not keep the restart from happening.
+      dropProduct();
+    });
+  });
+  serve("shell:open-release-page", async () => {
+    const u = updates?.state();
+    if (u?.kind === "available") await openExternal(u.url);
+  });
   serve("app:take-backup-key", takeBackupKey);
   serve("app:backup-key-seen", backupKeySeen);
 
@@ -933,9 +962,8 @@ function main() {
   });
 
   let stopped = false;
-  app.on("before-quit", (e) => {
-    if (stopped) return;
-    e.preventDefault();
+  /** Saves connect mode's session and stops the server: before a quit, and before an update restarts the app. */
+  async function shutDown() {
     // The jar takes the server's refreshed cookies as the app runs. After a
     // restore it holds the local session instead, which must not be saved.
     if (
@@ -949,12 +977,15 @@ function main() {
       } catch (e) {
         log(`the session could not be saved: ${(e as Error).name}`);
       }
-    supervisor.stop().then(() => {
-      stopped = true;
-      stopUsingServer();
-      removeCheckData();
-      app.exit(exitCode);
-    });
+    await supervisor.stop();
+    stopped = true;
+    stopUsingServer();
+    removeCheckData();
+  }
+  app.on("before-quit", (e) => {
+    if (stopped) return;
+    e.preventDefault();
+    void shutDown().then(() => app.exit(exitCode));
   });
   process.on("SIGTERM", () => app.quit());
 
@@ -1020,6 +1051,23 @@ function main() {
         { role: "viewMenu" },
         { role: "windowMenu" },
       ]),
+    );
+
+    // Never in --check-only: that run must not reach GitHub or change the app.
+    updates = startUpdates(
+      checkOnly ? "off" : updatePlan(process.platform, app.isPackaged),
+      (): Updater =>
+        (
+          createRequire(import.meta.url)(
+            "electron-updater",
+          ) as typeof import("electron-updater")
+        ).autoUpdater,
+      {
+        log,
+        onChange: () => {
+          if (displayed.view === "settings") display(settingsView());
+        },
+      },
     );
 
     if (checkOnly) {

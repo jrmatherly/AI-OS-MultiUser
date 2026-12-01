@@ -19,9 +19,28 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
   resetAdHocDarwinSignature: true
+# The update feed. Built with --publish never, so a build uploads nothing.
+publish:
+  provider: github
+  owner: jrmatherly
+  repo: AI-OS-MultiUser
 mac:
-  target: dir
+  target:
+    - target: dmg
+      arch: arm64
+    - target: zip
+      arch: arm64
   # Unsigned until signing is set up; the fuse step re-signs ad hoc so Apple Silicon runs it.
   identity: null
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
 win:
-  target: dir
+  target:
+    - target: nsis
+      arch: x64
+# Per user, no administrator: one click installs into the person's own folder.
+nsis:
+  oneClick: true
+  perMachine: false
+  packElevateHelper: false

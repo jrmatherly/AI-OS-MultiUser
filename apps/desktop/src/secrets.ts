@@ -75,3 +75,16 @@ export function writeSecrets(dir: string, vault: Vault, s: Secrets): void {
   });
   renameSync(tmp, file);
 }
+
+/** For a CI runner whose keychain refuses secure storage. A packaged build never reads the variable. */
+export function testVault(
+  packaged: boolean,
+  env: NodeJS.ProcessEnv,
+): Vault | undefined {
+  if (packaged || env.AIOS_TEST_VAULT !== "plain") return undefined;
+  return {
+    available: () => true,
+    seal: (text) => Buffer.from(text),
+    open: (sealed) => sealed.toString(),
+  };
+}

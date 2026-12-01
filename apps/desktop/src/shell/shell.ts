@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { RestoreResult, ShellState } from "../ipc.js";
+import type { RestoreResult, ShellState, UpdateState } from "../ipc.js";
 
 declare global {
   interface Window {
@@ -18,6 +18,8 @@ declare global {
       switchMode(): Promise<void>;
       connector(): Promise<Connector>;
       setConnector(enabled: boolean, port?: number): Promise<void>;
+      installUpdate(): Promise<void>;
+      openReleasePage(): Promise<void>;
       onState(fn: (state: ShellState) => void): void;
     };
   }
@@ -225,6 +227,24 @@ function renderConnector(box: HTMLElement, c: Connector, focus = false) {
   if (focus) sw.focus();
 }
 
+/** Shown first in settings: the app never restarts into an update on its own. */
+function updateParts(u: UpdateState): HTMLElement[] {
+  const failed = () => say("That did not work. The log says why.", "alert");
+  return u.kind === "ready"
+    ? [
+        el("p", `Version ${u.version} is ready. Restart to install.`),
+        button("Restart and install", () =>
+          window.aiosShell.installUpdate().catch(failed),
+        ),
+      ]
+    : [
+        el("p", `Version ${u.version} is available.`),
+        button("Open the release page", () =>
+          window.aiosShell.openReleasePage().catch(failed),
+        ),
+      ];
+}
+
 const restoreButton = () =>
   button("Restore from a backup", () => renderRestore(current), true);
 
@@ -406,6 +426,8 @@ function render(state: ShellState) {
     );
   } else {
     heading = "Settings";
+    if (state.update !== undefined)
+      parts.push(el("h2", "Update"), ...updateParts(state.update));
     if (state.mode === "standalone") {
       const last =
         state.lastBackupAt === null

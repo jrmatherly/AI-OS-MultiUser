@@ -42,6 +42,14 @@ test("the connector's channels serve app://shell/ only", () => {
   }
 });
 
+test("the update channels serve app://shell/ only", () => {
+  for (const channel of ["shell:install-update", "shell:open-release-page"]) {
+    expect(mayCall(channel, SHELL, "connect")).toBe(true);
+    expect(mayCall(channel, PRODUCT, "standalone")).toBe(false);
+    expect(mayCall(channel, "app://shell.evil/", "standalone")).toBe(false);
+  }
+});
+
 test("an unknown channel is refused", () => {
   expect(mayCall("shell:unknown", SHELL, "standalone")).toBe(false);
   expect(mayCall("toString", SHELL, "standalone")).toBe(false);

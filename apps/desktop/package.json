@@ -15,13 +15,15 @@
     "stage": "node scripts/stage.mjs",
     "package:dir": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --dir",
     "package": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder",
-    "check:packaged": "node scripts/check-packaged.mjs"
+    "check:packaged": "node scripts/check-packaged.mjs",
+    "checksums": "node scripts/checksums.mjs"
   },
   "dependencies": {
     "@aios/core": "workspace:*",
     "@aios/server": "workspace:*",
     "@electric-sql/pglite": "0.6.1",
     "@hono/node-server": "2.1.11",
+    "electron-updater": "6.8.11",
     "hono": "4.13.23"
   },
   "devDependencies": {

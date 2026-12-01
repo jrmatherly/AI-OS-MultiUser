@@ -17,9 +17,16 @@ export const CHANNELS: Record<string, "shell" | "product"> = {
   "shell:switch-mode": "shell",
   "shell:connector": "shell",
   "shell:set-connector": "shell",
+  "shell:install-update": "shell",
+  "shell:open-release-page": "shell",
   "app:take-backup-key": "product",
   "app:backup-key-seen": "product",
 };
+
+/** A newer version: downloaded and waiting for the person (macOS), or only announced (Windows). */
+export type UpdateState =
+  | { kind: "ready"; version: string }
+  | { kind: "available"; version: string; url: string };
 
 export type ShellState =
   | { view: "choose" }
@@ -45,6 +52,7 @@ export type ShellState =
       appDir: string;
       /** The organization's server, kept in either mode. */
       server: string | null;
+      update?: UpdateState;
     }
   | { view: "backup-key"; key: string; then: "backup" | "folder" }
   | { view: "connect-address"; error?: string }

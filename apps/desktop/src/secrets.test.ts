@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 import {
   newSecrets,
   readSecrets,
+  testVault,
   type Vault,
   writeSecrets,
 } from "./secrets.js";
@@ -82,4 +83,14 @@ test("newSecrets makes a 32-byte pepper and a 32-byte backup key, and two calls 
   expect(a.backupKeySeen).toBe(false);
   for (const k of ["pepper", "authSecret", "password", "backupKey"] as const)
     expect(a[k]).not.toBe(b[k]);
+});
+
+test("the plain test vault is used only by an unpackaged app that asks for it", () => {
+  const plain = { AIOS_TEST_VAULT: "plain" };
+  expect(testVault(true, plain)).toBeUndefined();
+  expect(testVault(false, {})).toBeUndefined();
+  expect(testVault(false, { AIOS_TEST_VAULT: "yes" })).toBeUndefined();
+  const v = testVault(false, plain);
+  expect(v?.available()).toBe(true);
+  expect(v?.open(v.seal("x"))).toBe("x");
 });
