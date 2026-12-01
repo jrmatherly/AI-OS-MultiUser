@@ -22,7 +22,7 @@
 
 The spec and the research do not settle these. Each is open to the owner's correction.
 
-1. **Schemes.** The window is `app://aios`. The app's own pages (mode choice, settings, restore) are `app://shell`, on a second session. The sign-in link is `aios:/auth/callback`. The bundle id is `com.example.aios` until the owner supplies the real one in Task 12.
+1. **Schemes.** The window is `app://aios`. The app's own pages (mode choice, settings, restore) are `app://shell`, on a second session. The sign-in link is `aios:/auth/callback`. The bundle id is `net.matherly.aios` (owner's decision, 2026-12-01, the `net.matherly.<app>` pattern of the owner's other apps). It was `com.example.aios` in Task 1 and changed before any build left this Mac.
 2. **Connect mode uses the same handler as standalone**, with the organization's server as the upstream. The web UI comes from that server, so its version always matches. The window never loads an `https` page directly. The consequence: in connect mode the signed app runs whatever web UI the server sends, as a browser does. Phase 4's vault promises more than that, so its pages will have to ship inside the app.
 3. **Desktop sign-in is on for every deployment**, and `AUTH_DESKTOP_SIGN_IN=false` turns it off. The approval page is a new web page, `/desktop-approve`. A sign-in request that carries the desktop query is refused, so the approve button is the only way to a code.
 4. **The local connector port does not use OAuth.** It serves `POST /mcp` only, to a caller that sends the connector token as a bearer token. The token is new at each launch, so the person pastes it into their client again after each launch. This follows the spec's "per-launch token" to the letter. A browser sign-in cannot work here, because the standalone person has no password to type.
@@ -760,10 +760,10 @@ Tests (`update.test.ts`):
 **This task needs the owner.** It cannot finish without the owner's Apple Developer account and a decision to publish. Tasks 1 to 11 do not depend on it.
 
 **The owner supplies:**
-- The app's real bundle id, to replace `com.example.aios`.
+- The app's bundle id. Done: `net.matherly.aios`, set before Task 12.
 - A Developer ID Application certificate, exported as a `.p12` with a password.
 - An App Store Connect API key: the `.p8` file, its key id and the issuer id.
-- These as repository secrets: `MAC_CERTIFICATE` (the `.p12` in base64), `MAC_CERTIFICATE_PASSWORD`, `APPLE_API_KEY` (the `.p8` contents), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`.
+- These as repository secrets, under the names the owner's other projects already use (owner's decision, 2026-12-01; the mapping below is read from `llm-router`'s `release.yml`, which also signs through electron-builder): `MACOS_CERT_P12` (the `.p12` in base64, one line), `MACOS_CERT_PASSWORD`, `APPLE_API_KEY_P8` (the `.p8` file's contents as they are, not base64), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`.
 - The click that publishes a draft release.
 
 **Files:**
@@ -771,14 +771,14 @@ Tests (`update.test.ts`):
 - Modify: `apps/desktop/electron-builder.yml`, `apps/desktop/package.json` (version), `deploy/DESKTOP.md`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
 
 Decisions:
-- `desktop-release.yml` runs on a tag `desktop-v*`. The macOS job maps the secrets to `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (written to a file on the runner), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, and runs `package -- --publish always`. The Windows job runs the same with signing off. Both upload to one **draft** release, with a `SHA256SUMS.txt` that lists every file, and the release notes carry the Windows installer's line from it. Nothing is public until the owner publishes it.
+- `desktop-release.yml` runs on a tag `desktop-v*`. The macOS job maps `MACOS_CERT_P12` to `CSC_LINK`, `MACOS_CERT_PASSWORD` to `CSC_KEY_PASSWORD`, `APPLE_API_KEY_P8` to a file on the runner whose path goes in `APPLE_API_KEY`, `APPLE_API_KEY_ID` to `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` to `APPLE_API_ISSUER`, and runs `package -- --publish always`. The Windows job runs the same with signing off. Both upload to one **draft** release, with a `SHA256SUMS.txt` that lists every file, and the release notes carry the Windows installer's line from it. Nothing is public until the owner publishes it.
 - **Spike first:** the names electron-builder 26.18.0 reads for notarization with an API key, from its documentation. The research read the `electron/notarize` page, not electron-builder's.
 - No secret is printed. The workflow never runs on a pull request from a fork.
 - After the bundle id changes, `secrets.bin` made under the old id is still read: `safeStorage` on macOS keys on the app's name, not its id. **Spike first:** confirm with a build under each id. If it is not so, say in `DESKTOP.md` that testers of unsigned builds must restore from a backup.
 - The app's version is `apps/desktop/package.json`'s. The tag must match it, and the workflow fails when it does not.
 
-- [ ] **Step 1:** Owner: create the certificate and the API key, and add the five secrets. Give the bundle id.
-- [ ] **Step 2:** Set the bundle id. Run the two spikes. Write `desktop-release.yml`.
+- [x] **Step 1:** Owner: create the certificate and the API key, and add the five secrets. Give the bundle id. Done 2026-12-01: the five secrets are set on the repository (`gh secret list`, names only), and the bundle id is `net.matherly.aios`.
+- [ ] **Step 2:** Run the two spikes. Write `desktop-release.yml`. The bundle id is already set (a packaged build's `Info.plist` reads `net.matherly.aios`, checked 2026-12-01).
 - [ ] **Step 3:** Tag `desktop-v0.1.0`. Read the run. On this Mac, download the DMG from the draft and run `codesign --verify --deep --strict`, `spctl --assess --type execute` and `xcrun stapler validate` on the app. Expected: all three pass.
 - [ ] **Step 4:** Install from the DMG by double-click on this Mac. Expected: no Gatekeeper warning to override. Run `check:packaged` against the installed app.
 - [ ] **Step 5:** Owner: publish the draft.

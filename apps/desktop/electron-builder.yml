@@ -1,4 +1,4 @@
-appId: com.example.aios
+appId: net.matherly.aios
 productName: AIOS
 directories:
   app: stage
