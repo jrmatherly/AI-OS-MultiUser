@@ -90,7 +90,7 @@ const TRANSFER_COOKIES = [
   "better-auth.transfer_token",
   "__Secure-better-auth.transfer_token",
 ];
-// Better Auth itself redirects a reset token to an aios: callbackURL, so to whatever program holds the scheme, with or without aios:/ trusted.
+// Defence in depth: Better Auth refuses an untrusted scheme itself, but skips that check under tests, so this is the one the suite sees.
 const REDIRECT_FIELDS = [
   "callbackURL",
   "redirectTo",
