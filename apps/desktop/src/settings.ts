@@ -8,6 +8,8 @@ export type Settings = {
   connector: { enabled: boolean; port: number };
   backupDir?: string;
   lastBackupAt?: string;
+  /** Standalone has started here once, so a folder with neither notes nor keys has lost them. */
+  notesMade?: true;
   /** The version whose update window was last shown. */
   updateShown?: string;
   /** The version whose install did not work, until the next launch has said so. */
@@ -43,6 +45,7 @@ function parse(v: unknown): Settings {
         : defaults().connector,
     ...text("backupDir"),
     ...text("lastBackupAt"),
+    ...(s.notesMade === true ? { notesMade: true as const } : {}),
     ...text("updateShown"),
     ...text("updateFailed"),
   };

@@ -2,6 +2,7 @@
 
 **Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
 
+**Plan:** `2026-12-01-phase-3-desktop-app.md`, which replaces this skeleton. Where the two differ, the plan is right.
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Desktop app" and "Platform support".
 **Research:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Phase 3 research (2026-12-01)", which answers the questions under "To research before planning" below. Also "Database" and "Packaging and prior art". The owner's four decisions from that research are in the spec's "Owner decisions" table, and they replace any line here that differs: Windows builds are unsigned in this phase, and Better Auth's Electron plugin already encrypts what it stores.
 **Depends on:** Phase 1 complete. Phase 2 for the local connector option.

@@ -31,6 +31,9 @@ const KEY_SENTENCE =
   "A backup of this computer's notes can only be opened with this key. Keep it with your recovery codes. It is shown once.";
 const WRONG_KEY = "The backup key does not open this file.";
 const NOT_A_BACKUP = "That file is not an AIOS backup.";
+const NOT_A_KEY =
+  "That is not a backup key. A key has 52 characters: the letters A to Z and the digits 2 to 7, never 0 or 1.";
+const NO_NOTES = "No notes on this computer";
 const UNFINISHED_PAGE =
   "AIOS could not settle an earlier restore, so it starts nothing. Your earlier notes and their keys are in place or in a folder named replaced- and the date, in the app's folder. Nothing has been deleted. Choose Start again to try once more. Do not move or rename anything in that folder, and restore again only after this page is gone, or contact whoever set up this computer.";
 const UNFINISHED =
@@ -214,21 +217,31 @@ test("back up, wipe, restore", async () => {
   rmSync(join(userData, "data"), { recursive: true });
   rmSync(join(userData, "secrets.bin"));
   app = await launch(userData);
-  const fresh = await windowAt(app, "app://aios");
-  await expect(h1(fresh, "Set up your personal space")).toBeVisible({
-    timeout: 60_000,
-  });
-  const shell = await openSettings(app);
-  const closed = fresh.waitForEvent("close");
+  const shell = await windowAt(app, "app://shell");
+  await expect(h1(shell, NO_NOTES)).toBeVisible({ timeout: 60_000 });
+  // Nothing is made that a restore would then have to replace.
+  expect(existsSync(join(userData, "data"))).toBe(false);
+  expect(existsSync(join(userData, "secrets.bin"))).toBe(false);
   await restoreFrom(app, shell, keyA.toLowerCase(), file);
-  await closed;
   page = await windowAt(app, "app://aios");
   await unlock(page);
   await seesNote(page, "personal", "A personal", "A heron by the pond.");
   await seesNote(page, "org", "A team", "The team meets on Monday.");
+  expect(replacedIn(userData)).toHaveLength(0);
 });
 
 test("a restore over existing data keeps the old folder and its keys", async () => {
+  const shell = await openSettings(app as ElectronApplication);
+  const closed = page.waitForEvent("close");
+  await restoreFrom(
+    app as ElectronApplication,
+    shell,
+    keyA,
+    join(dir, "backups", "a.aiosbackup"),
+  );
+  await closed;
+  page = await windowAt(app as ElectronApplication, "app://aios");
+  await unlock(page);
   const replaced = replacedIn(install("a"));
   expect(replaced).toHaveLength(1);
   expect(readdirSync(join(install("a"), replaced[0] as string)).sort()).toEqual(
@@ -250,6 +263,20 @@ test("a wrong key is refused and nothing changes", async () => {
   expect(readdirSync(install("a")).sort()).toEqual(before);
   // The server never stopped: the same page still reads the note.
   await seesNote(page, "personal", "A personal", "A heron by the pond.");
+});
+
+test("text that is not a key is called that, and nothing changes", async () => {
+  const before = readdirSync(install("a")).sort();
+  const shell = await openSettings(app as ElectronApplication);
+  await restoreFrom(
+    app as ElectronApplication,
+    shell,
+    // A zero where the key has a letter: no key holds a 0 or a 1.
+    `0${keyA.slice(1)}`,
+    join(dir, "backups", "a.aiosbackup"),
+  );
+  await expect(shell.getByRole("alert")).toHaveText(NOT_A_KEY);
+  expect(readdirSync(install("a")).sort()).toEqual(before);
 });
 
 test("the replaced folder still opens", async () => {
@@ -410,7 +437,13 @@ test("a text file is refused", async () => {
   const text = join(dir, "notes.txt");
   writeFileSync(text, "just some notes\n");
   const before = readdirSync(install("c")).sort();
-  await restoreFrom(running, await openSettings(running), OTHER_KEY, text);
+  // With text that is not a key either: the file is named first.
+  await restoreFrom(
+    running,
+    await openSettings(running),
+    `0${OTHER_KEY.slice(1)}`,
+    text,
+  );
   const shell = await windowAt(running, "app://shell");
   await expect(shell.getByRole("alert")).toHaveText(NOT_A_BACKUP);
   expect(readdirSync(install("c")).sort()).toEqual(before);

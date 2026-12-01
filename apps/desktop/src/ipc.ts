@@ -38,6 +38,8 @@ export type NoteBlock = {
 
 export type ShellState =
   | { view: "choose" }
+  /** Standalone ran here before, and neither notes nor keys are left: nothing is made until the person says which. */
+  | { view: "no-notes" }
   | { view: "starting" }
   | {
       view: "blocked";
@@ -80,6 +82,7 @@ export type RestoreResult =
       error:
         | "NOT_A_BACKUP"
         | "WRONG_KEY"
+        | "NOT_A_KEY"
         | "NEWER_VERSION"
         | "CANCELLED"
         | "DATA_EXISTS"

@@ -490,7 +490,7 @@ Tests:
 - `first-run.test.ts`: `planRecovery` is `none` with no marker; `finish` with a marker, data and secrets present and nothing incoming; `roll-back` with a marker and `data/` absent; `roll-back` with a marker and `secrets.bin.incoming` still present.
 - `backup.spec.ts`:
   - `the backup key is shown with the recovery codes, once`: first run shows the heading "Backup key" on the codes page, and a second personal-space page visit after confirming does not.
-  - `back up, wipe, restore`: write a team note and a personal note, back up, quit, delete `data/` and `secrets.bin`, launch, choose restore, type the key: both notes are there after unlocking with the passphrase.
+  - `back up, wipe, restore`: write an organization note and a personal note, back up, quit, delete `data/` and `secrets.bin`, launch, choose restore, type the key: both notes are there after unlocking with the passphrase.
   - `a wrong key is refused and nothing changes`: with data present, restore with a wrong key: the message is the `WRONG_KEY` text, and the notes are as before.
   - `a restore over existing data keeps the old folder and its keys`: a `replaced-*` folder exists afterwards and holds both `data/` and `secrets.bin`.
   - `the replaced folder still opens`: after restoring install B's backup over install A, move A's `replaced-*/data` and `secrets.bin` back by hand, launch, unlock with A's passphrase: A's personal note is there.
@@ -798,18 +798,20 @@ Decisions:
 - Modify: `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("Open and unverified", and the phase 3 row's status in "Phases"), `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, `deploy/DESKTOP.md`, `docs/superpowers/plans/phase-3-desktop-app.skeleton.md` (one line pointing to this plan)
 
 Acceptance run (a person or an agent on an Apple Silicon Mac, with the signed build from Task 12, or the unsigned one if Task 12 is waiting on the owner, and the report says which):
-- [ ] **Step 1:** The whole suite on both engines, typecheck, lint, the web browser tests both ways, the desktop browser tests. Record the counts.
-- [ ] **Step 2:** Standalone, on a clean macOS account: install, choose "On this computer only", set a passphrase, see the recovery codes and the backup key, write one note in each scope. No sign-in page appeared. `lsof -nP -iTCP -sTCP:LISTEN` lists no socket for the app.
-- [ ] **Step 3:** Quit, relaunch, unlock. Start a second copy: the first is focused.
-- [ ] **Step 4:** Back up. Delete the app's data folder and its secrets file. Launch, restore with the key, unlock with the passphrase: the three notes are there.
-- [ ] **Step 5:** Turn the connector on. From Claude Code, add the server with the shown command, list notes, and fail to read the personal note by id. Quit and relaunch: the old token is refused. `lsof` now lists exactly one socket, on `127.0.0.1`.
+Steps 2 to 5 and 9 were run by the owner on 2026-12-01 in a clean macOS 27.2.1 virtual machine (UTM, disposable mode), not on a second account of the build Mac, with the signed 0.1.2 downloaded from the release in the guest's browser. Each step's evidence is a file the guest wrote to a shared folder, together with the owner's screenshots and what he reported seeing: the files hold the sockets, the folder and the app's log, and what a page or Claude Code showed is his. The results are in the spec's "From phase 3's acceptance run".
+
+- [x] **Step 1:** (Done 2026-12-01, counts in the spec.) The whole suite on both engines, typecheck, lint, the web browser tests both ways, the desktop browser tests. Record the counts.
+- [x] **Step 2:** (Done 2026-12-01. Two notes, not three: see the correction below.) Standalone, on a clean macOS install: install, choose "On this computer only", set a passphrase, see the recovery codes and the backup key, write one note in each scope standalone has, organization and personal. No sign-in page appeared. `lsof -nP -iTCP -sTCP:LISTEN` lists no socket for the app.
+- [x] **Step 3:** (Done 2026-12-01.) Quit, relaunch, unlock. Start a second copy: the first is focused.
+- [x] **Step 4:** (Done 2026-12-01. 0.1.2 offered the restore only in Settings…; the build after it shows a start page.) Back up. Delete the app's data folder and its secrets file. Launch, restore with the key, unlock with the passphrase: both notes are there.
+- [x] **Step 5:** (Done 2026-12-01 with Claude Code 2.1.334.) Turn the connector on. From Claude Code, add the server with the shown command, list notes, and fail to read the personal note by id. Quit and relaunch: the old token is refused. `lsof` now lists exactly one socket, on `127.0.0.1`.
 - [ ] **Step 6:** Connect mode, against the phase 2 compose stack on `https://aios.localhost` with Caddy's root certificate trusted by the system: enter the address, sign in through the real system browser, see the approval page, approve, land on the notes. The personal space is locked. Sign in a second time with the browser already signed in: the approval page is shown again.
 - [ ] **Step 7:** As the administrator, remove that member. The app's next request signs it out.
 - [ ] **Step 8:** Sign in through single sign-on with Keycloak from `apps/web/e2e/keycloak/`, from the app. Record whether it was run.
 - [ ] **Step 8b:** Moving to a server, which the research never ran between two instances: in standalone export the organization scope and the personal scope, import both on the compose stack as a member, and open one note of each there. Record what arrived and what did not.
-- [ ] **Step 9:** From a second macOS account on the same Mac, try to connect to the first account's socket. Expected: refused by the 0700 folder. Record the result.
-- [ ] **Step 10:** Windows. Read the `desktop.yml` run for the commit under test and record what it ran. If a tester with a Windows 11 machine is available, they follow `DESKTOP.md`'s checklist and fill it in. If not, every line stays "not run". Do not mark Windows as working from CI alone.
-- [ ] **Step 11:** Write the results into the spec's "Open and unverified" under "From phase 3's acceptance run", including: what was not run, the lock-wait tests that stay PostgreSQL only and why, and that power loss is still untested. Update `DESKTOP.md`'s "how it is known" words.
+- [x] **Step 9:** (Done 2026-12-01, in the virtual machine, as a second account through `sudo -u`.) From a second macOS account on the same Mac, try to connect to the first account's socket. Expected: refused by the 0700 folder. Record the result.
+- [x] **Step 10:** (Done 2026-12-01 from run 46750312715. No Windows tester: every line of the checklist stays "not run".) Windows. Read the `desktop.yml` run for the commit under test and record what it ran. If a tester with a Windows 11 machine is available, they follow `DESKTOP.md`'s checklist and fill it in. If not, every line stays "not run". Do not mark Windows as working from CI alone.
+- [ ] **Step 11:** (Partly done 2026-12-01: Steps 1 to 5, 9 and 10 are written up. Steps 6 to 8b and the phase 3 row's status wait for the compose-stack steps.) Write the results into the spec's "Open and unverified" under "From phase 3's acceptance run", including: what was not run, the lock-wait tests that stay PostgreSQL only and why, and that power loss is still untested. Update `DESKTOP.md`'s "how it is known" words.
 - [ ] **Step 12:** Commit: "Record the desktop app's acceptance run".
 
 ---
@@ -853,6 +855,7 @@ Places where the spec, the research and the skeleton disagreed or pointed at the
 - The spec's "Desktop app" says "updates are signed" in the same sentence as "Windows builds are unsigned". An unsigned Windows build cannot check an update, so this plan turns automatic updates off there (call 10).
 - The spec asks for "a per-launch token" on the local connector port, while phase 2 made `/mcp` answer only to an OAuth token from a browser sign-in. The standalone person has no password for that sign-in. This plan resolves it with call 4.
 - The research says a standalone entry point "posts `/api/setup` itself". `completeWithToken` is exported from `apps/server/src/auth/bootstrap.ts`, so Task 3 calls it and no request is needed.
+- Found in the acceptance run, corrected 2026-12-01: this plan asked for "one note in each scope" and "the three notes" in standalone, and one test line and `DESKTOP.md` spoke of a team note there. Standalone has no teams (call 5 hides Members and Teams, and the local account is the only member), so it has two scopes, organization and personal.
 - The phase 3 row's "The same test suite passes against PostgreSQL and PGlite" cannot be met to the letter: the lock-wait tests need two connections, and PGlite has one. Task 13 records them as not applicable.
 
 ## Revision 3
