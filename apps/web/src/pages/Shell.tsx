@@ -7,6 +7,7 @@ import {
   useOutletContext,
 } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
+import { isStandalone } from "../desktop";
 
 /** `/api/me`. Membership and teams are read from the database on every call, never from the session. */
 export type Me = {
@@ -50,6 +51,7 @@ export function Shell() {
     }
   }
 
+  const standalone = isStandalone();
   if (me === null) {
     return (
       <main className="narrow">
@@ -82,14 +84,18 @@ export function Shell() {
             </li>
             {isAdmin(me) && (
               <>
-                <li>
-                  <NavLink to="/members">Members</NavLink>
-                </li>
-                <li>
-                  <NavLink to="/teams" end>
-                    Teams
-                  </NavLink>
-                </li>
+                {!standalone && (
+                  <>
+                    <li>
+                      <NavLink to="/members">Members</NavLink>
+                    </li>
+                    <li>
+                      <NavLink to="/teams" end>
+                        Teams
+                      </NavLink>
+                    </li>
+                  </>
+                )}
                 <li>
                   <NavLink to="/audit">Audit log</NavLink>
                 </li>
@@ -99,9 +105,11 @@ export function Shell() {
         </nav>
         <nav aria-label="Account" className="actions">
           <NavLink to="/connections">Connected apps</NavLink>
-          <button type="button" className="secondary" onClick={signOut}>
-            Sign out
-          </button>
+          {!standalone && (
+            <button type="button" className="secondary" onClick={signOut}>
+              Sign out
+            </button>
+          )}
         </nav>
       </header>
       {error !== null && (

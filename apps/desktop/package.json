@@ -8,7 +8,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node -e \"const fs = require('node:fs'); if (fs.existsSync('src/shell')) fs.cpSync('src/shell', 'dist/shell', { recursive: true })\"",
+    "build": "tsc -p tsconfig.build.json && node -e \"const fs = require('node:fs'); if (fs.existsSync('src/shell')) fs.cpSync('src/shell', 'dist/shell', { recursive: true, filter: (f) => !f.endsWith('.ts') })\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "e2e": "pnpm run build && playwright test",

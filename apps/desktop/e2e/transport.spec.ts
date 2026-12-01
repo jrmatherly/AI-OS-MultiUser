@@ -6,17 +6,13 @@ import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import {
   type ElectronApplication,
-  _electron as electron,
   expect,
   type Page,
   test,
 } from "@playwright/test";
 import { descendants, listening } from "../scripts/check-packaged.mjs";
+import { chooseStandalone, h1, launch } from "./app.js";
 
-const ACCOUNT = {
-  email: "owner@example.com",
-  password: "desktop-e2e-password-1",
-};
 const MiB = 1024 * 1024;
 
 test.describe.configure({ mode: "serial" });
@@ -53,16 +49,9 @@ test.beforeAll(async () => {
     res.writeHead(302, { location: `${target.origin}/landed` }).end(),
   );
   dir = mkdtempSync(join(tmpdir(), "aios-e2e-"));
-  app = await electron.launch({
-    args: [
-      join(import.meta.dirname, ".."),
-      `--user-data-dir=${join(dir, "user-data")}`,
-      "--mode=standalone",
-    ],
-    env: { ...process.env, AIOS_E2E_ACCOUNT: JSON.stringify(ACCOUNT) },
-  });
-  page = await app.firstWindow();
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible({
+  app = await launch(join(dir, "user-data"));
+  page = await chooseStandalone(app);
+  await expect(h1(page, "Set up your personal space")).toBeVisible({
     timeout: 60_000,
   });
 });
@@ -121,25 +110,19 @@ test("the window loads the web UI from app://aios", async () => {
       secure: isSecureContext,
     })),
   ).toEqual({ origin: "app://aios", secure: true });
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Set up your personal space",
+  );
 });
 
 test("the page cannot see a cookie", async () => {
+  // The app signed in for the page: the session works, and its cookie stays in the main process.
   expect(
-    await page.evaluate(async (account) => {
-      const signIn = await fetch("/api/auth/sign-in/email", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(account),
-      });
+    await page.evaluate(async () => {
       const me = await fetch("/api/me");
-      return {
-        signIn: signIn.status,
-        cookie: document.cookie,
-        me: me.status,
-      };
-    }, ACCOUNT),
-  ).toEqual({ signIn: 200, cookie: "", me: 200 });
+      return { cookie: document.cookie, me: me.status };
+    }),
+  ).toEqual({ cookie: "", me: 200 });
 });
 
 test("the page has no Node", async () => {

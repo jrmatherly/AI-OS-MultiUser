@@ -75,12 +75,17 @@ export function httpsSender(
     });
 }
 
-/** Serves app://aios on `ses` alone, so a page on any other session cannot reach the upstream. */
+/**
+ * Serves app://aios on `ses` alone, so a page on any other session cannot
+ * reach the upstream. With `signIn`, a `GET /api/me` that answers 401 signs in
+ * once and is sent again.
+ */
 export function registerHandler(
   ses: Session,
   getUpstream: () => Upstream | undefined,
   jar: CookieJar,
   sendHttps: SendHttps,
+  signIn?: () => Promise<void>,
 ): void {
   ses.protocol.handle("app", async (request) => {
     const upstream = getUpstream();
@@ -94,13 +99,26 @@ export function registerHandler(
     };
     try {
       const { pathname, search } = new URL(out.url);
-      const reply =
+      const send = () =>
         upstream.kind === "socket"
-          ? await fetchOverSocket(upstream.socketPath, {
+          ? fetchOverSocket(upstream.socketPath, {
               ...init,
               path: pathname + search,
             })
-          : await sendHttps(out.url, init);
+          : sendHttps(out.url, init);
+      let reply = await send();
+      if (
+        signIn !== undefined &&
+        reply.status === 401 &&
+        out.method === "GET" &&
+        pathname === "/api/me"
+      ) {
+        await reply.body?.cancel();
+        await signIn();
+        const cookie = jar.header();
+        if (cookie !== undefined) init.headers.cookie = cookie;
+        reply = await send();
+      }
       return fromUpstream(
         reply.status,
         reply.headers,

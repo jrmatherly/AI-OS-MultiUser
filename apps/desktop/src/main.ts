@@ -1,17 +1,44 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { extname, join } from "node:path";
 import {
   app,
   BrowserWindow,
+  ipcMain,
+  Menu,
+  type MenuItemConstructorOptions,
   net,
   protocol,
+  safeStorage,
   session,
   utilityProcess,
 } from "electron";
 import { hardenSession, hardenWindow } from "./harden.js";
-import type { FromServer, ToServer } from "./standalone/server-process.js";
+import { mayCall, type ShellState } from "./ipc.js";
+import { trimLog } from "./log.js";
+import {
+  newSecrets,
+  readSecrets,
+  type Secrets,
+  type Vault,
+  writeSecrets,
+} from "./secrets.js";
+import { loadSettings, saveSettings } from "./settings.js";
+import {
+  LOCAL_ACCOUNT_EMAIL,
+  planStart,
+  signInLocal,
+  standaloneEnv,
+} from "./standalone/first-run.js";
+import { createSupervisor } from "./standalone/supervisor.js";
 import { APP_ORIGIN, type Upstream } from "./transport/forward.js";
 import { httpsSender, registerHandler } from "./transport/handler.js";
 import { CookieJar } from "./transport/jar.js";
@@ -38,169 +65,378 @@ function signedForRelease(): boolean {
   return false;
 }
 
-// An unsigned macOS build cannot rely on secure storage (a rebuild prompts for
-// the keychain), so the packaged check runs the server on a throwaway folder
-// with secrets made in memory.
-const checkOnly =
-  app.commandLine.hasSwitch("check-only") && !signedForRelease();
+const SHELL_ORIGIN = "app://shell";
+const SHELL_FILES: Record<string, string> = {
+  "/": "index.html",
+  "/shell.js": "shell.js",
+  "/shell.css": "shell.css",
+};
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+};
 
-const logDir = join(app.getPath("userData"), "logs");
-mkdirSync(logDir, { recursive: true });
-const log = (line: string) =>
-  appendFileSync(
-    join(logDir, "app.log"),
-    `${new Date().toISOString()} ${line.trimEnd()}\n`,
-  );
+// First, before anything reads the data folder: a second copy only wakes the first.
+if (app.requestSingleInstanceLock()) main();
+else app.quit();
 
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: "app",
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      stream: true,
+function main() {
+  const userData = app.getPath("userData");
+  const dataDir = join(userData, "data");
+  // An unsigned macOS build cannot rely on secure storage (a rebuild prompts for
+  // the keychain), so the packaged check runs the server on a throwaway folder
+  // with secrets made in memory.
+  const checkOnly =
+    app.commandLine.hasSwitch("check-only") && !signedForRelease();
+
+  const logFile = join(userData, "logs", "app.log");
+  mkdirSync(join(userData, "logs"), { recursive: true });
+  trimLog(logFile);
+  const log = (line: string) =>
+    appendFileSync(logFile, `${new Date().toISOString()} ${line.trimEnd()}\n`);
+
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: "app",
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        stream: true,
+      },
     },
-  },
-]);
+  ]);
 
-const secret = (encoding: "base64" | "base64url") =>
-  randomBytes(32).toString(encoding);
-
-type Account = { email: string; password: string };
-
-/** The browser tests' fixed account, which a packaged build never reads. */
-function e2eAccount(): Account | undefined | "malformed" {
-  const raw = process.env.AIOS_E2E_ACCOUNT;
-  if (app.isPackaged || !raw) return undefined;
-  try {
-    const a = JSON.parse(raw) as Partial<Account>;
-    if (typeof a.email === "string" && typeof a.password === "string")
-      return { email: a.email, password: a.password };
-  } catch {}
-  return "malformed";
-}
-
-app.whenReady().then(() => {
-  const account = e2eAccount();
-  if (account === "malformed") {
-    log('AIOS_E2E_ACCOUNT is not {"email","password"} JSON; quitting');
-    app.exit(1);
-    return;
-  }
-  if (!checkOnly && account === undefined) {
-    log("standalone needs a first run, which this build does not have yet");
-    app.quit();
-    return;
-  }
-  // Secrets made in memory never meet a database from an earlier launch.
-  const dataDir = mkdtempSync(join(app.getPath("temp"), "aios-run-"));
-  const { path: socketPath, cleanup } = socketName(
-    process.platform,
-    app.getPath("temp"),
-  );
-  const token = secret("base64url");
+  let settings = loadSettings(userData);
+  const mode = () => (checkOnly ? "standalone" : settings.mode);
   const jar = new CookieJar();
   let upstream: Upstream | undefined;
+  let socket: { path: string; cleanup(): void } | undefined;
+  let secrets: Secrets | undefined;
+  let shown: ShellState = { view: "starting" };
+  let shellWin: BrowserWindow | undefined;
+  let productWin: BrowserWindow | undefined;
+  let exitCode = 0;
+  let removeCheckData = () => {};
 
-  const product = session.fromPartition("aios");
-  hardenSession(product);
-  registerHandler(
-    product,
-    () => upstream,
-    jar,
-    httpsSender(net, session.fromPartition("upstream"), jar),
-  );
-
-  const child = utilityProcess.fork(
-    join(import.meta.dirname, "standalone", "server-process.js"),
-    [],
-    {
-      stdio: "pipe",
-      serviceName: "aios-server",
-      env: { PATH: process.env.PATH ?? "" },
+  const supervisor = createSupervisor({
+    fork: () => {
+      const child = utilityProcess.fork(
+        join(import.meta.dirname, "standalone", "server-process.js"),
+        [],
+        {
+          stdio: "pipe",
+          serviceName: "aios-server",
+          env: { PATH: process.env.PATH ?? "" },
+        },
+      );
+      child.stdout?.on("data", (b: Buffer) => log(b.toString()));
+      child.stderr?.on("data", (b: Buffer) => log(b.toString()));
+      return child;
     },
-  );
-  const send = (message: ToServer) => child.postMessage(message);
-  child.stdout?.on("data", (b: Buffer) => log(b.toString()));
-  child.stderr?.on("data", (b: Buffer) => log(b.toString()));
+    log,
+  });
 
-  let stopping = false;
-  let exited = false;
-  child.once("exit", (code) => {
-    exited = true;
-    log(`server exited ${code}`);
-    cleanup();
-    rmSync(dataDir, { recursive: true, force: true });
-    if (stopping) app.quit();
-    else {
+  const stopUsingServer = () => {
+    upstream = undefined;
+    socket?.cleanup();
+    socket = undefined;
+  };
+
+  supervisor.onExit((expected) => {
+    stopUsingServer();
+    if (expected) return;
+    if (checkOnly) {
       log("quitting with exit code 1");
+      removeCheckData();
       app.exit(1);
+      return;
     }
-  });
-  app.on("will-quit", (e) => {
-    if (exited) return;
-    e.preventDefault();
-    if (stopping) return;
-    stopping = true;
-    send({ type: "stop" });
-    setTimeout(() => child.kill(), 10_000).unref();
+    // Shown before the product window closes, so some window stays open.
+    show({ view: "blocked", reason: "server-stopped" });
+    productWin?.close();
   });
 
-  child.on("message", async (message: FromServer) => {
-    if (message.type === "log") log(message.line);
-    else if (message.type === "failed") {
-      log(`standalone failed: ${message.name}`);
-      child.kill();
-    } else {
+  function fail(why: string) {
+    log(why);
+    exitCode = 1;
+    app.quit();
+  }
+
+  /** Electron rejects loadURL with ERR_ABORTED when the page moves on within the app first. */
+  function loadFailed(e: unknown) {
+    if ((e as { code?: string }).code === "ERR_ABORTED") {
+      log("a window load was replaced by a navigation");
+      return;
+    }
+    // The URLs are fixed, so the message carries no query or value.
+    fail(`the window did not load: ${e instanceof Error ? e.message : e}`);
+  }
+
+  // Sessions exist only once the app is ready.
+  const shellSession = () => session.fromPartition("shell");
+  const product = () => session.fromPartition("aios");
+
+  function shellWindow(): BrowserWindow {
+    if (shellWin !== undefined && !shellWin.isDestroyed()) return shellWin;
+    const win = new BrowserWindow({
+      width: 560,
+      height: 440,
+      title: "AIOS",
+      webPreferences: {
+        session: shellSession(),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        preload: join(import.meta.dirname, "preload-shell.cjs"),
+      },
+    });
+    hardenWindow(win, SHELL_ORIGIN);
+    win.on("closed", () => {
+      if (shellWin === win) shellWin = undefined;
+    });
+    win.loadURL(`${SHELL_ORIGIN}/`).catch(loadFailed);
+    shellWin = win;
+    return win;
+  }
+
+  /** What the shell window shows, opening it when needed. */
+  function display(state: ShellState) {
+    shown = state;
+    log(
+      `shell: ${state.view}${state.view === "blocked" ? ` ${state.reason}` : ""}`,
+    );
+    const win = shellWindow();
+    win.webContents.send("shell:state-changed", state);
+    win.show();
+  }
+  const show = (state: ShellState) => {
+    if (!checkOnly) display(state);
+  };
+
+  async function openProduct() {
+    if (productWin !== undefined && !productWin.isDestroyed()) {
+      productWin.focus();
+      return;
+    }
+    const win = new BrowserWindow({
+      width: 1100,
+      height: 800,
+      webPreferences: {
+        session: product(),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        // window.aiosDesktop says "standalone", so the preload is for that mode only.
+        ...(mode() === "standalone" && {
+          preload: join(import.meta.dirname, "preload-app.cjs"),
+        }),
+      },
+    });
+    hardenWindow(win, APP_ORIGIN);
+    win.on("closed", () => {
+      if (productWin === win) productWin = undefined;
+    });
+    productWin = win;
+    shellWin?.close();
+    try {
+      await win.loadURL(`${APP_ORIGIN}/personal`);
+      log("window loaded");
+    } catch (e) {
+      loadFailed(e);
+    }
+  }
+
+  async function startServer(s: Secrets, dir: string) {
+    socket = socketName(process.platform, app.getPath("temp"));
+    const token = randomBytes(32).toString("base64url");
+    try {
+      await supervisor.start({
+        env: standaloneEnv(s, dir),
+        socketPath: socket.path,
+        launchToken: token,
+        account: { email: LOCAL_ACCOUNT_EMAIL, password: s.password },
+        webRoot: app.isPackaged
+          ? join(app.getAppPath(), "web")
+          : join(app.getAppPath(), "..", "web", "dist"),
+      });
       log("standalone ready");
       upstream = {
         kind: "socket",
-        socketPath,
+        socketPath: socket.path,
         token,
         origin: "http://localhost",
       };
-      const win = new BrowserWindow({
-        webPreferences: {
-          session: product,
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-        },
-      });
-      hardenWindow(win, APP_ORIGIN);
-      try {
-        await win.loadURL(`${APP_ORIGIN}/`);
-        log("window loaded");
-      } catch (e) {
-        // The URL is fixed, so the message carries no query or value.
-        log(`the window did not load: ${e instanceof Error ? e.message : e}`);
-        child.kill();
-      }
+      secrets = s;
+      // Never saved: each launch is a new session, so the personal space starts locked.
+      jar.clear();
+      await signInLocal(upstream, jar, s.password);
+    } catch (e) {
+      log(`standalone did not start: ${e instanceof Error ? e.message : e}`);
+      await supervisor.stop();
+      stopUsingServer();
+      if (checkOnly) fail("quitting with exit code 1");
+      else show({ view: "blocked", reason: "database" });
+      return;
     }
+    await openProduct();
+  }
+
+  /** Reads the secrets, decides by `planStart`, and starts the server or says why not. */
+  async function begin() {
+    show({ view: "starting" });
+    const vault: Vault = {
+      available: () => safeStorage.isEncryptionAvailable(),
+      seal: (text) => safeStorage.encryptString(text),
+      open: (sealed) => safeStorage.decryptString(sealed),
+    };
+    let plan: ReturnType<typeof planStart>;
+    try {
+      const available = vault.available();
+      plan = planStart({
+        dataExists: existsSync(dataDir),
+        secrets: available ? readSecrets(userData, vault) : "missing",
+        vaultAvailable: available,
+      });
+      // Written before the server makes the data folder: a crash between the two leaves secrets and no data.
+      if (plan.kind === "start" && plan.firstRun)
+        writeSecrets(userData, vault, plan.secrets);
+    } catch (e) {
+      log(`secure storage failed: ${e instanceof Error ? e.name : e}`);
+      plan = { kind: "blocked", reason: "storage-unavailable" };
+    }
+    if (plan.kind === "blocked") {
+      show({ view: "blocked", reason: plan.reason });
+      return;
+    }
+    if (plan.firstRun) log("standalone first run");
+    await startServer(plan.secrets, dataDir);
+  }
+
+  const serve = (channel: string, fn: () => unknown) =>
+    ipcMain.handle(channel, (e) => {
+      if (!mayCall(channel, e.senderFrame?.url ?? "", mode())) {
+        log(`refused IPC ${channel}`);
+        throw new Error("refused");
+      }
+      return fn();
+    });
+  serve("shell:state", () => shown);
+  serve("shell:choose-standalone", () => {
+    if (shown.view !== "choose") return;
+    settings = { ...settings, mode: "standalone" };
+    saveSettings(userData, settings);
+    void begin();
+  });
+  serve("shell:retry", () => {
+    if (shown.view === "blocked" && shown.reason === "server-stopped")
+      void begin();
   });
 
-  send({
-    type: "start",
-    options: {
-      env: {
-        PUBLIC_URL: "http://localhost",
-        PGLITE_DIR: join(dataDir, "db"),
-        BETTER_AUTH_SECRETS: `1:${secret("base64url")}`,
-        PERSONAL_KEY_PEPPER: secret("base64"),
-      },
-      socketPath,
-      launchToken: token,
-      account: account ?? {
-        email: "you@example.com",
-        password: secret("base64url"),
-      },
-      webRoot: app.isPackaged
-        ? join(app.getAppPath(), "web")
-        : join(app.getAppPath(), "..", "web", "dist"),
-    },
-  });
-});
+  function openSettings() {
+    const m = settings.mode;
+    display(m === undefined ? shown : { view: "settings", mode: m });
+  }
 
-app.on("window-all-closed", () => app.quit());
-process.on("SIGTERM", () => app.quit());
+  function focusSomething() {
+    const win = productWin ?? shellWin;
+    if (win === undefined || win.isDestroyed()) {
+      if (upstream !== undefined) void openProduct();
+      else if (!checkOnly) display(shown);
+      return;
+    }
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+
+  app.on("second-instance", () => {
+    log("a second copy was started; this one comes forward");
+    focusSomething();
+  });
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) focusSomething();
+  });
+  // On macOS the app, and so the server, outlives its windows.
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+
+  let stopped = false;
+  app.on("before-quit", (e) => {
+    if (stopped) return;
+    e.preventDefault();
+    supervisor.stop().then(() => {
+      stopped = true;
+      stopUsingServer();
+      removeCheckData();
+      app.exit(exitCode);
+    });
+  });
+  process.on("SIGTERM", () => app.quit());
+
+  app.whenReady().then(() => {
+    hardenSession(shellSession());
+    shellSession().protocol.handle("app", (request) => {
+      const url = new URL(request.url);
+      const file =
+        url.host === "shell" && Object.hasOwn(SHELL_FILES, url.pathname)
+          ? SHELL_FILES[url.pathname]
+          : undefined;
+      if (file === undefined) return new Response(null, { status: 404 });
+      return new Response(
+        readFileSync(join(import.meta.dirname, "shell", file)),
+        { headers: { "content-type": TYPES[extname(file)] ?? "" } },
+      );
+    });
+    hardenSession(product());
+    registerHandler(
+      product(),
+      () => upstream,
+      jar,
+      httpsSender(net, session.fromPartition("upstream"), jar),
+      async () => {
+        if (upstream !== undefined && secrets !== undefined)
+          await signInLocal(upstream, jar, secrets.password);
+      },
+    );
+
+    const settingsItem: MenuItemConstructorOptions = {
+      label: "Settings…",
+      accelerator: "CmdOrCtrl+,",
+      click: openSettings,
+    };
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        process.platform === "darwin"
+          ? {
+              role: "appMenu",
+              submenu: [
+                { role: "about" },
+                { type: "separator" },
+                settingsItem,
+                { type: "separator" },
+                { role: "hide" },
+                { role: "hideOthers" },
+                { role: "unhide" },
+                { type: "separator" },
+                { role: "quit" },
+              ],
+            }
+          : { label: "File", submenu: [settingsItem, { role: "quit" }] },
+        { role: "editMenu" },
+        { role: "viewMenu" },
+        { role: "windowMenu" },
+      ]),
+    );
+
+    if (checkOnly) {
+      // Secrets made in memory never meet a database from an earlier launch.
+      const dir = mkdtempSync(join(app.getPath("temp"), "aios-run-"));
+      removeCheckData = () => rmSync(dir, { recursive: true, force: true });
+      void startServer(newSecrets(), dir);
+    } else if (settings.mode === "standalone") void begin();
+    else display({ view: "choose" });
+  });
+}
