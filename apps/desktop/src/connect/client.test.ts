@@ -13,6 +13,7 @@ import {
   createFileStorage,
   launchLock,
   linkFromArgs,
+  linkShape,
   loadSession,
   openWhenReady,
   registerLinkScheme,
@@ -482,4 +483,36 @@ test("an https upstream opens only when ready, whatever the settings say", async
   expect(opens).toEqual([]);
   expect(await openWhenReady("standalone", "https", "ready", open)).toBe(true);
   expect(opens).toEqual(["open"]);
+});
+
+test("a link's shape for the log names what follows the path and never its value", () => {
+  expect(linkShape("aios:/auth/callback#token=SECRETVALUE")).toBe(
+    "aios:/auth/callback#token… (17 characters)",
+  );
+  // What a system that rewrote the link would show.
+  expect(linkShape("aios://auth/callback?token=SECRETVALUE")).toBe(
+    "aios://auth/callback?token… (17 characters)",
+  );
+  expect(linkShape("aios:/auth/callback")).toBe("aios:/auth/callback");
+  expect(linkShape("aios:/auth/callback#SECRETVALUE")).toBe(
+    "aios:/auth/callback#… (11 characters)",
+  );
+  expect(linkShape(`aios:/${"a".repeat(80)}#x=1`)).toBe(
+    `aios:/${"a".repeat(18)}#… (3 characters)`,
+  );
+  // A short value that ends in base64 padding is not taken for a name.
+  expect(linkShape("aios:/auth/callback#SECRET=")).toBe(
+    "aios:/auth/callback#… (7 characters)",
+  );
+  // A line break cannot start a forged log line.
+  expect(linkShape("aios:/a\n2026 forged line")).toBe(
+    "aios:/a?2026?forged?line",
+  );
+  for (const link of [
+    "aios:/auth/callback#token=SECRETVALUE",
+    "aios:/auth/callback#SECRETVALUE",
+    "aios:/auth/callback?state=SECRETVALUE&token=SECRETVALUE",
+    "aios:/auth/callback#SECRET=",
+  ])
+    expect(linkShape(link)).not.toContain("SECRET");
 });

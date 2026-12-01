@@ -108,6 +108,25 @@ export function linkFromArgs(argv: readonly string[]): string | undefined {
   return argv.find((a) => a.startsWith(DESKTOP_CALLBACK));
 }
 
+/**
+ * What a received link looks like, for the log: its start, and what kind of
+ * part follows, never that part's value. It shows whether the system handed
+ * the link over as the server wrote it.
+ */
+export function linkShape(url: string): string {
+  const cut = url.search(/[?#]/);
+  // Printable characters only: the link comes from outside, and a line break would forge a log line.
+  const start = (cut < 0 ? url : url.slice(0, cut))
+    .slice(0, 24)
+    .replace(/[^\x21-\x7e]/g, "?");
+  if (cut < 0) return start;
+  const rest = url.slice(cut);
+  // Only names the server is known to send: any other text before an "=" could be a value.
+  const name =
+    /^[?#](?:token|state|code|error)(?==)/.exec(rest)?.[0] ?? rest[0];
+  return `${start}${name}… (${rest.length - 1} characters)`;
+}
+
 /** This Mac's or PC's handler for aios: links is the installed app, never a development build. */
 export function registerLinkScheme(
   app: Pick<App, "isPackaged" | "setAsDefaultProtocolClient">,

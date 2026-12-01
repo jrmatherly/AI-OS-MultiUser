@@ -8,6 +8,13 @@ import {
 } from "@playwright/test";
 import { descendants, listening } from "../scripts/check-packaged.mjs";
 
+// On a developer's computer the app under test shows no window and stays out of the Dock, so a run does not
+// take the screen or the keyboard. CI keeps real windows. AIOS_TEST_BACKGROUND=0 shows them here too.
+export const BACKGROUND =
+  !process.env.CI && process.env.AIOS_TEST_BACKGROUND !== "0";
+// In the environment, so a second copy a test starts by hand gets it as well.
+process.env.AIOS_TEST_BACKGROUND = BACKGROUND ? "1" : "0";
+
 export const APP_DIR = join(import.meta.dirname, "..");
 export const PASSPHRASE = "violet harbour lantern 42";
 

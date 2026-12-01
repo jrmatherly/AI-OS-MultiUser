@@ -24,6 +24,7 @@ import {
 import {
   APP_DIR,
   appListeners,
+  BACKGROUND,
   h1,
   launch,
   openSettings,
@@ -355,9 +356,11 @@ test("quitting closes the database", async () => {
 test("a second copy focuses the first and exits", async () => {
   if (!app) throw new Error("the app is not running");
   const running = app;
-  await running.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0]?.minimize(),
-  );
+  // With the windows kept in the background nothing is shown, so only CI checks that the window comes back.
+  if (!BACKGROUND)
+    await running.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.minimize(),
+    );
   const state = () =>
     running.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows()[0];
@@ -367,7 +370,7 @@ test("a second copy focuses the first and exits", async () => {
         visible: w?.isVisible(),
       };
     });
-  await expect.poll(state).toMatchObject({ minimized: true });
+  if (!BACKGROUND) await expect.poll(state).toMatchObject({ minimized: true });
   const electronPath = createRequire(import.meta.url)("electron") as string;
   const second = spawn(electronPath, [APP_DIR, `--user-data-dir=${userData}`], {
     stdio: "ignore",
@@ -380,10 +383,11 @@ test("a second copy focuses the first and exits", async () => {
   expect(code).toBe(0);
   // Restored and shown. Whether it also takes the keyboard is macOS's call: it
   // refuses activation to an app that is not in front, which is the case under test.
-  await expect
-    .poll(state)
-    .toEqual({ url: "app://aios/", minimized: false, visible: true });
-  expect(logText()).toContain("a second copy was started");
+  if (!BACKGROUND)
+    await expect
+      .poll(state)
+      .toEqual({ url: "app://aios/", minimized: false, visible: true });
+  await expect.poll(logText).toContain("a second copy was started");
   expect(app.windows()).toHaveLength(1);
 });
 
