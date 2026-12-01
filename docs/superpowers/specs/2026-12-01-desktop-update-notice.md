@@ -1,6 +1,6 @@
 # Desktop app: telling a person an update is there
 
-**Status:** requirements and the owner's decisions, 2026-12-01. Not planned or built. A plan comes before any code.
+**Status:** requirements and the owner's decisions, 2026-12-01. Planned in `docs/superpowers/plans/2026-12-01-desktop-update-notice.md`. Not built.
 
 **Why this exists.** The first real update (0.1.0 to 0.1.1, 2026-12-01) worked, and showed two gaps (`deploy/DESKTOP.md`, "Updates"):
 
@@ -22,7 +22,9 @@
 | Whether the window opens again by itself | **Once per version.** It opens on the first launch that finds a given version. After it is closed, only the indicator remains for that version. |
 | Where the release notes come from | **A changelog file in this repository**, reviewed in the pull request. The release workflow copies a version's notes into the GitHub release, and the app shows that text. |
 
-## Assumed, not yet confirmed by the owner
+## Confirmed by the owner (2026-12-01)
+
+Shown to the owner as a list of six assumptions with the question of what to build first. The owner answered "Update notice first" and changed none of them.
 
 - **An update found while the app is already running** (the 24-hour check) turns the indicator on and opens no window.
 - **Windows**, where an unsigned build cannot install an update: the same window and indicator, with "Open the release page" in place of "Restart and install".
@@ -34,7 +36,9 @@
 ## Also to carry into the plan
 
 - **Log lines for the silent states**: a check that finds nothing, an update found, a download started. Then a miss and a stall no longer look alike.
-- **Release notes are untrusted text.** They are shown as text, never as markup the window would run, even though they come from this project's own release.
+- **Release notes are untrusted text.** They are shown as text, never as markup the window would run, even though they come from this project's own release. The plan draws headings, list items and bold from them, as Sparkle does in the owner's Grant Matcher app, which the owner pointed to on 2026-12-01; links, images and everything else stay characters.
+- **How the text reaches the app** (the plan's choice, 2026-12-01): the workflow puts the version's notes into the update feed file (`latest-mac.yml`, `latest.yml`) as well as the release page, and the app reads the feed. Editing the release page afterwards does not change what an app shows.
+- **The release-page link is wrong today**: it names the tag `v<version>`, and the tags are `desktop-v<version>` (checked with `gh api` on 2026-12-01: 404 against the release). The plan fixes it.
 - **A release with no notes** must still show a usable window, and the release workflow should refuse a tag whose version has no changelog entry.
 - **The app icon.** The About box and the Dock show Electron's default icon. The Dock badge sits on that icon, so the icon is chosen first. Chosen by the owner on 2026-12-01 after five rounds of options: a brain with an AI spark at its centre, inside two crossing orbits that carry three points for organization, team and personal knowledge (`apps/desktop/build/icon.svg`).
 - **Not run in phase 3, still open:** an update offered from a feed whose build another developer signed, or nobody, must be refused.
