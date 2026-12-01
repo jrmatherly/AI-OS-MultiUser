@@ -193,6 +193,12 @@ forEachServerEngine("the connector's read tools", (get) => {
     expect(r.text).toBe("Not found.");
   });
 
+  it("read_note on an organization note without the organization scope is not found", async () => {
+    const r = await callTool(get(), bobTeam, "read_note", { id: orgNote });
+    expect(r.isError).toBe(true);
+    expect(r.text).toBe("Not found.");
+  });
+
   it("read_note pages a long note", async () => {
     type Page = {
       body: string;
@@ -304,6 +310,54 @@ forEachServerEngine("the connector's read tools", (get) => {
     const r = await callTool(get(), bobTeam, "search_notes", {
       query: "zephyr",
     });
+    expect(r.isError).toBe(false);
+    expect(r.structured).toEqual({ hits: [] });
+  });
+
+  it("search_notes with only the team scope finds a team note that organization notes outrank", async () => {
+    const { deps, users, teams } = get();
+    const note = (
+      user: TestUser,
+      target: Parameters<typeof createNote>[2],
+      body: string,
+    ) =>
+      withUser(deps.db, user.id, (trx) =>
+        createNote(trx, user.actor, target, {
+          path: `${randomUUID()}.md`,
+          title: "rank",
+          body,
+        }),
+      );
+    for (let i = 0; i < 3; i++) {
+      await note(users.alice, { scope: "org" }, "ocelotrank ocelotrank");
+    }
+    const t2 = await note(
+      users.bob,
+      { scope: "team", teamId: teams.t2 },
+      "ocelotrank",
+    );
+    const r = await callTool(get(), bobTeam, "search_notes", {
+      query: "ocelotrank",
+      limit: 2,
+    });
+    expect(r.isError).toBe(false);
+    expect((r.structured as { hits: { id: string }[] }).hits).toMatchObject([
+      { id: t2.id },
+    ]);
+  });
+
+  it("search_notes with only the organization scope returns no team hits", async () => {
+    const r = await callTool(get(), aliceOrg, "search_notes", {
+      query: "quokka",
+    });
+    expect(r.isError).toBe(false);
+    expect(r.structured).toEqual({ hits: [] });
+  });
+
+  it("search_notes with no read scope returns no hits", async () => {
+    const kit = get();
+    const neither = await tokenFor(kit, kit.users.alice, ["offline_access"]);
+    const r = await callTool(kit, neither, "search_notes", { query: "quokka" });
     expect(r.isError).toBe(false);
     expect(r.structured).toEqual({ hits: [] });
   });

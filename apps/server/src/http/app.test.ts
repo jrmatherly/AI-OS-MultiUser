@@ -307,16 +307,18 @@ forEachServerEngine("http app", (get) => {
       },
     );
     expect(changed.status).toBe(200);
-    // Same cookie: the cached session still says the flag is set.
-    expect((await kit.request(held, "GET", "/api/test/later")).status).toBe(
+    // The change replaced the session. The new cookie's cached session still
+    // says the flag is set.
+    const freed = { headers: cookieOf(changed) };
+    expect((await kit.request(freed, "GET", "/api/test/later")).status).toBe(
       200,
     );
     // A member, no longer held, is told the admin route is not there.
-    expect((await kit.request(held, "GET", "/api/admin/invites")).status).toBe(
+    expect((await kit.request(freed, "GET", "/api/admin/invites")).status).toBe(
       404,
     );
     expect(
-      await (await kit.request(held, "GET", "/api/me")).json(),
+      await (await kit.request(freed, "GET", "/api/me")).json(),
     ).toMatchObject({ mustChangePassword: false });
   });
 
@@ -833,6 +835,30 @@ forEachServerEngine("http app", (get) => {
     ).resolves.toMatchObject({ status: true });
   });
 
+  it("a password change ends the user's other sessions even when the client asks to keep them, and keeps the caller signed in", async () => {
+    const kit = get();
+    const ivy = await newMember(kit, "ivy");
+    const other = await signIn(kit, ivy.email, ivy.password);
+    const sessionOf = (headers: Headers) =>
+      kit.auth.api.getSession({
+        headers,
+        query: { disableCookieCache: true },
+      });
+    expect(await sessionOf(other)).not.toBeNull();
+    const r = await kit.request(ivy, "POST", "/api/auth/change-password", {
+      currentPassword: ivy.password,
+      newPassword: "ivy-password-2",
+      revokeOtherSessions: false,
+    });
+    expect(r.status).toBe(200);
+    expect(await sessionOf(other)).toBeNull();
+    const replaced = cookieOf(r);
+    expect((await sessionOf(replaced))?.user.id).toBe(ivy.id);
+    expect(
+      (await kit.request({ headers: replaced }, "GET", "/api/me")).status,
+    ).toBe(200);
+  });
+
   it("main.ts's Better Auth drops keys from main.ts's unlock store", async () => {
     const kit = get();
     const deps = buildDeps(kit.deps.config, kit.deps.db, () => {});
@@ -846,12 +872,12 @@ forEachServerEngine("http app", (get) => {
         userId: gus.id,
       };
       deps.unlock.set(caller, Buffer.alloc(32, 1));
-      // Kept sessions, so only the key bus can drop the key.
+      // The store is in memory: only the key bus can drop the key, by user
+      // and again as the change ends the session.
       await deps.auth.api.changePassword({
         body: {
           currentPassword: gus.password,
           newPassword: "gus-password-2",
-          revokeOtherSessions: false,
         },
         headers: gus.headers,
       });

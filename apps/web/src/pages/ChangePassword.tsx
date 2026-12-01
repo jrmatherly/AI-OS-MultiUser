@@ -17,6 +17,7 @@ export function ChangePassword() {
       await post("/api/auth/change-password", {
         currentPassword: form.get("currentPassword"),
         newPassword: form.get("newPassword"),
+        revokeOtherSessions: true,
       });
       navigate("/");
     } catch (err) {

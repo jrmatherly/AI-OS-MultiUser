@@ -151,6 +151,29 @@ forEachServerEngine("the /mcp route", (kit) => {
     });
   });
 
+  it("a demoted editor's unexpired token can no longer create an organization note", async () => {
+    const m = await newMember(kit(), "editor");
+    const { accessToken } = await connect(kit(), testClient(kit()), m, [
+      ...READ,
+      "notes:write",
+    ]);
+    const create = (path: string) =>
+      callTool(kit(), accessToken, "create_note", {
+        scope: "org",
+        path,
+        title: "Title",
+        body: "text",
+      });
+    expect((await create("before-demotion.md")).isError).toBe(false);
+    await kit().auth.api.updateMemberRole({
+      body: { memberId: m.memberId, role: "member" },
+      headers: kit().users.admin.headers,
+    });
+    const r = await create("after-demotion.md");
+    expect(r.isError).toBe(true);
+    expect(r.text).toBe("You may read this note but not change it.");
+  });
+
   it("a foreign origin is refused and none is allowed", async () => {
     const token = await tokenFor(kit(), kit().users.alice);
     const call = (headers: Record<string, string>) =>
@@ -237,5 +260,15 @@ forEachServerEngine("the /mcp route", (kit) => {
     expect(r.headers.get("retry-after")).toBe("60");
     kit().clock.advance(60_000);
     expect((await whoami(kit(), token)).status).toBe(200);
+  });
+
+  it("a second user is served while the first is at the limit", async () => {
+    const first = await tokenFor(kit(), await newMember(kit(), "member"));
+    const second = await tokenFor(kit(), await newMember(kit(), "member"));
+    for (let i = 0; i < 120; i++) await whoami(kit(), first);
+    expect(
+      (await postMcp(kit(), first, toolCall(1, "whoami", {}))).status,
+    ).toBe(429);
+    expect((await whoami(kit(), second)).status).toBe(200);
   });
 });

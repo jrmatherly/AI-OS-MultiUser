@@ -73,9 +73,6 @@ if (outStat && readdirSync(out).length > 0) {
   }
 }
 
-const { version } = JSON.parse(
-  readFileSync(join(import.meta.dirname, "package.json"), "utf8"),
-);
 const description = `The AIOS skills, and the notes server at ${mcp}.`;
 const write = (path, value) =>
   writeFileSync(join(out, path), `${JSON.stringify(value, null, 2)}\n`);
@@ -83,10 +80,12 @@ const write = (path, value) =>
 mkdirSync(join(out, ".claude-plugin"), { recursive: true });
 write(".claude-plugin/marketplace.json", {
   name: `${name}-marketplace`,
+  description,
   owner: { name },
   plugins: [{ name, source: "./", description }],
 });
-write(".claude-plugin/plugin.json", { name, version, description });
+// No version: a pinned one would keep installed copies from updating until someone raised it.
+write(".claude-plugin/plugin.json", { name, description, author: { name } });
 write(".mcp.json", { mcpServers: { [name]: { type: "http", url: mcp } } });
 for (const skill of SKILL_NAMES) {
   rmSync(join(out, "skills", skill), { recursive: true, force: true });

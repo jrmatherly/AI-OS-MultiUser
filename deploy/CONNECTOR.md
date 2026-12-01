@@ -153,15 +153,13 @@ pnpm --filter @aios/skills plugin --url <PUBLIC_URL> --out <new folder> [--name 
 
 - The folder holds `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json` with the server at `<PUBLIC_URL>/mcp`, and `skills/` with six skills (run here, for `https://aios.localhost:9443`).
 - It refuses a folder that is not empty, unless the generator made it (from the tests).
-- The plugin's version is the version in `packages/skills/package.json`. Claude Code gives people a plugin's update only when that version changes (from the vendor, https://code.claude.com/docs/en/plugins-reference). Raise the version in `packages/skills/package.json` whenever a skill changes.
+- The plugin carries no version. Claude Code pins an installed copy of a plugin to the version its manifest sets until that version changes, so a version nobody raised would keep a marketplace in a git repository from ever updating (from the vendor, https://code.claude.com/docs/en/plugins/loading). Without one, such a marketplace takes its version from the commit, and updates when the commit changes (from the vendor, same page). A folder added by its path is read again at every session start, whatever its version (from the vendor, same page). After a skill changes, generate the folder again. People who added a git repository then run `/plugin marketplace update aios-marketplace` in a session, or `claude plugin update aios@aios-marketplace` in a shell (from the vendor, https://code.claude.com/docs/en/plugins/host-marketplace). Claude Code 2.1.332 also lists `claude plugin marketplace update` in its help. Neither update path was run here.
 
-Run with Claude Code: `claude plugin marketplace add <folder>` and `claude plugin install aios@aios-marketplace` installed it, and a session offered the six skills as `aios:<name>`. `/aios:audit` ran and declined to score an empty folder. `claude plugin validate` warns that the plugin names no author and the marketplace has no description.
-
-One choice is still open for the owner. The plugin's version can follow the skills package, as it does now, or carry its own number.
+Run with Claude Code, on the plugin as it was then generated, with a version of `0.1.0`: `claude plugin marketplace add <folder>` and `claude plugin install aios@aios-marketplace` installed it, and a session offered the six skills as `aios:<name>`. `/aios:audit` ran and declined to score an empty folder. The plugin now names an author and its marketplace has a description (from the tests).
 
 ## Codex and VS Code
 
-Both run on the person's computer. Neither has been run against this server.
+Both run on the person's computer. Codex has signed in to this server and has not called a tool. VS Code has not been run against it.
 
 **Codex.** Add the server, then sign in (from the vendor, https://learn.chatgpt.com/docs/extend/mcp?surface=cli):
 
@@ -170,7 +168,9 @@ codex mcp add aios --url <PUBLIC_URL>/mcp
 codex mcp login aios
 ```
 
-Codex uses a metadata document when the server supports one, which this server does (run here: discovery answers `client_id_metadata_document_supported: true`). Its documents are on `chatgpt.com`: `https://chatgpt.com/oauth/codex/client.json`, or a per-server one under `https://chatgpt.com/oauth/codex/` (from the vendor, same page). So add `chatgpt.com` to `AUTH_OAUTH_CLIENT_HOSTS`, for example `AUTH_OAUTH_CLIENT_HOSTS=claude.ai,chatgpt.com`. The `client_id` Codex sends here has not been recorded.
+Codex uses a metadata document when the server supports one, which this server does (run here: discovery answers `client_id_metadata_document_supported: true`). Its documents are on `chatgpt.com`, so add `chatgpt.com` to `AUTH_OAUTH_CLIENT_HOSTS`, for example `AUTH_OAUTH_CLIENT_HOSTS=claude.ai,chatgpt.com`. On a terminal with no browser, `codex mcp login aios --no-browser` prints the address and takes the redirect pasted back.
+
+Run on 2026-11-30 with Codex 0.172.0 in a container beside the scratch stack, with that setting: `codex mcp login aios --no-browser` sent the client id `https://chatgpt.com/oauth/codex/client.json` and a redirect to `http://127.0.0.1:<port>/callback`. The consent page named it "Codex", identifying itself as chatgpt.com. After a member approved, Codex printed "Successfully logged in to MCP server 'aios'", and the audit log recorded the consent and the connection. Codex needed no OpenAI sign-in for this. No tool call was made: a session needs one. On a local stack Codex also has to trust Caddy's certificate authority, which the container did through the system's certificate store.
 
 **VS Code.** Add the server to `.vscode/mcp.json` in a workspace (from the vendor, https://code.visualstudio.com/docs/agents/reference/mcp-configuration):
 
@@ -185,11 +185,11 @@ Codex uses a metadata document when the server supports one, which this server d
 }
 ```
 
-VS Code's pages do not say whether it uses a metadata document, or on which host. Try a connection: the refusal page names the host to add to `AUTH_OAUTH_CLIENT_HOSTS`. The same page documents an `oauth` object with a `clientId`, for a pre-registered client. VS Code's redirect address is not documented there, so a pre-registered entry for it cannot be written yet.
+VS Code's pages name two ways to get a client id: dynamic registration, which this server does not offer, and a pre-registered client (from the vendor, https://code.visualstudio.com/api/extension-guides/ai/mcp). A pre-registered client is given as `oauth.clientId` in `mcp.json` (from the vendor, the configuration page above). Neither page mentions metadata documents (read 2026-11-30). So VS Code most likely needs a pre-registered client (inferred). Its redirect addresses are `http://127.0.0.1:33418` and `https://vscode.dev/redirect` (from the vendor, https://code.visualstudio.com/api/extension-guides/ai/mcp, read 2026-11-30 through a summarizing reader, so check the page before relying on them). An entry would be `AUTH_OAUTH_CLIENTS='[{"id":"vscode","name":"VS Code","redirectUris":["http://127.0.0.1:33418","https://vscode.dev/redirect"]}]'`, with `"oauth": { "clientId": "vscode" }` beside the server's `url`. Not run here: VS Code signs in through its window, which a container does not have.
 
 ## Cursor
 
-Cursor's documentation now redirects to `https://docs.grok.com/build/agents-window/mcp`. That page documents a typed-in client id, and does not mention metadata documents (from the vendor, read 2026-11-30). So Cursor needs a pre-registered client. Not run here.
+Cursor's documentation now redirects to `https://docs.grok.com/build/agents-window/mcp`, a page about Grok Build. That page documents a typed-in client id, and does not mention metadata documents (from the vendor, read 2026-11-30). So Cursor needs a pre-registered client. Whether the Cursor desktop app still behaves as that page says is not confirmed. Not run here.
 
 Add it to `deploy/.env` with Cursor's desktop redirect, then run `./deploy/up.sh`:
 

@@ -306,8 +306,11 @@ export function registerTools(
     `Organization and team notes that match the query, best first: at most 50 hits. ${UNTRUSTED_NOTE}`,
     searchInput,
     async ({ query, limit }) => {
+      const scopes = (["org", "team"] as const).filter((s) =>
+        (actor.scopes ?? []).includes(READ_SCOPE[s]),
+      );
       const hits = await asUser((trx) =>
-        searchShared(trx, actor, query, limit),
+        searchShared(trx, actor, query, limit, scopes),
       );
       return {
         hits: hits.filter((h) => canRead(actor, targetOf(h))),

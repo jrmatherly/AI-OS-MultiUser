@@ -595,11 +595,11 @@ forEachServerEngine("personal passphrase, rotation and recovery", (get) => {
     const { temporaryPassword } = (await reset.json()) as {
       temporaryPassword: string;
     };
-    const taken = {
+    const signedIn = {
       headers: await signIn(kit, s.user.email, temporaryPassword),
     };
     const changed = await kit.request(
-      taken,
+      signedIn,
       "POST",
       "/api/auth/change-password",
       {
@@ -608,6 +608,15 @@ forEachServerEngine("personal passphrase, rotation and recovery", (get) => {
       },
     );
     expect(changed.status).toBe(200);
+    // The change replaced the session.
+    const taken = {
+      headers: new Headers({
+        cookie: changed.headers
+          .getSetCookie()
+          .map((c) => c.split(";")[0])
+          .join("; "),
+      }),
+    };
     for (let i = 0; i < 8; i++) {
       const r = await useCode(kit, taken, String(i), randomBytes(32));
       expect(r.status).toBe(401);

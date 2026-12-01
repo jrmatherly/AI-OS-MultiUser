@@ -384,7 +384,7 @@ Run on 2026-11-30 by an agent driving Claude Code 2.1.332 in a container beside 
 Not run yet:
 
 - Claude Code outside a container, on a Mac, and sign-in from the `/mcp` menu in an interactive session.
-- Step 6: Codex, VS Code and Cursor. `CONNECTOR.md` gives their set-up from the vendors' pages only. VS Code's metadata host is unknown.
+- Step 6, in part. Codex 0.172.0 in a container signed in on 2026-11-30 with `chatgpt.com` added to `AUTH_OAUTH_CLIENT_HOSTS`: its client id was `https://chatgpt.com/oauth/codex/client.json`, the consent page named it "Codex", and it reported a successful login. It called no tool, since a Codex session needs an OpenAI sign-in. VS Code and Cursor were not run. Their set-up in `CONNECTOR.md` is from the vendors' pages only, and both appear to need a pre-registered client.
 - Any hosted client, a public certificate, and a second replica.
 
 ## Left to the builder
