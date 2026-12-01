@@ -1,4 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -6,6 +12,7 @@ import {
   type ElectronApplication,
   _electron as electron,
   expect,
+  type Page,
   test,
 } from "@playwright/test";
 import {
@@ -62,6 +69,30 @@ const shells = () =>
   running()
     .windows()
     .filter((w) => w.url().startsWith("app://shell/"));
+
+/** The shell window that shows the update view. Another shell window ("Starting AIOS") can still be closing beside it. */
+async function updateWindow(): Promise<Page> {
+  let found: Page | undefined;
+  await expect
+    .poll(
+      async () => {
+        for (const w of shells())
+          if (
+            await h1(w, "Update available")
+              .isVisible()
+              .catch(() => false)
+          )
+            found = w;
+        return found !== undefined;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  return found as Page;
+}
+
+/** How often the log has `line`: the log outlives a launch, so a line from an earlier one proves nothing. */
+const times = (line: string) => logText().split(line).length - 1;
 
 /** What the updater would say after a later check or a finished download. */
 const say = (event: string, version: string, notes = "") =>
@@ -136,7 +167,7 @@ test("the open window follows the download: the button works once the update is 
 });
 
 test("Not now closes it, and it stays closed when a later check finds another version", async () => {
-  const shell = await windowAt(running(), "app://shell");
+  const shell = await updateWindow();
   await shell.getByRole("button", { name: "Not now" }).click();
   await expect.poll(() => shells().length).toBe(0);
   await windowAt(running(), "app://aios");
@@ -245,6 +276,25 @@ test("the menu item opens the same window again, notes included", async () => {
   ).toContainText("One");
 });
 
+test("Not now with the notes window closed brings the notes back, not a stale page", async () => {
+  await running().evaluate(({ BrowserWindow }) => {
+    for (const w of BrowserWindow.getAllWindows())
+      if (w.webContents.getURL().startsWith("app://aios/")) w.close();
+  });
+  await expect
+    .poll(
+      () =>
+        running()
+          .windows()
+          .filter((w) => w.url().startsWith("app://aios/")).length,
+    )
+    .toBe(0);
+  const shell = await windowAt(running(), "app://shell");
+  await shell.getByRole("button", { name: "Not now" }).click();
+  await windowAt(running(), "app://aios");
+  await expect.poll(() => shells().length).toBe(0);
+});
+
 test("with no update there is no menu item, no badge and no mark", async () => {
   await quit();
   await launchWith({ plan: "auto" });
@@ -260,4 +310,35 @@ test("the dot for the Windows taskbar is in the build", () => {
   expect(existsSync(join(APP_DIR, "dist", "shell", "update-dot.png"))).toBe(
     true,
   );
+});
+
+test("after an install that did not work, the next launch says so once", async () => {
+  await quit();
+  writeFileSync(
+    join(userData, "settings.json"),
+    JSON.stringify({
+      ...settings(),
+      updateShown: "9.9.9",
+      updateFailed: "9.9.9",
+    }),
+  );
+  await launchWith({ plan: "auto", version: "9.9.9", notes: NOTES });
+  const shell = await updateWindow();
+  await expect(shell.getByRole("alert")).toHaveText(
+    "Version 9.9.9 did not install the last time. The log says why.",
+  );
+  await expect(
+    shell.getByRole("button", { name: "Restart and install" }),
+  ).toBeEnabled();
+  expect(settings().updateFailed).toBeUndefined();
+
+  // Said once: the launch after that opens nothing for the same version.
+  await quit();
+  const before = times("update window: not opened for 9.9.9: already shown");
+  await launchWith({ plan: "auto", version: "9.9.9", notes: NOTES });
+  await expect
+    .poll(() => times("update window: not opened for 9.9.9: already shown"), {
+      timeout: 60_000,
+    })
+    .toBe(before + 1);
 });

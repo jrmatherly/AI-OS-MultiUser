@@ -472,6 +472,14 @@ function render(state: ShellState) {
     );
   } else if (state.view === "update") {
     heading = "Update available";
+    if (state.installFailed)
+      parts.push(
+        el(
+          "p",
+          `Version ${state.update.version} did not install the last time. The log says why.`,
+          { role: "alert" },
+        ),
+      );
     parts.push(
       ...updateParts(state.update),
       " ",

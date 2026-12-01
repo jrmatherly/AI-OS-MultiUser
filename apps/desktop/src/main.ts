@@ -201,6 +201,8 @@ function main() {
   // The update window waits here until the notes window is open, so it never replaces first run or a sign-in.
   let updateWanted = false;
   let updateDecided: string | undefined;
+  // The version an install was refused for before this launch. Said once, in the update window.
+  const updateFailed = settings.updateFailed;
   // On from the first update found until the app quits: an installed update restarts it.
   let indicating = false;
   // Connect mode: the chosen server, its sign-in, and the browser's deadline.
@@ -356,6 +358,14 @@ function main() {
     return win;
   }
 
+  /** Forgotten before it closes, so nothing in between can be sent to a window that is going away. */
+  function closeShell() {
+    const win = shellWin;
+    shellWin = undefined;
+    displayed = status;
+    win?.close();
+  }
+
   /** Shows `state` in the shell window, opening it when needed. */
   function display(state: ShellState) {
     displayed = state;
@@ -437,7 +447,7 @@ function main() {
       win.webContents.on("did-navigate-in-page", toSignIn);
     }
     productWin = win;
-    if (displayed.view !== "update") shellWin?.close();
+    if (displayed.view !== "update") closeShell();
     try {
       await win.loadURL(`${APP_ORIGIN}/personal`);
       log("window loaded");
@@ -647,6 +657,7 @@ function main() {
     view: "update",
     update,
     blocks: notesBlocks(update.notes),
+    installFailed: update.version === updateFailed,
   });
 
   /** The update window, with the state as it is now: one that waited may meet an update that became ready meanwhile. */
@@ -656,8 +667,13 @@ function main() {
     updateWanted = false;
     display(updateView(update));
     log(`update window: opened ${update.version}`);
-    if (settings.updateShown === update.version) return;
-    settings = { ...settings, updateShown: update.version };
+    if (
+      settings.updateShown === update.version &&
+      settings.updateFailed === undefined
+    )
+      return;
+    const { updateFailed: _, ...rest } = settings;
+    settings = { ...rest, updateShown: update.version };
     try {
       saveSettings(userData, settings);
     } catch (e) {
@@ -675,7 +691,14 @@ function main() {
     }
     if (updateDecided === update.version) return;
     updateDecided = update.version;
-    if (!opensByItself(foundAtLaunch, update.version, settings.updateShown)) {
+    if (
+      !opensByItself(
+        foundAtLaunch,
+        update.version,
+        settings.updateShown,
+        updateFailed,
+      )
+    ) {
       log(
         `update window: not opened for ${update.version}: ${foundAtLaunch ? "already shown" : "found by a later check"}`,
       );
@@ -1048,9 +1071,16 @@ function main() {
   serve("shell:back", () => {
     if (displayed.view !== "settings" && displayed.view !== "update") return;
     if (productWin !== undefined && !productWin.isDestroyed()) {
-      shellWin?.close();
+      closeShell();
       if (!background) productWin.focus();
-    } else display(status);
+    } else if (upstream !== undefined)
+      // The notes window was closed while the server runs: bring it back, as the Dock icon does. It opens before
+      // the shell closes, so some window is always open.
+      void openProduct().then((opened) => {
+        if (opened) closeShell();
+        else display(status);
+      });
+    else display(status);
   });
   serve("app:take-backup-key", takeBackupKey);
   serve("app:backup-key-seen", backupKeySeen);
@@ -1185,6 +1215,18 @@ function main() {
         onChange: onUpdate,
         // The server is stopped: start again on this version rather than sit with nothing running.
         installFailed: () => {
+          // The next launch opens the update window to say so: otherwise the person only sees the app come back.
+          const version = updates?.state()?.version;
+          if (version !== undefined)
+            try {
+              settings = { ...settings, updateFailed: version };
+              saveSettings(userData, settings);
+            } catch (e) {
+              const err = e as NodeJS.ErrnoException;
+              log(
+                `the failed install could not be noted: ${err.code ?? err.name}`,
+              );
+            }
           app.relaunch();
           app.exit(0);
         },

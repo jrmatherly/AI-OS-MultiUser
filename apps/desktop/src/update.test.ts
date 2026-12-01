@@ -251,6 +251,12 @@ test("the window opens by itself only for a version found at launch and not yet 
   expect(opensByItself(false, "0.1.3", undefined)).toBe(false);
 });
 
+test("the window opens again for a version whose install did not work, at launch only", () => {
+  expect(opensByItself(true, "0.1.3", "0.1.3", "0.1.3")).toBe(true);
+  expect(opensByItself(true, "0.1.3", "0.1.3", "0.1.2")).toBe(false);
+  expect(opensByItself(false, "0.1.3", "0.1.3", "0.1.3")).toBe(false);
+});
+
 test("on the auto plan an update is known as downloading before it is ready, with its notes", () => {
   const { u, states } = start("auto");
   u.emit("update-available", { version: "0.1.3", releaseNotes: "- One" });

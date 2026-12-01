@@ -54,13 +54,14 @@ export function notesBlocks(notes: string): NoteBlock[] {
     });
 }
 
-/** True for a version first seen by the check made at launch, and not the one already shown. */
+/** True for a version first seen by the check made at launch, when it was not shown yet or its install did not work. */
 export function opensByItself(
   foundAtLaunch: boolean,
   version: string,
   shown: string | undefined,
+  failed?: string,
 ): boolean {
-  return foundAtLaunch && version !== shown;
+  return foundAtLaunch && (version !== shown || version === failed);
 }
 
 export const UPDATE_MENU_LABEL = "Update Available…";

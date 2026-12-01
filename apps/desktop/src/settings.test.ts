@@ -101,3 +101,9 @@ test("updateShown is kept when it is a string and dropped when it is not", () =>
   writeFileSync(join(dropped, "settings.json"), '{"updateShown":7}');
   expect(loadSettings(dropped).updateShown).toBeUndefined();
 });
+
+test("updateFailed is kept when it is a string", () => {
+  const dir = fresh();
+  writeFileSync(join(dir, "settings.json"), '{"updateFailed":"0.1.3"}');
+  expect(loadSettings(dir).updateFailed).toBe("0.1.3");
+});

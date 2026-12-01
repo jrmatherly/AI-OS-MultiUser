@@ -10,6 +10,8 @@ export type Settings = {
   lastBackupAt?: string;
   /** The version whose update window was last shown. */
   updateShown?: string;
+  /** The version whose install did not work, until the next launch has said so. */
+  updateFailed?: string;
 };
 
 const defaults = (): Settings => ({
@@ -42,6 +44,7 @@ function parse(v: unknown): Settings {
     ...text("backupDir"),
     ...text("lastBackupAt"),
     ...text("updateShown"),
+    ...text("updateFailed"),
   };
 }
 

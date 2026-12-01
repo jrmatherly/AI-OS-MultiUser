@@ -62,7 +62,13 @@ export type ShellState =
       server: string | null;
       update?: UpdateState;
     }
-  | { view: "update"; update: UpdateState; blocks: NoteBlock[] }
+  | {
+      view: "update";
+      update: UpdateState;
+      blocks: NoteBlock[];
+      /** The last try to install this version did not work. */
+      installFailed: boolean;
+    }
   | { view: "backup-key"; key: string; then: "backup" | "folder" }
   | { view: "connect-address"; error?: string }
   | { view: "signed-out"; server: string; waiting: boolean; error?: string };
