@@ -33,11 +33,11 @@
 
 ## Not in this plan
 
-- **The tamper check** (an update signed by another developer, or nobody, must be refused). The spec carries it as open. It needs a local feed and a second signed identity, changes no code here, and stays "not run" in `deploy/DESKTOP.md`. The owner decides when it runs.
+- **An update signed by another developer.** Task 6 offers an update that nobody signed. A second Developer ID does not exist on this Mac, and a self-signed one would need a throwaway keychain in the search list. That half of the tamper check stays "not run".
 - **Links, tables, code and images** in the notes. Headings, list items and bold are drawn, as Sparkle draws them in the owner's Grant Matcher app (`~/dev/Research-Grant-Finder-Agent`, `docs/superpowers/specs/2026-11-24-first-use-polish/0.3.3-updates.md`, read on 2026-12-01). Anything else shows as its characters.
 - **"Skip This Version"**, which Sparkle's window has. The owner's decision is once per version with an indicator, which needs no skip.
-- **The real run.** The notice can be seen for real only when an installed build that has it meets a later release. The first release after this merges carries the notice; the release after that shows it. Task 6 records this as "not run".
-- **A rehearsal script.** Grant Matcher has `macos/rehearse-update.sh`, which updates a throwaway signed build from a local feed and has a `--bad-signature` mode. The same idea here would run both the real update and the tamper check without a release. It needs a Developer ID on this Mac, where the standing rule is never to run `package:signed`, so it is the owner's call and a follow-up.
+- **The notice on a published release.** That needs an installed build that has the notice and a later release: 0.1.2 carries it, and the release after shows it. Task 6's rehearsal stands in for it before anything ships, and Task 7 records the published run as "not run".
+- **Windows in the rehearsal.** It runs on this Mac only.
 - **A feed with no notes.** When `latest*.yml` carries none, electron-updater hands over the release page's body as HTML (read here: `computeReleaseNotes` in `GitHubProvider.js`), and the window would show its tags as characters. Task 5 makes the workflow refuse such a release, so this plan does nothing more about it.
 
 ## Checked before the plan was reviewed (2026-12-01)
@@ -438,7 +438,7 @@ test("the update file for the Windows overlay is in the build", () => {
 - [ ] **Step 3: Draw and render the dot** — `node apps/desktop/scripts/icon.mjs update-dot`, then read `update-dot.png` as an image and check it is a filled circle on a clear background. `git status --short apps/desktop/build` must show `icon.png` unchanged.
 - [ ] **Step 4: Implement** `showIndicator()` and the title handlers.
 - [ ] **Step 5: Run** `pnpm --filter @aios/desktop e2e` (the whole desktop browser suite: the title handler touches every window) and `pnpm --filter @aios/desktop typecheck && pnpm lint` — Expected: PASS.
-- [ ] **Step 6: Look at it** — `AIOS_TEST_BACKGROUND=0 AIOS_TEST_UPDATE='{"plan":"notice","version":"9.9.9","notes":"- A line"}' pnpm --filter @aios/desktop exec electron . --user-data-dir=<a scratchpad folder>`: the window, the badge on the Dock icon, the menu item and the title are as described. Say in the report what was seen. The Windows overlay is not run by a person: record it as "not run" in Task 6.
+- [ ] **Step 6: Look at it** — `AIOS_TEST_BACKGROUND=0 AIOS_TEST_UPDATE='{"plan":"notice","version":"9.9.9","notes":"- A line"}' pnpm --filter @aios/desktop exec electron . --user-data-dir=<a scratchpad folder>`: the window, the badge on the Dock icon, the menu item and the title are as described. Say in the report what was seen. The Windows overlay is not run by a person: record it as "not run" in Task 7.
 - [ ] **Step 7: Commit** — `git commit -m "Keep an update indicator in the menu, the Dock and the window title"`
 
 ---
@@ -494,7 +494,49 @@ test("the version in package.json has notes in the changelog", () => {
 
 ---
 
-### Task 6: The record, and the pull request
+### Task 6: A rehearsal of the real update, and of an update nobody signed
+
+The owner asked for this on 2026-12-01, after the plan's first review. It is the only way to see the notice, the notes arriving through a real feed and the refusal of an unsigned update before a release ships, and the refusal cannot be shown with a published release at all. The model is Grant Matcher's `macos/rehearse-update.sh` (`~/dev/Research-Grant-Finder-Agent/NIH Extractor/macos/`).
+
+**Checked on 2026-12-01:** this Mac's keychain holds one valid "Developer ID Application" identity (`security find-identity -v -p codesigning`). A build signed with it counts as "signed" to the app (`signature.ts:32` looks for that authority line and does not ask about notarization), so it gets the auto plan. **Not checked:** whether Squirrel.Mac accepts the update from a build that is signed and not notarized, and at which moment it refuses an unsigned one. The rehearsal is how that becomes known.
+
+**The standing rule this task lifts, for this script only.** "Never run `package:signed` or a packaged first run on this Mac" protects the real app's data folder and keychain entry and keeps an accidental build from being signed. The rehearsal signs on purpose, under another name, so it touches neither. It runs only on the owner's word each time, and the owner answers any keychain prompt and does the clicks: an agent answers no macOS prompt.
+
+**Files:**
+- Create: `apps/desktop/scripts/rehearse-update.mjs`, `apps/desktop/scripts/rehearsal-builder.yml`
+- Modify: `apps/desktop/package.json` (script `"rehearse:update": "node scripts/rehearse-update.mjs"`), `deploy/DESKTOP.md` (how to run it)
+
+**`rehearsal-builder.yml`** extends `../electron-builder.yml` and overrides only:
+- `appId: net.matherly.aios-rehearsal`, `productName: AIOS Rehearsal`, `extraMetadata.name: aios-rehearsal` and `extraMetadata.productName: AIOS Rehearsal`. The packed name names the data folder, the keychain entry and the updater cache (`electron-builder.yml:3`), so all three are the rehearsal's own.
+- `publish: { provider: generic, url: http://127.0.0.1:47811 }`. The feed address is sealed into the signed app, so the port is fixed.
+- `mac.notarize: false`.
+- `protocols: []`, so the bundle does not declare the `aios:` scheme.
+
+**What the script does** (`node scripts/rehearse-update.mjs [--unsigned-update]`):
+1. Refuses to start without `REHEARSE_IDENTITY` (the identity's full name), when port 47811 is taken, or when a process named "AIOS Rehearsal" is running. Removes `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` from the environment it gives electron-builder, so nothing is sent to Apple.
+2. Makes a work folder with `mkdtemp` and writes `build/release-notes.md` with rehearsal notes that use every drawn form and one hostile line: a `### ` heading, two `- ` items, a `**bold**` word, and `<img src=x onerror="document.title='pwned'">`.
+3. Builds version 0.0.1 and then 0.0.2 with `electron-builder --publish never --config scripts/rehearsal-builder.yml -c.extraMetadata.version=<v> -c.directories.output=<work>/<v> -c.mac.identity="$REHEARSE_IDENTITY"`, after the same `turbo run build` and `stage` steps `package:signed` runs. With `--unsigned-update`, 0.0.2 is built with `-c.mac.identity=null`.
+4. Checks 0.0.1 with `codesign --verify --deep --strict`, and that `codesign -dv` names the Developer ID authority.
+5. Serves `<work>/0.0.2` (the zip, its blockmap and `latest-mac.yml`) on `127.0.0.1:47811` from the script itself with `node:http`, and prints `grep -c releaseNotes latest-mac.yml`.
+6. Opens `<work>/0.0.1/mac-arm64/AIOS Rehearsal.app` with `open`, and prints what the person does: choose "On this computer only", set a passphrase and finish first run; then the update window appears; read the notes; click "Restart and install".
+7. Follows `~/Library/Application Support/aios-rehearsal/logs/app.log` and the app's `Info.plist` until `REHEARSE_SECONDS` (default 300) have passed, printing each `update …` line as it arrives.
+8. **Passes, without the flag,** when the log holds `update found: 0.0.2`, `update download started: 0.0.2`, `update ready: 0.0.2` and `update window: opened 0.0.2`, the app's `Info.plist` reads 0.0.2, and `codesign --verify --deep --strict` passes on it.
+   **Passes, with `--unsigned-update`,** when the deadline arrives with `Info.plist` still at 0.0.1. It prints whether the log reached `update ready` first and every `update failed:` line, because where the refusal happens is what the run is for.
+9. Always, on the way out: quits the app, stops the server, and deletes the work folder, `build/release-notes.md`, `~/Library/Application Support/aios-rehearsal`, `~/Library/Caches/aios-rehearsal-updater`, `~/Library/Caches/net.matherly.aios-rehearsal.ShipIt` and the keychain entry `AIOS Rehearsal Safe Storage`. It prints each path it removed and each it did not find. It deletes nothing whose path does not contain `aios-rehearsal` or the work folder.
+
+**One effect on the real app, to say in DESKTOP.md and at the end of the script's output.** A packaged build claims the `aios:` scheme when it starts (`registerLinkScheme`, `connect/client.ts:131-135`), whatever its bundle declares. After a rehearsal the system may hand a sign-in link to a bundle that no longer exists. Start the installed AIOS once before the next connect-mode sign-in: it claims the scheme again at launch.
+
+- [ ] **Step 1: Write the script and the config.** No unit test: the script is the check, and its exit code is the result.
+- [ ] **Step 2: Check what can be checked without signing** — `node --check apps/desktop/scripts/rehearse-update.mjs`; run it with no `REHEARSE_IDENTITY` and expect exit 2 with the message naming the variable; `pnpm lint`.
+- [ ] **Step 3: Commit** — `git commit -m "Add a rehearsal of a real update from a local feed"`
+- [ ] **Step 4: Stop and ask the owner to run it, or to say go.** Give him the two commands and what he will be asked to click:
+  `REHEARSE_IDENTITY="<the identity's name>" pnpm --filter @aios/desktop rehearse:update`
+  `REHEARSE_IDENTITY="<the identity's name>" pnpm --filter @aios/desktop rehearse:update --unsigned-update`
+- [ ] **Step 5: Record both runs** in the ledger with the log lines and the exit codes. A fault the rehearsal shows in Tasks 1 to 5 is fixed there, with a test, before Task 7. If the first run cannot pass for a reason outside this plan (Squirrel.Mac wants a notarized build), record what it said, keep the script, and mark the real update "not run".
+
+---
+
+### Task 7: The record, and the pull request
 
 **Files:**
 - Modify: `deploy/DESKTOP.md` ("Updates", "How a release is made", the Windows "Updates are by hand" paragraph), `docs/superpowers/specs/2026-12-01-desktop-update-notice.md` (status line)
@@ -506,7 +548,8 @@ test("the version in package.json has notes in the changelog", () => {
   - the Windows taskbar overlay (read here; not run);
   - the three new log lines, and that a check which finds nothing now writes `update check: nothing newer` (unit test);
   - the release steps: an entry in `apps/desktop/CHANGELOG.md` is part of the version's pull request, and the workflow stops a tag without one (unit test of the script; the workflow step is read here until the next tag runs it);
-  - **not run:** the notice on a real update (needs an installed build that has it, and a later release), the notes arriving from a published release's `latest-mac.yml`, and the tamper check.
+  - the rehearsal: what both runs showed, with the date, as "run on this Mac with a throwaway build" (Task 6 step 5);
+  - **not run:** the notice on a published release, an update signed by another developer, and anything of this on Windows.
 - [ ] **Step 3: Set the spec's status line** to "built in pull request #<n>; see `deploy/DESKTOP.md`, Updates, for what was run".
 - [ ] **Step 4: Commit** — `git commit -m "Record the update notice and what was run"` — then push the branch and open the pull request. The owner merges by his word.
 
