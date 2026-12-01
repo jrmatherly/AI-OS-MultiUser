@@ -115,8 +115,8 @@ describe("menuTemplate", () => {
     const item = { label: "Update Available…" };
     const labels = (platform: NodeJS.Platform, withItem: boolean) =>
       (
-        menuTemplate(platform, true, settings, withItem ? item : undefined)[0]
-          ?.submenu as MenuItemConstructorOptions[]
+        (menuTemplate(platform, true, settings, withItem ? item : undefined)[0]
+          ?.submenu ?? []) as MenuItemConstructorOptions[]
       )
         .map((i) => i.label)
         .filter((l) => l !== undefined);
