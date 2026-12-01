@@ -21,6 +21,14 @@ export type Note = {
 
 export type NoteSummary = Omit<Note, "body">;
 
+/** As `/api/notes/:id/revisions` answers. `client` is the app a connector write came from. */
+export type Revision = {
+  revision: number;
+  authorId: string;
+  createdAt: string;
+  client?: string;
+};
+
 /** The space a `/org/…`, `/teams/:teamId/…` or `/personal/…` route names. */
 export function useScope(): Scope {
   const { teamId } = useParams();

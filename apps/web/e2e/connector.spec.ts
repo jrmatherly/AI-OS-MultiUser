@@ -146,6 +146,58 @@ test("unticking write narrows the grant", async ({
   );
 });
 
+test("a note the connector writes shows the app in its revisions", async ({
+  page,
+  signInAs,
+  baseURL,
+  request,
+}) => {
+  await signInAs(page, "alice");
+  await page.goto(authorizeUrl(baseURL ?? "", CLIENT_ID, client.redirectUri));
+  await consentShown(page);
+  await page.getByRole("button", { name: "Approve" }).click();
+  const code = (await client.received).get("code") ?? "";
+  const token = await request.post("/api/auth/oauth2/token", {
+    form: {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: VERIFIER,
+      redirect_uri: client.redirectUri,
+      client_id: CLIENT_ID,
+      resource: `${baseURL}/mcp`,
+    },
+  });
+  const { access_token } = (await token.json()) as { access_token: string };
+  const call = await request.post("/mcp", {
+    headers: {
+      authorization: `Bearer ${access_token}`,
+      accept: "application/json, text/event-stream",
+    },
+    data: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "create_note",
+        arguments: {
+          scope: "org",
+          path: "connector/written.md",
+          title: "Written by an app",
+          body: "From the connector.",
+        },
+      },
+    },
+  });
+  const raw = await call.text();
+  const { result } = JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw) as {
+    result: { structuredContent: { id: string } };
+  };
+  await page.goto(`/notes/${result.structuredContent.id}`);
+  await expect(
+    page.getByRole("list", { name: "Revisions" }).getByRole("listitem"),
+  ).toHaveText([/^Revision 1, .*, by you via e2e-app$/]);
+});
+
 test("connecting a second time asks again", async ({
   page,
   signInAs,

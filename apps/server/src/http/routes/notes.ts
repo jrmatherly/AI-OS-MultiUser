@@ -31,8 +31,8 @@ export const target = z.discriminatedUnion("scope", [
 ]);
 
 // PostgreSQL text cannot hold NUL. The path's own check is the repository's, so it answers INVALID_PATH.
-const text = z.string().refine((s) => !s.includes("\u0000"));
-const title = text.max(1000);
+export const text = z.string().refine((s) => !s.includes("\u0000"));
+export const title = text.max(1000);
 
 const noteFields = {
   title,
@@ -43,7 +43,7 @@ const noteFields = {
 
 const createBody = z.object({ path: z.string(), ...noteFields }).and(target);
 
-const updateBody = z.object({
+export const updateBody = z.object({
   // One below int's maximum, since the save stores baseRevision + 1.
   baseRevision: z.number().int().min(1).max(2_147_483_646),
   path: z.string().optional(),

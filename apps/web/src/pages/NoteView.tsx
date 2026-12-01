@@ -7,11 +7,13 @@ import {
   type Note,
   notePath,
   noteScope,
+  type Revision,
   scopeName,
   scopePath,
   useScope,
 } from "../notes";
 import { lockedOut, Relock } from "../personal";
+import { describeClient } from "./consent-details";
 import { NotFound } from "./NotFound";
 import { useMe } from "./Shell";
 
@@ -75,6 +77,42 @@ export function NoteView() {
         </p>
       )}
       <Markdown source={note.body} />
+      <Revisions id={note.id} />
     </main>
+  );
+}
+
+function Revisions({ id }: { id: string }) {
+  const me = useMe();
+  const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setError(null);
+    api<{ revisions: Revision[] }>(
+      `/api/notes/${encodeURIComponent(id)}/revisions`,
+    ).then(
+      (r) => setRevisions(r.revisions),
+      (e) => setError(errorMessage(e)),
+    );
+  }, [id]);
+  return (
+    <section aria-labelledby="revisions">
+      <h2 id="revisions">Revisions</h2>
+      {error !== null && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <ul className="activity" aria-label="Revisions">
+        {revisions.map((r) => (
+          <li key={r.revision}>
+            Revision {r.revision}, {new Date(r.createdAt).toLocaleString()}
+            {r.authorId === me.user.id && ", by you"}
+            {r.client !== undefined &&
+              ` via ${describeClient(r.client, "").identifiesAs}`}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
