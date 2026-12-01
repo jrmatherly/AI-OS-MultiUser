@@ -463,6 +463,30 @@ test("deleted secrets with data present block the start", async () => {
   copyFileSync(join(dir, "secrets.kept"), secrets);
 });
 
+test("no data and no keys ask before anything is made, and Start new sets up", async () => {
+  await quit();
+  const other = join(dir, "emptied");
+  mkdirSync(other);
+  writeFileSync(
+    join(other, "settings.json"),
+    JSON.stringify({ mode: "standalone" }),
+  );
+  app = await launch(other);
+  const shell = await windowAt(app, "app://shell");
+  await expect(h1(shell, "No notes on this computer")).toBeVisible();
+  await expect(
+    shell.getByRole("button", { name: "Restore from a backup" }),
+  ).toBeVisible();
+  expect(existsSync(join(other, "secrets.bin"))).toBe(false);
+  expect(existsSync(join(other, "data"))).toBe(false);
+  await shell.getByRole("button", { name: "Start new" }).click();
+  const fresh = await windowAt(app, "app://aios");
+  await expect(h1(fresh, "Set up your personal space")).toBeVisible({
+    timeout: 60_000,
+  });
+  await quit();
+});
+
 test("a database that does not open shows the database page", async () => {
   await quit();
   const data = join(userData, "data");

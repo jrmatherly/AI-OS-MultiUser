@@ -476,6 +476,9 @@ test("switching to standalone and back keeps the server address", async () => {
   });
 
   let a = await start();
+  // No local notes yet, so the app asks before it makes any.
+  shell = await windowAt(a, "app://shell");
+  await shell.getByRole("button", { name: "Start new" }).click();
   const page = await windowAt(a, "app://aios");
   await expect(h1(page, "Set up your personal space")).toBeVisible({
     timeout: 60_000,

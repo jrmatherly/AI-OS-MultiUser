@@ -83,6 +83,7 @@ import {
 } from "./standalone/backup.js";
 import {
   LOCAL_ACCOUNT_EMAIL,
+  nothingHere,
   placeRestore,
   prepareStart,
   processEnv,
@@ -552,8 +553,11 @@ function main() {
     if (recovered !== "none") log(`an unfinished restore: ${recovered}`);
     if (recovered === "roll-back")
       show({ view: "blocked", reason: "restore-rolled-back" });
-    else if (settings.mode === "standalone") void begin();
-    else if (settings.mode === "connect") {
+    else if (settings.mode === "standalone") {
+      // A person whose notes are gone is offered a restore before a first run makes new keys.
+      if (nothingHere(userData)) show({ view: "no-notes" });
+      else void begin();
+    } else if (settings.mode === "connect") {
       const parsed = parseAddress(settings.serverUrl ?? "");
       if ("error" in parsed) show({ view: "connect-address" });
       else void useServer(parsed.origin);
@@ -837,12 +841,17 @@ function main() {
     const path = picked.canceled ? undefined : picked.filePaths[0];
     if (path === undefined) return { error: "CANCELLED" };
     // A key that does not parse is still tried: no key opens a file that is not a backup.
-    const key = readKey(String(typed)) ?? randomBytes(32);
+    const typedKey = readKey(String(typed));
+    const key = typedKey ?? randomBytes(32);
     let contents: BackupContents;
     try {
       contents = openBackup(readFileSync(path), key, app.getVersion());
     } catch (e) {
-      if (e instanceof BackupError) return { error: e.code };
+      if (e instanceof BackupError)
+        return {
+          error:
+            e.code === "WRONG_KEY" && typedKey === null ? "NOT_A_KEY" : e.code,
+        };
       const err = e as NodeJS.ErrnoException;
       log(`a backup could not be read: ${err.code ?? err.name}`);
       return { error: "NOT_A_BACKUP" };
@@ -938,7 +947,7 @@ function main() {
     });
   serve("shell:state", () => displayed);
   serve("shell:choose-standalone", () => {
-    if (status.view !== "choose") return;
+    if (status.view !== "choose" && status.view !== "no-notes") return;
     settings = { ...settings, mode: "standalone" };
     saveSettings(userData, settings);
     void begin();

@@ -419,6 +419,21 @@ Read on macOS in the installed `app-builder-lib` 26.18.0 and `electron-updater` 
 
 Not run: an update from a feed whose build another developer signed, or nobody, which must be refused (the plan's tamper check; no local feed was arranged). Not run: anything in connect mode with the signed build, and any install on Windows by a person. Not run and no longer needed: a build under the old bundle id reading `secrets.bin`. The id changed before any build left this Mac, so no tester holds data made under the old one.
 
+### Task 13 results: the acceptance run so far (2026-12-01)
+
+On the signed 0.1.2 in a clean macOS 27.2.1 virtual machine, by the owner. The spec's "From phase 3's acceptance run" has the whole list.
+
+| Finding | Source | Status |
+|---|---|---|
+| A real AI client works on the local connector port: it lists organization notes, cannot read a personal note by id, and is refused after the app restarts | Claude Code 2.1.334 in the guest; `lsof` | Ran it |
+| The `404` that the port answers to `GET /mcp` does not stop Claude Code | the same session | Ran it |
+| Another account on the same computer cannot reach the socket: the folder's 0700 mode refuses it | `curl --unix-socket` and `ls` as a second account through `sudo -u` | Ran it |
+| A restore on the signed build brings the notes back under their ids, with the passphrase of before | the app's log before and after | Ran it |
+| With data and keys both gone and `settings.json` left, 0.1.2 starts a new first run and shows no restore offer | the owner, and `planStart` | Ran it. Changed in the build after 0.1.2 |
+| A file copied from a UTM shared folder is not quarantined; a download in the guest's browser is | `xattr` on the installed app | Ran it for the download. The first half is from another project's notes |
+
+Not run: Steps 6 to 8b of the plan (connect mode, the browser sign-in, member removal, single sign-on, moving notes to a server).
+
 ## Database
 
 | Finding | Status |

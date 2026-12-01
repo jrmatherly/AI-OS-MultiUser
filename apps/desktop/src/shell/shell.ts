@@ -89,6 +89,8 @@ const RESTORE_ERRORS: Record<
 > = {
   NOT_A_BACKUP: "That file is not an AIOS backup.",
   WRONG_KEY: "The backup key does not open this file.",
+  NOT_A_KEY:
+    "That is not a backup key. A key has 52 characters: the letters A to Z and the digits 2 to 7, never 0 or 1.",
   NEWER_VERSION:
     "This backup was made by a newer version of AIOS. Update the app, then restore.",
   DATA_EXISTS: LEFTOVERS,
@@ -432,6 +434,19 @@ function render(state: ShellState) {
           true,
         ),
         "Sign in with your browser. Your notes stay on the server.",
+      ),
+      choice(restoreButton(), "From a backup file and its backup key."),
+    );
+  } else if (state.view === "no-notes") {
+    heading = "No notes on this computer";
+    parts.push(
+      el(
+        "p",
+        "AIOS is set to keep your notes on this computer, and found none here.",
+      ),
+      choice(
+        button("Start new", () => window.aiosShell.chooseStandalone()),
+        "An empty set of notes, with new keys.",
       ),
       choice(restoreButton(), "From a backup file and its backup key."),
     );

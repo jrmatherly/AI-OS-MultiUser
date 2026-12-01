@@ -41,6 +41,10 @@ const MARKER = "restore-pending.json";
 /** `.invalid` is reserved (RFC 2606), so this address can never reach anyone. */
 export const LOCAL_ACCOUNT_EMAIL = "local@standalone.invalid";
 
+/** Neither the notes nor their keys: a start now would make a new, empty install. */
+export const nothingHere = (dir: string): boolean =>
+  !existsSync(join(dir, FILE.data)) && !existsSync(join(dir, FILE.secrets));
+
 /**
  * Whether standalone may start, and with which secrets. New secrets are made
  * only when there is no data folder: a database is never given a new pepper.

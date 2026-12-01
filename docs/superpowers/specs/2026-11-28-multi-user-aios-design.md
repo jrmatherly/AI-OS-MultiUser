@@ -245,7 +245,7 @@ Browse, search, read and edit notes in each scope. Unlock the personal space. Ma
 One Electron app with two modes, chosen at first launch.
 
 - **Connect.** The user enters their organization's server address and signs in through the system browser. Tokens are stored with the operating system's secure storage, not in a plain file.
-- **Standalone.** The same server runs in an Electron utility process with PGlite. The window reaches it over a local socket or named pipe, not an open TCP port. The socket or pipe is restricted to the current user by operating system permissions and also requires a per-launch token. A local connector port for the user's own AI client is opt-in, bound to 127.0.0.1, with Origin and Host checks and a per-launch token.
+- **Standalone.** The same server runs in an Electron utility process with PGlite. The window reaches it over a local socket or named pipe, not an open TCP port. The socket or pipe is restricted to the current user by operating system permissions and also requires a per-launch token. A local connector port for the user's own AI client is opt-in, bound to 127.0.0.1, with Origin and Host checks and a per-launch token. Standalone has the organization and personal scopes only: one person is the whole organization, so there are no teams and no team notes.
 
 Electron hardening follows its security checklist: context isolation, sandboxed renderers, no Node integration, restricted navigation, and a custom protocol instead of file URLs. macOS builds are signed and notarized, and their updates are signed. Windows builds are unsigned in phase 3 and do not update themselves.
 
@@ -397,6 +397,22 @@ Not run yet:
 - Claude Code outside a container, on a Mac, and sign-in from the `/mcp` menu in an interactive session.
 - Step 6, in part. Codex 0.172.0 in a container signed in on 2026-11-30 with `chatgpt.com` added to `AUTH_OAUTH_CLIENT_HOSTS`: its client id was `https://chatgpt.com/oauth/codex/client.json`, the consent page named it "Codex", and it reported a successful login. It called no tool, since a Codex session needs an OpenAI sign-in. VS Code and Cursor were not run. Their set-up in `CONNECTOR.md` is from the vendors' pages only, and both appear to need a pre-registered client.
 - Any hosted client, a public certificate, and a second replica.
+
+From phase 3's acceptance run (2026-12-01, not finished):
+
+Run on the signed and notarized 0.1.2. The suites ran on the build Mac at `11d2122`, which differs from the 0.1.2 tag by documents only. The app steps were done by the owner in a clean macOS 27.2.1 virtual machine on Apple Silicon, with the DMG downloaded from the public release in the guest's browser, and each result read from a file the guest wrote.
+
+- The suites, one at a time: lint and typecheck clean; core 452 passed and 1 skipped; server 1093 passed and 15 skipped; web 89; desktop 221; the web browser tests 102 passed and 4 skipped on PGlite and the same on PostgreSQL; the desktop browser tests 68. The skips: 12 mail tests and 4 Keycloak browser tests, whose services were not started here and which CI runs; 2 timing measurements that are off by default; and 2 that run on one engine only (a purge behind a held lock, and a check of the dump on the other engine).
+- The first server run failed: the PostgreSQL half of one file stopped with "remaining connection slots are reserved". It passed twice when run again. A sampled peak on a passing run was 69 connections of the container's 100, so the suite runs near that limit. Which files hold the connections is not found.
+- The lock-wait tests stay PostgreSQL only, because they need two connections and PGlite has one. So "the same test suite passes against PostgreSQL and PGlite" holds except for those and for one dump check that runs on one engine.
+- Install and first run passed: macOS asked its ordinary question about a downloaded app, with nothing to override; "On this computer only", a passphrase, the recovery codes and the backup key on one page; an organization note and a personal note; no sign-in page; and no listening TCP socket for the app or the account.
+- Relaunch passed: the personal space asked for the passphrase again and both notes opened. A second copy brought the first window forward and exited.
+- Backup, wipe and restore passed: both notes came back under their own ids and the earlier passphrase unlocked them. Two things were found. With the data and the keys both gone, 0.1.2 began a new first run and offered the restore only in Settings…. And a backup key typed with a zero for the letter O was answered with the wrong-key sentence. The build after 0.1.2 shows a start page with "Start new" and "Restore from a backup" in the first case, and its own sentence for text that is not a key in the second. Neither is in a release yet.
+- The local connector passed with a real client: Claude Code 2.1.334 listed the organization note, got "Not found." for the personal note by id, and was refused with 401 after the app restarted. Exactly one socket listened, on `127.0.0.1`. The app's log records nothing about a connector call.
+- A second account on the same computer could not connect to the socket or list its folder or the app's folder. It ran through `sudo -u`, not from its own login.
+- Windows: the `desktop.yml` run for the 0.1.2 commit passed its test and package jobs on `windows-latest` (220 unit tests, 68 browser tests, an unsigned installer whose window loaded with no TCP listener). No person has installed the app on Windows.
+
+Not run yet: connect mode with the signed build against a real server, the sign-in through the system browser and its approval page, removing a member while the app is signed in, single sign-on from the app, and moving notes from standalone to a server. Power loss is still untested.
 
 ## Left to the builder
 
