@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./standalone": {
+      "types": "./dist/standalone.d.ts",
+      "default": "./dist/standalone.js"
+    },
     "./testing": {
       "types": "./dist/testing/kit.d.ts",
       "default": "./dist/testing/kit.js"

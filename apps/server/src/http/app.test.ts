@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type Db,
   latestMigration,
@@ -129,6 +132,24 @@ forEachServerEngine("http app", (get) => {
         status: 200,
         body: { ok: true },
       });
+    }
+  });
+
+  it("createApp with webRoot serves that folder", async () => {
+    const webRoot = await mkdtemp(join(tmpdir(), "aios-web-"));
+    try {
+      await writeFile(join(webRoot, "index.html"), "<p>from webRoot</p>");
+      const app = createApp(get().deps, { webRoot });
+      for (const path of ["/", "/notes/x"]) {
+        const r = await app.request(path);
+        expect({ path, status: r.status, body: await r.text() }).toEqual({
+          path,
+          status: 200,
+          body: "<p>from webRoot</p>",
+        });
+      }
+    } finally {
+      await rm(webRoot, { recursive: true, force: true });
     }
   });
 

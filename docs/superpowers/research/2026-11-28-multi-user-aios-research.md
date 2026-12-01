@@ -274,7 +274,7 @@ Not run, and what would settle each:
 - Anything on Windows: the pipe's access list in practice, a pipe name taken first by another program, the deep link, the installer.
 - Another macOS account against the 0700 folder.
 - A packaged build's default save dialog for a download, and a packaged build signed with a Developer ID.
-- Rate limits when no client address exists, as over a socket.
+- Rate limits when no client address exists, as over a socket. Run in Task 3; see below.
 - Power loss.
 
 ### Task 1b: Better Auth 1.7.29 (2026-12-01)
@@ -284,10 +284,22 @@ The server moved from 1.7.28 to 1.7.29 (`better-auth`, `@better-auth/cimd`, `@be
 | Finding | Source | Status |
 |---|---|---|
 | The lockfile holds one `better-auth` and one `@better-auth/core`, both 1.7.29, and no `1.7.28` anywhere | `pnpm why better-auth`, `pnpm why @better-auth/core`, `grep` of `pnpm-lock.yaml` | Ran it |
-| Test counts are the same before and after: core 435 passed and 1 skipped, server 1,008 and 17, web 86, skills 13, desktop 4, browser tests 96 and 4. Typecheck and lint pass | each package's suite with `TEST_PG_URL`, `pnpm --filter @aios/web e2e` | Ran it |
+| Test counts are the same before and after: core 435 passed and 1 skipped, server 1,008 and 17, web 86, skills 13, desktop 4, browser tests 96 and 4. Typecheck and lint pass | each package's suite with `TEST_PG_URL`, `pnpm --filter @aios/web e2e` | Ran it. The core and server "before" counts are Task 1's run at 1.7.28; only the browser-test "before" was run in Task 1b |
 | On a fresh database 1.7.29 emits 44 statements for schema `auth`, the same on PGlite and PostgreSQL, and `authStatements` accepts all of them. The text is identical to what 1.7.28 emits | a throwaway test that records `authMigrationsFor`'s output under `forEachEngine`, run at both versions and diffed | Ran it |
-| On a database migrated and seeded at 1.7.28, migrating at 1.7.29 runs no Better Auth statement, only the two `if not exists` indexes of `migrate-all.ts`. Every seeded row remains | a scratch database seeded on `main`: 6 users, 1 organization, 2 teams, an org, a team and a personal note, 2 invitations, 1 OAuth client | Ran it |
+| On a database migrated and seeded at 1.7.28, migrating at 1.7.29 runs no Better Auth statement, only the two `if not exists` indexes of `migrate-all.ts`. Every seeded row remains | a scratch database seeded on `main`: 6 users, 1 organization, 2 teams, an org, a team and a personal note, 2 invitations, 1 OAuth client | Ran it, on PostgreSQL only |
 | `@better-auth/sso` 1.7.29 sends no `nonce`. Its `dist` never mentions the word, both calls to `createAuthorizationURL` pass none, and `@better-auth/core` 1.7.29 sets the parameter only when given one and refuses it in `additionalParams` | `@better-auth/sso/dist/index.mjs`, `@better-auth/core/dist/oauth2/create-authorization-url.mjs` | Read here |
+
+### Task 3 spike: rate limits with no client address (2026-12-01)
+
+Run on macOS with Better Auth 1.7.29 and PGlite 0.6.1, by the session that wrote `startStandalone`. The script built the real server (`buildDeps`, `createApp`, a migrated PGlite folder) behind `createAdaptorServer` on a Unix socket, under plain Node with `NODE_ENV` and `TEST` unset. Under Vitest, Better Auth uses `127.0.0.1` when it finds no address, so a test cannot show this.
+
+| Finding | Source | Status |
+|---|---|---|
+| Five `POST /api/auth/sign-in/email` with a wrong password and no `x-real-ip` each answered 401 `INVALID_EMAIL_OR_PASSWORD`, and a sixth with the right password answered 200. Nothing was refused for the missing address | the spike script | Ran it |
+| The limiter keyed all six on one row, `no-trusted-ip\|/sign-in/email`, count 6: one bucket per path shared by every request without an address, under the same ceiling as a single address (30 in 10 s for this path) | `auth."rateLimit"` read through the adapter; `better-auth/dist/api/rate-limiter/index.mjs` `resolveRateLimitConfig` | Ran it; the source is read |
+| Better Auth falls back to `127.0.0.1` only when `NODE_ENV` is `test` or `development`, or `TEST` is set | `@better-auth/core/dist/utils/ip.mjs` `getIP` | Read here |
+
+Consequence: over the socket the app is the only client, so a shared bucket and a bucket for `127.0.0.1` behave the same. `startStandalone` does not refuse a request without `x-real-ip`. The handler still sets it (Task 4).
 
 ## Database
 

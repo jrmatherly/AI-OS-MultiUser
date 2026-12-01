@@ -45,7 +45,11 @@ const SECURITY_HEADERS = {
   "referrer-policy": "no-referrer",
 };
 
-export function createApp(deps: ServerDeps): Hono<AppEnv> {
+export function createApp(
+  deps: ServerDeps,
+  opts: { webRoot?: string } = {},
+): Hono<AppEnv> {
+  const webRoot = opts.webRoot ?? WEB_ROOT;
   const origin = new URL(deps.config.publicUrl).origin;
   const app = new Hono<AppEnv>();
 
@@ -128,10 +132,10 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
 
   // Every other path gets the single-page app, which routes on the client.
   // Without a build (the server's own tests) they fall through to 404.
-  if (existsSync(WEB_ROOT)) {
+  if (existsSync(webRoot)) {
     // Hashed files never change. Pages are revalidated, so an upgrade cannot leave one pointing at files that are gone.
     const file = serveStatic({
-      root: WEB_ROOT,
+      root: webRoot,
       onFound: (_, c) =>
         c.header(
           "Cache-Control",
@@ -141,7 +145,7 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
         ),
     });
     const page = serveStatic({
-      root: WEB_ROOT,
+      root: webRoot,
       path: "index.html",
       onFound: (_, c) => c.header("Cache-Control", "no-cache"),
     });
