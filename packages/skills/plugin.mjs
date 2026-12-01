@@ -1,13 +1,16 @@
 // Writes a Claude Code plugin, also a one-plugin marketplace: the built skills plus this server's MCP address.
 // Usage: node plugin.mjs --url <https url> --out <dir> [--name aios]. Needs the build's dist/skills.
+// A relative --out is taken from the folder pnpm was run in.
 import {
   cpSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { SKILL_NAMES, SKILLS_ROOT } from "./dist/index.js";
 
@@ -28,8 +31,9 @@ try {
 } catch (e) {
   fail(e.message);
 }
-const { url, out, name } = values;
-if (!url || !out) fail("usage: --url <https url> --out <dir> [--name aios]");
+const { url, name } = values;
+if (!url || !values.out)
+  fail("usage: --url <https url> --out <dir> [--name aios]");
 if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) {
   fail(`--name ${name} is not kebab-case`);
 }
@@ -51,6 +55,23 @@ if (address.username || address.password || address.search || address.hash) {
   fail("--url must not carry a user, password, query or fragment");
 }
 const mcp = `${address.href.replace(/\/+$/, "")}/mcp`;
+
+// pnpm runs the script in packages/skills; INIT_CWD is the folder the person ran pnpm from.
+const out = resolve(process.env.INIT_CWD ?? process.cwd(), values.out);
+const outStat = lstatSync(out, { throwIfNoEntry: false });
+if (outStat && !outStat.isDirectory()) fail(`--out ${out} is not a folder`);
+// Write only into a new or empty folder, or over this generator's own output for the same name.
+if (outStat && readdirSync(out).length > 0) {
+  let previous;
+  try {
+    previous = JSON.parse(
+      readFileSync(join(out, ".claude-plugin/marketplace.json"), "utf8"),
+    ).name;
+  } catch {}
+  if (previous !== `${name}-marketplace`) {
+    fail(`--out ${out} is not empty and is not a previous ${name} plugin`);
+  }
+}
 
 const { version } = JSON.parse(
   readFileSync(join(import.meta.dirname, "package.json"), "utf8"),
