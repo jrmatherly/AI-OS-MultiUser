@@ -39,20 +39,22 @@ function start(plan: ReturnType<typeof updatePlan>) {
 }
 
 test("updatePlan is auto on a signed packaged Mac, notice on packaged Windows, and off otherwise", () => {
-  expect(updatePlan("darwin", true, true)).toBe("auto");
-  expect(updatePlan("win32", true, false)).toBe("notice");
-  expect(updatePlan("win32", true, true)).toBe("notice");
-  expect(updatePlan("darwin", false, true)).toBe("off");
-  expect(updatePlan("win32", false, false)).toBe("off");
-  expect(updatePlan("linux", true, true)).toBe("off");
+  expect(updatePlan("darwin", true, "signed")).toBe("auto");
+  expect(updatePlan("win32", true, "unsigned")).toBe("notice");
+  expect(updatePlan("win32", true, "signed")).toBe("notice");
+  expect(updatePlan("darwin", false, "signed")).toBe("off");
+  expect(updatePlan("win32", false, "unsigned")).toBe("off");
+  expect(updatePlan("linux", true, "signed")).toBe("off");
 });
 
 test("an unsigned packaged Mac only says an update exists", () => {
-  expect(updatePlan("darwin", true, false)).toBe("notice");
+  expect(updatePlan("darwin", true, "unsigned")).toBe("notice");
+  // A signature that could not be checked never downloads.
+  expect(updatePlan("darwin", true, "unknown")).toBe("notice");
 });
 
 test("an unpackaged app never constructs the updater", () => {
-  const { u, make, updates } = start(updatePlan("darwin", false, true));
+  const { u, make, updates } = start(updatePlan("darwin", false, "signed"));
   expect(updates).toBeUndefined();
   expect(make).not.toHaveBeenCalled();
   expect(u.checkForUpdates).not.toHaveBeenCalled();
@@ -101,6 +103,20 @@ test("an install that throws brings the app back", async () => {
   });
   u.emit("update-downloaded", { version: "0.2.0" });
   await updates?.install(async () => {});
+  expect(installFailed).toHaveBeenCalledTimes(1);
+});
+
+test("a stop that throws brings the app back and ends the install", async () => {
+  const { u, updates, installFailed } = start("auto");
+  u.emit("update-downloaded", { version: "0.2.0" });
+  const result = await updates?.install(async () => {
+    throw new Error("the server did not stop");
+  });
+  expect(result).toBe(false);
+  expect(u.quitAndInstall).not.toHaveBeenCalled();
+  expect(installFailed).toHaveBeenCalledTimes(1);
+  // The install is over: a later check's error does not restart the app again.
+  u.emit("error", new Error("check"));
   expect(installFailed).toHaveBeenCalledTimes(1);
 });
 

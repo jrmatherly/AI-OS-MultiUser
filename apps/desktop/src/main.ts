@@ -66,6 +66,7 @@ import {
   writeSecrets,
 } from "./secrets.js";
 import { loadSettings, saveSettings } from "./settings.js";
+import { honoursCheckOnly, releaseSignature } from "./signature.js";
 import {
   type BackupContents,
   BackupError,
@@ -104,30 +105,8 @@ import {
   updatePlan,
 } from "./update.js";
 
-// A release build ignores --check-only, so it cannot be told to run without its data.
-function signedForRelease(): boolean {
-  if (process.platform === "darwin")
-    return spawnSync("codesign", ["-dv", "--verbose=2", process.execPath], {
-      encoding: "utf8",
-    }).stderr.includes("Authority=Developer ID Application");
-  if (process.platform === "win32")
-    return (
-      spawnSync(
-        "powershell",
-        [
-          "-NoProfile",
-          "-Command",
-          // From the environment, so no character of the install path is read as PowerShell.
-          "(Get-AuthenticodeSignature -LiteralPath $env:AIOS_EXE_PATH).Status",
-        ],
-        {
-          encoding: "utf8",
-          env: { ...process.env, AIOS_EXE_PATH: process.execPath },
-        },
-      ).stdout.trim() === "Valid"
-    );
-  return false;
-}
+const signature = () =>
+  releaseSignature(process.platform, process.execPath, spawnSync);
 
 const SHELL_ORIGIN = "app://shell";
 const SHELL_FILES: Record<string, string> = {
@@ -154,7 +133,7 @@ function main() {
   // the keychain), so the packaged check runs the server on a throwaway folder
   // with secrets made in memory.
   const checkOnly =
-    app.commandLine.hasSwitch("check-only") && !signedForRelease();
+    app.commandLine.hasSwitch("check-only") && honoursCheckOnly(signature());
   if (!checkOnly) registerLinkScheme(app);
 
   const logFile = join(userData, "logs", "app.log");
@@ -1060,7 +1039,10 @@ function main() {
         : updatePlan(
             process.platform,
             app.isPackaged,
-            app.isPackaged && signedForRelease(),
+            // Windows ignores the signature, so it never pays for a PowerShell start here.
+            process.platform === "darwin" && app.isPackaged
+              ? signature()
+              : "unknown",
           ),
       (): Updater =>
         (

@@ -1,5 +1,6 @@
 import { RELEASES } from "./harden.js";
 import type { UpdateState } from "./ipc.js";
+import type { Signature } from "./signature.js";
 
 export type UpdatePlan = "auto" | "notice" | "off";
 
@@ -9,10 +10,11 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export function updatePlan(
   platform: NodeJS.Platform,
   packaged: boolean,
-  signed: boolean,
+  signature: Signature,
 ): UpdatePlan {
   if (!packaged) return "off";
-  if (platform === "darwin") return signed ? "auto" : "notice";
+  // Unknown counts as unsigned: a notice never installs anything.
+  if (platform === "darwin") return signature === "signed" ? "auto" : "notice";
   if (platform === "win32") return "notice";
   return "off";
 }
@@ -95,7 +97,13 @@ export function startUpdates(
     async install(stopServer) {
       if (state?.kind !== "ready") return false;
       installing = true;
-      await stopServer();
+      try {
+        await stopServer();
+      } catch {
+        // The server may be half stopped: start again rather than leave it so.
+        failInstall();
+        return false;
+      }
       try {
         updater.quitAndInstall();
       } catch {
