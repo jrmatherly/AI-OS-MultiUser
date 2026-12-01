@@ -1,0 +1,112 @@
+import { Readable } from "node:stream";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import type { Net, Session } from "electron";
+import { fromUpstream, toUpstream, type Upstream } from "./forward.js";
+import type { CookieJar } from "./jar.js";
+import { fetchOverSocket } from "./socket.js";
+
+type Reply = {
+  status: number;
+  headers: Record<string, string | string[]>;
+  body: ReadableStream | null;
+};
+export type SendHttps = (
+  url: string,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body: ReadableStream | null;
+  },
+) => Promise<Reply>;
+
+// Chromium sets these from the URL and the body, and refuses a request that sets them.
+const SET_BY_CHROMIUM = new Set(["host", "content-length"]);
+
+/**
+ * The https upstream: `net.request` on a session of its own, which sends no
+ * stored cookie and follows no redirect. `net.fetch` would not do: it rejects
+ * a manual redirect and refuses a set Host or Origin.
+ */
+export function httpsSender(
+  net: Pick<Net, "request">,
+  ses: Session,
+  jar: CookieJar,
+): SendHttps {
+  // A redirect's headers reach the "redirect" event without set-cookie; this sees them.
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    if (details.statusCode >= 300 && details.statusCode < 400) {
+      for (const [k, v] of Object.entries(details.responseHeaders ?? {}))
+        if (k.toLowerCase() === "set-cookie") jar.store(v);
+    }
+    callback({});
+  });
+  return (url, init) =>
+    new Promise((resolve, reject) => {
+      const req = net.request({
+        url,
+        method: init.method,
+        session: ses,
+        credentials: "omit",
+        redirect: "manual",
+      });
+      for (const [k, v] of Object.entries(init.headers))
+        if (!SET_BY_CHROMIUM.has(k)) req.setHeader(k, v);
+      req.on("redirect", (status, _method, _url, headers) => {
+        resolve({ status, headers, body: null });
+        req.abort();
+      });
+      req.on("response", (res) =>
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Readable.toWeb(res as unknown as Readable) as ReadableStream,
+        }),
+      );
+      req.on("error", reject);
+      if (init.body) {
+        Readable.fromWeb(init.body as NodeReadableStream)
+          .on("error", () => req.abort())
+          .pipe(req as unknown as NodeJS.WritableStream);
+      } else req.end();
+    });
+}
+
+/** Serves app://aios on `ses` alone, so a page on any other session cannot reach the upstream. */
+export function registerHandler(
+  ses: Session,
+  getUpstream: () => Upstream | undefined,
+  jar: CookieJar,
+  sendHttps: SendHttps,
+): void {
+  ses.protocol.handle("app", async (request) => {
+    const upstream = getUpstream();
+    if (upstream === undefined) return new Response(null, { status: 503 });
+    const out = toUpstream(request, upstream, jar);
+    if (out instanceof Response) return out;
+    const init = {
+      method: out.method,
+      headers: out.headers,
+      body: request.body,
+    };
+    try {
+      const { pathname, search } = new URL(out.url);
+      const reply =
+        upstream.kind === "socket"
+          ? await fetchOverSocket(upstream.socketPath, {
+              ...init,
+              path: pathname + search,
+            })
+          : await sendHttps(out.url, init);
+      return fromUpstream(
+        reply.status,
+        reply.headers,
+        reply.body,
+        out.method,
+        upstream,
+        jar,
+      );
+    } catch {
+      return new Response(null, { status: 502 });
+    }
+  });
+}

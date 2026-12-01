@@ -11,7 +11,7 @@
     "build": "tsc -p tsconfig.build.json && node -e \"const fs = require('node:fs'); if (fs.existsSync('src/shell')) fs.cpSync('src/shell', 'dist/shell', { recursive: true })\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "e2e": "pnpm run build && playwright test --pass-with-no-tests",
+    "e2e": "pnpm run build && playwright test",
     "stage": "node scripts/stage.mjs",
     "package:dir": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --dir",
     "package": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder",

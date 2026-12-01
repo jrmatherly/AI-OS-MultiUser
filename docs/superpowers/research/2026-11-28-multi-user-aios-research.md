@@ -301,6 +301,21 @@ Run on macOS with Better Auth 1.7.29 and PGlite 0.6.1, by the session that wrote
 
 Consequence: over the socket the app is the only client, so a shared bucket and a bucket for `127.0.0.1` behave the same. `startStandalone` does not refuse a request without `x-real-ip`. The handler still sets it (Task 4).
 
+### Task 4 spike: `net.fetch` or `net.request` for the https upstream (2026-12-01)
+
+Run on macOS on Apple Silicon with unpackaged Electron 45.5.0, by the session that wrote the handler. A script in the main process sent requests to a Node HTTP server on `127.0.0.1` that recorded what arrived. A second script drove the compiled `httpsSender` and `registerHandler` from a sandboxed `app://aios` window against the same kind of server. Neither script is kept in the repository.
+
+| Finding | Source | Status |
+|---|---|---|
+| `net.fetch` with `redirect: "manual"` does not pass a 302 through: it rejects with `Redirect was cancelled` | spike script | Ran it |
+| `net.fetch` with the default `credentials` stored a cookie from a redirect's `set-cookie` in the default session. With `credentials: "omit"` it sent no stored cookie; with `"include"` it sent both | spike script | Ran it |
+| A streamed `net.fetch` body without `duplex: "half"` throws `duplex option is required`. With it, 4 MiB arrived whole | spike script | Ran it |
+| `net.fetch` fails a request that sets `Origin` to another origin (`net::ERR_FAILED`) and one that sets `Host`, even to the URL's own host (`net::ERR_INVALID_ARGUMENT`). A set `Cookie` arrives as set | spike script, one header per request | Ran it |
+| So the https upstream uses `net.request` on `session.fromPartition("upstream")` with `credentials: "omit"` and `redirect: "manual"`. `Origin` and `Cookie` arrive as set, a 4 MiB written body arrives whole, a planted cookie in that session is not sent, and a response's `set-cookie` is not stored there | spike script | Ran it |
+| `net.request` also refuses a set `Host` (`net::ERR_INVALID_ARGUMENT`). Chromium sets it from the URL, which is the upstream's origin, so the handler leaves it out on that path | spike script | Ran it |
+| The `redirect` event of `net.request` gives the status and `location` but no `set-cookie`. `webRequest.onHeadersReceived` on the upstream session sees it | spike script | Ran it |
+| Through the handler: a page's `POST` of 3 MiB to `/login`, answered with a 302 to the upstream's own `/home` and a `set-cookie`, arrived whole; the page followed to `app://aios/home`; that request carried the cookie from the jar and `Origin` and `Host` of the upstream; `document.cookie` stayed empty and the upstream session's store stayed empty | second script, compiled `dist/transport/handler.js` | Ran it, over HTTP on `127.0.0.1`. Not run against an HTTPS server or a real AIOS server in connect mode |
+
 ## Database
 
 | Finding | Status |

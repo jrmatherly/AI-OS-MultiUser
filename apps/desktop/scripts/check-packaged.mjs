@@ -8,34 +8,8 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const win = process.platform === "win32";
-const target = resolve(
-  process.argv[2] ??
-    (win
-      ? "release/win-unpacked/AIOS.exe"
-      : `release/mac-${process.arch}/AIOS.app`),
-);
-const exe = target.endsWith(".app")
-  ? join(target, "Contents/MacOS", basename(target, ".app"))
-  : target;
-const userData = mkdtempSync(join(tmpdir(), "aios-check-packaged-"));
-const logFile = join(userData, "logs", "app.log");
 
-const app = spawn(
-  exe,
-  [`--user-data-dir=${userData}`, "--mode=standalone", "--check-only"],
-  { stdio: "ignore" },
-);
-const exited = new Promise((r) => app.once("exit", r));
-
-let ready = false;
-for (let i = 0; i < 120 && !ready; i++) {
-  await sleep(500);
-  ready =
-    existsSync(logFile) &&
-    readFileSync(logFile, "utf8").includes("window loaded");
-}
-
-function descendants(root) {
+export function descendants(root) {
   const rows = win
     ? JSON.parse(
         execFileSync(
@@ -64,7 +38,7 @@ function descendants(root) {
   return [...pids];
 }
 
-function listening(pids) {
+export function listening(pids) {
   if (win)
     return execFileSync(
       "powershell",
@@ -88,25 +62,55 @@ function listening(pids) {
   }
 }
 
-let sockets = "";
-let failure = "";
-try {
-  if (!ready) failure = "no 'window loaded' line within 60 s";
-  else {
-    const pids = descendants(app.pid);
-    sockets = listening(pids);
-    console.log(`processes: ${pids.join(", ")}`);
-    if (sockets) failure = `listening on TCP:\n${sockets}`;
-  }
-} finally {
-  app.kill("SIGTERM");
-  await Promise.race([exited, sleep(10_000)]);
-  if (app.exitCode === null && app.signalCode === null) app.kill("SIGKILL");
-  rmSync(userData, { recursive: true, force: true });
-}
+// Imported by the browser tests for the two functions above.
+if (import.meta.main) {
+  const target = resolve(
+    process.argv[2] ??
+      (win
+        ? "release/win-unpacked/AIOS.exe"
+        : `release/mac-${process.arch}/AIOS.app`),
+  );
+  const exe = target.endsWith(".app")
+    ? join(target, "Contents/MacOS", basename(target, ".app"))
+    : target;
+  const userData = mkdtempSync(join(tmpdir(), "aios-check-packaged-"));
+  const logFile = join(userData, "logs", "app.log");
 
-if (failure) {
-  console.error(`check:packaged failed: ${failure}`);
-  process.exit(1);
+  const app = spawn(
+    exe,
+    [`--user-data-dir=${userData}`, "--mode=standalone", "--check-only"],
+    { stdio: "ignore" },
+  );
+  const exited = new Promise((r) => app.once("exit", r));
+
+  let ready = false;
+  for (let i = 0; i < 120 && !ready; i++) {
+    await sleep(500);
+    ready =
+      existsSync(logFile) &&
+      readFileSync(logFile, "utf8").includes("window loaded");
+  }
+
+  let sockets = "";
+  let failure = "";
+  try {
+    if (!ready) failure = "no 'window loaded' line within 60 s";
+    else {
+      const pids = descendants(app.pid);
+      sockets = listening(pids);
+      console.log(`processes: ${pids.join(", ")}`);
+      if (sockets) failure = `listening on TCP:\n${sockets}`;
+    }
+  } finally {
+    app.kill("SIGTERM");
+    await Promise.race([exited, sleep(10_000)]);
+    if (app.exitCode === null && app.signalCode === null) app.kill("SIGKILL");
+    rmSync(userData, { recursive: true, force: true });
+  }
+
+  if (failure) {
+    console.error(`check:packaged failed: ${failure}`);
+    process.exit(1);
+  }
+  console.log("check:packaged passed: window loaded, no TCP listener");
 }
-console.log("check:packaged passed: window loaded, no TCP listener");
