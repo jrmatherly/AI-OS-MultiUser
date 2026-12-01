@@ -24,10 +24,17 @@ export const CHANNELS: Record<string, "shell" | "product"> = {
   "app:backup-key-seen": "product",
 };
 
-/** A newer version: downloaded and waiting for the person (macOS), or only announced (Windows). */
+/** A newer version: on its way or downloaded and waiting for the person (a signed Mac build), or only announced. `notes` is untrusted text. */
 export type UpdateState =
-  | { kind: "ready"; version: string }
-  | { kind: "available"; version: string; url: string };
+  | { kind: "downloading"; version: string; notes: string }
+  | { kind: "ready"; version: string; notes: string }
+  | { kind: "available"; version: string; url: string; notes: string };
+
+/** One line of release notes. The page sets every part through textContent. */
+export type NoteBlock = {
+  kind: "heading" | "item" | "text";
+  parts: { text: string; bold: boolean }[];
+};
 
 export type ShellState =
   | { view: "choose" }

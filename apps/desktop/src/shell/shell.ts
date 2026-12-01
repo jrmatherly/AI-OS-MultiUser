@@ -231,21 +231,29 @@ function renderConnector(box: HTMLElement, c: Connector, focus = false) {
 /** Shown first in settings: the app never restarts into an update on its own. */
 function updateParts(u: UpdateState): HTMLElement[] {
   const failed = () => say("That did not work. The log says why.", "alert");
-  return u.kind === "ready"
-    ? [
-        el("p", `Version ${u.version} is ready. Restart to install.`),
-        button("Restart and install", () =>
-          window.aiosShell.installUpdate().then((r) => {
-            if (r?.error === "BUSY") say(RESTORE_ERRORS.BUSY, "alert");
-          }, failed),
-        ),
-      ]
-    : [
-        el("p", `Version ${u.version} is available.`),
-        button("Open the release page", () =>
-          window.aiosShell.openReleasePage().catch(failed),
-        ),
-      ];
+  if (u.kind !== "available") {
+    const install = button("Restart and install", () =>
+      window.aiosShell.installUpdate().then((r) => {
+        if (r?.error === "BUSY") say(RESTORE_ERRORS.BUSY, "alert");
+      }, failed),
+    );
+    install.disabled = u.kind === "downloading";
+    return [
+      el(
+        "p",
+        u.kind === "ready"
+          ? `Version ${u.version} is ready. Restart to install.`
+          : `Version ${u.version} is downloading.`,
+      ),
+      install,
+    ];
+  }
+  return [
+    el("p", `Version ${u.version} is available.`),
+    button("Open the release page", () =>
+      window.aiosShell.openReleasePage().catch(failed),
+    ),
+  ];
 }
 
 const restoreButton = () =>
