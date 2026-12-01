@@ -93,6 +93,15 @@ test("a file that is not JSON gives the defaults and is kept as settings.json.ba
   expect(existsSync(join(dir, "settings.json"))).toBe(false);
 });
 
+test("notesMade is kept only when it is true", () => {
+  const kept = mkdtempSync(join(tmpdir(), "aios-settings-"));
+  writeFileSync(join(kept, "settings.json"), '{"notesMade":true}');
+  expect(loadSettings(kept).notesMade).toBe(true);
+  const dropped = mkdtempSync(join(tmpdir(), "aios-settings-"));
+  writeFileSync(join(dropped, "settings.json"), '{"notesMade":"yes"}');
+  expect(loadSettings(dropped).notesMade).toBeUndefined();
+});
+
 test("updateShown is kept when it is a string and dropped when it is not", () => {
   const kept = fresh();
   writeFileSync(join(kept, "settings.json"), '{"updateShown":"0.1.3"}');

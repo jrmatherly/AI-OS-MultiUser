@@ -501,6 +501,10 @@ function main() {
       await stopAndBlock();
       return;
     }
+    if (!checkOnly && !settings.notesMade) {
+      settings = { ...settings, notesMade: true };
+      saveSettings(userData, settings);
+    }
     await openProduct();
     if (settings.connector.enabled) await applyConnector();
     await backUpAtLaunch();
@@ -555,7 +559,8 @@ function main() {
       show({ view: "blocked", reason: "restore-rolled-back" });
     else if (settings.mode === "standalone") {
       // A person whose notes are gone is offered a restore before a first run makes new keys.
-      if (nothingHere(userData)) show({ view: "no-notes" });
+      if (settings.notesMade && nothingHere(userData))
+        show({ view: "no-notes" });
       else void begin();
     } else if (settings.mode === "connect") {
       const parsed = parseAddress(settings.serverUrl ?? "");

@@ -38,7 +38,7 @@ export type NoteBlock = {
 
 export type ShellState =
   | { view: "choose" }
-  /** Standalone is chosen, and neither notes nor keys are here: nothing is made until the person says which. */
+  /** Standalone ran here before, and neither notes nor keys are left: nothing is made until the person says which. */
   | { view: "no-notes" }
   | { view: "starting" }
   | {

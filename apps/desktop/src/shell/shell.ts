@@ -440,10 +440,7 @@ function render(state: ShellState) {
   } else if (state.view === "no-notes") {
     heading = "No notes on this computer";
     parts.push(
-      el(
-        "p",
-        "AIOS is set to keep your notes on this computer, and found none here.",
-      ),
+      el("p", "AIOS kept notes on this computer before, and finds none now."),
       choice(
         button("Start new", () => window.aiosShell.chooseStandalone()),
         "An empty set of notes, with new keys.",

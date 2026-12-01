@@ -463,13 +463,13 @@ test("deleted secrets with data present block the start", async () => {
   copyFileSync(join(dir, "secrets.kept"), secrets);
 });
 
-test("no data and no keys ask before anything is made, and Start new sets up", async () => {
+test("notes that were here and are gone ask before anything is made, and Start new sets up", async () => {
   await quit();
   const other = join(dir, "emptied");
   mkdirSync(other);
   writeFileSync(
     join(other, "settings.json"),
-    JSON.stringify({ mode: "standalone" }),
+    JSON.stringify({ mode: "standalone", notesMade: true }),
   );
   app = await launch(other);
   const shell = await windowAt(app, "app://shell");
