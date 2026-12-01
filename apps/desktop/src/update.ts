@@ -62,6 +62,13 @@ export function opensByItself(
   return foundAtLaunch && version !== shown;
 }
 
+export const UPDATE_MENU_LABEL = "Update Available…";
+
+/** The window's title with the indicator: "Personal · AIOS — update available". Unchanged when `on` is false. */
+export function titleWith(title: string, on: boolean): string {
+  return on ? `${title || "AIOS"} — update available` : title;
+}
+
 /** The release page of a version: this repository's tags are desktop-v<version>. */
 export function releaseUrl(version: string): string {
   return `https://github.com${RELEASES}/tag/desktop-v${encodeURIComponent(version)}`;

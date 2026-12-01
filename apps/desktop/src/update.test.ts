@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, expect, test, vi } from "vitest";
-import type { UpdateState } from "./ipc.js";
 import { mayOpenExternally } from "./harden.js";
+import type { UpdateState } from "./ipc.js";
 import {
   DAY_MS,
   NOTES_MAX,
@@ -10,6 +10,7 @@ import {
   opensByItself,
   releaseUrl,
   startUpdates,
+  titleWith,
   type Updater,
   updatePlan,
 } from "./update.js";
@@ -314,4 +315,12 @@ test("a download that fails leaves the update known and not installable", async 
   u.emit("error", Object.assign(new Error("x"), { code: "ERR_UPDATER_X" }));
   expect(states.at(-1)?.kind).toBe("downloading");
   expect(await updates?.install(async () => {})).toBe(false);
+});
+
+test("titleWith marks a title only while an update is known", () => {
+  expect(titleWith("Personal · AIOS", true)).toBe(
+    "Personal · AIOS — update available",
+  );
+  expect(titleWith("Personal · AIOS", false)).toBe("Personal · AIOS");
+  expect(titleWith("", true)).toBe("AIOS — update available");
 });

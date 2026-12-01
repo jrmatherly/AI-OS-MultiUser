@@ -8,6 +8,8 @@ export type Settings = {
   connector: { enabled: boolean; port: number };
   backupDir?: string;
   lastBackupAt?: string;
+  /** The version whose update window was last shown. */
+  updateShown?: string;
 };
 
 const defaults = (): Settings => ({
@@ -39,6 +41,7 @@ function parse(v: unknown): Settings {
         : defaults().connector,
     ...text("backupDir"),
     ...text("lastBackupAt"),
+    ...text("updateShown"),
   };
 }
 

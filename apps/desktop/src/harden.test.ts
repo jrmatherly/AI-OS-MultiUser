@@ -110,4 +110,18 @@ describe("menuTemplate", () => {
     expect(win?.label).toBe("File");
     expect(win?.submenu).toContain(settings);
   });
+
+  it("the update item sits above Settings… on both platforms, and is absent when not given", () => {
+    const item = { label: "Update Available…" };
+    const labels = (platform: NodeJS.Platform, withItem: boolean) =>
+      (
+        menuTemplate(platform, true, settings, withItem ? item : undefined)[0]
+          ?.submenu as MenuItemConstructorOptions[]
+      )
+        .map((i) => i.label)
+        .filter((l) => l !== undefined);
+    expect(labels("darwin", true)).toEqual(["Update Available…", "Settings…"]);
+    expect(labels("win32", true)).toEqual(["Update Available…", "Settings…"]);
+    expect(labels("darwin", false)).toEqual(["Settings…"]);
+  });
 });

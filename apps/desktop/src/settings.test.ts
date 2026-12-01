@@ -92,3 +92,12 @@ test("a file that is not JSON gives the defaults and is kept as settings.json.ba
   );
   expect(existsSync(join(dir, "settings.json"))).toBe(false);
 });
+
+test("updateShown is kept when it is a string and dropped when it is not", () => {
+  const kept = fresh();
+  writeFileSync(join(kept, "settings.json"), '{"updateShown":"0.1.3"}');
+  expect(loadSettings(kept).updateShown).toBe("0.1.3");
+  const dropped = fresh();
+  writeFileSync(join(dropped, "settings.json"), '{"updateShown":7}');
+  expect(loadSettings(dropped).updateShown).toBeUndefined();
+});
