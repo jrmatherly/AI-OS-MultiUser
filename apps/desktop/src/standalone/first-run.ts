@@ -1,4 +1,11 @@
-import { newSecrets, type Secrets } from "../secrets.js";
+import { existsSync } from "node:fs";
+import {
+  newSecrets,
+  readSecrets,
+  type Secrets,
+  type Vault,
+  writeSecrets,
+} from "../secrets.js";
 import {
   APP_ORIGIN,
   fromUpstream,
@@ -34,6 +41,27 @@ export function planStart(state: {
     secrets: secrets === "missing" ? newSecrets() : secrets,
     firstRun: !dataExists,
   };
+}
+
+/**
+ * Reads the secrets from `dir`, plans the start, and on a first run writes the
+ * secrets before returning, so before anything makes `dataDir`: a crash in
+ * between leaves secrets and no data, never data without its secrets.
+ */
+export function prepareStart(
+  dir: string,
+  dataDir: string,
+  vault: Vault,
+): StartPlan {
+  const available = vault.available();
+  const plan = planStart({
+    dataExists: existsSync(dataDir),
+    secrets: available ? readSecrets(dir, vault) : "missing",
+    vaultAvailable: available,
+  });
+  if (plan.kind === "start" && plan.firstRun)
+    writeSecrets(dir, vault, plan.secrets);
+  return plan;
 }
 
 /** The server's settings. The account's password goes in the start message, not here. */

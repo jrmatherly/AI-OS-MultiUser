@@ -52,3 +52,8 @@ export function hardenWindow(win: BrowserWindow, own: string): void {
   contents.on("will-redirect", stay);
   contents.on("will-attach-webview", (e) => e.preventDefault());
 }
+
+/** A `loadURL` rejection because the page moved on before the load finished, not a failure. */
+export function abortedByNavigation(e: unknown): boolean {
+  return (e as { code?: unknown } | null)?.code === "ERR_ABORTED";
+}

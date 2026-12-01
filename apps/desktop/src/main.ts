@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -21,20 +20,15 @@ import {
   session,
   utilityProcess,
 } from "electron";
-import { hardenSession, hardenWindow } from "./harden.js";
+import { abortedByNavigation, hardenSession, hardenWindow } from "./harden.js";
 import { mayCall, type ShellState } from "./ipc.js";
 import { trimLog } from "./log.js";
-import {
-  newSecrets,
-  readSecrets,
-  type Secrets,
-  type Vault,
-  writeSecrets,
-} from "./secrets.js";
+import { newSecrets, type Secrets, type Vault } from "./secrets.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import {
   LOCAL_ACCOUNT_EMAIL,
-  planStart,
+  prepareStart,
+  type StartPlan,
   signInLocal,
   standaloneEnv,
 } from "./standalone/first-run.js";
@@ -114,7 +108,9 @@ function main() {
   let upstream: Upstream | undefined;
   let socket: { path: string; cleanup(): void } | undefined;
   let secrets: Secrets | undefined;
-  let shown: ShellState = { view: "starting" };
+  // What the app is doing, and what the shell window shows: Settings… changes only the second.
+  let status: ShellState = { view: "starting" };
+  let displayed: ShellState = status;
   let shellWin: BrowserWindow | undefined;
   let productWin: BrowserWindow | undefined;
   let exitCode = 0;
@@ -166,7 +162,7 @@ function main() {
 
   /** Electron rejects loadURL with ERR_ABORTED when the page moves on within the app first. */
   function loadFailed(e: unknown) {
-    if ((e as { code?: string }).code === "ERR_ABORTED") {
+    if (abortedByNavigation(e)) {
       log("a window load was replaced by a navigation");
       return;
     }
@@ -201,9 +197,9 @@ function main() {
     return win;
   }
 
-  /** What the shell window shows, opening it when needed. */
+  /** Shows `state` in the shell window, opening it when needed. */
   function display(state: ShellState) {
-    shown = state;
+    displayed = state;
     log(
       `shell: ${state.view}${state.view === "blocked" ? ` ${state.reason}` : ""}`,
     );
@@ -212,6 +208,7 @@ function main() {
     win.show();
   }
   const show = (state: ShellState) => {
+    status = state;
     if (!checkOnly) display(state);
   };
 
@@ -251,6 +248,12 @@ function main() {
   async function startServer(s: Secrets, dir: string) {
     socket = socketName(process.platform, app.getPath("temp"));
     const token = randomBytes(32).toString("base64url");
+    const giveUp = async () => {
+      await supervisor.stop();
+      stopUsingServer();
+      if (checkOnly) fail("quitting with exit code 1");
+      else show({ view: "blocked", reason: "database" });
+    };
     try {
       await supervisor.start({
         env: standaloneEnv(s, dir),
@@ -261,7 +264,13 @@ function main() {
           ? join(app.getAppPath(), "web")
           : join(app.getAppPath(), "..", "web", "dist"),
       });
-      log("standalone ready");
+    } catch (e) {
+      log(`standalone did not start: ${e instanceof Error ? e.message : e}`);
+      await giveUp();
+      return;
+    }
+    log("standalone ready");
+    try {
       upstream = {
         kind: "socket",
         socketPath: socket.path,
@@ -272,18 +281,16 @@ function main() {
       // Never saved: each launch is a new session, so the personal space starts locked.
       jar.clear();
       await signInLocal(upstream, jar, s.password);
-    } catch (e) {
-      log(`standalone did not start: ${e instanceof Error ? e.message : e}`);
-      await supervisor.stop();
-      stopUsingServer();
-      if (checkOnly) fail("quitting with exit code 1");
-      else show({ view: "blocked", reason: "database" });
+    } catch {
+      // The stored password does not open this database's account.
+      log("local sign-in failed");
+      await giveUp();
       return;
     }
     await openProduct();
   }
 
-  /** Reads the secrets, decides by `planStart`, and starts the server or says why not. */
+  /** Decides by `prepareStart`, and starts the server or says why not. */
   async function begin() {
     show({ view: "starting" });
     const vault: Vault = {
@@ -291,19 +298,15 @@ function main() {
       seal: (text) => safeStorage.encryptString(text),
       open: (sealed) => safeStorage.decryptString(sealed),
     };
-    let plan: ReturnType<typeof planStart>;
+    let plan: StartPlan;
     try {
-      const available = vault.available();
-      plan = planStart({
-        dataExists: existsSync(dataDir),
-        secrets: available ? readSecrets(userData, vault) : "missing",
-        vaultAvailable: available,
-      });
-      // Written before the server makes the data folder: a crash between the two leaves secrets and no data.
-      if (plan.kind === "start" && plan.firstRun)
-        writeSecrets(userData, vault, plan.secrets);
+      plan = prepareStart(userData, dataDir, vault);
     } catch (e) {
-      log(`secure storage failed: ${e instanceof Error ? e.name : e}`);
+      // A code such as ENOSPC or EACCES, or the error's name: never its message, which may hold a path.
+      const err = e as NodeJS.ErrnoException;
+      log(
+        `the secrets could not be stored: ${err.code ?? err.name ?? "unknown"}`,
+      );
       plan = { kind: "blocked", reason: "storage-unavailable" };
     }
     if (plan.kind === "blocked") {
@@ -322,28 +325,28 @@ function main() {
       }
       return fn();
     });
-  serve("shell:state", () => shown);
+  serve("shell:state", () => displayed);
   serve("shell:choose-standalone", () => {
-    if (shown.view !== "choose") return;
+    if (status.view !== "choose") return;
     settings = { ...settings, mode: "standalone" };
     saveSettings(userData, settings);
     void begin();
   });
   serve("shell:retry", () => {
-    if (shown.view === "blocked" && shown.reason === "server-stopped")
+    if (status.view === "blocked" && status.reason === "server-stopped")
       void begin();
   });
 
   function openSettings() {
     const m = settings.mode;
-    display(m === undefined ? shown : { view: "settings", mode: m });
+    display(m === undefined ? status : { view: "settings", mode: m });
   }
 
   function focusSomething() {
     const win = productWin ?? shellWin;
     if (win === undefined || win.isDestroyed()) {
       if (upstream !== undefined) void openProduct();
-      else if (!checkOnly) display(shown);
+      else if (!checkOnly) display(status);
       return;
     }
     if (win.isMinimized()) win.restore();
@@ -437,6 +440,6 @@ function main() {
       removeCheckData = () => rmSync(dir, { recursive: true, force: true });
       void startServer(newSecrets(), dir);
     } else if (settings.mode === "standalone") void begin();
-    else display({ view: "choose" });
+    else show({ view: "choose" });
   });
 }

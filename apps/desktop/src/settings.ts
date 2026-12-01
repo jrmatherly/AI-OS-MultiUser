@@ -14,20 +14,44 @@ const defaults = (): Settings => ({
   connector: { enabled: false, port: 47800 },
 });
 
+/** Each field of the wrong shape falls back to its default, so a hand-edited file cannot stop the app. */
+function parse(v: unknown): Settings {
+  const s = (typeof v === "object" && v !== null ? v : {}) as Record<
+    string,
+    unknown
+  >;
+  const c = s.connector as Record<string, unknown> | null | undefined;
+  const text = (k: string) =>
+    typeof s[k] === "string" ? { [k]: s[k] as string } : {};
+  return {
+    ...(s.mode === "standalone" || s.mode === "connect"
+      ? { mode: s.mode }
+      : {}),
+    ...text("serverUrl"),
+    connector:
+      typeof c === "object" &&
+      c !== null &&
+      typeof c.enabled === "boolean" &&
+      Number.isInteger(c.port) &&
+      (c.port as number) > 0 &&
+      (c.port as number) < 65536
+        ? { enabled: c.enabled, port: c.port as number }
+        : defaults().connector,
+    ...text("backupDir"),
+    ...text("lastBackupAt"),
+  };
+}
+
 export function loadSettings(dir: string): Settings {
   const file = join(dir, "settings.json");
-  let text: string;
   try {
-    text = readFileSync(file, "utf8");
+    return parse(JSON.parse(readFileSync(file, "utf8")));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return defaults();
-    throw e;
-  }
-  try {
-    return { ...defaults(), ...(JSON.parse(text) as Partial<Settings>) };
-  } catch {
-    // Kept for a person to look at; the app starts from the defaults.
-    renameSync(file, `${file}.bad`);
+    // Not JSON, or not readable: kept for a person to look at, and the app starts from the defaults.
+    try {
+      renameSync(file, `${file}.bad`);
+    } catch {}
     return defaults();
   }
 }

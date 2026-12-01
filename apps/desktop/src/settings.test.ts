@@ -1,4 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -22,6 +28,39 @@ test("save then load round-trips", () => {
   };
   saveSettings(dir, s);
   expect(loadSettings(dir)).toEqual(s);
+});
+
+test("a file with connector null gives the default connector", () => {
+  const dir = fresh();
+  writeFileSync(
+    join(dir, "settings.json"),
+    JSON.stringify({ mode: "standalone", connector: null, backupDir: 7 }),
+  );
+  expect(loadSettings(dir)).toEqual({
+    mode: "standalone",
+    connector: { enabled: false, port: 47800 },
+  });
+  writeFileSync(
+    join(dir, "settings.json"),
+    JSON.stringify({ mode: "elsewhere", connector: { enabled: 1, port: 0 } }),
+  );
+  expect(loadSettings(dir)).toEqual({
+    connector: { enabled: false, port: 47800 },
+  });
+});
+
+test("a settings file that cannot be read gives the defaults", () => {
+  const dir = fresh();
+  mkdirSync(join(dir, "settings.json"));
+  expect(loadSettings(dir)).toEqual({
+    connector: { enabled: false, port: 47800 },
+  });
+  // Moved aside, so the next save works.
+  saveSettings(dir, {
+    mode: "standalone",
+    connector: { enabled: false, port: 47800 },
+  });
+  expect(loadSettings(dir).mode).toBe("standalone");
 });
 
 test("a file that is not JSON gives the defaults and is kept as settings.json.bad", () => {

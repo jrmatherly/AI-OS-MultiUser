@@ -1,6 +1,14 @@
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
-import { newSecrets } from "../secrets.js";
-import { planStart, standaloneEnv } from "./first-run.js";
+import {
+  newSecrets,
+  readSecrets,
+  type Vault,
+  writeSecrets,
+} from "../secrets.js";
+import { planStart, prepareStart, standaloneEnv } from "./first-run.js";
 
 const kept = newSecrets();
 
@@ -64,5 +72,44 @@ test("standaloneEnv never includes a key ending in PASSWORD", () => {
     PERSONAL_KEY_PEPPER: kept.pepper,
     AUTH_OAUTH_CLIENT_HOSTS: "none",
     AUTH_DESKTOP_SIGN_IN: "false",
+  });
+});
+
+const reversed = (b: Buffer) => Buffer.from(b).reverse();
+const vault: Vault = {
+  available: () => true,
+  seal: (text) => reversed(Buffer.from(text)),
+  open: (sealed) => reversed(sealed).toString(),
+};
+
+test("a first run has written its secrets when prepareStart returns, and made no data folder", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aios-prepare-"));
+  const data = join(dir, "data");
+  const plan = prepareStart(dir, data, vault);
+  expect(plan.kind === "start" && plan.firstRun).toBe(true);
+  if (plan.kind !== "start") return;
+  expect(readSecrets(dir, vault)).toEqual(plan.secrets);
+  expect(existsSync(data)).toBe(false);
+});
+
+test("prepareStart with data and no secrets writes none", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aios-prepare-"));
+  mkdirSync(join(dir, "data"));
+  expect(prepareStart(dir, join(dir, "data"), vault)).toEqual({
+    kind: "blocked",
+    reason: "secrets-missing",
+  });
+  expect(readSecrets(dir, vault)).toBe("missing");
+});
+
+test("prepareStart reuses the secrets on disk", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aios-prepare-"));
+  const kept = newSecrets();
+  writeSecrets(dir, vault, kept);
+  mkdirSync(join(dir, "data"));
+  expect(prepareStart(dir, join(dir, "data"), vault)).toEqual({
+    kind: "start",
+    secrets: kept,
+    firstRun: false,
   });
 });

@@ -217,11 +217,29 @@ test("a killed server process shows the stopped page", async () => {
   expect(pid).toBeGreaterThan(0);
   const ready = count(logText(), "standalone ready");
   process.kill(pid as number, "SIGKILL");
-  const shell = await windowAt(app, "app://shell");
+  let shell = await windowAt(app, "app://shell");
   await expect(shell.getByText(STOPPED)).toBeVisible();
   await sleep(5_000);
   expect(await serverPid(app)).toBeUndefined();
   expect(count(logText(), "standalone ready")).toBe(ready);
+
+  if (process.platform === "darwin") {
+    // Settings…, then the window closed and the dock icon clicked: the stopped page comes back.
+    await app.evaluate(({ Menu }) =>
+      Menu.getApplicationMenu()
+        ?.items.flatMap((i) => i.submenu?.items ?? [])
+        .find((i) => i.label === "Settings…")
+        ?.click(),
+    );
+    await expect(h1(shell, "Settings")).toBeVisible();
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const w of BrowserWindow.getAllWindows()) w.close();
+    });
+    await expect.poll(() => app?.windows().length).toBe(0);
+    await app.evaluate(({ app }) => app.emit("activate"));
+    shell = await windowAt(app, "app://shell");
+    await expect(shell.getByText(STOPPED)).toBeVisible();
+  }
 
   // A person starts it again, here with the keyboard.
   await shell.keyboard.press("Tab");

@@ -282,6 +282,55 @@ test("a redirect off the window's origin is refused", async () => {
   expect(outcome.url).not.toContain(target.origin);
 });
 
+test("a load that a newer load replaces is told apart from a failed load", async () => {
+  const outcome = await app.evaluate(
+    async ({ BrowserWindow, session }, dist) => {
+      const require = process
+        .getBuiltinModule("node:module")
+        .createRequire(`${dist}/`);
+      const { abortedByNavigation } = require(`${dist}/harden.js`);
+      const shape = (e: { code?: string; errno?: number }) => ({
+        code: e.code,
+        errno: e.errno,
+        aborted: abortedByNavigation(e),
+      });
+      const win = new BrowserWindow({
+        show: false,
+        webPreferences: {
+          session: session.fromPartition("aios"),
+          sandbox: true,
+          contextIsolation: true,
+        },
+      });
+      try {
+        const replaced = win
+          .loadURL("app://aios/personal")
+          .then(() => "loaded", shape);
+        const newer = win.loadURL("app://aios/org").then(() => "loaded", shape);
+        const [first, second] = await Promise.all([replaced, newer]);
+        // Port 1, which Chromium refuses to load.
+        const failed = await win
+          .loadURL("http://127.0.0.1:1/")
+          .then(() => "loaded", shape);
+        return { first, second, failed };
+      } finally {
+        win.destroy();
+      }
+    },
+    join(import.meta.dirname, "..", "dist"),
+  );
+  expect(outcome).toEqual({
+    first: { code: "ERR_ABORTED", errno: -3, aborted: true },
+    second: "loaded",
+    // Measured: ERR_UNSAFE_PORT (-312). Any failure but an abort will do.
+    failed: {
+      code: expect.any(String),
+      errno: expect.any(Number),
+      aborted: false,
+    },
+  });
+});
+
 // Last: Playwright waits on the refused navigation before its next page action.
 test("navigation away is refused", async () => {
   const to = `${target.origin}/navigated`;

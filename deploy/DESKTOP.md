@@ -32,7 +32,7 @@ All inside the app's `userData` folder (`~/Library/Application Support/<app name
 
 - `data/`: the PGlite database (checked here, unpackaged).
 - `secrets.bin`: the pepper, the Better Auth secret, the local account's password and the backup key, as one JSON value sealed by `safeStorage`, mode 0600. It is written to a temporary file, flushed and renamed (checked here, unpackaged). The secrets reach the server process in its start message, never in its environment (read here).
-- `settings.json`: the chosen mode and later settings, no secret. A file that is not JSON is renamed `settings.json.bad` and the app starts from the defaults (unit test).
+- `settings.json`: the chosen mode and later settings, no secret. A file that is not JSON or cannot be read is renamed `settings.json.bad` and the app starts from the defaults; a field of the wrong shape falls back to its default (unit tests).
 - `logs/app.log`: the app's lines and the server's, cut to its last 5 MiB at each launch (unit test).
 
 ## The first run and later starts
@@ -47,10 +47,10 @@ All inside the app's `userData` folder (`~/Library/Application Support/<app name
 
 What the small window says, and what the app does not do:
 
-- No secure storage (`safeStorage.isEncryptionAvailable()` is false): "This computer has no secure storage for the app's keys, so AIOS cannot keep notes here safely." Nothing starts (unit test; not seen on a real machine).
+- No secure storage (`safeStorage.isEncryptionAvailable()` is false): "This computer has no secure storage for the app's keys, so AIOS cannot keep notes here safely." Nothing starts (unit test; not seen on a real machine). A `secrets.bin` that cannot be written (disk full, no permission) shows the same page, and the log says `the secrets could not be stored: <code>` (read here, not run).
 - `data/` exists but `secrets.bin` is missing or cannot be opened: "The keys for the notes on this computer are missing. …" The app makes no new keys: `secrets.bin` still does not exist afterwards (checked here, unpackaged). The restore button comes with backups (planned, Task 6).
-- The database does not open: "The local database could not be opened. Your files have not been changed." Every file in `data/` is byte for byte as before (checked here, with a garbled `PG_VERSION`).
-- The server process stops on its own: "AIOS stopped unexpectedly. …" with a "Start again" button. The app does not restart it by itself (checked here, by killing the process).
+- The database does not open: "The local database could not be opened. Your files have not been changed." Every file in `data/` is byte for byte as before (checked here, with a garbled `PG_VERSION`). A local sign-in that fails after the server started shows the same page, and the log says `local sign-in failed` (read here, not run).
+- The server process stops on its own: "AIOS stopped unexpectedly. …" with a "Start again" button. The app does not restart it by itself (checked here, by killing the process). Opening Settings… meanwhile, closing the window and clicking the dock icon brings this page back (checked here, macOS).
 
 ## An unsigned macOS build cannot keep notes
 
