@@ -330,14 +330,15 @@ export function createAuth(deps: {
           // guesses no longer keep them out with the new password.
           await limits.clear(ACCOUNT, limits.emailHash(user.email));
           keyBus.dropUser(user.id);
-          await passwordChosen(user.id);
           // Whoever knew the old password may have connected an app with it.
+          // Before passwordChosen, so a failure there leaves no connection alive.
           await endConnections(
             { auth, audit: deps.audit },
             user.id,
             "password",
             user.id,
           );
+          await passwordChosen(user.id);
         },
       }),
     },
@@ -401,7 +402,8 @@ export function createAuth(deps: {
     // mails an unverified account on anyone's request, limited only per
     // address, and nothing here calls it: an invitation verifies the address.
     // /token would hand any session a JWT; connector tokens come from /oauth2/token.
-    // Clients come only from listed metadata documents: any member could
+    // Clients come only from listed metadata documents and
+    // AUTH_OAUTH_CLIENTS: any member could
     // otherwise create one with a name of their choosing and show it on the
     // consent page. Consents are never kept, and nothing here reads tokens
     // back through introspect, userinfo or end-session.
@@ -714,13 +716,13 @@ export function createAuth(deps: {
         if (typeof userId !== "string") return;
         keyBus.dropUser(userId);
         if (ctx.path === "/change-password") {
-          await passwordChosen(userId);
           await endConnections(
             { auth, audit: deps.audit },
             userId,
             "password",
             userId,
           );
+          await passwordChosen(userId);
         }
       }),
     },

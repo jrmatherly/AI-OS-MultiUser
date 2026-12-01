@@ -376,7 +376,7 @@ Not recorded in the audit log yet:
 
 Not run yet, and needing a person with a signed-in Claude Code:
 
-- Step 2: Claude Code signing in through the consent page and reading, refusing and writing as above. The `MCP-Protocol-Version` and `client_id` it sends are not recorded.
+- Step 2, the tool calls: Claude Code reading, refusing and writing as above. The sign-in half was run on 2026-11-30 by an agent: Claude Code 2.1.332 in a container beside the scratch stack added the server, was shown the consent page as "Claude Code", identifying itself as claude.ai, and reported "Connected" after the first member approved. Its `client_id` was `https://claude.ai/oauth/claude-code-client-metadata`, and the audit log recorded the consent and the connection. The container had no Anthropic sign-in, so no session ran. The `MCP-Protocol-Version` it sends is not recorded.
 - Step 3: "via claude.ai" on the revision in the web UI, and the audit page.
 - Step 4: removing the member while a Claude Code session is open, and the refused second sign-in.
 - Step 5: installing the generated plugin in a session and running one skill.

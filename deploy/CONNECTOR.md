@@ -12,7 +12,7 @@ Each statement says how it is known:
 - **From the vendor** means it was read on the vendor's page named beside it, and not run here.
 - **Not run here** means nobody has checked it.
 
-No real AI client has signed in to this server yet. Nothing on this page says a client works.
+One real AI client has signed in, and none has called a tool. On 2026-11-30 Claude Code 2.1.332, run in a container beside the scratch stack, added the server, was shown the consent page as "Claude Code", identifying itself as claude.ai, and reported "Connected" once a member approved. Its client id was `https://claude.ai/oauth/claude-code-client-metadata`, and the audit log recorded the consent and the connection. Nothing else on this page says a client works.
 
 ## What a connected app can do
 
@@ -27,11 +27,11 @@ When a person connects an app, the server shows a consent page that names the ap
 
 - A client need not ask for a note permission. A token holding only "Stay connected" is served and reaches the skills (from the tests). It reaches `whoami` and no notes (inferred: `whoami` checks no permission and each note tool checks a read permission, read in `apps/server/src/connector/tools.ts`). A token with no permission at all was refused once while the connector was built. No test checks that.
 - Personal notes are never available to a connected app. No tool takes a personal note, and a personal note's id answers "Not found." (run here, as for another team's note).
-- Writes need the permission and the person's own right to edit, as in the web UI. A member wrote a team note through the scripted client (run here).
-- Every connection shows the consent page. The server keeps no consent after the code is exchanged, so nothing is remembered between connections (from the tests).
+- Writes need `notes:write`, the read permission for that kind of note, and the person's own right to edit, as in the web UI. Without the read permission a write answers "Not found." (inferred: read in `apps/server/src/connector/tools.ts`). A member wrote a team note through the scripted client (run here).
+- Every connection shows the consent page. The server deletes the consent as soon as it is answered, so nothing is remembered between connections (from the tests).
 - A connection request expires after 10 minutes. The page then says "This connection request has expired. Start it again from the app." (from the tests).
 - A note written through a connection records the client on its revision. The scripted client's note had `"client":"scratch-cli"` on revision 1 (run here). The web UI shows it after "via" on the note's history (inferred: read in `apps/web/src/pages/NoteView.tsx`). Seeing "via claude.ai" there is acceptance Step 3, not run.
-- The audit log records the consent and the connection (run here: `connector.consented` and `connector.connected`, both naming the client). It records a disconnection by the person, by the app, by removal and by a password change or reset (from the tests). A token refresh is not recorded (from the tests). Two kinds of disconnection write no row: a connection the server ends because a refresh token was used again (run in the branch review), and a connection ended at start-up because its client or its client's host left the settings below (inferred: read in `apps/server/src/connector/clients.ts`).
+- The audit log records the consent and the connection (run here: `connector.consented` and `connector.connected`, both naming the client). It records a disconnection by the person, by the app, by removal and by a password change or reset (from the tests). A token refresh is not recorded (from the tests). Three kinds of disconnection write no row: a connection the server ends because a refresh token was used again (run in the branch review), a connection ended at start-up because its client or its client's host left the settings below (inferred: read in `apps/server/src/connector/clients.ts`), and the end of a connection made without "Stay connected". That one holds no refresh token, is not listed under **Connected apps**, and stops when its access token expires (inferred: read in `apps/server/src/connector/grants.ts`).
 
 **Disconnecting.** A person ends a connection under **Connected apps** in the web UI (from the tests). Access tokens last 5 minutes and cannot be revoked, so the app can keep working for up to 5 minutes after a disconnect (from the tests; the token's `expires_in` was `300`, run here).
 
@@ -111,7 +111,7 @@ For one person, add the server, then sign in from the `/mcp` menu in a session (
 claude mcp add --transport http aios <PUBLIC_URL>/mcp
 ```
 
-Not run here. A Claude Code session signing in to this server is acceptance Step 2, which has not been run.
+The add command was run on 2026-11-30 with Claude Code 2.1.332 in a container, and the sign-in was done with `claude mcp login --no-browser aios`, not the `/mcp` menu. It ended in "Connected". A session calling a tool is the rest of acceptance Step 2, which has not been run.
 
 On a local stack, Claude Code must trust Caddy's own certificate authority. Copy the root certificate out of the proxy, and start Claude Code with `NODE_EXTRA_CA_CERTS` pointing at it:
 
@@ -120,7 +120,7 @@ podman compose -f deploy/compose.yaml exec -T proxy cat /data/caddy/pki/authorit
 NODE_EXTRA_CA_CERTS="$PWD/caddy-root.crt" claude
 ```
 
-The command printed the root certificate, and Node's `fetch` reached the scratch stack at `https://aios.localhost:9443` with it (run here). Node resolved `aios.localhost` to `::1` and `127.0.0.1` (run here). Claude Code itself was not run with it.
+The command printed the root certificate, and Node's `fetch` reached the scratch stack at `https://aios.localhost:9443` with it (run here). Node resolved `aios.localhost` to `::1` and `127.0.0.1` (run here). Claude Code 2.1.332 in a container signed in with the variable set (2026-11-30). It was not run without it, or on a Mac.
 
 ### For a whole organization
 
