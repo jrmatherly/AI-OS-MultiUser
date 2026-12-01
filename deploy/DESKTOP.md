@@ -81,6 +81,7 @@ The app signs in to an organization's server through your own browser and shows 
 ```sh
 pnpm --filter @aios/desktop package                   # release/AIOS-<version>-arm64.dmg and -mac.zip, and release/mac-arm64/AIOS.app
 pnpm --filter @aios/desktop check:packaged            # starts release/mac-arm64/AIOS.app, waits for the window to load, fails on any TCP listener
+pnpm --filter @aios/desktop check:packaged --first-run  # the same, as a person's first run: real secure storage, no --check-only
 pnpm --filter @aios/desktop checksums                 # writes release/SHA256SUMS.txt
 pnpm --filter @aios/desktop package:dir               # the .app alone, no installer
 ```
