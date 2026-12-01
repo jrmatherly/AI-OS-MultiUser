@@ -279,6 +279,18 @@ Not run, and what would settle each:
 - Rate limits when no client address exists, as over a socket.
 - Power loss.
 
+### Task 1b: Better Auth 1.7.29 (2026-12-01)
+
+The server moved from 1.7.28 to 1.7.29 (`better-auth`, `@better-auth/cimd`, `@better-auth/mcp`, `@better-auth/oauth-provider`, `@better-auth/sso`). Run on macOS with pnpm 12.23.0 and PostgreSQL in `aios-test-pg`. The release notes say bug fixes only; that part is read, not run.
+
+| Finding | Source | Status |
+|---|---|---|
+| The lockfile holds one `better-auth` and one `@better-auth/core`, both 1.7.29, and no `1.7.28` anywhere | `pnpm why better-auth`, `pnpm why @better-auth/core`, `grep` of `pnpm-lock.yaml` | Ran it |
+| Test counts are the same before and after: core 435 passed and 1 skipped, server 1,008 and 17, web 86, skills 13, desktop 4, browser tests 96 and 4. Typecheck and lint pass | each package's suite with `TEST_PG_URL`, `pnpm --filter @aios/web e2e` | Ran it |
+| On a fresh database 1.7.29 emits 44 statements for schema `auth`, the same on PGlite and PostgreSQL, and `authStatements` accepts all of them. The text is identical to what 1.7.28 emits | a throwaway test that records `authMigrationsFor`'s output under `forEachEngine`, run at both versions and diffed | Ran it |
+| On a database migrated and seeded at 1.7.28, migrating at 1.7.29 runs no Better Auth statement, only the two `if not exists` indexes of `migrate-all.ts`. Every seeded row remains | a scratch database seeded on `main`: 6 users, 1 organization, 2 teams, an org, a team and a personal note, 2 invitations, 1 OAuth client | Ran it |
+| `@better-auth/sso` 1.7.29 sends no `nonce`. Its `dist` never mentions the word, both calls to `createAuthorizationURL` pass none, and `@better-auth/core` 1.7.29 sets the parameter only when given one and refuses it in `additionalParams` | `@better-auth/sso/dist/index.mjs`, `@better-auth/core/dist/oauth2/create-authorization-url.mjs` | Read here |
+
 ## Database
 
 | Finding | Status |

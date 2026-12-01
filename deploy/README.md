@@ -256,7 +256,7 @@ Consequences:
 
 - An account made through one provider is never linked to by another. The person gets `ACCOUNT_EXISTS` at the second provider until an administrator steps in. That includes an untrusted provider that verified an address and created the account before the real owner arrived through a trusted one. It is a lockout, not a takeover.
 - The provider's ID token is stored unencrypted in `auth.account`. Access and refresh tokens are encrypted.
-- `@better-auth/sso` 1.7.28 sends no `nonce`. PKCE is enforced.
+- `@better-auth/sso` 1.7.29 sends no `nonce` (read in its installed `dist`: neither call to `createAuthorizationURL` passes one). PKCE is enforced.
 - Microsoft Entra ID: neither Microsoft's ID token claims reference nor its optional claims reference lists an `email_verified` claim (inferred: both pages, read 2026-11-30). The nearest is the optional `xms_edov`, which says whether the email's domain owner is verified, and the server does not read it. So, under the rules above, an Entra provider never counts an email as verified. Linking (step 4) never happens, and an untrusted Entra provider admits no new user (`EMAIL_NOT_VERIFIED`). A trusted one admits new users in its domains. Microsoft also says its `email` claim is mutable and not to be used for authorization, so mark an Entra provider trusted only if your tenant controls every address in its domains. A real Entra sign-in has not been run.
 
 ## Mail

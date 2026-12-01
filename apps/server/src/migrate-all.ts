@@ -4,7 +4,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { createAuth } from "./auth/auth.js";
 
 const CREATE_AUTH_SCHEMA = 'create schema if not exists "auth"';
-// What Better Auth 1.7.28 emits for schema auth. Anything else stops the
+// What Better Auth 1.7.29 emits for schema auth. Anything else stops the
 // migration, so an upgrade that changes the shape is read before it runs.
 const EXPECTED =
   /^(create table "auth"\.|alter table "auth"\.|create (unique )?index "[^"]+" on "auth"\.)/;
