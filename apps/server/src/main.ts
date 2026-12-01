@@ -11,6 +11,7 @@ import { serve } from "@hono/node-server";
 import { createAuth } from "./auth/auth.js";
 import { prepareBootstrap } from "./auth/bootstrap.js";
 import { createMailer } from "./auth/mail.js";
+import { pruneDelistedClients, seedClients } from "./connector/clients.js";
 import type { ServerDeps } from "./deps.js";
 import { createApp } from "./http/app.js";
 import { migrateAll } from "./migrate-all.js";
@@ -57,6 +58,11 @@ async function main(): Promise<void> {
       `Finish setup at ${config.publicUrl}/setup with this one-time token, valid for an hour: ${token}`,
     );
   }
+  const pruned = await pruneDelistedClients(deps);
+  if (pruned > 0) {
+    log(`Removed ${pruned} connector clients whose host is no longer listed`);
+  }
+  await seedClients(deps);
   const port = Number(process.env.PORT ?? 8787);
   const server = serve({ fetch: createApp(deps).fetch, port }, () =>
     log(`listening on port ${port}`),

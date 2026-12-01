@@ -11,6 +11,14 @@
     "test": {
       "dependsOn": ["^build"],
       "env": ["CI", "TEST_PG_URL", "TEST_SMTP_URL", "TEST_MAILPIT_API"]
+    },
+    "@aios/skills#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.claude/skills/**"],
+      "outputs": ["dist/**"]
+    },
+    "@aios/skills#test": {
+      "dependsOn": ["build"]
     }
   }
 }

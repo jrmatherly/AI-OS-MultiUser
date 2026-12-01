@@ -9,6 +9,7 @@ import * as auditLog from "./migrations/0004_audit_log.js";
 import * as userKeys from "./migrations/0005_user_keys.js";
 import * as purgePersonal from "./migrations/0006_purge_personal.js";
 import * as attemptCounts from "./migrations/0007_attempt_counts.js";
+import * as revisionClient from "./migrations/0008_revision_client.js";
 
 type Migration = [
   name: string,
@@ -24,6 +25,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0005_user_keys", userKeys.up],
   ["0006_purge_personal", purgePersonal.up],
   ["0007_attempt_counts", attemptCounts.up],
+  ["0008_revision_client", revisionClient.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

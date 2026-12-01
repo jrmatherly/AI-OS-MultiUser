@@ -97,9 +97,12 @@ export function Shell() {
             )}
           </ul>
         </nav>
-        <button type="button" className="secondary" onClick={signOut}>
-          Sign out
-        </button>
+        <nav aria-label="Account" className="actions">
+          <NavLink to="/connections">Connected apps</NavLink>
+          <button type="button" className="secondary" onClick={signOut}>
+            Sign out
+          </button>
+        </nav>
       </header>
       {error !== null && (
         <p role="alert" className="error">

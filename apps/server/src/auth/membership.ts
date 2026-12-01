@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Actor } from "@aios/core";
+import { endConnections } from "../connector/grants.js";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
 
@@ -53,8 +54,9 @@ async function targetOf(
 }
 
 /**
- * Removes the member, bans the account and drops its key. The ban stops a
- * removed member rejoining through an identity provider that auto-joins.
+ * Removes the member, bans the account, drops its key and ends its
+ * connections. The ban stops a removed member rejoining through an identity
+ * provider that auto-joins.
  */
 export async function removeMember(
   deps: ServerDeps,
@@ -89,6 +91,8 @@ export async function removeMember(
   });
   await ctx.internalAdapter.deleteUserSessions(userId);
   deps.keyBus.dropUser(userId);
+  // A refresh token outlives the sessions.
+  await endConnections(deps, userId, "removal", caller.actor.userId);
   // It takes a member id, and deletes the team memberships with the member row.
   await deps.auth.api.removeMember({
     body: {
@@ -134,6 +138,7 @@ export async function adminResetPassword(
   await ctx.internalAdapter.updateUser(userId, { mustChangePassword: true });
   await ctx.internalAdapter.deleteUserSessions(userId);
   deps.keyBus.dropUser(userId);
+  await endConnections(deps, userId, "reset", caller.actor.userId);
   await deps.audit({
     type: "admin.password-reset",
     actorId: caller.actor.userId,

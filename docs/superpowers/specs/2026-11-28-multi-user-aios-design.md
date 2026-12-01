@@ -86,7 +86,7 @@ Each is verified at the source named, unless marked.
 The owner did not decide these. Each is open to correction.
 
 - **Stack:** TypeScript throughout. pnpm workspaces with turbo. Hono on Node for the server. Kysely for queries and migrations. A Vite single-page app for the web UI. Electron for the desktop shell.
-- **Database:** PostgreSQL in the container and PGlite, an embedded Postgres, in standalone. One SQL dialect and one migration path. Research ran Better Auth with organizations, teams, SSO, SCIM, passkeys and the MCP plugin on PGlite, including three forced kills mid-write.
+- **Database:** PostgreSQL in the container and PGlite, an embedded Postgres, in standalone. One SQL dialect and one migration path. Research ran Better Auth with organizations, teams, SSO, SCIM and passkeys on PGlite, including three forced kills mid-write. The MCP plugin first ran on 2026-11-30, in phase 2's Task 1, which migrated it on PGlite and PostgreSQL.
 - **Where knowledge lives:** rows in the database, with Markdown import and export. Files on disk cannot enforce per-user scope for a multi-user server.
 - **One organization per deployment:** organization creation is closed after bootstrap.
 - **Unlock method:** a passphrase is primary. Passkey unlock is offered only where it is proven to work.
@@ -97,7 +97,7 @@ The owner did not decide these. Each is open to correction.
   - Every connection asks for approval. No consent is kept, because a kept one would let any program on the person's computer reconnect an approved client with no page shown.
   - Only client hosts an administrator lists may identify a client by metadata document. The default list is `claude.ai`.
   - A password change or reset ends that person's connections, as removal does.
-  - The audit log records consent, the first token of each connection and each disconnect. A token refresh is not recorded: with five-minute tokens it would add a row per client every five minutes.
+  - The audit log records consent, the first token of each connection and a disconnect by the person, by the app, by removal and by a password change or reset. A token refresh is not recorded: with five-minute tokens it would add a row per client every five minutes. Two kinds of disconnect write no row: a connection the provider ends because a refresh token was used again (run in the branch review, on PGlite), and a connection ended at start-up because its client or its client's host left the configuration (read in `apps/server/src/connector/clients.ts`).
   - A person may approve a connection with fewer permissions than the client asked for.
 
 ## Architecture
@@ -357,6 +357,31 @@ From phase 1's acceptance run (2026-11-30):
 - Three clauses of "Phase 1 tests" hold in part. The canary test runs on PostgreSQL only, since it needs `pg_dump`. No route moves a note between teams, and the database refuses the change. Hostile input runs in Chromium against PGlite only.
 - Measured on an Apple Silicon Mac: the compose stack reaches ready in about 13 s on a first run and 11 s on a restart, and unlock in Chromium takes about 150 ms at the default Argon2id settings. Slower clients were not measured.
 - A recovery code whose answer is lost in transit is spent. Whether the server should allow a second take is undecided.
+
+From phase 2's acceptance run (2026-11-30):
+
+Run by an agent on a scratch copy of the compose stack at `https://aios.localhost:9443`, with its own project name, volumes and secrets, seeded through the product's routes with two members in different teams and one note per scope:
+
+- Step 1 passed: `up.sh` reached ready and `smoke.sh` printed `smoke ok`, with its three new connector checks. Each new check failed when its condition was broken.
+- Discovery: the protected-resource document names `<PUBLIC_URL>/mcp`, the authorization-server document advertises metadata documents and no registration endpoint, `POST /mcp` with no token answers `401` with a `resource_metadata` challenge, and registration answers `403`.
+- A scripted client (Node's `fetch`, not a real AI client) with a pre-registered client from `AUTH_OAUTH_CLIENTS` completed authorize, consent and the token exchange as the first member. The token request carried no `Origin` and no cookie. The token lasted 300 seconds. Over `/mcp` it listed organization notes, read its own team's note, got "Not found." for the other team's note and for a personal note by id, and wrote a team note. The note's revision records the client, and the audit log shows the consent and the connection.
+- Signing out of the web UI did not end that connection: the next call succeeded. A connection made without `offline_access` ends when its five-minute token does. The plan had said sign-out ends it.
+- The authorization-server document advertises an introspection endpoint that answers `404`, since the route is disabled.
+- Anthropic's outbound address page now lists `153.61.208.0/20` beside `160.79.104.0/21`.
+
+Not recorded in the audit log yet:
+
+- A connection the provider ends because a refresh token was used again. Reuse is the event that can mean a stolen token. Run in the branch review, on PGlite: the connection ended and no row was written.
+- A connection ended at start-up because its client left `AUTH_OAUTH_CLIENTS` or its host left `AUTH_OAUTH_CLIENT_HOSTS`. Read in `apps/server/src/connector/clients.ts`.
+
+Not run yet, and needing a person with a signed-in Claude Code:
+
+- Step 2, the tool calls: Claude Code reading, refusing and writing as above. The sign-in half was run on 2026-11-30 by an agent: Claude Code 2.1.332 in a container beside the scratch stack added the server, was shown the consent page as "Claude Code", identifying itself as claude.ai, and reported "Connected" after the first member approved. Its `client_id` was `https://claude.ai/oauth/claude-code-client-metadata`, and the audit log recorded the consent and the connection. The container had no Anthropic sign-in, so no session ran. The `MCP-Protocol-Version` it sends is not recorded.
+- Step 3: "via claude.ai" on the revision in the web UI, and the audit page.
+- Step 4: removing the member while a Claude Code session is open, and the refused second sign-in.
+- Step 5: installing the generated plugin in a session and running one skill.
+- Step 6: Codex, VS Code and Cursor. `CONNECTOR.md` gives their set-up from the vendors' pages only. VS Code's metadata host is unknown.
+- Any hosted client, a public certificate, and a second replica.
 
 ## Left to the builder
 

@@ -34,6 +34,16 @@ const BASE_ENV = {
   BETTER_AUTH_SECRETS: "1:test-only-secret-not-for-deployment-0123456789",
   PERSONAL_KEY_PEPPER: Buffer.alloc(32).toString("base64"),
   AUTH_OIDC_PROVIDERS: JSON.stringify(PLACEHOLDER_PROVIDERS),
+  // connector.spec.ts connects this client. The host list admits no document
+  // the tests could serve: the real fetch refuses a loopback one.
+  AUTH_OAUTH_CLIENTS: JSON.stringify([
+    {
+      id: "e2e-app",
+      name: "Test App",
+      redirectUris: ["http://127.0.0.1/callback"],
+    },
+  ]),
+  AUTH_OAUTH_CLIENT_HOSTS: "unreachable.invalid",
 };
 
 /** Keycloak with `keycloak/aios-realm.json`. Untrusted, so its `email_verified` decides who may join. */

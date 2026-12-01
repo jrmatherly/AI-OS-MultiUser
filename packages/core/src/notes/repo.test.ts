@@ -154,6 +154,67 @@ forEachEngine(
       expect(entry).not.toHaveProperty("body");
     });
 
+    it("a revision records the actor's client", async () => {
+      const n = await create(t1, "client.md", "1");
+      const client = "https://client.test/metadata.json";
+      await as(alice, (trx) =>
+        updateNote(trx, { ...alice, client }, n.id, {
+          baseRevision: 1,
+          body: "2",
+        }),
+      );
+      const revisions = await as(alice, (trx) =>
+        listRevisions(trx, alice, n.id),
+      );
+      expect(revisions.map((r) => r.client)).toEqual([undefined, client]);
+      const stored = await asOwner(
+        ctx.db,
+        sql<{ via_client: string | null }>`
+          select via_client from app.note_revisions where note_id = ${n.id} order by revision`,
+      );
+      expect(stored.rows).toEqual([
+        { via_client: null },
+        { via_client: client },
+      ]);
+    });
+
+    it("a revision without a client stores null", async () => {
+      const n = await create(t1, "no-client.md");
+      const stored = await asOwner(
+        ctx.db,
+        sql<{ via_client: string | null }>`
+          select via_client from app.note_revisions where note_id = ${n.id}`,
+      );
+      expect(stored.rows).toEqual([{ via_client: null }]);
+      const [revision] = await as(alice, (trx) =>
+        listRevisions(trx, alice, n.id),
+      );
+      expect(revision).not.toHaveProperty("client");
+    });
+
+    it("via_client cannot be changed afterwards", async () => {
+      const n = await as(alice, (trx) =>
+        createNote(
+          trx,
+          { ...alice, client: "https://client.test/a.json" },
+          t1,
+          {
+            path: "fixed-client.md",
+            title: "t",
+            body: "b",
+          },
+        ),
+      );
+      for (const value of [sql`'https://other.test/b.json'`, sql`null`]) {
+        await expect(
+          asOwner(
+            ctx.db,
+            sql`update app.note_revisions set via_client = ${value} where note_id = ${n.id}`,
+          ),
+        ).rejects.toThrow(/cannot change/);
+      }
+    });
+
     it("a stale save is refused and returns the current note", async () => {
       const n = await create(t1, "stale.md", "1");
       await as(alice, (trx) =>

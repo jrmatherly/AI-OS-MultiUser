@@ -33,6 +33,7 @@ export type NoteRevisionsTable = {
   ciphertext: Uint8Array | null;
   nonce: Uint8Array | null;
   size: number;
+  via_client: string | null;
 };
 
 /** Every `wrapped_dek` is the client's wrap of the data key, wrapped again under the pepper. */

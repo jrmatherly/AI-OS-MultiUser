@@ -21,6 +21,9 @@ const AUDIT_TYPES = [
   "import",
   "export",
   "admin.password-reset",
+  "connector.consented",
+  "connector.connected",
+  "connector.disconnected",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

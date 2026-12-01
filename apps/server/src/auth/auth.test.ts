@@ -29,6 +29,8 @@ const config: Config = {
   personalKeyPepper: Buffer.alloc(32),
   personalIdleSeconds: 900,
   clientIpHeader: "x-real-ip",
+  oauthClientHosts: ["client.test"],
+  oauthClients: [],
 };
 
 const PASSWORD = "a-long-test-password";
@@ -177,7 +179,15 @@ forEachEngine(
         ...[
           "account",
           "invitation",
+          "jwks",
           "member",
+          "oauthAccessToken",
+          "oauthClient",
+          "oauthClientAssertion",
+          "oauthClientResource",
+          "oauthConsent",
+          "oauthRefreshToken",
+          "oauthResource",
           "organization",
           "rateLimit",
           "session",
@@ -197,9 +207,11 @@ forEachEngine(
 
     it("the organization's member and invitation limits are ours, not Better Auth's 100", () => {
       const org = auth.options.plugins.find((p) => p.id === "organization");
-      expect(org?.options).toMatchObject({
-        membershipLimit: MEMBERSHIP_LIMIT,
-        invitationLimit: INVITATION_LIMIT,
+      expect(org).toMatchObject({
+        options: {
+          membershipLimit: MEMBERSHIP_LIMIT,
+          invitationLimit: INVITATION_LIMIT,
+        },
       });
       expect(auth.options.advanced?.database?.defaultFindManyLimit).toBe(
         FIND_MANY_LIMIT,

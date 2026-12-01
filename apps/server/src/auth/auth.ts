@@ -7,6 +7,10 @@ import {
   sql,
   withSystem,
 } from "@aios/core";
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { mcp } from "@better-auth/mcp";
+import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
 import { betterAuth, getCurrentAdapter } from "better-auth";
 import {
   APIError,
@@ -14,9 +18,15 @@ import {
   getSessionFromCtx,
   isAPIError,
 } from "better-auth/api";
+import { stripAccessTokenAuthorizationScheme } from "better-auth/oauth2";
 import { admin } from "better-auth/plugins/admin";
+import { jwt } from "better-auth/plugins/jwt";
 import { organization } from "better-auth/plugins/organization";
 import { z } from "zod";
+import { isListedClientUrl } from "../connector/clients.js";
+import { endConnections, storedToken } from "../connector/grants.js";
+import { MCP_RESOURCE, SCOPES } from "../connector/resource.js";
+import { standingOf } from "../connector/standing.js";
 import {
   adminAc,
   adminRoles,
@@ -61,6 +71,13 @@ const USER_CHANGES = new Set([
 ]);
 
 const ROLE_CHANGE = "/organization/update-member-role";
+
+/** Authorize refusals Better Auth sends to its error page, which the sign-in page explains instead. */
+const CLIENT_REFUSALS = new Set([
+  "client_disabled",
+  "invalid_redirect",
+  "invalid_client",
+]);
 
 /** The endpoints that check a password over HTTP, and the answer each gives a wrong one. */
 // /delete-user checks one too, and is off (deleteUser is not enabled): add it here before turning it on.
@@ -107,6 +124,64 @@ function orgChange(
     }
   }
   return undefined;
+}
+
+/**
+ * The audit event for a connector's first token or its own revoke, or
+ * undefined. A refresh is not recorded: with five-minute tokens it would add a
+ * row per connected client every five minutes.
+ */
+export async function connectorEvent(
+  path: string,
+  body: Record<string, unknown> | undefined,
+  returned: unknown,
+  adapter: Awaited<ReturnType<typeof getCurrentAdapter>>,
+): Promise<Parameters<AuditSink>[0] | undefined> {
+  const clientId = body?.client_id;
+  if (isAPIError(returned) || typeof clientId !== "string") return undefined;
+  // The provider strips a "Bearer " or "DPoP " prefix before its lookup.
+  const stored = async (model: string, token: unknown) =>
+    typeof token === "string"
+      ? adapter.findOne<{
+          userId: string;
+          clientId?: string;
+          revoked?: Date | null;
+        }>({
+          model,
+          where: [
+            {
+              field: "token",
+              value: storedToken(stripAccessTokenAuthorizationScheme(token)),
+            },
+          ],
+        })
+      : null;
+  if (path === "/oauth2/token") {
+    if (body?.grant_type !== "authorization_code") return undefined;
+    const token = (returned as { access_token?: unknown }).access_token;
+    if (typeof token !== "string") return undefined;
+    // A JWT names its user; an opaque token, issued without a resource, is a row.
+    const [, payload] = token.split(".");
+    const actorId =
+      payload === undefined
+        ? (await stored("oauthAccessToken", token))?.userId
+        : (
+            JSON.parse(Buffer.from(payload, "base64url").toString()) as {
+              sub?: string;
+            }
+          ).sub;
+    return { type: "connector.connected", actorId, data: { client: clientId } };
+  }
+  // Revoke answers 200 when a client presents another's token and nothing is
+  // revoked, so the row says whether the token went.
+  const row = await stored("oauthRefreshToken", body?.token);
+  // Another client's revoke can land after the owner's revoked the row.
+  if (row?.revoked == null || row.clientId !== clientId) return undefined;
+  return {
+    type: "connector.disconnected",
+    subjectId: row.userId,
+    data: { client: clientId, by: "client" },
+  };
 }
 
 /**
@@ -175,6 +250,8 @@ export function createAuth(deps: {
   log?: (line: string) => void;
   /** The attempt counters' clock. Better Auth itself uses the real one. */
   now?: () => number;
+  /** Fetches client metadata documents. Tests replace the network. */
+  fetchClientMetadata?: ClientMetadataResourceFetch;
 }) {
   const { config, db, keyBus, mail, log } = deps;
   const secrets = parseSecrets(config.authSecrets);
@@ -253,6 +330,14 @@ export function createAuth(deps: {
           // guesses no longer keep them out with the new password.
           await limits.clear(ACCOUNT, limits.emailHash(user.email));
           keyBus.dropUser(user.id);
+          // Whoever knew the old password may have connected an app with it.
+          // Before passwordChosen, so a failure there leaves no connection alive.
+          await endConnections(
+            { auth, audit: deps.audit },
+            user.id,
+            "password",
+            user.id,
+          );
           await passwordChosen(user.id);
         },
       }),
@@ -316,7 +401,28 @@ export function createAuth(deps: {
     // per-account limit, and nothing here uses it. send-verification-email
     // mails an unverified account on anyone's request, limited only per
     // address, and nothing here calls it: an invitation verifies the address.
+    // /token would hand any session a JWT; connector tokens come from /oauth2/token.
+    // Clients come only from listed metadata documents and
+    // AUTH_OAUTH_CLIENTS: any member could
+    // otherwise create one with a name of their choosing and show it on the
+    // consent page. Consents are never kept, and nothing here reads tokens
+    // back through introspect, userinfo or end-session.
     disabledPaths: [
+      "/token",
+      "/oauth2/create-client",
+      "/oauth2/update-client",
+      "/oauth2/delete-client",
+      "/oauth2/client/rotate-secret",
+      "/oauth2/get-client",
+      "/oauth2/get-clients",
+      "/oauth2/get-consents",
+      "/oauth2/get-consent",
+      "/oauth2/update-consent",
+      "/oauth2/delete-consent",
+      "/oauth2/introspect",
+      "/oauth2/userinfo",
+      "/oauth2/end-session",
+      "/oauth2/end-session/confirm",
       "/verify-password",
       "/send-verification-email",
       "/admin/impersonate-user",
@@ -418,6 +524,20 @@ export function createAuth(deps: {
           );
           throw wrongPassword();
         }
+        if (ctx.path === "/oauth2/consent") {
+          const userId = (await getSessionFromCtx(ctx))?.user.id;
+          // With no session the endpoint refuses on its own.
+          if (
+            userId !== undefined &&
+            (await standingOf({ auth }, userId)) === null
+          ) {
+            throw APIError.from("FORBIDDEN", {
+              code: "NOT_A_MEMBER",
+              message: "You are not a member",
+            });
+          }
+          return;
+        }
         if (ctx.path === "/request-password-reset") {
           const email = ctx.body?.email;
           if (
@@ -468,7 +588,87 @@ export function createAuth(deps: {
         // The after-hook audits the change and cannot see the role it replaced.
         return { context: { previousRole: member?.role } };
       }),
-      after: createAuthMiddleware(async (ctx) => {
+      // unknown: a returned Response would otherwise leak undici's type into createAuth's.
+      after: createAuthMiddleware(async (ctx): Promise<unknown> => {
+        // The consent has already become a code inside this request, and token
+        // issue never reads consents. Kept, it would let any program on the
+        // person's computer get a code for that client with no page. Also
+        // after a throw, which can follow the row's write.
+        if (ctx.path === "/oauth2/consent") {
+          const userId = (await getSessionFromCtx(ctx))?.user.id;
+          if (userId !== undefined) {
+            const adapter = await getCurrentAdapter(ctx.context.adapter);
+            const where = [{ field: "userId", value: userId }];
+            // Only an accepted consent writes a row.
+            const consents = await adapter.findMany<{
+              clientId: string;
+              scopes: string[];
+            }>({ model: "oauthConsent", where });
+            await adapter.deleteMany({ model: "oauthConsent", where });
+            if (!isAPIError(ctx.context.returned)) {
+              for (const { clientId, scopes } of consents) {
+                await deps.audit({
+                  type: "connector.consented",
+                  actorId: userId,
+                  data: { client: clientId, scopes },
+                });
+              }
+            }
+          }
+          return;
+        }
+        if (ctx.path === "/oauth2/token" || ctx.path === "/oauth2/revoke") {
+          const event = await connectorEvent(
+            ctx.path,
+            ctx.body,
+            ctx.context.returned,
+            await getCurrentAdapter(ctx.context.adapter),
+          );
+          if (event !== undefined) await deps.audit(event);
+          return;
+        }
+        // Refusals that name the client go to sign-in, which says why. A
+        // metadata-document client's is a JSON 400 the browser would show
+        // raw, the others land on Better Auth's bare error page.
+        if (ctx.path === "/oauth2/authorize") {
+          const failed = ctx.context.returned;
+          const clientId = ctx.query?.client_id;
+          const errorPage = URL.parse(
+            ctx.context.responseHeaders?.get("location") ?? "",
+          );
+          const pageError = errorPage?.href.startsWith(
+            `${ctx.context.baseURL}/error?`,
+          )
+            ? errorPage.searchParams.get("error")
+            : null;
+          let reason: Record<string, string> | undefined;
+          if (
+            isAPIError(failed) &&
+            (failed.body as { error?: unknown } | undefined)?.error ===
+              "invalid_client" &&
+            typeof clientId === "string" &&
+            URL.parse(clientId)?.protocol === "https:"
+          ) {
+            reason = {
+              error: isListedClientUrl(clientId, config.oauthClientHosts)
+                ? "CLIENT_UNREADABLE"
+                : "CLIENT_HOST_NOT_LISTED",
+              client_id: clientId,
+            };
+          } else if (pageError !== null && CLIENT_REFUSALS.has(pageError)) {
+            reason = { error: pageError };
+          }
+          if (reason === undefined) return;
+          // The dispatcher copies these onto the Response, over its own location.
+          ctx.context.responseHeaders?.delete("location");
+          // A Response, since a thrown redirect would keep the error's 400.
+          return new Response(null, {
+            status: 302,
+            headers: {
+              location: `${config.publicUrl}/sign-in?${new URLSearchParams(reason)}`,
+            },
+          });
+        }
         // After-hooks also run when the endpoint threw.
         const returned = ctx.context.returned as
           | { user?: { id?: unknown } }
@@ -515,7 +715,15 @@ export function createAuth(deps: {
           : (returned.user?.id ?? (await getSessionFromCtx(ctx))?.user.id);
         if (typeof userId !== "string") return;
         keyBus.dropUser(userId);
-        if (ctx.path === "/change-password") await passwordChosen(userId);
+        if (ctx.path === "/change-password") {
+          await endConnections(
+            { auth, audit: deps.audit },
+            userId,
+            "password",
+            userId,
+          );
+          await passwordChosen(userId);
+        }
       }),
     },
     plugins: [
@@ -554,6 +762,46 @@ export function createAuth(deps: {
         adminRoles: ["admin"],
       }),
       buildSso({ config, audit: deps.audit, auth: (): SsoAuth => auth }),
+      jwt({ disableSettingJwtHeader: true }),
+      mcp({
+        loginPage: "/sign-in",
+        consentPage: "/consent",
+        resource: MCP_RESOURCE(config),
+        scopes: [...SCOPES],
+        refreshTokenReuseInterval: 0,
+        accessTokenExpiresIn: 300,
+        // Public clients only, so no client_credentials.
+        grantTypes: ["authorization_code", "refresh_token"],
+        clientPrivileges: () => false,
+        resourcePrivileges: () => false,
+        // Runs on every code exchange and refresh before any token row is
+        // written. customAccessTokenClaims would not: a request with no
+        // resource gets an opaque token, and the provider never asks for its
+        // claims.
+        customTokenResponseFields: async ({ user }) => {
+          if (!user || (await standingOf({ auth }, user.id)) === null) {
+            throw new APIError("BAD_REQUEST", {
+              error: "invalid_grant",
+              error_description: "The user may no longer connect",
+            });
+          }
+          return {};
+        },
+        // Behind the proxy one address can be everyone, and five-minute
+        // access tokens mean a refresh per user every five minutes.
+        rateLimit: {
+          token: { window: 60, max: 300 },
+          authorize: { window: 60, max: 60 },
+          revoke: { window: 60, max: 300 },
+        },
+      }),
+      cimd({
+        isMetadataDocumentUrlAllowed: (url) =>
+          isListedClientUrl(url, config.oauthClientHosts),
+        fetchClientMetadataResource:
+          deps.fetchClientMetadata ?? fetchClientMetadataResource,
+        metadataProfile: "mcp-2026-07-28",
+      }),
     ],
   });
   return auth;

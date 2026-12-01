@@ -4,9 +4,11 @@ import { MAX_IMPORT_BYTES } from "@aios/core";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { connectorRoutes } from "../connector/mount.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { adminRoutes } from "./routes/admin.js";
+import { connectionRoutes } from "./routes/connections.js";
 import { healthRoutes } from "./routes/health.js";
 import { inviteRoutes } from "./routes/invite.js";
 import { meRoutes } from "./routes/me.js";
@@ -29,8 +31,8 @@ const SECRET_SEGMENTS: [RegExp, string][] = [
 const logPath = (path: string) =>
   SECRET_SEGMENTS.reduce((p, [re, to]) => p.replace(re, to), path);
 
-// Personal notes and keys pass through these. Set after the handler, so an error answer carries it too.
-const NO_STORE = /^\/api\/(notes|personal|search|import|export)(\/|$)/;
+// Notes and keys pass through these. Set after the handler, so an error answer carries it too.
+const NO_STORE = /^\/(api\/(notes|personal|search|import|export)|mcp)(\/|$)/;
 
 // The built web UI: apps/web/dist, from src/http or dist/http.
 const WEB_ROOT = fileURLToPath(new URL("../../../web/dist/", import.meta.url));
@@ -68,12 +70,15 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
     if (NO_STORE.test(c.req.path)) c.header("cache-control", "no-store");
   });
 
-  // Better Auth checks the origin of its own routes.
+  // Better Auth checks the origin of its own routes. A command-line client
+  // sends none to /mcp, which reads no cookie, so omitting it gains nothing.
   app.use(async (c, next) => {
+    const sent = c.req.header("origin");
     if (
       !SAFE_METHODS.has(c.req.method) &&
       !c.req.path.startsWith("/api/auth/") &&
-      c.req.header("origin") !== origin
+      sent !== origin &&
+      !(c.req.path === "/mcp" && sent === undefined)
     ) {
       throw new HttpError(
         403,
@@ -105,6 +110,7 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
   app.use("/api/*", (c, next) =>
     (c.req.path === "/api/import" ? importCap : bodyCap)(c, next),
   );
+  app.use("/mcp", bodyCap);
   app.use("/api/*", sessionGate(deps));
   app.all("/api/auth/*", (c) => deps.auth.handler(c.req.raw));
 
@@ -117,6 +123,8 @@ export function createApp(deps: ServerDeps): Hono<AppEnv> {
   app.route("/", personalRoutes(deps));
   app.route("/", searchRoutes(deps));
   app.route("/", transferRoutes(deps));
+  app.route("/", connectionRoutes(deps));
+  app.route("/", connectorRoutes(deps));
 
   // Every other path gets the single-page app, which routes on the client.
   // Without a build (the server's own tests) they fall through to 404.

@@ -75,6 +75,8 @@ export type Kit = {
     path: string,
     body?: unknown,
   ): Promise<Response>;
+  /** Client metadata documents by URL, which the server fetches from here instead of the network. */
+  clientDocs: Map<string, object>;
   /** Wired to nothing without `withMail: true`, so an empty `sent` proves nothing then. */
   mail: Mailer & {
     sent: { to: string; subject: string; text: string }[];
@@ -95,6 +97,8 @@ export const schemaConfig: Config = {
   personalKeyPepper: Buffer.alloc(32),
   personalIdleSeconds: 900,
   clientIpHeader: "x-real-ip",
+  oauthClientHosts: ["client.test"],
+  oauthClients: [],
 };
 
 // Fourteen characters each.
@@ -139,7 +143,14 @@ export function signIn(
 
 export type BareDeps = Pick<
   Kit,
-  "deps" | "auth" | "clock" | "log" | "keyBus" | "unlock" | "mail"
+  | "deps"
+  | "auth"
+  | "clock"
+  | "log"
+  | "keyBus"
+  | "unlock"
+  | "mail"
+  | "clientDocs"
 >;
 
 /** `ServerDeps` with a recording log, a fake clock and a key bus, and no users or organization. */
@@ -196,6 +207,21 @@ export function makeBareDeps(
     },
   };
 
+  const clientDocs: Kit["clientDocs"] = new Map();
+  const fetchClientMetadata = async (input: Request | string | URL) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const doc = clientDocs.get(url);
+    if (doc === undefined) {
+      throw Object.assign(
+        new Error(`getaddrinfo ENOTFOUND ${new URL(url).hostname}`),
+        {
+          code: "ENOTFOUND",
+        },
+      );
+    }
+    return Response.json(doc);
+  };
+
   const audit = createAuditSink(ctx.db, log);
   const withMail = overrides.withMail === true ? { mail } : {};
   const auth = createAuth({
@@ -205,6 +231,7 @@ export function makeBareDeps(
     audit,
     log,
     now: clock.now,
+    fetchClientMetadata,
     ...withMail,
   });
   const deps: ServerDeps = {
@@ -226,6 +253,7 @@ export function makeBareDeps(
     keyBus,
     unlock,
     mail,
+    clientDocs,
   };
 }
 

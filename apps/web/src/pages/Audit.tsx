@@ -26,6 +26,9 @@ const LABELS: Record<string, string> = {
   import: "Imported notes",
   export: "Exported notes",
   "admin.password-reset": "Reset a password",
+  "connector.consented": "Approved an app",
+  "connector.connected": "Connected an app",
+  "connector.disconnected": "Disconnected an app",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */
@@ -41,6 +44,7 @@ const FIELDS: [string, string][] = [
   ["revised", "revised"],
   ["rejected", "rejected"],
   ["count", "files"],
+  ["client", "app"],
 ];
 
 /** Names by id, built once per load of the directory rather than per line. */
@@ -77,7 +81,12 @@ export function auditLine(r: AuditRow, names: Names): string {
       if (typeof v !== "string" && typeof v !== "number") continue;
       const shown =
         key === "teamId" ? (names.teams.get(String(v)) ?? "unknown team") : v;
-      parts.push(`${label} ${shown}`);
+      // A disconnect's count is of connections, not files.
+      const named =
+        key === "count" && r.type === "connector.disconnected"
+          ? "connections"
+          : label;
+      parts.push(`${named} ${shown}`);
     }
   }
   return parts.join(" · ");

@@ -47,6 +47,7 @@ It prints `smoke ok`. It fails in each of these cases:
 - The app holds the owner database URL, as a variable or as the mounted secret file.
 - The app's database role can create temporary tables, bypass row security, or delete notes, note revisions or audit-log rows.
 - An `X-Forwarded-For` or `X-Real-IP` that `smoke.sh` sends itself becomes its client address. It reads this from the sign-in rate limiter's table. See **Client addresses**.
+- The connector's protected-resource document does not answer `200` or does not name `<PUBLIC_URL>/mcp`, `POST /mcp` with no token does not answer `401` with a `resource_metadata` challenge, or client registration answers `2xx`. Each of these was broken once on a scratch stack, and `smoke.sh` failed on it. See `CONNECTOR.md`.
 
 Stop the stack and keep the data:
 
@@ -113,6 +114,8 @@ Anyone who can read the app's log in that hour can use the token, so finish setu
 
 When setup is complete, no later start prints a token.
 
+To connect an AI client, such as Claude Code, or to give people the kit's skills as a Claude Code plugin (`pnpm --filter @aios/skills plugin --url <PUBLIC_URL> --out <new folder>`), see `CONNECTOR.md`.
+
 ## Use another address
 
 The address is set in one place: `PUBLIC_URL` in `deploy/.env`. `up.sh`, `smoke.sh`, `compose.yaml` and the `Caddyfile` all read it from there. `deploy/.env` is not in git.
@@ -164,6 +167,10 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `PERSONAL_IDLE_SECONDS`                             | `900`       | Idle time, 60 to 3600 seconds, before an unlocked personal space locks.                                                                                        |
 | `CLIENT_IP_HEADER`                                  | `x-real-ip` | The header the proxy sets to the client's address. The per-address rate limits key on it.                                                                      |
 | `PORT`                                              | `8787`      | The app's port inside its container.                                                                                                                           |
+| `AUTH_OAUTH_CLIENT_HOSTS`                           | `claude.ai` | Hosts whose client metadata documents may identify a connector client, comma-separated, or `none`. Set it in `deploy/.env`. See `CONNECTOR.md`.                |
+| `AUTH_OAUTH_CLIENTS`                                | none        | Pre-registered connector clients, a JSON array. Set it in `deploy/.env`, in single quotes. See `CONNECTOR.md`.                                                 |
+
+`compose.yaml` passes `AUTH_OAUTH_CLIENT_HOSTS` and `AUTH_OAUTH_CLIENTS` from `deploy/.env` to the app. Compose passes an unset variable as an empty string, and the app reads an empty value as unset, so each keeps its default. A value set in the shell that runs `up.sh` wins over `deploy/.env` (checked with `podman compose config`).
 
 PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`. No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
 

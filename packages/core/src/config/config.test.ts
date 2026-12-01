@@ -52,3 +52,23 @@ test("an error message names the variable and never its value", () => {
   expect(message).toContain("PERSONAL_KEY_PEPPER");
   expect(message).not.toContain("AAAA");
 });
+
+test("an empty AUTH_OAUTH_CLIENT_HOSTS keeps the default, and none lists no host", () => {
+  expect(
+    loadConfig({ ...base, AUTH_OAUTH_CLIENT_HOSTS: "" }).oauthClientHosts,
+  ).toEqual(["claude.ai"]);
+  expect(
+    loadConfig({ ...base, AUTH_OAUTH_CLIENT_HOSTS: "none" }).oauthClientHosts,
+  ).toEqual([]);
+});
+
+test("AUTH_OAUTH_CLIENTS is read, and unset lists no client", () => {
+  expect(loadConfig(base).oauthClients).toEqual([]);
+  const clients = [
+    { id: "cursor", name: "Cursor", redirectUris: ["http://localhost/cb"] },
+  ];
+  expect(
+    loadConfig({ ...base, AUTH_OAUTH_CLIENTS: JSON.stringify(clients) })
+      .oauthClients,
+  ).toEqual(clients);
+});

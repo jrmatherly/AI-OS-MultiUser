@@ -29,6 +29,8 @@ export type RevisionView = {
   authorId: string;
   createdAt: string;
   size: number;
+  /** The OAuth client a connector write came from. */
+  client?: string;
 };
 
 /** The note is absent, deleted, or hidden from the actor: the three look the same. */
@@ -104,6 +106,7 @@ const REVISION_COLUMNS = [
   "author_id",
   "created_at",
   "size",
+  "via_client",
 ] as const;
 
 type NoteRow = {
@@ -236,11 +239,13 @@ const revisionView = (r: {
   author_id: string;
   created_at: Date;
   size: number;
+  via_client: string | null;
 }): RevisionView => ({
   revision: r.revision,
   authorId: r.author_id,
   createdAt: r.created_at.toISOString(),
   size: r.size,
+  ...(r.via_client !== null && { client: r.via_client }),
 });
 
 /** The path as stored: NFC, or InvalidPathError. */
@@ -298,7 +303,14 @@ const insertRevision = (
 ) =>
   trx
     .insertInto("app.note_revisions")
-    .values({ note_id: noteId, revision, author_id: actor.userId, body, size })
+    .values({
+      note_id: noteId,
+      revision,
+      author_id: actor.userId,
+      body,
+      size,
+      via_client: actor.client ?? null,
+    })
     .execute();
 
 /** Seals `p` to the note, its owner and `revision`. The stored size is the ciphertext's. */
