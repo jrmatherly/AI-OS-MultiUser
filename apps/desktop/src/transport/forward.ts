@@ -49,20 +49,23 @@ export function toUpstream(
   };
 }
 
-/** The upstream's answer as the page gets it: no cookie, and its own redirects pointed back at app://aios. */
+/**
+ * The upstream's answer as the page gets it: no cookie, and its own redirects
+ * pointed back at app://aios. Its cookies go into `jar`, or nowhere without one.
+ */
 export function fromUpstream(
   status: number,
   headers: Record<string, string | string[]>,
   body: ReadableStream | null,
   method: string,
   upstream: Upstream,
-  jar: CookieJar,
+  jar: CookieJar | undefined,
 ): Response {
   const out = new Headers();
   for (const [key, value] of Object.entries(headers)) {
     const k = key.toLowerCase();
     const values = ([] as string[]).concat(value);
-    if (k === "set-cookie") jar.store(values);
+    if (k === "set-cookie") jar?.store(values);
     else if (k === "location") {
       // Origins, not a prefix: https://notes.example.com.evil.example starts with the upstream's.
       const to = URL.parse(values[0] ?? "", upstream.origin);

@@ -90,7 +90,8 @@ export function httpsSender(
 /**
  * Serves app://aios on `ses` alone, so a page on any other session cannot
  * reach the upstream. With `signIn`, a `GET /api/me` that answers 401 signs in
- * once and is sent again.
+ * once and is sent again. With `signedOut`, a `GET /api/me` that the https
+ * upstream answers 401 reports that its session has ended.
  */
 export function registerHandler(
   ses: Session,
@@ -98,6 +99,7 @@ export function registerHandler(
   jar: CookieJar,
   sendHttps: SendHttps,
   signIn?: () => Promise<void>,
+  signedOut?: () => void,
 ): void {
   ses.protocol.handle("app", async (request) => {
     const upstream = getUpstream();
@@ -131,13 +133,23 @@ export function registerHandler(
         if (cookie !== undefined) init.headers.cookie = cookie;
         reply = await send();
       }
+      // A reply that answers a server the app has since left keeps none of its cookies.
+      const current = getUpstream() === upstream;
+      if (
+        current &&
+        upstream.kind === "https" &&
+        reply.status === 401 &&
+        out.method === "GET" &&
+        pathname === "/api/me"
+      )
+        signedOut?.();
       return fromUpstream(
         reply.status,
         reply.headers,
         reply.body,
         out.method,
         upstream,
-        jar,
+        current ? jar : undefined,
       );
     } catch {
       return new Response(null, { status: 502 });

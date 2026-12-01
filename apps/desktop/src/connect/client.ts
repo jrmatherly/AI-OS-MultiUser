@@ -135,6 +135,13 @@ function readToken(
 export type Connect = ReturnType<typeof createConnect>;
 
 /**
+ * Whether the organization's pages may open. `ready` comes only from a lock
+ * the server confirmed at this launch, or from a sign-in made in this run:
+ * the server keeps an unlocked key per session id, set only by an unlock.
+ */
+export type Access = "signed-out" | "unconfirmed" | "ready";
+
+/**
  * Sign-in to one server through the system browser. The wire format is
  * `@better-auth/electron`'s: the desktop query on the sign-in page, a link
  * `aios:/auth/callback#token=` and the exchange at `/electron/token`.
@@ -151,7 +158,34 @@ export function createConnect(deps: {
   let pending: { state: string; verifier: string; at: number } | undefined;
   // Bumped by forget(), so an exchange that answers afterwards keeps nothing.
   let forgets = 0;
+  let access: Access = "signed-out";
+  const forget = () => {
+    forgets += 1;
+    pending = undefined;
+    access = "signed-out";
+    deps.storage.removeItem(SESSION);
+    deps.jar.clear();
+  };
   return {
+    access: (): Access => access,
+
+    /** Takes the session saved for this server, which waits for the server to confirm its lock. */
+    resume(): void {
+      access = "signed-out";
+      deps.jar.clear();
+      deps.jar.replace(loadSession(deps.storage, deps.origin).toJSON());
+      if (deps.jar.header() !== undefined) access = "unconfirmed";
+    },
+
+    /** The server's answer to the launch's lock: `status`, or null when none came. */
+    lockAnswered(status: number | null): Access {
+      if (access !== "unconfirmed") return access;
+      const next = launchLock(status);
+      if (next === "open") access = "ready";
+      else if (next === "signed-out") forget();
+      return access;
+    },
+
     async signIn(): Promise<void> {
       const verifier = randomBytes(32).toString("base64url");
       const state = randomBytes(16).toString("base64url");
@@ -205,13 +239,12 @@ export function createConnect(deps: {
         if (session.header() === undefined) return "failed";
         saveSession(deps.storage, deps.origin, session);
         deps.jar.replace(session.toJSON());
+        access = "ready";
         return "signed-in";
       } catch {
         return "failed";
       }
     },
-
-    signedIn: (): boolean => deps.jar.header() !== undefined,
 
     /** Whether a browser sign-in is under way, or has run out of time. */
     status(): "idle" | "waiting" | "timed-out" {
@@ -219,12 +252,7 @@ export function createConnect(deps: {
       return deps.now() - pending.at < WAIT_MS ? "waiting" : "timed-out";
     },
 
-    forget(): void {
-      forgets += 1;
-      pending = undefined;
-      deps.storage.removeItem(SESSION);
-      deps.jar.clear();
-    },
+    forget,
   };
 }
 
@@ -252,4 +280,15 @@ export function launchLock(
   return status !== null && status >= 200 && status < 300
     ? "open"
     : "unconfirmed";
+}
+
+/** The one way to the product window: in connect mode, only once the session is ready. */
+export async function openWhenReady(
+  mode: "standalone" | "connect" | undefined,
+  access: Access | undefined,
+  open: () => Promise<void>,
+): Promise<boolean> {
+  if (mode === "connect" && access !== "ready") return false;
+  await open();
+  return true;
 }

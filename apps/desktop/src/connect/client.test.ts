@@ -14,6 +14,7 @@ import {
   launchLock,
   linkFromArgs,
   loadSession,
+  openWhenReady,
   registerLinkScheme,
   type Storage,
   saveSession,
@@ -164,7 +165,7 @@ test("the callback exchanges the code with the configured server and saves the s
     createHash("sha256").update(body.code_verifier).digest("base64url"),
   ).toBe(q.get("code_challenge"));
   expect(jar.header()).toBe("better-auth.session_token=abc.def");
-  expect(connect.signedIn()).toBe(true);
+  expect(connect.access()).toBe("ready");
   expect(connect.status()).toBe("idle");
   expect(loadSession(storage, ORIGIN).header()).toBe(
     "better-auth.session_token=abc.def",
@@ -256,7 +257,7 @@ test("forget empties the storage and the jar", async () => {
   connect.forget();
   expect(storage.getItem("session")).toBeNull();
   expect(jar.header()).toBeUndefined();
-  expect(connect.signedIn()).toBe(false);
+  expect(connect.access()).toBe("signed-out");
 
   // A pending attempt goes too: its link no longer signs in.
   await connect.signIn();
@@ -299,7 +300,7 @@ test("a session that cannot be saved leaves the app signed out", async () => {
     "failed",
   );
   expect(jar.header()).toBeUndefined();
-  expect(connect.signedIn()).toBe(false);
+  expect(connect.access()).toBe("signed-out");
 });
 
 test("the launch opens the window only once the server confirms the lock", () => {
@@ -392,4 +393,73 @@ test("only a packaged build registers the aios: scheme", () => {
   expect(calls).toEqual([]);
   expect(registerLinkScheme(app(true))).toBe(true);
   expect(calls).toEqual(["aios"]);
+});
+
+/** A connect client over storage that holds a session saved for its server. */
+function savedSetUp() {
+  const storage = createFileStorage(fresh());
+  saveSession(
+    storage,
+    ORIGIN,
+    CookieJar.from({ "better-auth.session_token": "saved" }),
+  );
+  return { ...setUp(200, { storage }), storage };
+}
+
+test("a saved session resumes unconfirmed, and only a 2xx lock makes it ready", () => {
+  const { connect, jar } = savedSetUp();
+  expect(connect.access()).toBe("signed-out");
+  connect.resume();
+  expect(connect.access()).toBe("unconfirmed");
+  expect(jar.header()).toBe("better-auth.session_token=saved");
+  for (const status of [null, 403, 404, 429, 500, 503])
+    expect(connect.lockAnswered(status), String(status)).toBe("unconfirmed");
+  expect(connect.lockAnswered(204)).toBe("ready");
+});
+
+test("a 401 from the lock signs out and forgets the saved session", () => {
+  const { connect, jar, storage } = savedSetUp();
+  connect.resume();
+  expect(connect.lockAnswered(401)).toBe("signed-out");
+  expect(jar.header()).toBeUndefined();
+  expect(storage.getItem("session")).toBeNull();
+});
+
+test("a lock that answers after forget does not make the session ready", () => {
+  const { connect } = savedSetUp();
+  connect.resume();
+  connect.forget();
+  expect(connect.lockAnswered(204)).toBe("signed-out");
+});
+
+test("with nothing saved the session resumes signed out, and a lock cannot make it ready", () => {
+  const { connect } = setUp();
+  connect.resume();
+  expect(connect.access()).toBe("signed-out");
+  expect(connect.lockAnswered(204)).toBe("signed-out");
+});
+
+test("forget leaves ready", async () => {
+  const { connect, opened: urls } = setUp();
+  await connect.signIn();
+  const state = opened(urls[0] ?? "").get("state");
+  await connect.handleCallback(link({ identifier: "c", state }));
+  expect(connect.access()).toBe("ready");
+  connect.forget();
+  expect(connect.access()).toBe("signed-out");
+});
+
+test("the product window opens in connect mode only when the session is ready", async () => {
+  const opens: string[] = [];
+  const open = async () => {
+    opens.push("open");
+  };
+  for (const access of ["signed-out", "unconfirmed", undefined] as const)
+    expect(await openWhenReady("connect", access, open), String(access)).toBe(
+      false,
+    );
+  expect(opens).toEqual([]);
+  expect(await openWhenReady("connect", "ready", open)).toBe(true);
+  expect(await openWhenReady("standalone", undefined, open)).toBe(true);
+  expect(opens).toEqual(["open", "open"]);
 });

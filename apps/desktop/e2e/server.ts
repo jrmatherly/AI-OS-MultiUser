@@ -21,12 +21,18 @@ const freePort = () =>
     });
   });
 
-/** The built server on a free port, on the PGlite folder `dir/db`, with only these variables. */
+/**
+ * The built server on a free port, on the PGlite folder `dir/db`, with only
+ * these variables. With `publicPort` its public address is that port's, where
+ * a front in the test forwards to `port`.
+ */
 export async function startServer(
   dir: string,
-): Promise<{ url: string; stop(): Promise<void> }> {
+  { publicPort }: { publicPort?: number } = {},
+): Promise<{ url: string; port: number; stop(): Promise<void> }> {
   const port = await freePort();
-  const url = `http://localhost:${port}`;
+  const own = `http://localhost:${port}`;
+  const url = `http://localhost:${publicPort ?? port}`;
   const log = createWriteStream(join(dir, `server-${port}.log`), {
     flags: "a",
   });
@@ -53,7 +59,7 @@ export async function startServer(
     if (child.exitCode !== null)
       throw new Error(`server exited with ${child.exitCode}; see ${dir}`);
     try {
-      if ((await fetch(`${url}/readyz`)).ok) return { url, stop };
+      if ((await fetch(`${own}/readyz`)).ok) return { url, port, stop };
     } catch {}
     await new Promise((r) => setTimeout(r, 200));
   }

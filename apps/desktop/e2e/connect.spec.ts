@@ -6,7 +6,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer, type IncomingHttpHeaders } from "node:http";
+import {
+  createServer,
+  request as forward,
+  type IncomingHttpHeaders,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -136,6 +140,7 @@ async function signInThroughBrowser(
   a: ElectronApplication,
   shell: Page,
   context: BrowserContext,
+  serverUrl = server.url,
 ): Promise<Page> {
   const before = (await opened(a)).length;
   await shell
@@ -143,9 +148,7 @@ async function signInThroughBrowser(
     .click();
   await expect.poll(async () => (await opened(a)).length).toBe(before + 1);
   const url = (await opened(a))[before] ?? "";
-  expect(url.startsWith(`${server.url}/sign-in?client_id=electron&`)).toBe(
-    true,
-  );
+  expect(url.startsWith(`${serverUrl}/sign-in?client_id=electron&`)).toBe(true);
   const page = await browserPage(context);
   await page.goto(url);
   await expect(page).toHaveURL(/\/desktop-approve\?/);
@@ -488,4 +491,98 @@ test("forget this server removes the address and the session", async () => {
   ).toBeVisible();
   expect(savedSettings()).not.toHaveProperty("serverUrl");
   expect(savedSettings().mode).toBe("connect");
+});
+
+test("a lock the server does not confirm keeps the notes closed, from the dock and a second copy too", async () => {
+  if (!app) throw new Error("the app is not running");
+  // A front that answers the lock route 500 while failLock is set, and forwards everything else.
+  let failLock = false;
+  let backPort = 0;
+  const front = createServer((req, res) => {
+    if (failLock && req.method === "POST" && req.url === "/api/personal/lock") {
+      res.writeHead(500).end();
+      return;
+    }
+    const up = forward(
+      {
+        host: "127.0.0.1",
+        port: backPort,
+        path: req.url,
+        method: req.method,
+        headers: req.headers,
+      },
+      (r) => {
+        res.writeHead(r.statusCode ?? 502, r.headers);
+        r.pipe(res);
+      },
+    );
+    up.on("error", () => res.destroy());
+    req.pipe(up);
+  });
+  await new Promise<void>((r) => front.listen(0, r));
+  const { port } = front.address() as AddressInfo;
+  const backDir = join(dir, "server-2");
+  mkdirSync(backDir);
+  const backInfo = await seed(backDir);
+  const back = await startServer(backDir, { publicPort: port });
+  backPort = back.port;
+  const context = await browser.newContext({ baseURL: back.url });
+  try {
+    const r = await context.request.post("/api/auth/sign-in/email", {
+      data: backInfo.users.alice,
+      headers: { origin: back.url },
+    });
+    expect(r.status()).toBe(200);
+    const tab = await context.newPage();
+    await tab.goto("/personal");
+    await setUpPersonal(tab);
+    await tab.close();
+
+    let shell = await windowAt(app, "app://shell");
+    await shell.getByLabel("Server address").fill(back.url);
+    await shell.getByRole("button", { name: "Connect" }).click();
+    await expect(h1(shell, "Sign in")).toBeVisible();
+    await unlock(await signInThroughBrowser(app, shell, context, back.url));
+    await quit();
+
+    failLock = true;
+    const a = await start();
+    const unconfirmed =
+      "The server did not confirm that your personal space is locked, so AIOS did not open it. Try again.";
+    const shows = async () => {
+      shell = await windowAt(a, "app://shell");
+      await expect(shell.getByRole("alert")).toHaveText(unconfirmed);
+      await new Promise((r) => setTimeout(r, 1_000));
+      expect(a.windows().map((w) => w.url())).toEqual(["app://shell/"]);
+    };
+    const closeAll = async () => {
+      await a.evaluate(({ BrowserWindow }) => {
+        for (const w of BrowserWindow.getAllWindows()) w.close();
+      });
+      await expect.poll(() => a.windows().length).toBe(0);
+    };
+    await shows();
+    // The dock icon, with no window open.
+    await closeAll();
+    await a.evaluate(({ app }) => app.emit("activate"));
+    await shows();
+    // A second copy of the app.
+    await closeAll();
+    await a.evaluate(({ app }) => {
+      app.emit("second-instance", {}, ["AIOS"], "/");
+    });
+    await shows();
+
+    failLock = false;
+    await shell.getByRole("button", { name: "Try again" }).click();
+    const page = await windowAt(a, "app://aios");
+    await expect(h1(page, "Unlock your personal space")).toBeVisible({
+      timeout: 60_000,
+    });
+  } finally {
+    await quit();
+    await context.close();
+    await back.stop();
+    front.close();
+  }
 });

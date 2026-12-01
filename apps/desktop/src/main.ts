@@ -36,9 +36,8 @@ import {
   createConnect,
   createFileStorage,
   LOCK_UNCONFIRMED,
-  launchLock,
   linkFromArgs,
-  loadSession,
+  openWhenReady,
   registerLinkScheme,
   saveSession,
   sealed,
@@ -293,7 +292,11 @@ function main() {
     if (!checkOnly) display(state);
   };
 
-  async function openProduct() {
+  /** Every opener comes here: in connect mode the window opens only when the session is ready. */
+  const openProduct = (): Promise<boolean> =>
+    openWhenReady(mode(), connect?.access(), showProduct);
+
+  async function showProduct() {
     if (productWin !== undefined && !productWin.isDestroyed()) {
       productWin.focus();
       return;
@@ -464,21 +467,20 @@ function main() {
       send: sendHttps,
     });
     try {
-      jar.replace(loadSession(sessionStore(), origin).toJSON());
+      connect.resume();
     } catch (e) {
       const err = e as NodeJS.ErrnoException;
       log(`the saved session could not be read: ${err.code ?? err.name}`);
-      jar.clear();
     }
-    if (!connect.signedIn()) {
+    if (connect.access() === "signed-out") {
       showSignedOut();
       return;
     }
-    await lockThenOpen(origin);
+    await lockThenOpen(connect, origin);
   }
 
   /** A saved session may still hold the personal space's key on the server, so it is locked first. */
-  async function lockThenOpen(origin: string) {
+  async function lockThenOpen(c: Connect, origin: string) {
     let status: number | null = null;
     try {
       const r = await sendHttps(`${origin}/api/personal/lock`, {
@@ -491,10 +493,12 @@ function main() {
     } catch (e) {
       log(`the personal space lock was not sent: ${(e as Error).name}`);
     }
-    const next = launchLock(status);
-    log(`the personal space lock at launch: ${status ?? "no answer"}, ${next}`);
-    if (next === "open") await openProduct();
-    else if (next === "signed-out") signedOut();
+    const now = c.lockAnswered(status);
+    log(`the personal space lock at launch: ${status ?? "no answer"}, ${now}`);
+    // Another server was chosen while the lock was on its way.
+    if (c !== connect) return;
+    if (now === "ready") await openProduct();
+    else if (now === "signed-out") signedOut();
     else showSignedOut(LOCK_UNCONFIRMED);
   }
 
@@ -797,8 +801,8 @@ function main() {
   serve("shell:sign-in", async () => {
     if (status.view !== "signed-out" || connect === undefined) return;
     // A saved session whose lock was not confirmed: ask the server again.
-    if (connect.signedIn() && server !== undefined) {
-      await lockThenOpen(server);
+    if (connect.access() === "unconfirmed" && server !== undefined) {
+      await lockThenOpen(connect, server);
       return;
     }
     await connect.signIn();
@@ -841,11 +845,10 @@ function main() {
   function focusSomething() {
     const win = productWin ?? shellWin;
     if (win === undefined || win.isDestroyed()) {
-      if (
-        upstream !== undefined &&
-        (mode() === "standalone" || connect?.signedIn())
-      )
-        void openProduct();
+      if (upstream !== undefined)
+        void openProduct().then((opened) => {
+          if (!opened && !checkOnly) display(status);
+        });
       else if (!checkOnly) display(status);
       return;
     }
@@ -882,7 +885,8 @@ function main() {
     if (
       server !== undefined &&
       upstream?.kind === "https" &&
-      connect?.signedIn()
+      connect !== undefined &&
+      connect.access() !== "signed-out"
     )
       try {
         saveSession(sessionStore(), server, jar);
@@ -927,6 +931,9 @@ function main() {
       async () => {
         if (upstream !== undefined && secrets !== undefined)
           await signInLocal(upstream, jar, secrets.password);
+      },
+      () => {
+        if (mode() === "connect") signedOut();
       },
     );
 
