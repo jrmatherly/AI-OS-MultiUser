@@ -42,13 +42,17 @@ function parse(v: unknown): Settings {
   };
 }
 
+/** Folders whose settings.json exists and could not be read: the next save must not replace it unseen. */
+const unread = new Set<string>();
+
 export function loadSettings(dir: string): Settings {
   const file = join(dir, "settings.json");
   let text: string;
   try {
     text = readFileSync(file, "utf8");
-  } catch {
+  } catch (e) {
     // Missing, or held by another program (a scanner's EBUSY on Windows): left alone for the next launch.
+    if ((e as NodeJS.ErrnoException | null)?.code !== "ENOENT") unread.add(dir);
     return defaults();
   }
   let v: unknown;
@@ -65,6 +69,10 @@ export function loadSettings(dir: string): Settings {
 
 export function saveSettings(dir: string, s: Settings): void {
   const file = join(dir, "settings.json");
+  if (unread.delete(dir))
+    try {
+      renameSync(file, `${file}.unread`);
+    } catch {}
   writeFileSync(`${file}.tmp`, `${JSON.stringify(s, null, 2)}\n`);
   renameSync(`${file}.tmp`, file);
 }

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,8 +10,8 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import { descendants, listening } from "../scripts/check-packaged.mjs";
-import { chooseStandalone, h1, launch } from "./app.js";
+import { descendants } from "../scripts/check-packaged.mjs";
+import { appListeners, chooseStandalone, h1, launch } from "./app.js";
 
 const MiB = 1024 * 1024;
 
@@ -183,29 +183,7 @@ test("every permission is denied", async () => {
 test("no process of the app listens on TCP", async () => {
   const pids = descendants(app.process().pid);
   expect(pids.length).toBeGreaterThan(1);
-  // Playwright's own --inspect=0 and --remote-debugging-port=0, which a packaged build cannot take.
-  const inspector = new URL(
-    await app.evaluate(
-      () => process.getBuiltinModule("node:inspector").url() ?? "",
-    ),
-  ).port;
-  const devtools = readFileSync(
-    join(dir, "user-data", "DevToolsActivePort"),
-    "utf8",
-  ).split("\n")[0];
-  const main = String(app.process().pid);
-  const all = listening(pids).split("\n").slice(1);
-  expect(all.length).toBeGreaterThan(0);
-  expect(
-    all.filter(
-      (line: string) =>
-        line.split(/\s+/)[1] !== main ||
-        !(
-          line.endsWith(`:${inspector} (LISTEN)`) ||
-          line.endsWith(`:${devtools} (LISTEN)`)
-        ),
-    ),
-  ).toEqual([]);
+  expect(await appListeners(app, join(dir, "user-data"))).toEqual([]);
 });
 
 test("a 50 MiB import arrives whole and a 51 MiB one gets the server's 413", async () => {

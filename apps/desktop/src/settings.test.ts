@@ -60,6 +60,18 @@ test("a settings file that cannot be read gives the defaults and is left where i
   expect(existsSync(join(dir, "settings.json.bad"))).toBe(false);
 });
 
+test("a save after a failed read keeps the unread file as settings.json.unread", () => {
+  const dir = fresh();
+  mkdirSync(join(dir, "settings.json"));
+  const s = loadSettings(dir);
+  saveSettings(dir, { ...s, mode: "connect" });
+  expect(statSync(join(dir, "settings.json.unread")).isDirectory()).toBe(true);
+  expect(loadSettings(dir).mode).toBe("connect");
+  // Once only: the next save replaces the file as usual.
+  saveSettings(dir, s);
+  expect(loadSettings(dir).mode).toBeUndefined();
+});
+
 test("JSON that is not an object gives the defaults and is kept as settings.json.bad", () => {
   const dir = fresh();
   writeFileSync(join(dir, "settings.json"), "7");

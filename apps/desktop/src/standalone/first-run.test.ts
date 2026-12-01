@@ -599,7 +599,10 @@ for (const hidden of [".DS_Store", "._data"])
     const finder = join(replaced as string, hidden);
     writeFileSync(join(dir, finder), "Finder");
     expect(recoverRestore(dir)).toBe("roll-back");
-    expect(files(dir)).toEqual({ ...before, [finder]: "Finder" });
+    expect(files(dir)).toEqual({
+      ...before,
+      [`${replaced}/${hidden}`]: "Finder",
+    });
     expect(readdirSync(dir).sort()).toEqual(
       ["data", replaced, "secrets.bin", "settings.json"].sort(),
     );

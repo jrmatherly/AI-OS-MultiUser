@@ -577,12 +577,16 @@ test("a lock the server does not confirm keeps the notes closed, from the dock a
       await expect.poll(() => a.windows().length).toBe(0);
     };
     await shows();
-    // The dock icon, with no window open.
-    await closeAll();
-    await a.evaluate(({ app }) => app.emit("activate"));
-    await shows();
+    // Only macOS keeps the app running with no window open.
+    const mac = process.platform === "darwin";
+    if (mac) {
+      // The dock icon.
+      await closeAll();
+      await a.evaluate(({ app }) => app.emit("activate"));
+      await shows();
+      await closeAll();
+    }
     // A second copy of the app.
-    await closeAll();
     await a.evaluate(({ app }) => {
       app.emit("second-instance", {}, ["AIOS"], "/");
     });

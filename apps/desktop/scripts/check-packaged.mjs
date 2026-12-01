@@ -146,6 +146,10 @@ if (
     console.error(`check:packaged failed: ${failure}`);
     console.error(`exit code ${app.exitCode}, signal ${app.signalCode}`);
     console.error(`app.log:\n${appLog || "(none)"}`);
+    if (win)
+      console.error(
+        `signature: ${powershell(`(Get-AuthenticodeSignature -LiteralPath '${exe}').Status`)}`,
+      );
     process.exit(1);
   }
   console.log("check:packaged passed: window loaded, no TCP listener");
