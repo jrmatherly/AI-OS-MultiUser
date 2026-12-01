@@ -115,10 +115,15 @@ export function linkFromArgs(argv: readonly string[]): string | undefined {
  */
 export function linkShape(url: string): string {
   const cut = url.search(/[?#]/);
-  const start = (cut < 0 ? url : url.slice(0, cut)).slice(0, 24);
+  // Printable characters only: the link comes from outside, and a line break would forge a log line.
+  const start = (cut < 0 ? url : url.slice(0, cut))
+    .slice(0, 24)
+    .replace(/[^\x21-\x7e]/g, "?");
   if (cut < 0) return start;
   const rest = url.slice(cut);
-  const name = /^[?#][A-Za-z_]{1,20}(?==)/.exec(rest)?.[0] ?? rest[0];
+  // Only names the server is known to send: any other text before an "=" could be a value.
+  const name =
+    /^[?#](?:token|state|code|error)(?==)/.exec(rest)?.[0] ?? rest[0];
   return `${start}${name}… (${rest.length - 1} characters)`;
 }
 
