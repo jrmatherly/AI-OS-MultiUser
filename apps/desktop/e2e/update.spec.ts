@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -199,4 +199,65 @@ test("a build that only gives notice offers the release page and no install", as
   await expect(
     shell.getByRole("button", { name: "Restart and install" }),
   ).toHaveCount(0);
+});
+
+const MARK = / — update available$/;
+const menuLabels = () =>
+  running().evaluate(({ Menu }) =>
+    (Menu.getApplicationMenu()?.items ?? [])
+      .flatMap((i) => i.submenu?.items ?? [])
+      .map((i) => i.label),
+  );
+const titles = () =>
+  running().evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().map((w) => w.getTitle()),
+  );
+const badge = () => running().evaluate(({ app }) => app.dock?.getBadge());
+
+test("after Not now the indicator stays: a menu item, the Dock badge and the window title", async () => {
+  const shell = await windowAt(running(), "app://shell");
+  await expect.poll(titles).toHaveLength(2);
+  for (const title of await titles()) expect(title).toMatch(MARK);
+  await shell.getByRole("button", { name: "Not now" }).click();
+  await expect.poll(() => shells().length).toBe(0);
+
+  expect(await menuLabels()).toContain("Update Available…");
+  if (process.platform === "darwin") expect(await badge()).toBe("1");
+  // A page that changes its own title keeps the mark.
+  const product = await windowAt(running(), "app://aios");
+  await product.evaluate(() => {
+    document.title = "Another page";
+  });
+  await expect.poll(titles).toEqual(["Another page — update available"]);
+});
+
+test("the menu item opens the same window again, notes included", async () => {
+  await running().evaluate(({ Menu }) =>
+    (Menu.getApplicationMenu()?.items ?? [])
+      .flatMap((i) => i.submenu?.items ?? [])
+      .find((i) => i.label === "Update Available…")
+      ?.click(),
+  );
+  const shell = await windowAt(running(), "app://shell");
+  await expect(h1(shell, "Update available")).toBeVisible();
+  await expect(
+    shell.getByRole("region", { name: "Release notes" }),
+  ).toContainText("One");
+});
+
+test("with no update there is no menu item, no badge and no mark", async () => {
+  await quit();
+  await launchWith({ plan: "auto" });
+  await windowAt(running(), "app://aios");
+  await logged("update check: nothing newer");
+  await logged("window loaded");
+  expect(await menuLabels()).not.toContain("Update Available…");
+  if (process.platform === "darwin") expect(await badge()).toBe("");
+  for (const title of await titles()) expect(title).not.toMatch(MARK);
+});
+
+test("the dot for the Windows taskbar is in the build", () => {
+  expect(existsSync(join(APP_DIR, "dist", "shell", "update-dot.png"))).toBe(
+    true,
+  );
 });

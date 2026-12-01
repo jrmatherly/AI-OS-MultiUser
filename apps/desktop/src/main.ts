@@ -18,6 +18,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeImage,
   net,
   protocol,
   safeStorage,
@@ -106,6 +107,8 @@ import {
   opensByItself,
   startUpdates,
   testUpdater,
+  titleWith,
+  UPDATE_MENU_LABEL,
   type Updater,
   type Updates,
   updatePlan,
@@ -198,6 +201,8 @@ function main() {
   // The update window waits here until the notes window is open, so it never replaces first run or a sign-in.
   let updateWanted = false;
   let updateDecided: string | undefined;
+  // On from the first update found until the app quits: an installed update restarts it.
+  let indicating = false;
   // Connect mode: the chosen server, its sign-in, and the browser's deadline.
   let server: string | undefined;
   let connect: Connect | undefined;
@@ -273,6 +278,56 @@ function main() {
   const shellSession = () => session.fromPartition("shell");
   const product = () => session.fromPartition("aios");
 
+  function setMenu() {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate(
+        menuTemplate(
+          process.platform,
+          app.isPackaged,
+          {
+            label: "Settings…",
+            accelerator: "CmdOrCtrl+,",
+            click: openSettings,
+          },
+          indicating
+            ? { label: UPDATE_MENU_LABEL, click: openUpdate }
+            : undefined,
+        ),
+      ),
+    );
+  }
+
+  /** The update indicator on one window: its title, and on Windows the taskbar's overlay. */
+  function indicate(win: BrowserWindow) {
+    win.setTitle(titleWith(win.getTitle(), true));
+    if (process.platform === "win32")
+      win.setOverlayIcon(
+        nativeImage.createFromPath(
+          join(import.meta.dirname, "shell", "update-dot.png"),
+        ),
+        "Update available",
+      );
+  }
+
+  /** Every window comes through here, so one opened later carries the indicator too. */
+  function watchTitle(win: BrowserWindow) {
+    win.on("page-title-updated", (e, title) => {
+      if (!indicating) return;
+      e.preventDefault();
+      win.setTitle(titleWith(title, true));
+    });
+    if (indicating) indicate(win);
+  }
+
+  /** The menu item, the Dock badge and the titles. Nothing turns it off. */
+  function showIndicator() {
+    if (indicating) return;
+    indicating = true;
+    setMenu();
+    app.dock?.setBadge("1");
+    for (const win of BrowserWindow.getAllWindows()) indicate(win);
+  }
+
   function shellWindow(): BrowserWindow {
     if (shellWin !== undefined && !shellWin.isDestroyed()) return shellWin;
     const win = new BrowserWindow({
@@ -289,6 +344,7 @@ function main() {
       },
     });
     hardenWindow(win, SHELL_ORIGIN);
+    watchTitle(win);
     win.on("closed", () => {
       if (shellWin !== win) return;
       shellWin = undefined;
@@ -368,6 +424,7 @@ function main() {
       },
     });
     hardenWindow(win, APP_ORIGIN);
+    watchTitle(win);
     win.on("closed", () => {
       if (productWin === win) productWin = undefined;
     });
@@ -610,6 +667,7 @@ function main() {
   }
 
   function onUpdate(update: UpdateState, foundAtLaunch: boolean) {
+    showIndicator();
     if (shellWin !== undefined && !shellWin.isDestroyed()) {
       if (displayed.view === "settings") display(settingsView());
       else if (displayed.view === "update") display(updateView(update));
@@ -1097,15 +1155,7 @@ function main() {
       },
     );
 
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate(
-        menuTemplate(process.platform, app.isPackaged, {
-          label: "Settings…",
-          accelerator: "CmdOrCtrl+,",
-          click: openSettings,
-        }),
-      ),
-    );
+    setMenu();
 
     // Never in --check-only: that run must not reach GitHub or change the app.
     const fake = testUpdater(app.isPackaged, process.env);
