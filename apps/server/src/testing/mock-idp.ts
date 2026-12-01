@@ -301,6 +301,7 @@ export async function authorizeSso(
   providerId: string,
   user: MockUser,
   fault?: Fault,
+  callbackURL = `${kit.deps.config.publicUrl}/`,
 ): Promise<{ url: URL; callback(): Promise<Response> }> {
   const { auth, config } = kit.deps;
   // Its own address, so sign-in's rate limit does not carry across tests.
@@ -315,7 +316,7 @@ export async function authorizeSso(
       },
       body: JSON.stringify({
         providerId,
-        callbackURL: `${config.publicUrl}/`,
+        callbackURL,
         // As the sign-in page sends it.
         errorCallbackURL: `${config.publicUrl}/sign-in`,
         additionalParams: { mock_user: mockUserParam(user, fault) },

@@ -25,6 +25,7 @@ const config = (dir: string): Config => ({
   clientIpHeader: "x-real-ip",
   oauthClientHosts: [],
   oauthClients: [],
+  desktopSignIn: true,
   connectTimeoutMs: 10_000,
 });
 

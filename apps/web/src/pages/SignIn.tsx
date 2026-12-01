@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { EXPIRED_CONNECTION } from "../copy";
 import { parseUrl } from "./consent-details";
+import { desktopQuery } from "./DesktopApprove";
+import type { Me } from "./Shell";
 
 type SignInOptions = {
   password: boolean;
@@ -68,6 +70,9 @@ export function SignIn() {
   const [params] = useSearchParams();
   // An app's authorize request, signed by the server: sign-in continues to consent.
   const oauthQuery = params.has("sig") ? location.search.slice(1) : undefined;
+  // The desktop app's request. It goes to the approval page, never to a sign-in request.
+  const desktop = desktopQuery(params);
+  const approvePage = `/desktop-approve?${desktop}`;
   const [options, setOptions] = useState<SignInOptions | null>(null);
   const [error, setError] = useState<string | null>(() => {
     const code = params.get("error");
@@ -83,6 +88,14 @@ export function SignIn() {
     );
   });
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (desktop === null) return;
+    api<Me>("/api/me").then(
+      () => navigate(approvePage, { replace: true }),
+      () => {},
+    );
+  }, [desktop, approvePage, navigate]);
 
   useEffect(() => {
     api<SignInOptions>("/api/sign-in-options").then(setOptions, (e) =>
@@ -113,7 +126,7 @@ export function SignIn() {
         oauth_query: oauthQuery,
       });
       if (oauthQuery !== undefined && url !== undefined) location.assign(url);
-      else navigate("/");
+      else navigate(desktop === null ? "/" : approvePage);
     } catch (err) {
       if (expired(err)) return;
       setError(
@@ -135,8 +148,8 @@ export function SignIn() {
     try {
       const { url } = await post<{ url: string }>("/api/auth/sign-in/sso", {
         providerId,
-        callbackURL: "/",
-        errorCallbackURL: "/sign-in",
+        callbackURL: desktop === null ? "/" : approvePage,
+        errorCallbackURL: desktop === null ? "/sign-in" : `/sign-in?${desktop}`,
         oauth_query: oauthQuery,
       });
       location.assign(url);

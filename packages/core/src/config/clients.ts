@@ -42,7 +42,11 @@ export type OAuthClientConfig = {
 
 const clientSchema = z.object({
   // No colon, so an id never parses as a URL and never meets a metadata-document client.
-  id: z.string().regex(/^[a-z0-9-]{3,64}$/),
+  // "electron" is the desktop app's client id, which the server refuses outside its approval route.
+  id: z
+    .string()
+    .regex(/^[a-z0-9-]{3,64}$/)
+    .refine((id) => id !== "electron"),
   name: z.string().min(1),
   // https anywhere, http only on localhost, 127.0.0.1 or [::1].
   redirectUris: z.array(z.string().refine(isSecureUrl)).min(1).max(5),

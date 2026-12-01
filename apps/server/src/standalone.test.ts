@@ -119,6 +119,8 @@ describe("startStandalone", () => {
         PGLITE_DIR: join(dir, "db"),
         BETTER_AUTH_SECRETS: `1:${randomBytes(32).toString("base64url")}`,
         PERSONAL_KEY_PEPPER: randomBytes(32).toString("base64"),
+        // As the desktop app starts it.
+        AUTH_DESKTOP_SIGN_IN: "false",
       },
       socketPath: join(dir, "s.sock"),
       launchToken: randomBytes(32).toString("base64url"),
@@ -186,6 +188,17 @@ describe("startStandalone", () => {
       orgRole: "owner",
       mustChangePassword: false,
     });
+  });
+
+  it("with AUTH_DESKTOP_SIGN_IN false, the desktop sign-in routes answer 404", async () => {
+    const browser = await signIn();
+    for (const path of [
+      "/api/auth/electron/transfer-user?client_id=electron&state=s&code_challenge=c",
+      "/api/auth/electron/token",
+    ]) {
+      const r = await call("POST", path, browser, {});
+      expect({ path, status: r.status }).toEqual({ path, status: 404 });
+    }
   });
 
   it("the web UI is served from webRoot", async () => {

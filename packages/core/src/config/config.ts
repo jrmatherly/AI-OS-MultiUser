@@ -26,6 +26,8 @@ export type Config = {
   oauthClientHosts: string[];
   /** Public clients registered from configuration, seeded at start-up. */
   oauthClients: OAuthClientConfig[];
+  /** The desktop app may sign in through the approval page. */
+  desktopSignIn: boolean;
   /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
   connectTimeoutMs?: number;
 };
@@ -42,6 +44,10 @@ const schema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   AUTH_OIDC_PROVIDERS: z.string().optional(),
+  AUTH_DESKTOP_SIGN_IN: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
   SMTP_URL: z.string().optional(),
   SMTP_FROM: z.string().optional(),
   BOOTSTRAP_ADMIN_EMAIL: z.string().optional(),
@@ -123,6 +129,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     clientIpHeader: v.CLIENT_IP_HEADER,
     oauthClientHosts: parseClientHosts(v.AUTH_OAUTH_CLIENT_HOSTS),
     oauthClients: parseClients(v.AUTH_OAUTH_CLIENTS),
+    desktopSignIn: v.AUTH_DESKTOP_SIGN_IN,
     connectTimeoutMs: CONNECT_TIMEOUT_MS,
   };
 }

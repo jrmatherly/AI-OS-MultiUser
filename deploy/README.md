@@ -161,6 +161,7 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `BETTER_AUTH_SECRETS`                               | none        | Signing secrets as `<version>:<secret>`, comma-separated, current first. To rotate, put a new entry with a higher version first and keep the old one after it. |
 | `AUTH_PASSWORD_LOGIN`                               | `true`      | `false` turns off email and password sign-in. Then at least one provider must be set.                                                                          |
 | `AUTH_OIDC_PROVIDERS`                               | none        | A JSON array of OpenID Connect providers. See the next section.                                                                                                |
+| `AUTH_DESKTOP_SIGN_IN`                              | `true`      | `false` turns off sign-in from the desktop app. See **Desktop app sign-in**.                                                                                   |
 | `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                       |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                  |
 | `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                               |
@@ -173,6 +174,16 @@ The app reads each variable `NAME` from the environment, or from the file named 
 `compose.yaml` passes `AUTH_OAUTH_CLIENT_HOSTS` and `AUTH_OAUTH_CLIENTS` from `deploy/.env` to the app. Compose passes an unset variable as an empty string, and the app reads an empty value as unset, so each keeps its default. A value set in the shell that runs `up.sh` wins over `deploy/.env` (checked with `podman compose config`).
 
 PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`. No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
+
+## Desktop app sign-in
+
+The desktop app signs in to this server through the person's browser. It opens `/sign-in` with its own request in the address. After the person signs in, with a password or single sign-on, the browser shows `/desktop-approve`: it names the signed-in account, says the app's personal space starts locked, and has Approve and Cancel. Only Approve gives the app anything: a one-time code that the page hands to the app as an `aios:/auth/callback` link. The app exchanges the code for a session of its own, separate from the browser's. Every desktop sign-in shows this page, also when the browser is already signed in. (Checked here: `apps/server/src/auth/desktop.test.ts` and `apps/web/e2e/desktop-sign-in.spec.ts`.)
+
+- The server refuses the app's request on every sign-in route except the approval itself, so no other route gives the app a session. A person who is not a member, is removed or must change their password cannot approve.
+- Removing a member ends the app's session as it ends the browser's.
+- Each approval writes a `desktop.approved` audit entry, and the app's session writes a sign-in entry with method `desktop`.
+- `AUTH_DESKTOP_SIGN_IN=false` turns it off: both routes answer `404`. `compose.yaml` does not pass this variable today, so add `AUTH_DESKTOP_SIGN_IN: "false"` to the app's `environment` there to set it. The standalone desktop app turns it off for its own embedded server.
+- Approvals and exchanges are each limited to 60 a minute from one client address.
 
 ## Single sign-on
 

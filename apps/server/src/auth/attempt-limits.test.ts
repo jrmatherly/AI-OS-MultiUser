@@ -443,6 +443,28 @@ forEachServerEngine("sign-in flood ceiling", (get) => {
     );
   });
 
+  // The walk's tight filter does not match these, and Better Auth's default
+  // ceiling (100 in 10 seconds) is not the one meant.
+  it.each([
+    [
+      "approvals",
+      "/electron/transfer-user?client_id=electron&state=s&code_challenge=c",
+    ],
+    ["exchanges", "/electron/token"],
+  ])(
+    "sixty-one %s in a minute from one address: the first sixty are not 429 and the sixty-first is",
+    async (_, path) => {
+      const kit = get();
+      const address = newAddress();
+      const statuses: number[] = [];
+      for (let i = 0; i < 61; i++) {
+        statuses.push((await post(kit, path, {}, { address })).status);
+      }
+      expect(statuses.slice(0, 60)).not.toContain(429);
+      expect(statuses[60]).toBe(429);
+    },
+  );
+
   it("four single sign-on starts in 10 seconds from one address are not rate limited", async () => {
     const kit = get();
     const address = newAddress();

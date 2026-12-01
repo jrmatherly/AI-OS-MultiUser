@@ -22,6 +22,7 @@ const testConfig = {
   clientIpHeader: "x-real-ip",
   oauthClientHosts: ["client.test"],
   oauthClients: [],
+  desktopSignIn: true,
   connectTimeoutMs: CONNECT_TIMEOUT_MS,
 } satisfies Partial<Config>;
 

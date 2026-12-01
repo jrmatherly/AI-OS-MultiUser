@@ -99,6 +99,7 @@ export const schemaConfig: Config = {
   clientIpHeader: "x-real-ip",
   oauthClientHosts: ["client.test"],
   oauthClients: [],
+  desktopSignIn: true,
 };
 
 // Fourteen characters each.

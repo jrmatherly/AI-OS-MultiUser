@@ -24,6 +24,7 @@ const AUDIT_TYPES = [
   "connector.consented",
   "connector.connected",
   "connector.disconnected",
+  "desktop.approved",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

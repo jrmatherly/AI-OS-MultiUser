@@ -29,6 +29,7 @@ const LABELS: Record<string, string> = {
   "connector.consented": "Approved an app",
   "connector.connected": "Connected an app",
   "connector.disconnected": "Disconnected an app",
+  "desktop.approved": "Signed in the desktop app",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */
