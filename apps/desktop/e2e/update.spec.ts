@@ -1,0 +1,202 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  type ElectronApplication,
+  _electron as electron,
+  expect,
+  test,
+} from "@playwright/test";
+import {
+  APP_DIR,
+  chooseStandalone,
+  h1,
+  openSettings,
+  windowAt,
+} from "./app.js";
+
+const CHOOSE = "How do you want to use AIOS?";
+const HOSTILE = `<img src=x onerror="document.title='pwned'"><script>document.title='pwned'</script>`;
+const NOTES = `### Notes\n\n- First line\n- **Bold** second\n${HOSTILE}`;
+
+test.describe.configure({ mode: "serial" });
+
+let dir: string;
+let userData: string;
+let app: ElectronApplication | undefined;
+
+const logText = () => readFileSync(join(userData, "logs", "app.log"), "utf8");
+const settings = () =>
+  JSON.parse(readFileSync(join(userData, "settings.json"), "utf8"));
+const logged = (line: string) =>
+  expect.poll(logText, { timeout: 60_000 }).toContain(line);
+
+type Found = {
+  plan: "auto" | "notice";
+  version?: string;
+  notes?: string;
+  ready?: boolean;
+};
+
+/** The unpackaged app with the test updater. The variable goes in this launch's environment only: one worker runs every spec file. */
+async function launchWith(found: Found) {
+  app = await electron.launch({
+    args: [APP_DIR, `--user-data-dir=${userData}`],
+    env: { ...process.env, AIOS_TEST_UPDATE: JSON.stringify(found) },
+  });
+  return app;
+}
+
+async function quit() {
+  await app?.close();
+  app = undefined;
+}
+
+const running = () => {
+  if (!app) throw new Error("the app is not running");
+  return app;
+};
+
+const shells = () =>
+  running()
+    .windows()
+    .filter((w) => w.url().startsWith("app://shell/"));
+
+/** What the updater would say after a later check or a finished download. */
+const say = (event: string, version: string, notes = "") =>
+  running().evaluate(
+    (_electron, [e, v, n]) => {
+      (process as unknown as NodeJS.EventEmitter).emit(
+        "aios-test-update",
+        e,
+        v,
+        n,
+      );
+    },
+    [event, version, notes],
+  );
+
+test.beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "aios-e2e-update-"));
+  userData = join(dir, "user-data");
+});
+
+test.afterAll(async () => {
+  await quit();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an update found during first run waits for the notes window, then shows its notes as text", async () => {
+  await launchWith({
+    plan: "auto",
+    version: "9.9.9",
+    notes: NOTES,
+    ready: false,
+  });
+  const first = await windowAt(running(), "app://shell");
+  await expect(h1(first, CHOOSE)).toBeVisible();
+  await logged("update found: 9.9.9");
+  await sleep(500);
+  await expect(h1(first, CHOOSE)).toBeVisible();
+  expect(logText()).not.toContain("update window: opened");
+
+  await chooseStandalone(running());
+  await logged("update window: opened 9.9.9");
+  const shell = await windowAt(running(), "app://shell");
+  await expect(h1(shell, "Update available")).toBeVisible();
+  await expect(shell.getByText("Version 9.9.9 is downloading.")).toBeVisible();
+  const notes = shell.getByRole("region", { name: "Release notes" });
+  await expect(notes.getByRole("heading", { level: 3 })).toHaveText("Notes");
+  await expect(notes.getByRole("listitem")).toHaveText([
+    "First line",
+    "Bold second",
+  ]);
+  await expect(notes.locator("strong")).toHaveText("Bold");
+  await expect(notes).toContainText(HOSTILE);
+  await expect(
+    shell.locator(".notes img, .notes script, .notes a"),
+  ).toHaveCount(0);
+  expect(await shell.title()).not.toContain("pwned");
+  await expect(
+    shell.getByRole("button", { name: "Restart and install" }),
+  ).toBeDisabled();
+  expect(settings().updateShown).toBe("9.9.9");
+});
+
+test("the open window follows the download: the button works once the update is ready", async () => {
+  await say("update-downloaded", "9.9.9", NOTES);
+  const shell = await windowAt(running(), "app://shell");
+  await expect(
+    shell.getByText("Version 9.9.9 is ready. Restart to install."),
+  ).toBeVisible();
+  await expect(
+    shell.getByRole("button", { name: "Restart and install" }),
+  ).toBeEnabled();
+});
+
+test("Not now closes it, and it stays closed when a later check finds another version", async () => {
+  const shell = await windowAt(running(), "app://shell");
+  await shell.getByRole("button", { name: "Not now" }).click();
+  await expect.poll(() => shells().length).toBe(0);
+  await windowAt(running(), "app://aios");
+
+  await say("update-available", "9.9.10");
+  await logged("update window: not opened for 9.9.10: found by a later check");
+  await sleep(500);
+  expect(shells()).toHaveLength(0);
+  expect(settings().updateShown).toBe("9.9.9");
+});
+
+test("a closed Settings window stays closed when the update's state changes", async () => {
+  const shell = await openSettings(running());
+  await shell.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.poll(() => shells().length).toBe(0);
+  await say("update-downloaded", "9.9.10");
+  await logged("update ready: 9.9.10");
+  await sleep(500);
+  expect(shells()).toHaveLength(0);
+});
+
+test("the version already shown does not open the window again at the next launch", async () => {
+  await quit();
+  await launchWith({ plan: "auto", version: "9.9.9", notes: NOTES });
+  await windowAt(running(), "app://aios");
+  await logged("update window: not opened for 9.9.9: already shown");
+  await logged("window loaded");
+  await sleep(500);
+  expect(shells()).toHaveLength(0);
+});
+
+test("a newer version opens it again, and no notes still give a usable window", async () => {
+  await quit();
+  await launchWith({ plan: "auto", version: "9.9.11" });
+  await logged("update window: opened 9.9.11");
+  const shell = await windowAt(running(), "app://shell");
+  await expect(h1(shell, "Update available")).toBeVisible();
+  await expect(
+    shell.getByText("No release notes came with this version."),
+  ).toBeVisible();
+  await expect(
+    shell.getByRole("region", { name: "Release notes" }),
+  ).toHaveCount(0);
+  await expect(
+    shell.getByRole("button", { name: "Restart and install" }),
+  ).toBeEnabled();
+  await expect(shell.getByRole("button", { name: "Not now" })).toBeVisible();
+  expect(settings().updateShown).toBe("9.9.11");
+});
+
+test("a build that only gives notice offers the release page and no install", async () => {
+  await quit();
+  await launchWith({ plan: "notice", version: "9.9.12", notes: "- One" });
+  await logged("update window: opened 9.9.12");
+  const shell = await windowAt(running(), "app://shell");
+  await expect(shell.getByText("Version 9.9.12 is available.")).toBeVisible();
+  await expect(
+    shell.getByRole("button", { name: "Open the release page" }),
+  ).toBeVisible();
+  await expect(
+    shell.getByRole("button", { name: "Restart and install" }),
+  ).toHaveCount(0);
+});

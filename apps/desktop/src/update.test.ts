@@ -10,6 +10,7 @@ import {
   opensByItself,
   releaseUrl,
   startUpdates,
+  testUpdater,
   titleWith,
   type Updater,
   updatePlan,
@@ -323,4 +324,60 @@ test("titleWith marks a title only while an update is known", () => {
   );
   expect(titleWith("Personal · AIOS", false)).toBe("Personal · AIOS");
   expect(titleWith("", true)).toBe("AIOS — update available");
+});
+
+test("the test updater exists only unpackaged and plays one found version", async () => {
+  const env = {
+    AIOS_TEST_UPDATE: JSON.stringify({
+      plan: "auto",
+      version: "9.9.9",
+      notes: "- N",
+    }),
+  };
+  expect(testUpdater(true, env)).toBeUndefined();
+  expect(testUpdater(false, {})).toBeUndefined();
+  const t = testUpdater(false, env);
+  const seen: string[] = [];
+  const u = t?.make();
+  u?.on("update-available", (i) => seen.push(`available ${i.version}`));
+  u?.on("update-downloaded", (i) => seen.push(`downloaded ${i.version}`));
+  await u?.checkForUpdates();
+  expect(t?.plan).toBe("auto");
+  expect(seen).toEqual(["available 9.9.9", "downloaded 9.9.9"]);
+  // A later check says nothing by itself: a test says what it finds.
+  await u?.checkForUpdates();
+  (process as unknown as EventEmitter).emit(
+    "aios-test-update",
+    "update-available",
+    "9.9.10",
+  );
+  expect(seen).toEqual([
+    "available 9.9.9",
+    "downloaded 9.9.9",
+    "available 9.9.10",
+  ]);
+});
+
+test("the test updater can hold the download back, or find nothing", async () => {
+  const play = async (found: object) => {
+    const seen: string[] = [];
+    const u = testUpdater(false, {
+      AIOS_TEST_UPDATE: JSON.stringify(found),
+    })?.make();
+    for (const e of [
+      "update-available",
+      "update-downloaded",
+      "update-not-available",
+    ] as const)
+      u?.on(e, () => seen.push(e));
+    await u?.checkForUpdates();
+    return seen;
+  };
+  expect(await play({ plan: "auto", version: "9.9.9", ready: false })).toEqual([
+    "update-available",
+  ]);
+  expect(await play({ plan: "notice", version: "9.9.9" })).toEqual([
+    "update-available",
+  ]);
+  expect(await play({ plan: "auto" })).toEqual(["update-not-available"]);
 });

@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { RELEASES } from "./harden.js";
 import type { NoteBlock, UpdateState } from "./ipc.js";
 import type { Signature } from "./signature.js";
@@ -192,6 +193,56 @@ export function startUpdates(
         failInstall();
       }
       return true;
+    },
+  };
+}
+
+/**
+ * For the browser tests. AIOS_TEST_UPDATE holds JSON `{ plan, version?, notes?, ready? }`: what the check at launch
+ * finds. Afterwards a test says what a later check or a finished download brings, with
+ * `process.emit("aios-test-update", event, version, notes)`. A packaged build never reads the variable.
+ */
+export function testUpdater(
+  packaged: boolean,
+  env: NodeJS.ProcessEnv,
+): { plan: UpdatePlan; make: () => Updater } | undefined {
+  if (packaged || env.AIOS_TEST_UPDATE === undefined) return undefined;
+  const found = JSON.parse(env.AIOS_TEST_UPDATE) as {
+    plan: "auto" | "notice";
+    version?: string;
+    notes?: string;
+    ready?: boolean;
+  };
+  return {
+    plan: found.plan,
+    make: () => {
+      const events = new EventEmitter();
+      let first = true;
+      (process as unknown as EventEmitter).on(
+        "aios-test-update",
+        (event: string, version: string, releaseNotes?: string) =>
+          events.emit(event, { version, releaseNotes }),
+      );
+      return {
+        autoDownload: false,
+        autoInstallOnAppQuit: false,
+        async checkForUpdates() {
+          if (!first) return null;
+          first = false;
+          const info = { version: found.version, releaseNotes: found.notes };
+          if (found.version === undefined)
+            events.emit("update-not-available", info);
+          else {
+            events.emit("update-available", info);
+            if (found.plan === "auto" && found.ready !== false)
+              events.emit("update-downloaded", info);
+          }
+          return null;
+        },
+        quitAndInstall() {},
+        on: (event: string, listener: (arg: never) => void) =>
+          events.on(event, listener as (arg: unknown) => void),
+      };
     },
   };
 }

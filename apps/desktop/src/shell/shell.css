@@ -169,3 +169,9 @@ textarea:focus-visible {
 [role="alert"] {
   font-weight: 600;
 }
+
+.notes {
+  overflow-wrap: anywhere;
+  max-height: 14rem;
+  overflow: auto;
+}

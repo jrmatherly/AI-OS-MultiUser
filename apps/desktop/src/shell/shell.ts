@@ -1,5 +1,10 @@
 /// <reference lib="dom" />
-import type { RestoreResult, ShellState, UpdateState } from "../ipc.js";
+import type {
+  NoteBlock,
+  RestoreResult,
+  ShellState,
+  UpdateState,
+} from "../ipc.js";
 
 declare global {
   interface Window {
@@ -256,6 +261,36 @@ function updateParts(u: UpdateState): HTMLElement[] {
   ];
 }
 
+/** Release notes are untrusted: every character goes through textContent, and only headings, items and bold are drawn. */
+function notesRegion(blocks: NoteBlock[]): HTMLElement {
+  const region = el("div", "", { className: "notes", tabIndex: 0 });
+  region.setAttribute("role", "region");
+  region.setAttribute("aria-label", "Release notes");
+  let list: HTMLUListElement | undefined;
+  for (const block of blocks) {
+    const node = el(
+      block.kind === "heading" ? "h3" : block.kind === "item" ? "li" : "p",
+      "",
+    );
+    node.append(
+      ...block.parts.map((part) =>
+        el(part.bold ? "strong" : "span", part.text),
+      ),
+    );
+    if (block.kind !== "item") {
+      list = undefined;
+      region.append(node);
+      continue;
+    }
+    if (list === undefined) {
+      list = el("ul", "");
+      region.append(list);
+    }
+    list.append(node);
+  }
+  return region;
+}
+
 const restoreButton = () =>
   button("Restore from a backup", () => renderRestore(current), true);
 
@@ -434,6 +469,17 @@ function render(state: ShellState) {
             : window.aiosShell.chooseBackupFolder,
         );
       }),
+    );
+  } else if (state.view === "update") {
+    heading = "Update available";
+    parts.push(
+      ...updateParts(state.update),
+      " ",
+      button("Not now", () => window.aiosShell.back(), true),
+      el("h2", "What's new"),
+      state.blocks.length === 0
+        ? el("p", "No release notes came with this version.")
+        : notesRegion(state.blocks),
     );
   } else {
     heading = "Settings";

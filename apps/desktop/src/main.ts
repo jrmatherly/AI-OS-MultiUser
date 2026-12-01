@@ -57,6 +57,7 @@ import {
   type RestoreResult,
   restoreRefusal,
   type ShellState,
+  type UpdateState,
 } from "./ipc.js";
 import { trimLog } from "./log.js";
 import {
@@ -101,7 +102,10 @@ import {
 import { CookieJar } from "./transport/jar.js";
 import { socketName } from "./transport/socket.js";
 import {
+  notesBlocks,
+  opensByItself,
   startUpdates,
+  testUpdater,
   type Updater,
   type Updates,
   updatePlan,
@@ -191,6 +195,9 @@ function main() {
     open: (sealed) => safeStorage.decryptString(sealed),
   };
   let updates: Updates | undefined;
+  // The update window waits here until the notes window is open, so it never replaces first run or a sign-in.
+  let updateWanted = false;
+  let updateDecided: string | undefined;
   // Connect mode: the chosen server, its sign-in, and the browser's deadline.
   let server: string | undefined;
   let connect: Connect | undefined;
@@ -283,7 +290,10 @@ function main() {
     });
     hardenWindow(win, SHELL_ORIGIN);
     win.on("closed", () => {
-      if (shellWin === win) shellWin = undefined;
+      if (shellWin !== win) return;
+      shellWin = undefined;
+      // Nothing is displayed any more: a later change must not redraw, and so reopen, what the person closed.
+      displayed = status;
     });
     win.loadURL(`${SHELL_ORIGIN}/`).catch(loadFailed);
     shellWin = win;
@@ -370,13 +380,14 @@ function main() {
       win.webContents.on("did-navigate-in-page", toSignIn);
     }
     productWin = win;
-    shellWin?.close();
+    if (displayed.view !== "update") shellWin?.close();
     try {
       await win.loadURL(`${APP_ORIGIN}/personal`);
       log("window loaded");
     } catch (e) {
       loadFailed(e);
     }
+    if (updateWanted) openUpdate();
   }
 
   async function startServer(s: Secrets, dir: string) {
@@ -574,6 +585,47 @@ function main() {
       ...(update !== undefined && { update }),
     };
   };
+  const updateView = (update: UpdateState): ShellState => ({
+    view: "update",
+    update,
+    blocks: notesBlocks(update.notes),
+  });
+
+  /** The update window, with the state as it is now: one that waited may meet an update that became ready meanwhile. */
+  function openUpdate() {
+    const update = updates?.state();
+    if (update === undefined) return;
+    updateWanted = false;
+    display(updateView(update));
+    log(`update window: opened ${update.version}`);
+    if (settings.updateShown === update.version) return;
+    settings = { ...settings, updateShown: update.version };
+    try {
+      saveSettings(userData, settings);
+    } catch (e) {
+      // The window may open again at the next launch, and nothing else.
+      const err = e as NodeJS.ErrnoException;
+      log(`the shown update could not be saved: ${err.code ?? err.name}`);
+    }
+  }
+
+  function onUpdate(update: UpdateState, foundAtLaunch: boolean) {
+    if (shellWin !== undefined && !shellWin.isDestroyed()) {
+      if (displayed.view === "settings") display(settingsView());
+      else if (displayed.view === "update") display(updateView(update));
+    }
+    if (updateDecided === update.version) return;
+    updateDecided = update.version;
+    if (!opensByItself(foundAtLaunch, update.version, settings.updateShown)) {
+      log(
+        `update window: not opened for ${update.version}: ${foundAtLaunch ? "already shown" : "found by a later check"}`,
+      );
+      return;
+    }
+    if (productWin !== undefined && !productWin.isDestroyed()) openUpdate();
+    else updateWanted = true;
+  }
+
   const keyOf = (s: Secrets) => Buffer.from(s.backupKey, "base64");
 
   /** The key, for as long as the person has not confirmed they saved it. */
@@ -934,7 +986,7 @@ function main() {
     if (u?.kind === "available") await openExternal(u.url);
   });
   serve("shell:back", () => {
-    if (displayed.view !== "settings") return;
+    if (displayed.view !== "settings" && displayed.view !== "update") return;
     if (productWin !== undefined && !productWin.isDestroyed()) {
       shellWin?.close();
       if (!background) productWin.focus();
@@ -1056,28 +1108,29 @@ function main() {
     );
 
     // Never in --check-only: that run must not reach GitHub or change the app.
+    const fake = testUpdater(app.isPackaged, process.env);
     updates = startUpdates(
       checkOnly
         ? "off"
-        : updatePlan(
-            process.platform,
-            app.isPackaged,
-            // Windows ignores the signature, so it never pays for a PowerShell start here.
-            process.platform === "darwin" && app.isPackaged
-              ? signature()
-              : "unknown",
-          ),
-      (): Updater =>
-        (
-          createRequire(import.meta.url)(
-            "electron-updater",
-          ) as typeof import("electron-updater")
-        ).autoUpdater,
+        : (fake?.plan ??
+            updatePlan(
+              process.platform,
+              app.isPackaged,
+              // Windows ignores the signature, so it never pays for a PowerShell start here.
+              process.platform === "darwin" && app.isPackaged
+                ? signature()
+                : "unknown",
+            )),
+      fake?.make ??
+        ((): Updater =>
+          (
+            createRequire(import.meta.url)(
+              "electron-updater",
+            ) as typeof import("electron-updater")
+          ).autoUpdater),
       {
         log,
-        onChange: () => {
-          if (displayed.view === "settings") display(settingsView());
-        },
+        onChange: onUpdate,
         // The server is stopped: start again on this version rather than sit with nothing running.
         installFailed: () => {
           app.relaunch();
