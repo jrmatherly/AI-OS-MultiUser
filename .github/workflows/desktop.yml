@@ -17,6 +17,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: test (${{ matrix.os }})
@@ -26,8 +30,11 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -46,15 +53,19 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @aios/desktop package --publish never
+      # The script itself passes --publish never.
+      - run: pnpm --filter @aios/desktop package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       # --check-only: a throwaway folder and in-memory secrets, so an unsigned build never touches the runner's keychain.
@@ -71,3 +82,4 @@ jobs:
             apps/desktop/release/latest*.yml
             apps/desktop/release/SHA256SUMS.txt
           if-no-files-found: error
+          retention-days: 7

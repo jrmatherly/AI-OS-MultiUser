@@ -18,7 +18,7 @@ declare global {
       switchMode(): Promise<void>;
       connector(): Promise<Connector>;
       setConnector(enabled: boolean, port?: number): Promise<void>;
-      installUpdate(): Promise<void>;
+      installUpdate(): Promise<{ error: "BUSY" } | undefined>;
       openReleasePage(): Promise<void>;
       onState(fn: (state: ShellState) => void): void;
     };
@@ -234,7 +234,9 @@ function updateParts(u: UpdateState): HTMLElement[] {
     ? [
         el("p", `Version ${u.version} is ready. Restart to install.`),
         button("Restart and install", () =>
-          window.aiosShell.installUpdate().catch(failed),
+          window.aiosShell.installUpdate().then((r) => {
+            if (r?.error === "BUSY") say(RESTORE_ERRORS.BUSY, "alert");
+          }, failed),
         ),
       ]
     : [

@@ -133,7 +133,13 @@ if (
     app.kill("SIGTERM");
     await Promise.race([exited, sleep(10_000)]);
     if (app.exitCode === null && app.signalCode === null) app.kill("SIGKILL");
-    rmSync(userData, { recursive: true, force: true });
+    // On Windows kill ends only the main process, so a child may still hold a file for a moment.
+    rmSync(userData, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 500,
+    });
   }
 
   if (failure) {

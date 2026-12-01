@@ -24,7 +24,7 @@ The first launch asks "How do you want to use AIOS?" with two choices (checked h
 
 ### Where things are kept
 
-All inside the app's folder: `~/Library/Application Support/@aios/desktop` on macOS (checked here: the packed `package.json` has no `productName`, so Electron names the folder after `@aios/desktop`), or the folder given with `--user-data-dir`. On Windows it is `%APPDATA%\@aios\desktop` (inferred from Electron's rule, not run).
+All inside the app's folder: `~/Library/Application Support/AIOS` on macOS, `%APPDATA%\AIOS` on Windows, or the folder given with `--user-data-dir`. Electron names the folder after the `productName` in the packed `package.json`, which `electron-builder.yml` sets to `AIOS` with `name: aios` (the packed file checked here; the folder inferred from Electron's rule; the app was never run without `--user-data-dir`, so the folder was not made). Builds before this change used `@aios/desktop`; none left this Mac. The keychain entry is most likely named "AIOS Safe Storage" (inferred, not checked).
 
 - `data/`: the local database, PGlite (checked here).
 - `secrets.bin`: the pepper, the Better Auth secret, the local account's password and the backup key, as one value sealed by the system's secure storage (`safeStorage`), mode 0600. It is written to a temporary file, flushed and renamed (checked here). The secrets reach the server process in its start message, never in its environment (read here).
@@ -74,22 +74,22 @@ The app signs in to an organization's server through your own browser and shows 
 - **Signing.** From Task 12 the app is signed with a Developer ID and notarized (planned, not done). Today's build is not signed: electron-builder skips signing (`identity: null`) and the fuse step re-signs it ad hoc so Apple Silicon starts it (checked here: `codesign -dv` says `Signature=adhoc`, `flags=0x2(adhoc)`). macOS blocks an app that is not notarized until you allow it in System Settings (from Apple's support pages, not run: the DMG was not mounted and the app was not installed in `/Applications`).
 - **The hardened runtime** (`hardenedRuntime: true`, with `build/entitlements.mac.plist`, which holds only `com.apple.security.cs.allow-jit`) applies only when the build is signed. The unsigned build carries neither the runtime flag nor the entitlements, and it starts (checked here: `codesign -dv` shows no `runtime` flag, `codesign -d --entitlements -` shows none, and `check:packaged` passed on it). Whether the signed build starts with only that one entitlement is not run; it is Task 12's.
 - **An unsigned build cannot keep notes across rebuilds.** Secure storage holds the keys that open the data folder (checked here, under Playwright). A second unsigned build, made after a code change and started on the first build's data folder, stopped at a login keychain password prompt on its first `safeStorage` call; the first build, and the app under Playwright, did not prompt (checked here, packaged, Task 1). Inferred, not checked: the keychain entry belongs to the first build's ad hoc signature, so any rebuild prompts. Test on a signed build when the data must survive a rebuild. This is why `check:packaged` passes `--check-only`.
-- **Updates.** A packaged Mac build checks this project's GitHub releases at launch and every 24 hours, downloads a newer version, and shows in Settings… "Version {version} is ready. Restart to install." with "Restart and install". It never restarts on its own, and it does not install when you quit. The button saves connect mode's session and stops the server as quitting does, then restarts into the new version (unit tests with a fake updater: `src/update.test.ts`). An unpackaged build, and `--check-only`, never start the updater (unit test for unpackaged; read here for `--check-only`). The real update has not been run: macOS installs an update only into a signed app (from Electron's code-signing page), so it waits for Task 12. No test contacts GitHub.
+- **Updates.** A packaged Mac build signed with a Developer ID checks this project's GitHub releases at launch and every 24 hours, downloads a newer version (unit tests with a fake updater: `src/update.test.ts`), and shows in Settings… "Version {version} is ready. Restart to install." with "Restart and install". It never restarts on its own, and it does not install when you quit. The button stops the server first, then restarts into the new version (unit test with a fake updater: `src/update.test.ts`). Stopping uses the same steps as quitting, which also save connect mode's session (read here: `shutDown()` in `main.ts`). If the install fails after the server stopped, the app starts again on the version it has (unit test of the failure; the restart itself read here). While AIOS is starting or restoring, the button answers "AIOS is starting or restoring. Wait until it has finished, then try again." (read here). Updates download only into a build signed with a Developer ID, because macOS installs an update only into a signed app (from Electron's code-signing page). An unsigned build, like today's, only says "Version {version} is available." with "Open the release page", as on Windows (unit test). An unpackaged build never starts the updater (unit test), nor does `--check-only` (read here). The real update has not been run; it waits for Task 12. No test contacts GitHub. Downloads go to a cache named `aios-updater` (read here: `app-update.yml` in the built app).
 
 ### Build it yourself
 
 ```sh
-pnpm --filter @aios/desktop package --publish never   # release/AIOS-<version>-arm64.dmg and -mac.zip, and release/mac-arm64/AIOS.app
+pnpm --filter @aios/desktop package                   # release/AIOS-<version>-arm64.dmg and -mac.zip, and release/mac-arm64/AIOS.app
 pnpm --filter @aios/desktop check:packaged            # starts release/mac-arm64/AIOS.app, waits for the window to load, fails on any TCP listener
 pnpm --filter @aios/desktop checksums                 # writes release/SHA256SUMS.txt
 pnpm --filter @aios/desktop package:dir               # the .app alone, no installer
 ```
 
-Do not put `--` before `--publish never`: pnpm passes the `--` on, and electron-builder then reads `--publish never` as plain words, not as the option (checked here: electron-builder 26.18.0's own argument parser gives `publish` undefined with the `--`, `never` without it). On CI, with the option lost, electron-builder would try to publish to GitHub (read here: `PublishManager.js` picks `onTagOrDraft` when it detects CI).
+`package` never publishes: the script itself passes `--publish never`. Publishing will be a separate script, added by the signing task (Task 12). The flag is in the script because a `--` is easy to get wrong: `pnpm … package -- --publish never` passes the `--` on, and electron-builder then reads `--publish never` as plain words (checked here: electron-builder 26.18.0's own argument parser gives `publish` undefined with the `--`, `never` without it). On CI, with the option lost, electron-builder would try to publish to GitHub (read here: `PublishManager.js` picks `onTagOrDraft` when it detects CI).
 
 Run on this Mac on 2026-12-01, unsigned, with `CSC_IDENTITY_AUTO_DISCOVERY=false`. Not run on Windows.
 
-`check:packaged` passes `--mode=standalone` and `--check-only`. `--check-only` starts the real server on a throwaway folder, with the pepper, the Better Auth secret and the account's password made in memory. It calls nothing in `safeStorage`, never opens the connector port, never starts the updater, and the folder is removed when the server process exits (checked here, on an unsigned macOS build). A build signed with a Developer ID (macOS) or a valid Authenticode signature (Windows) ignores it (read here). Not run: no signed build exists yet, and nothing was run on Windows. On Windows the signature check reads the app's path from an environment variable, so an apostrophe in the install folder cannot break the PowerShell command (read here, not run).
+`check:packaged` passes `--mode=standalone` and `--check-only`. `--check-only` starts the real server on a throwaway folder, with the pepper, the Better Auth secret and the account's password made in memory. It calls nothing in `safeStorage`, never opens the connector port, and the folder is removed when the server process exits (checked here, on an unsigned macOS build). It never starts the updater (read here). A build signed with a Developer ID (macOS) or a valid Authenticode signature (Windows) ignores it (read here). Not run: no signed build exists yet, and nothing was run on Windows. On Windows the signature check reads the app's path from an environment variable, so an apostrophe in the install folder cannot break the PowerShell command (read here, not run).
 
 ### Browser tests
 
@@ -108,8 +108,8 @@ Two switches exist for tests and are read only when `app.isPackaged` is false (r
 
 None of these steps has been run. They are what a tester does with the build CI makes.
 
-- **The build is unsigned.** An unsigned installer has no other proof of where it came from than its checksum, so check it before you run it.
-- **The installer** is `AIOS Setup <version>.exe`, x64 only. It installs for you alone, with no administrator prompt, into `%LOCALAPPDATA%\Programs\AIOS` (from electron-builder 26.18.0's schema and its NSIS template: `oneClick: true`, `perMachine: false`; not run).
+- **The build is unsigned.** Nothing proves who made it. The checksum proves only that your download matches the file published beside it on the release page; it says nothing about who published either. Check it anyway, so a broken or swapped download is caught before you run it.
+- **The installer** is `AIOS Setup <version>.exe`, x64 only. It installs for you alone, with no administrator prompt, into `%LOCALAPPDATA%\Programs\aios` (read here, not run: with `oneClick: true` and `perMachine: false`, electron-builder 26.18.0 names the folder after the packed `name`, `aios`, in `NsisTarget.js` and `targetUtil.js`, and `multiUser.nsh` puts it under `$LocalAppData\Programs`).
 
 Steps:
 
@@ -120,7 +120,7 @@ Steps:
 
 **Updates are by hand.** A packaged Windows build reads the latest release at launch and every 24 hours, downloads nothing, and shows in Settings… "Version {version} is available." with "Open the release page" (unit tests with a fake updater; not run on Windows). Download the new installer, check it as above, and run it. An unsigned Windows build cannot check an update's signature, which is why it does not update itself (plan call 10).
 
-**Uninstall** from Settings > Apps. The data folder `%APPDATA%\@aios\desktop` stays (from the schema: `deleteAppDataOnUninstall` is false by default; not run).
+**Uninstall** from Settings > Apps. The data folder `%APPDATA%\AIOS` stays (from the schema: `deleteAppDataOnUninstall` is false by default; not run).
 
 ## 4. Windows test steps
 
@@ -132,10 +132,10 @@ A numbered checklist for a tester on Windows 11 x64. Each line is "not run" unti
 4. No listening port: with the app open and the connector switch off, run `Get-NetTCPConnection -State Listen | Where-Object OwningProcess -in (Get-Process AIOS).Id`. It must print nothing. Not run.
 5. Quit and relaunch: the personal space asks for the passphrase again, and the notes are still there. Not run.
 6. A second copy: start AIOS again while it runs. The first window comes forward and no second window opens. Not run.
-7. Backup, wipe and restore: back up, note the backup key, quit, move `%APPDATA%\@aios\desktop` aside, start, choose "Restore from a backup", type the key, pick the file. The notes come back. Not run.
+7. Backup, wipe and restore: back up, note the backup key, quit, move `%APPDATA%\AIOS` aside, start, choose "Restore from a backup", type the key, pick the file. The notes come back. Not run.
 8. Connect to a server and sign in through the browser. This is the first run of the `aios:` link on Windows: the browser must hand the link back to the app, and the app opens the notes. Not run.
 9. The connector switch: turn it on in Settings…, run the shown command in an AI client, read a note. Turn it off: step 4's command prints nothing again. Not run.
-10. Uninstall: the app is gone from Settings > Apps and from `%LOCALAPPDATA%\Programs\AIOS`. Write down what is left in `%APPDATA%\@aios\desktop`. Not run.
+10. Uninstall: the app is gone from Settings > Apps and from `%LOCALAPPDATA%\Programs\aios`. Write down what is left in `%APPDATA%\AIOS`. Not run.
 
 ### What CI runs on Windows
 
@@ -143,7 +143,7 @@ The workflow `.github/workflows/desktop.yml` runs the same jobs on `macos-latest
 
 - `test (windows-latest)`: install, `pnpm build`, the desktop unit tests, the desktop browser tests. **Not run yet.** Result: _to be filled in from the first run, by job name and date._
 - `package (windows-latest)`: the installer, `check:packaged` on `release/win-unpacked/AIOS.exe`, `SHA256SUMS.txt`, and the upload. **Not run yet.** Result: _to be filled in from the first run, by job name and date._
-- `test (macos-latest)` and `package (macos-latest)`: **not run yet.** The first macOS `package` run answers whether an unsigned packaged build gets secure storage from the runner's keychain; `check:packaged` uses `--check-only`, so it passes either way. The first macOS `test` run answers whether the runner's keychain lets the browser tests use secure storage. If it refuses, the job sets `AIOS_TEST_VAULT=plain` and its name says "plain vault". Result: _to be filled in from the first run._
+- `test (macos-latest)` and `package (macos-latest)`: **not run yet.** The `package` job does not answer whether an unsigned packaged build gets secure storage from the runner's keychain: `check:packaged` uses `--check-only`, which calls nothing in `safeStorage`, so it passes either way. Only the `test` job's browser tests touch the runner's keychain, and they drive the unpackaged app. The first macOS `test` run answers whether the runner's keychain lets the browser tests use secure storage. If it refuses, the job sets `AIOS_TEST_VAULT=plain` and its name says "plain vault". Result: _to be filled in from the first run._
 
 `check:packaged`'s Windows branch has never run. It lists every process with `Get-CimInstance` and every listener with `Get-NetTCPConnection -State Listen -ErrorAction Stop`, then keeps the app's own. Three faults found by reading were fixed: one process or listener alone was read as an object rather than a list; a failed listing was taken for "no listener", so the check could pass without checking; and an apostrophe in the install path broke the app's own signature check (unit tests for the first two, `scripts/check-packaged.test.mjs`; the third read here).
 

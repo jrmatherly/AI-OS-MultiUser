@@ -909,7 +909,7 @@ function main() {
     await applyConnector();
   });
   serve("shell:install-update", async () => {
-    if (starting || restoring) return;
+    if (starting || restoring) return { error: "BUSY" };
     await updates?.install(async () => {
       await shutDown();
       // A page that holds its unload must not keep the restart from happening.
@@ -1055,7 +1055,13 @@ function main() {
 
     // Never in --check-only: that run must not reach GitHub or change the app.
     updates = startUpdates(
-      checkOnly ? "off" : updatePlan(process.platform, app.isPackaged),
+      checkOnly
+        ? "off"
+        : updatePlan(
+            process.platform,
+            app.isPackaged,
+            app.isPackaged && signedForRelease(),
+          ),
       (): Updater =>
         (
           createRequire(import.meta.url)(
@@ -1066,6 +1072,11 @@ function main() {
         log,
         onChange: () => {
           if (displayed.view === "settings") display(settingsView());
+        },
+        // The server is stopped: start again on this version rather than sit with nothing running.
+        installFailed: () => {
+          app.relaunch();
+          app.exit(0);
         },
       },
     );

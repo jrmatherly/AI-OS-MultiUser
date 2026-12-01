@@ -1,5 +1,9 @@
 appId: net.matherly.aios
 productName: AIOS
+# The packed package.json's name names the data folder, the keychain entry, the updater cache and the Windows install folder.
+extraMetadata:
+  name: aios
+  productName: AIOS
 directories:
   app: stage
   output: release
@@ -19,7 +23,7 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
   resetAdHocDarwinSignature: true
-# The update feed. Built with --publish never, so a build uploads nothing.
+# The update feed. The `package` script passes --publish never; publishing is a separate script the signing task (Task 12) adds.
 publish:
   provider: github
   owner: jrmatherly

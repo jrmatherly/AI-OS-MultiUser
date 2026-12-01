@@ -5,13 +5,14 @@ export type UpdatePlan = "auto" | "notice" | "off";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** An unsigned Windows build cannot check an update's signature, so it only says one exists. */
+/** Squirrel.Mac installs only into a Developer ID signed app, and an unsigned Windows build cannot check an update's signature, so those only say one exists. */
 export function updatePlan(
   platform: NodeJS.Platform,
   packaged: boolean,
+  signed: boolean,
 ): UpdatePlan {
   if (!packaged) return "off";
-  if (platform === "darwin") return "auto";
+  if (platform === "darwin") return signed ? "auto" : "notice";
   if (platform === "win32") return "notice";
   return "off";
 }
@@ -20,7 +21,9 @@ export function updatePlan(
 export type Updater = {
   autoDownload: boolean;
   autoInstallOnAppQuit: boolean;
-  checkForUpdates(): Promise<unknown>;
+  checkForUpdates(): Promise<{
+    downloadPromise?: Promise<unknown> | null;
+  } | null>;
   quitAndInstall(): void;
   on(
     event: "update-available" | "update-downloaded",
@@ -39,11 +42,23 @@ export type Updates = {
 export function startUpdates(
   plan: UpdatePlan,
   make: () => Updater,
-  opts: { onChange(state: UpdateState): void; log(line: string): void },
+  opts: {
+    onChange(state: UpdateState): void;
+    log(line: string): void;
+    /** The server is already stopped: the app must come back on the version it has. */
+    installFailed(): void;
+  },
 ): Updates | undefined {
   if (plan === "off") return undefined;
   const updater = make();
   let state: UpdateState | undefined;
+  let installing = false;
+  const failInstall = () => {
+    if (!installing) return;
+    installing = false;
+    opts.log("the update did not install");
+    opts.installFailed();
+  };
   const set = (s: UpdateState) => {
     state = s;
     opts.log(`update ${s.kind}: ${s.version}`);
@@ -65,17 +80,27 @@ export function startUpdates(
   });
   updater.on("error", (e) => {
     opts.log(`update failed: ${(e as NodeJS.ErrnoException).code ?? e.name}`);
+    failInstall();
   });
-  // The error event above logs a failed check.
-  const check = () => void updater.checkForUpdates().catch(() => {});
+  // The error event above logs a failed check or download.
+  const check = () =>
+    void updater.checkForUpdates().then(
+      (r) => r?.downloadPromise?.catch(() => {}),
+      () => {},
+    );
   check();
   setInterval(check, DAY_MS);
   return {
     state: () => state,
     async install(stopServer) {
       if (state?.kind !== "ready") return false;
+      installing = true;
       await stopServer();
-      updater.quitAndInstall();
+      try {
+        updater.quitAndInstall();
+      } catch {
+        failInstall();
+      }
       return true;
     },
   };

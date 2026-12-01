@@ -13,7 +13,9 @@ function fakeUpdater() {
   const u = {
     autoDownload: true,
     autoInstallOnAppQuit: true,
-    checkForUpdates: vi.fn(async () => null),
+    checkForUpdates: vi.fn(
+      async (): Promise<{ downloadPromise?: Promise<unknown> } | null> => null,
+    ),
     downloadUpdate: vi.fn(async () => []),
     quitAndInstall: vi.fn(),
     on: (event: string, fn: (arg: never) => void) =>
@@ -27,23 +29,30 @@ function start(plan: ReturnType<typeof updatePlan>) {
   const u = fakeUpdater();
   const make = vi.fn((): Updater => u);
   const states: UpdateState[] = [];
+  const installFailed = vi.fn();
   const updates = startUpdates(plan, make, {
     onChange: (s) => states.push(s),
     log: () => {},
+    installFailed,
   });
-  return { u, make, states, updates };
+  return { u, make, states, updates, installFailed };
 }
 
-test("updatePlan is auto on a packaged Mac, notice on packaged Windows, and off otherwise", () => {
-  expect(updatePlan("darwin", true)).toBe("auto");
-  expect(updatePlan("win32", true)).toBe("notice");
-  expect(updatePlan("darwin", false)).toBe("off");
-  expect(updatePlan("win32", false)).toBe("off");
-  expect(updatePlan("linux", true)).toBe("off");
+test("updatePlan is auto on a signed packaged Mac, notice on packaged Windows, and off otherwise", () => {
+  expect(updatePlan("darwin", true, true)).toBe("auto");
+  expect(updatePlan("win32", true, false)).toBe("notice");
+  expect(updatePlan("win32", true, true)).toBe("notice");
+  expect(updatePlan("darwin", false, true)).toBe("off");
+  expect(updatePlan("win32", false, false)).toBe("off");
+  expect(updatePlan("linux", true, true)).toBe("off");
+});
+
+test("an unsigned packaged Mac only says an update exists", () => {
+  expect(updatePlan("darwin", true, false)).toBe("notice");
 });
 
 test("an unpackaged app never constructs the updater", () => {
-  const { u, make, updates } = start(updatePlan("darwin", false));
+  const { u, make, updates } = start(updatePlan("darwin", false, true));
   expect(updates).toBeUndefined();
   expect(make).not.toHaveBeenCalled();
   expect(u.checkForUpdates).not.toHaveBeenCalled();
@@ -72,6 +81,48 @@ test("installing stops the server first, then restarts into the update", async (
   u.emit("update-downloaded", { version: "0.2.0" });
   expect(await updates?.install(stopServer)).toBe(true);
   expect(order).toEqual(["stop", "install"]);
+});
+
+test("an install that fails after the server stopped brings the app back", async () => {
+  const { u, updates, installFailed } = start("auto");
+  // An error before any install, from a check, is only logged.
+  u.emit("error", new Error("check"));
+  expect(installFailed).not.toHaveBeenCalled();
+  u.emit("update-downloaded", { version: "0.2.0" });
+  await updates?.install(async () => {});
+  u.emit("error", new Error("Squirrel.Mac refused the update"));
+  expect(installFailed).toHaveBeenCalledTimes(1);
+});
+
+test("an install that throws brings the app back", async () => {
+  const { u, updates, installFailed } = start("auto");
+  u.quitAndInstall.mockImplementation(() => {
+    throw new Error("no update");
+  });
+  u.emit("update-downloaded", { version: "0.2.0" });
+  await updates?.install(async () => {});
+  expect(installFailed).toHaveBeenCalledTimes(1);
+});
+
+test("a failed download is caught", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const u = fakeUpdater();
+    u.checkForUpdates.mockResolvedValueOnce({
+      downloadPromise: Promise.reject(new Error("download failed")),
+    });
+    startUpdates("auto", () => u, {
+      onChange: () => {},
+      log: () => {},
+      installFailed: () => {},
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
 });
 
 test("on notice nothing is downloaded", async () => {
@@ -107,6 +158,7 @@ test("a failed check is logged and changes nothing", async () => {
   const updates = startUpdates("notice", () => u, {
     onChange: () => {},
     log: (l) => lines.push(l),
+    installFailed: () => {},
   });
   u.emit("error", new TypeError("x"));
   await vi.waitFor(() => expect(lines).toContain("update failed: TypeError"));
