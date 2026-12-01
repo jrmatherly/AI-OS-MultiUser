@@ -69,3 +69,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Why:** The kit has no place to enforce who may read what. Whoever holds the files can read all of them.
 
 **Consequence:** The application runs as a single replica, because unlock state and its rate limits live in one process. The pepper in `deploy/secrets/` must be backed up with the database: a restore without it cannot open any personal space. Limits and what was never run are listed in `deploy/README.md` and the design's "Open and unverified".
+
+## 2026-11-30 - Multi-user server, phase 2: the connector
+
+**Decision:** Phase 2 is built and merged. A person's own AI client signs in to the server over OAuth and reaches `/mcp`, where it reads and writes only the organization and team notes that person may access. Personal notes are never available to a connected app. Skills reach clients through a generated Claude Code plugin and the MCP skills extension, with no MCP prompts. A client identifies itself with a metadata document on a listed host (default `claude.ai`) or is pre-registered in deployment configuration. Dynamic registration stays off. Hosted clients are documented only.
+
+**Why:** People already work in an AI client. The connector brings the shared notes there under the same access rules as the web UI, so nobody copies files to a laptop to use them.
+
+**Alternatives considered:** MCP prompts for skills. Dynamic client registration for clients with no metadata document, such as Cursor: any program could then register itself and appear on the consent page under a name of its choosing.
+
+**Consequence:** Every connection shows the consent page, and no consent is stored. Access tokens last five minutes and cannot be revoked, so a removed member's app can keep working for up to five minutes. A removal, a password change or a reset ends the person's connections. Proven on 2026-11-30 with Claude Code 2.1.332 in a container. No other client has been run. What is unrecorded or never run is listed in `deploy/CONNECTOR.md` and the design's "Open and unverified".
