@@ -444,7 +444,8 @@ function main() {
     } catch (e) {
       loadFailed(e);
     }
-    if (updateWanted) openUpdate();
+    // Not when a sign-in or a failed load took this window away while it loaded.
+    if (updateWanted && productWin === win && !win.isDestroyed()) openUpdate();
   }
 
   async function startServer(s: Secrets, dir: string) {
@@ -1033,6 +1034,7 @@ function main() {
   });
   serve("shell:install-update", async () => {
     if (starting || restoring) return { error: "BUSY" };
+    log("update install asked");
     await updates?.install(async () => {
       await shutDown();
       // A page that holds its unload must not keep the restart from happening.

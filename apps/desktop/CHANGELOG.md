@@ -4,7 +4,7 @@ Each `## <version>` section below is shown to people in the app's update window,
 
 ## 0.1.2
 
-- AIOS tells you when a new version is there. A window shows what changed, and you choose when to install. If you close it, **Update Available…** stays in the menu, with a badge on the Dock icon.
+- AIOS tells you when a new version is there. A window shows what changed, and nothing is installed until you say so. If you close it, **Update Available…** stays in the menu and the app's icon is marked.
 - The app has its own icon.
 - **Open the release page** now opens the page of the new version. It used to open a page that does not exist.
 - A **Settings** window you closed no longer comes back by itself when an update arrives.

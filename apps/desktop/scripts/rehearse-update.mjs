@@ -224,8 +224,8 @@ async function main() {
   run("open", [app]);
   console.log(`
 ${NAME} ${FROM} is open. Now, in the app:
-  1. Choose "On this computer only", set a passphrase, and finish the first run.
-  2. The update window appears by itself. Read the notes: a heading, two list items, bold words, and one line of markup shown as characters.
+  1. Choose "On this computer only".
+  2. The update window appears by itself once the notes window is open. Read the notes: a heading, two list items, bold words, and one line of markup shown as characters.
   3. Click "Restart and install"${unsignedUpdate ? " if it becomes available. The update should be refused." : "."}
 Waiting up to ${seconds} seconds.
 `);
@@ -265,6 +265,16 @@ Waiting up to ${seconds} seconds.
       if (line.includes("update failed:")) console.log(`log: ${line}`);
     if (version !== FROM)
       throw new Error("an update nobody signed was INSTALLED");
+    // Still 0.0.1 proves a refusal only if the app was offered the update, and was told to install one it called ready.
+    if (!text.includes(`update found: ${TO}`))
+      throw new Error("inconclusive: the app never found the update");
+    if (
+      text.includes(`update ready: ${TO}`) &&
+      !text.includes("update install asked")
+    )
+      throw new Error(
+        'inconclusive: the update became ready and nobody clicked "Restart and install"',
+      );
     console.log("PASS: the unsigned update was not installed.");
     return;
   }
