@@ -32,7 +32,7 @@ const KEY_SENTENCE =
 const WRONG_KEY = "The backup key does not open this file.";
 const NOT_A_BACKUP = "That file is not an AIOS backup.";
 const UNFINISHED_PAGE =
-  "AIOS could not settle an earlier restore, so it starts nothing. Your earlier notes and their keys are in place or in a folder named replaced- and the date, in the app's folder. Nothing has been deleted. Choose Start again to try once more.";
+  "AIOS could not settle an earlier restore, so it starts nothing. Your earlier notes and their keys are in place or in a folder named replaced- and the date, in the app's folder. Nothing has been deleted. Choose Start again to try once more. Do not move or rename anything in that folder, and restore again only after this page is gone, or contact whoever set up this computer.";
 const UNFINISHED =
   "An earlier restore has not been settled, so this one cannot begin. Nothing was changed. Choose Start again on the page about it.";
 const ROLLED_BACK =
@@ -326,11 +326,15 @@ test("an interrupted restore rolls back", async () => {
   expect(readdirSync(a).filter((n) => n.endsWith(".incoming"))).toEqual([]);
   expect(replacedIn(a)).toEqual(replacedBefore);
 
-  // As a roll-back that itself failed leaves it: the marker, and the originals in their folder.
+  // As a roll-back that stopped after taking the copies out of place leaves it:
+  // the journal, the originals in their folder, the copies as .incoming.
   const stuck = "replaced-20000101-000000";
   mkdirSync(join(a, stuck));
   for (const name of ["data", "secrets.bin"])
     renameSync(join(a, name), join(a, stuck, name));
+  mkdirSync(join(a, "data.incoming"));
+  writeFileSync(join(a, "data.incoming", "PG_VERSION"), "a copy\n");
+  writeFileSync(join(a, "secrets.bin.incoming"), "a copy");
   writeFileSync(
     join(a, "restore-pending.json"),
     JSON.stringify({
@@ -345,6 +349,7 @@ test("an interrupted restore rolls back", async () => {
     .poll(() => existsSync(join(a, "restore-pending.json")))
     .toBe(false);
   expect(existsSync(join(a, stuck))).toBe(false);
+  expect(readdirSync(a).filter((n) => n.endsWith(".incoming"))).toEqual([]);
   await expect(shell.getByText(ROLLED_BACK)).toBeVisible();
   await shell.getByRole("button", { name: "Start again" }).click();
   page = await windowAt(app, "app://aios");

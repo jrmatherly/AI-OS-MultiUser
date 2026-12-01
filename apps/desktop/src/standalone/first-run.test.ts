@@ -22,6 +22,7 @@ import {
   prepareStart,
   type RestoreMarker,
   recoverRestore,
+  restoreFs,
   standaloneEnv,
 } from "./first-run.js";
 
@@ -457,4 +458,114 @@ test("a leftover temporary file from an earlier restore is DATA_EXISTS and stays
     ).toBe("DATA_EXISTS");
     expect(files(dir)).toEqual(before);
   }
+});
+
+/** A journal and a folder that contradict it, as a hand edit or a moved folder leaves them. */
+function contradicted(journal: object, files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "aios-journal-"));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(dir, path, ".."), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  writeFileSync(
+    join(dir, "restore-pending.json"),
+    JSON.stringify({ startedAt: "2026-12-01T10:00:00.000Z", ...journal }),
+  );
+  return dir;
+}
+
+const R = "replaced-20261201-100000";
+const both = { replaced: R, moved: ["data", "secrets"] };
+const CONTRADICTIONS: Record<string, [object, Record<string, string>]> = {
+  "the replaced folder renamed by hand after the data swap (P2)": [
+    both,
+    {
+      "data/PG_VERSION": "restored notes",
+      "secrets.bin.incoming": "restored keys",
+      "by-hand/data/PG_VERSION": "original notes",
+      "by-hand/secrets.bin": "original keys",
+    },
+  ],
+  "moved [] with only the original data/ in place (P3b)": [
+    { replaced: null, moved: [] },
+    { "data/PG_VERSION": "original notes" },
+  ],
+  "replaced names an older restore's folder, with a data.incoming (P5b)": [
+    { replaced: "replaced-20250101-000000", moved: ["data", "secrets"] },
+    {
+      "data/PG_VERSION": "original notes",
+      "secrets.bin": "original keys",
+      "data.incoming/PG_VERSION": "restored notes",
+      "replaced-20250101-000000/data/PG_VERSION": "older notes",
+      "replaced-20250101-000000/secrets.bin": "older keys",
+    },
+  ],
+  "moved names a data/ that never existed, after step 5 (P6)": [
+    both,
+    {
+      "data/PG_VERSION": "restored notes",
+      "secrets.bin": "restored keys",
+      [`${R}/secrets.bin`]: "original keys",
+    },
+  ],
+  "moved names a data/ that never existed, after a stop in step 5's roll-back":
+    [
+      both,
+      {
+        "data/PG_VERSION": "restored notes",
+        "secrets.bin.incoming": "restored keys",
+        [`${R}/secrets.bin`]: "original keys",
+      },
+    ],
+  "the replaced folder holds a file the journal does not name": [
+    both,
+    {
+      "data.incoming/PG_VERSION": "restored notes",
+      "secrets.bin.incoming": "restored keys",
+      [`${R}/data/PG_VERSION`]: "original notes",
+      [`${R}/secrets.bin`]: "original keys",
+      [`${R}/notes.txt`]: "someone's file",
+    },
+  ],
+};
+
+for (const [name, [journal, files_]] of Object.entries(CONTRADICTIONS))
+  test(`recovery refuses and touches nothing: ${name}`, () => {
+    const dir = contradicted(journal, files_);
+    const before = files(dir);
+    expect(() => recoverRestore(dir)).toThrow("does not match");
+    expect(files(dir)).toEqual(before);
+    expect(before["restore-pending.json"]).toBeDefined();
+    expect(prepareStart(dir, join(dir, "data"), vault)).toEqual({
+      kind: "blocked",
+      reason: "restore-unfinished",
+    });
+    expect(files(dir)).toEqual(before);
+  });
+
+test("the journal's folder entry is flushed before anything moves, and after it goes", async () => {
+  const dir = installWithUnreadableSecrets();
+  const ops: string[] = [];
+  const real = { ...restoreFs };
+  for (const k of Object.keys(real) as (keyof typeof real)[])
+    (restoreFs as Record<string, unknown>)[k] = (...args: unknown[]) => {
+      const [a, b] = args.map((x) =>
+        typeof x === "string" ? x.slice(dir.length + 1) : "",
+      );
+      ops.push(`${k} ${a}${b ? ` ${b}` : ""}`.trim());
+      return (real[k] as (...a: unknown[]) => unknown)(...args);
+    };
+  try {
+    await placeRestore(dir, { secrets: restored, vault, database });
+  } finally {
+    Object.assign(restoreFs, real);
+  }
+  const journalIn = ops.indexOf(
+    "rename restore-pending.json.tmp restore-pending.json",
+  );
+  const firstMove = ops.findIndex((o) => o.startsWith("mkdir replaced-"));
+  expect(journalIn).toBeGreaterThanOrEqual(0);
+  expect(ops[journalIn + 1]).toBe("syncDir");
+  expect(firstMove).toBeGreaterThan(journalIn + 1);
+  expect(ops.slice(-2)).toEqual(["rm restore-pending.json", "syncDir"]);
 });

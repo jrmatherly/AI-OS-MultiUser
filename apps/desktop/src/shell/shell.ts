@@ -48,7 +48,7 @@ const BLOCKED: Record<Blocked, { heading: string; text: string }> = {
   },
   "restore-unfinished": {
     heading: "The restore stopped partway",
-    text: "AIOS could not settle an earlier restore, so it starts nothing. Your earlier notes and their keys are in place or in a folder named replaced- and the date, in the app's folder. Nothing has been deleted. Choose Start again to try once more.",
+    text: "AIOS could not settle an earlier restore, so it starts nothing. Your earlier notes and their keys are in place or in a folder named replaced- and the date, in the app's folder. Nothing has been deleted. Choose Start again to try once more. Do not move or rename anything in that folder, and restore again only after this page is gone, or contact whoever set up this computer.",
   },
   "restore-leftovers": {
     heading: "Files from an earlier restore",

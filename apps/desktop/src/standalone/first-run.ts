@@ -1,6 +1,10 @@
 import {
+  closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmdirSync,
@@ -156,6 +160,20 @@ export const restoreFs = {
   rm: rmSync,
   rmdir: rmdirSync,
   writeFile: writeFileSync,
+  /** Puts a rename or removal in `dir` on disk, so a power loss cannot undo the journal's entry. */
+  syncDir(dir: string): void {
+    let fd: number | undefined;
+    try {
+      fd = openSync(dir, "r");
+      fsyncSync(fd);
+    } catch (e) {
+      // Windows will not open or sync a folder; its file system orders these itself.
+      const code = (e as NodeJS.ErrnoException).code ?? "";
+      if (!["EINVAL", "ENOTSUP", "EPERM", "EISDIR"].includes(code)) throw e;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  },
 };
 
 /** Files only a restore writes; one left with no journal stops the next restore. */
@@ -217,25 +235,71 @@ function readMarker(dir: string): RestoreMarker | null {
 }
 
 /**
- * Safe to run again after any stop. A file in place is this restore's copy only
- * when its name is not in `moved`, or the original is still in the replaced
- * folder; otherwise it is the original and stays.
+ * Throws, touching nothing, when the folder contradicts the journal: a hand
+ * edit or a moved folder, never a state a stopped restore or roll-back leaves.
+ * A file is the restore's copy when its name is not in `moved`, or its
+ * original is still in the replaced folder.
+ */
+function checkJournal(dir: string, marker: RestoreMarker): void {
+  const kept = marker.replaced === null ? null : join(dir, marker.replaced);
+  const at = (key: "data" | "secrets") => ({
+    here: existsSync(join(dir, FILE[key])),
+    incoming: existsSync(join(dir, incoming(FILE[key]))),
+    kept: kept !== null && existsSync(join(kept, FILE[key])),
+    moved: marker.moved.includes(key),
+  });
+  const s = { data: at("data"), secrets: at("secrets") };
+  const copyInPlace = (k: "data" | "secrets") =>
+    s[k].here && (!s[k].moved || s[k].kept);
+  const contradiction =
+    // The replaced folder holds only what the journal says was moved.
+    (kept !== null &&
+      existsSync(kept) &&
+      readdirSync(kept).some(
+        (n) => !marker.moved.some((key) => FILE[key] === n),
+      )) ||
+    KEYS.some(
+      (k) =>
+        // An original is in place or in the replaced folder, never nowhere.
+        (s[k].moved && !s[k].here && !s[k].kept) ||
+        // A copy reached its place by a rename from `.incoming`.
+        (copyInPlace(k) && s[k].incoming),
+    ) ||
+    // A copy is in place only after every move and before any original goes back.
+    (KEYS.some(copyInPlace) && KEYS.some((k) => s[k].moved && !s[k].kept)) ||
+    // Both copies exist from before the first move until the last original is back.
+    (KEYS.some((k) => copyInPlace(k) || (s[k].moved && s[k].kept)) &&
+      KEYS.some((k) => !s[k].incoming && !copyInPlace(k)));
+  if (contradiction)
+    throw new Error("the folder does not match restore-pending.json");
+}
+
+/**
+ * Safe to run again after any stop: first every copy in place goes back to
+ * `.incoming`, then the originals come back, then the copies are removed.
  */
 function rollBack(dir: string, marker: RestoreMarker): void {
+  checkJournal(dir, marker);
   const kept = marker.replaced === null ? null : join(dir, marker.replaced);
+  const original = (key: "data" | "secrets") =>
+    kept === null ? null : join(kept, FILE[key]);
+  const aside = (key: "data" | "secrets") => {
+    const o = original(key);
+    return o !== null && existsSync(o);
+  };
   for (const key of KEYS) {
     const here = join(dir, FILE[key]);
-    const inc = join(dir, incoming(FILE[key]));
-    const original = kept === null ? null : join(kept, FILE[key]);
-    const moved = marker.moved.includes(key);
-    const originalAside = original !== null && existsSync(original);
-    if (existsSync(here) && (!moved || originalAside)) {
-      restoreFs.rm(inc, { recursive: true, force: true });
-      restoreFs.rename(here, inc);
+    if (existsSync(here) && (!marker.moved.includes(key) || aside(key))) {
+      restoreFs.rm(join(dir, incoming(FILE[key])), {
+        recursive: true,
+        force: true,
+      });
+      restoreFs.rename(here, join(dir, incoming(FILE[key])));
     }
-    if (moved && originalAside && !existsSync(here))
-      restoreFs.rename(original as string, here);
   }
+  for (const key of marker.moved)
+    if (aside(key) && !existsSync(join(dir, FILE[key])))
+      restoreFs.rename(original(key) as string, join(dir, FILE[key]));
   for (const key of KEYS)
     restoreFs.rm(join(dir, incoming(FILE[key])), {
       recursive: true,
@@ -250,6 +314,11 @@ function rollBack(dir: string, marker: RestoreMarker): void {
   }
 }
 
+function removeJournal(dir: string): void {
+  restoreFs.rm(join(dir, MARKER));
+  restoreFs.syncDir(dir);
+}
+
 /** At launch, before `planStart`: settles a restore that stopped, from its journal. */
 export function recoverRestore(dir: string): "none" | "finish" | "roll-back" {
   const marker = readMarker(dir);
@@ -258,6 +327,7 @@ export function recoverRestore(dir: string): "none" | "finish" | "roll-back" {
     restoreFs.rm(join(dir, `${MARKER}.tmp`), { force: true });
     return "none";
   }
+  checkJournal(dir, marker);
   const has = (name: string) => existsSync(join(dir, name));
   const keptHas = (key: "data" | "secrets") =>
     marker.replaced !== null && has(join(marker.replaced, FILE[key]));
@@ -271,7 +341,7 @@ export function recoverRestore(dir: string): "none" | "finish" | "roll-back" {
     keptSecrets: keptHas("secrets"),
   });
   if (plan === "roll-back") rollBack(dir, marker);
-  restoreFs.rm(join(dir, MARKER));
+  removeJournal(dir);
   return plan;
 }
 
@@ -302,6 +372,8 @@ export async function placeRestore(
   try {
     restoreFs.writeFile(tmp, JSON.stringify(marker), { flush: true });
     restoreFs.rename(tmp, join(dir, MARKER));
+    // On disk before step 4 moves anything, or a power loss could leave moved originals and no journal.
+    restoreFs.syncDir(dir);
   } catch (e) {
     restoreFs.rm(tmp, { force: true });
     throw e;
@@ -323,9 +395,9 @@ export async function placeRestore(
       restoreFs.rename(join(dir, incoming(FILE[key])), join(dir, FILE[key]));
   } catch (e) {
     rollBack(dir, marker);
-    restoreFs.rm(join(dir, MARKER));
+    removeJournal(dir);
     throw e;
   }
-  restoreFs.rm(join(dir, MARKER));
+  removeJournal(dir);
   return "done";
 }
