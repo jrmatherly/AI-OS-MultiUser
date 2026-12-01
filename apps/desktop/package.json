@@ -13,8 +13,9 @@
     "test": "vitest run",
     "e2e": "pnpm run build && playwright test",
     "stage": "node scripts/stage.mjs",
-    "package:dir": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --dir",
-    "package": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --publish never",
+    "package:dir": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --dir -c.mac.identity=null",
+    "package": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --publish never -c.mac.identity=null",
+    "package:signed": "pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web && pnpm run stage && electron-builder --publish never",
     "check:packaged": "node scripts/check-packaged.mjs",
     "checksums": "node scripts/checksums.mjs"
   },

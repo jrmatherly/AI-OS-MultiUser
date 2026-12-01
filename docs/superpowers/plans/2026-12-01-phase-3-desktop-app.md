@@ -785,7 +785,7 @@ Decisions:
 - The app's version is `apps/desktop/package.json`'s. The tag must match it, and the workflow fails when it does not.
 
 - [x] **Step 1:** Owner: create the certificate and the API key, and add the five secrets. Give the bundle id. Done 2026-12-01: the five secrets are set on the repository (`gh secret list`, names only), and the bundle id is `net.matherly.aios`.
-- [ ] **Step 2:** Run the two spikes. Write `desktop-release.yml`. The bundle id is already set (a packaged build's `Info.plist` reads `net.matherly.aios`, checked 2026-12-01).
+- [x] **Step 2:** (2026-12-01: the notarization spike is in the research record; the old-bundle-id spike was not run, because no build under the old id left this Mac. The draft is assembled by a third job with `gh release create --draft`, not by `--publish always` from two jobs: two jobs would race to create the draft, and the build jobs then need no write token.) Run the two spikes. Write `desktop-release.yml`. The bundle id is already set (a packaged build's `Info.plist` reads `net.matherly.aios`, checked 2026-12-01).
 - [ ] **Step 3:** Tag `desktop-v0.1.0`. Read the run. On this Mac, download the DMG from the draft and run `codesign --verify --deep --strict`, `spctl --assess --type execute` and `xcrun stapler validate` on the app. Expected: all three pass.
 - [ ] **Step 4:** Install from the DMG by double-click on this Mac. Expected: no Gatekeeper warning to override. Run `check:packaged` against the installed app.
 - [ ] **Step 5:** Owner: publish the draft.

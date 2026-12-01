@@ -1,0 +1,132 @@
+name: Desktop release
+
+# A tag, never a pull request: only someone who can push to this repository starts it, so a fork never reaches the signing secrets.
+on:
+  push:
+    tags:
+      - desktop-v*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      # The app's version is package.json's: a tag that names another version would publish the wrong number.
+      - name: The tag matches the app's version
+        run: test "$GITHUB_REF_NAME" = "desktop-v$(node -p "require('./apps/desktop/package.json').version")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aios/desktop exec electron --version
+
+      # macOS: signed with the Developer ID certificate and notarized with the App Store Connect key.
+      - name: Write the notarization key
+        if: runner.os == 'macOS'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          umask 077
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notarization-key.p8"
+      - name: Package, sign and notarize
+        if: runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.MACOS_CERT_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY: ${{ runner.temp }}/notarization-key.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: pnpm --filter @aios/desktop package:signed
+      - name: Remove the notarization key
+        if: always() && runner.os == 'macOS'
+        run: rm -f "$RUNNER_TEMP/notarization-key.p8"
+      # electron-builder only warns when it signs or notarizes nothing, so an unsigned build is stopped here, before anything is uploaded.
+      - name: The app is signed, accepted by Gatekeeper and stapled
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/release/mac-arm64
+        run: |
+          codesign --verify --deep --strict AIOS.app
+          codesign -dv --verbose=2 AIOS.app 2>&1 | grep '^Authority=Developer ID Application:'
+          spctl --assess --type execute AIOS.app
+          xcrun stapler validate AIOS.app
+
+      # Windows: not signed (the owner's decision for this phase).
+      - name: Package
+        if: runner.os == 'Windows'
+        run: pnpm --filter @aios/desktop package
+      # Not on macOS: a signed build refuses --check-only. desktop.yml runs this check on the unsigned build of the same commit.
+      - if: runner.os == 'Windows'
+        run: pnpm --filter @aios/desktop check:packaged
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aios-${{ runner.os }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that may write to the repository, and it holds no signing secret.
+  draft:
+    name: draft release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          path: apps/desktop/release
+          merge-multiple: true
+      - run: node apps/desktop/scripts/checksums.mjs
+      # A draft: nothing is public, and no app sees an update, until the owner publishes it.
+      - name: Create the draft release
+        working-directory: apps/desktop/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "macOS (Apple Silicon): signed with a Developer ID and notarized."
+            echo "Windows (x64): not signed. Check the installer against this line before running it:"
+            echo
+            echo '```'
+            grep '\.exe$' SHA256SUMS.txt
+            echo '```'
+            echo
+            echo "SHA256SUMS.txt lists every file."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "AIOS ${GITHUB_REF_NAME#desktop-v}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            ./*.dmg ./*.zip ./*.exe ./*.blockmap ./latest*.yml SHA256SUMS.txt
