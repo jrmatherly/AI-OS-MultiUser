@@ -18,6 +18,13 @@
 
 **Revision 3 (2026-12-01).** The owner decided to move to Better Auth 1.7.29, published 2026-11-28, on this branch. Task 1b does it before anything else is built on Better Auth. The reviews of revision 2 read the 1.7.28 packages, so Task 7 reads the same facts again in the installed 1.7.29 before it relies on them.
 
+**Revision 4 (2026-12-01).** What building Tasks 4 to 8 changed, each recorded in the research record with "Ran it":
+- The app does not use `@better-auth/electron`'s client, and the package is not a dependency of `apps/desktop`. Its client will not load under Node, opens the browser itself, accepts any earlier attempt's state, sends the exchange through Node's `fetch` and so Node's certificate list, and its `setupMain` registers the link scheme in every build and adds IPC handlers with no sender check. `apps/desktop/src/connect/client.ts` follows the plugin's wire format and sends the exchange through the app's own sender with `Origin: aios:/`. The server still uses the plugin. Electron stays at 45 because the app's own secure-storage calls are the synchronous ones that 46 removes.
+- The `https` upstream is `net.request` on its own session, not `net.fetch`, which refuses a caller-set `Origin` and manual redirects.
+- An unpackaged build never registers itself as the handler for `aios:` links. The packaged build's `Info.plist` declares the scheme.
+- The restore marker is a journal that names what the restore moves, and recovery decides from it. A crash matrix in `apps/desktop/src/standalone/restore.test.ts` is the evidence.
+- Not run by any task so far, and moved to Task 13's acceptance run with the signed build: a sign-in through the real system browser, the local connector port from a real AI client, and whether macOS hands `aios:/auth/callback#token=…` to the app exactly as sent. Run that last check first: if macOS rewrites the link, every real sign-in is ignored.
+
 ## Calls made in this plan
 
 The spec and the research do not settle these. Each is open to the owner's correction.
