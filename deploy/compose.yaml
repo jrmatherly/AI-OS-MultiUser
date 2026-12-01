@@ -17,6 +17,8 @@ x-app: &app
     # string, and the app reads an empty one as unset: hosts default to claude.ai, clients to none.
     AUTH_OAUTH_CLIENT_HOSTS: ${AUTH_OAUTH_CLIENT_HOSTS:-}
     AUTH_OAUTH_CLIENTS: ${AUTH_OAUTH_CLIENTS:-}
+    # Desktop sign-in, from ./.env the same way: unset or empty keeps it on.
+    AUTH_DESKTOP_SIGN_IN: ${AUTH_DESKTOP_SIGN_IN:-}
 
 services:
   db:

@@ -90,7 +90,7 @@ const TRANSFER_COOKIES = [
   "better-auth.transfer_token",
   "__Secure-better-auth.transfer_token",
 ];
-// With aios:/ trusted, Better Auth would redirect a reset or verify token into whatever program holds the scheme.
+// Better Auth itself redirects a reset token to an aios: callbackURL, so to whatever program holds the scheme, with or without aios:/ trusted.
 const REDIRECT_FIELDS = [
   "callbackURL",
   "redirectTo",
@@ -334,7 +334,6 @@ export function createAuth(deps: {
     trustedOrigins: [
       config.publicUrl,
       ...config.oidcProviders.map((p) => new URL(p.issuer).origin),
-      ...(config.desktopSignIn ? [DESKTOP_ORIGIN] : []),
     ],
     database: {
       dialect: db.authDialect,
@@ -551,7 +550,7 @@ export function createAuth(deps: {
           }
         }
         // Better Auth checks Origin only with a cookie, which the app's
-        // exchange lacks, and would let a trusted aios:/ or provider origin approve.
+        // exchange lacks, and would let a trusted provider origin approve.
         const ownOrigin = desktopOrigins[ctx.path];
         if (
           ownOrigin !== undefined &&

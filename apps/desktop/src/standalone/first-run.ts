@@ -103,6 +103,21 @@ export function standaloneEnv(
   };
 }
 
+/** The server process's own environment: PATH alone, as the plan says, but for two names on Windows. */
+export function processEnv(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const out: Record<string, string> = { PATH: env.PATH ?? "" };
+  // Winsock cannot open a socket without SystemRoot.
+  if (platform === "win32")
+    for (const name of ["SystemRoot", "windir"]) {
+      const value = env[name];
+      if (value !== undefined) out[name] = value;
+    }
+  return out;
+}
+
 /** Signs the local account in over the socket; the session's cookies land in `jar`. */
 export async function signInLocal(
   upstream: Upstream,

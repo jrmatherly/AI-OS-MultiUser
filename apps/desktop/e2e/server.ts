@@ -39,6 +39,11 @@ export async function startServer(
   const child = spawn(process.execPath, [MAIN_JS], {
     env: {
       PATH: process.env.PATH,
+      // Winsock cannot open a socket without it.
+      ...(process.platform === "win32" && {
+        SystemRoot: process.env.SystemRoot,
+        windir: process.env.windir,
+      }),
       ...ENV,
       PORT: String(port),
       PUBLIC_URL: url,

@@ -32,7 +32,9 @@ test("write then read round-trips", () => {
   const s = newSecrets();
   writeSecrets(dir, vault, s);
   expect(readSecrets(dir, vault)).toEqual(s);
-  expect(statSync(join(dir, "secrets.bin")).mode & 0o777).toBe(0o600);
+  // Windows has no POSIX mode bits.
+  if (process.platform !== "win32")
+    expect(statSync(join(dir, "secrets.bin")).mode & 0o777).toBe(0o600);
 });
 
 test('a missing file is "missing"', () => {

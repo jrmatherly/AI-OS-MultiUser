@@ -1,4 +1,5 @@
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** The hosts that are this computer, where plain http is allowed. */
+export const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export const ADDRESS_ERRORS = {
   NOT_A_URL:

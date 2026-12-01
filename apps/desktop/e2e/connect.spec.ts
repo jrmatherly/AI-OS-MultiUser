@@ -42,6 +42,8 @@ const settingsFile = () => join(userData, "settings.json");
 const savedSettings = () =>
   JSON.parse(readFileSync(settingsFile(), "utf8")) as Record<string, unknown>;
 const connectFile = () => join(userData, "connect.json");
+const logText = () => readFileSync(join(userData, "logs", "app.log"), "utf8");
+const count = (text: string, line: string) => text.split(line).length - 1;
 
 /** A local HTTP server that records each request's headers. */
 async function recorder(answer: string, delay = 0) {
@@ -304,10 +306,12 @@ test("the remote page has no aiosDesktop", async () => {
 
 test("a second copy's --mode=standalone changes nothing", async () => {
   if (!app) throw new Error("the app is not running");
+  const before = count(logText(), "a second copy was started");
+  // The handler runs within emit; its only later step is a sign-in link, which these arguments lack.
   await app.evaluate(({ app }) => {
     app.emit("second-instance", {}, ["AIOS", "--mode=standalone"], "/");
   });
-  await new Promise((r) => setTimeout(r, 1_000));
+  expect(count(logText(), "a second copy was started")).toBe(before + 1);
   expect(savedSettings().mode).toBe("connect");
   expect(app.windows().map((w) => w.url().slice(0, 11))).toEqual([
     "app://aios/",
@@ -365,14 +369,15 @@ test("a link with a stale state does nothing", async () => {
   const token = Buffer.from(
     JSON.stringify({ identifier: "made-up-code", state: "made-up-state" }),
   ).toString("base64url");
+  const ignored = count(logText(), "sign-in link: ignored");
   await emitLink(app, `aios:/auth/callback#token=${token}`);
-  await new Promise((r) => setTimeout(r, 1_000));
+  // The app logs the link's outcome last, after anything it would show.
+  await expect
+    .poll(() => count(logText(), "sign-in link: ignored"))
+    .toBe(ignored + 1);
   await expect(h1(shell, "Sign in")).toBeVisible();
   await expect(shell.getByRole("alert")).toHaveCount(0);
   expect(app.windows()).toHaveLength(1);
-  expect(readFileSync(join(userData, "logs", "app.log"), "utf8")).toContain(
-    "sign-in link: ignored",
-  );
 });
 
 test("a member removed on the server is signed out on the next request", async () => {
@@ -436,7 +441,15 @@ test("a changed server address signs the app out", async () => {
         exact: false,
       }),
     ).toBeVisible();
-    await new Promise((r) => setTimeout(r, 1_000));
+    // A request through the app's handler after the launch: it reaches the new server, still without a cookie.
+    expect(
+      await a.evaluate(
+        async ({ session }) =>
+          (await session.fromPartition("aios").fetch("app://aios/api/me"))
+            .status,
+      ),
+    ).toBe(200);
+    expect(other.hits.length).toBeGreaterThan(0);
     expect(other.hits.filter((h) => h.cookie !== undefined)).toEqual([]);
     expect(a.windows()).toHaveLength(1);
     expect(JSON.parse(readFileSync(connectFile(), "utf8"))).toEqual({});
@@ -588,5 +601,56 @@ test("a lock the server does not confirm keeps the notes closed, from the dock a
     await context.close();
     await back.stop();
     front.close();
+  }
+});
+
+test("choosing this computer while an address is checked keeps this computer", async () => {
+  // An AIOS server, as far as the address check can tell, that answers after 3 s.
+  let answered = 0;
+  const slow = createServer((req, res) => {
+    setTimeout(() => {
+      res.on("finish", () => {
+        answered += 1;
+      });
+      if (req.url === "/api/sign-in-options")
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end('{"providers":[]}');
+      else res.writeHead(200).end("ok");
+    }, 3_000);
+  });
+  await new Promise<void>((r) => slow.listen(0, "127.0.0.1", r));
+  const origin = `http://127.0.0.1:${(slow.address() as AddressInfo).port}`;
+  const own = join(dir, "user-data-race");
+  const a = await launch(own);
+  try {
+    const shell = await windowAt(a, "app://shell");
+    await shell
+      .getByRole("button", { name: "Connect to my organization's server" })
+      .click();
+    await shell.getByLabel("Server address").fill(origin);
+    await shell.getByRole("button", { name: "Connect" }).click();
+    await shell.getByRole("button", { name: "Back", exact: true }).click();
+    await shell.getByRole("button", { name: "On this computer only" }).click();
+    expect(answered).toBe(0);
+    const page = await windowAt(a, "app://aios");
+    await expect(h1(page, "Set up your personal space")).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect.poll(() => answered).toBe(2);
+    await expect
+      .poll(() => readFileSync(join(own, "logs", "app.log"), "utf8"))
+      .toContain("an address check ended after another choice");
+    const saved = JSON.parse(
+      readFileSync(join(own, "settings.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(saved.mode).toBe("standalone");
+    expect(saved).not.toHaveProperty("serverUrl");
+    expect(a.windows().map((w) => w.url().slice(0, 11))).toEqual([
+      "app://aios/",
+    ]);
+  } finally {
+    await a.close();
+    slow.close();
   }
 });

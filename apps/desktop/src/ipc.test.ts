@@ -50,6 +50,12 @@ test("the update channels serve app://shell/ only", () => {
   }
 });
 
+test("Back from the settings view serves app://shell/ only", () => {
+  expect(mayCall("shell:back", SHELL, undefined)).toBe(true);
+  expect(mayCall("shell:back", PRODUCT, "standalone")).toBe(false);
+  expect(mayCall("shell:back", "app://shell.evil/", "connect")).toBe(false);
+});
+
 test("an unknown channel is refused", () => {
   expect(mayCall("shell:unknown", SHELL, "standalone")).toBe(false);
   expect(mayCall("toString", SHELL, "standalone")).toBe(false);

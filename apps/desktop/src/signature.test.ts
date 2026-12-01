@@ -37,6 +37,67 @@ test("a tool that cannot start is unknown, not a throw", () => {
   expect(releaseSignature("win32", "C:\\A.exe", failedToStart)).toBe("unknown");
 });
 
+test("each check runs its tool by full path, with a 5 s timeout", () => {
+  const calls: Parameters<Run>[] = [];
+  const record: Run = (...args) => {
+    calls.push(args);
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  releaseSignature("darwin", "/A.app", record);
+  releaseSignature("win32", "C:\\A.exe", record, { SystemRoot: "D:\\Win" });
+  releaseSignature("win32", "C:\\A.exe", record, {});
+  expect(calls.map(([command]) => command)).toEqual([
+    "/usr/bin/codesign",
+    "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+  ]);
+  for (const [, , options] of calls) expect(options.timeout).toBe(5000);
+});
+
+test("a check that timed out is unknown", () => {
+  const timedOut = ran({
+    status: null,
+    stdout: "",
+    stderr: "/A.app: code object is not signed at all\n",
+    error: Object.assign(new Error("spawnSync ETIMEDOUT"), {
+      code: "ETIMEDOUT",
+    }),
+  });
+  expect(releaseSignature("darwin", "/A.app", timedOut)).toBe("unknown");
+  expect(releaseSignature("win32", "C:\\A.exe", timedOut)).toBe("unknown");
+});
+
+test("a path that holds codesign's phrases is not taken for an answer", () => {
+  const dir = "/Users/example/code object is not signed at all";
+  const missing = `${dir}/A.app: No such file or directory\n`;
+  expect(
+    releaseSignature(
+      "darwin",
+      `${dir}/A.app`,
+      ran({ status: 1, stderr: missing }),
+    ),
+  ).toBe("unknown");
+  // The phrase with a zero exit is not codesign's refusal either.
+  expect(
+    releaseSignature(
+      "darwin",
+      "/A.app",
+      ran({ status: 0, stderr: "/A.app: code object is not signed at all\n" }),
+    ),
+  ).toBe("unknown");
+  const named = "/Users/example/Authority=Developer ID Application: X/A.app";
+  expect(
+    releaseSignature(
+      "darwin",
+      named,
+      ran({
+        status: 1,
+        stderr: `${named}: code object is not signed at all\n`,
+      }),
+    ),
+  ).toBe("unsigned");
+});
+
 test("--check-only is honoured only by a build known to be unsigned", () => {
   expect(honoursCheckOnly("unsigned")).toBe(true);
   expect(honoursCheckOnly("signed")).toBe(false);

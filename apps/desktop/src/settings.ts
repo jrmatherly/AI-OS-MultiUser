@@ -44,16 +44,23 @@ function parse(v: unknown): Settings {
 
 export function loadSettings(dir: string): Settings {
   const file = join(dir, "settings.json");
+  let text: string;
   try {
-    return parse(JSON.parse(readFileSync(file, "utf8")));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return defaults();
-    // Not JSON, or not readable: kept for a person to look at, and the app starts from the defaults.
-    try {
-      renameSync(file, `${file}.bad`);
-    } catch {}
+    text = readFileSync(file, "utf8");
+  } catch {
+    // Missing, or held by another program (a scanner's EBUSY on Windows): left alone for the next launch.
     return defaults();
   }
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {}
+  if (typeof v === "object" && v !== null) return parse(v);
+  // Not a JSON object: kept for a person to look at, and the app starts from the defaults.
+  try {
+    renameSync(file, `${file}.bad`);
+  } catch {}
+  return defaults();
 }
 
 export function saveSettings(dir: string, s: Settings): void {

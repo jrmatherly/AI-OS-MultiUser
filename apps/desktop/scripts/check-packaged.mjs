@@ -104,11 +104,9 @@ if (
   const userData = mkdtempSync(join(tmpdir(), "aios-check-packaged-"));
   const logFile = join(userData, "logs", "app.log");
 
-  const app = spawn(
-    exe,
-    [`--user-data-dir=${userData}`, "--mode=standalone", "--check-only"],
-    { stdio: "ignore" },
-  );
+  const app = spawn(exe, [`--user-data-dir=${userData}`, "--check-only"], {
+    stdio: "ignore",
+  });
   const exited = new Promise((r) => app.once("exit", r));
 
   let ready = false;

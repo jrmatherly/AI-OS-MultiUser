@@ -23,7 +23,9 @@ it("a macOS socket path is inside a 0700 folder and at most 103 bytes", () => {
   expect(path.startsWith(`${tmp}/`)).toBe(true);
   expect(path.endsWith("/s.sock")).toBe(true);
   expect(Buffer.byteLength(path)).toBeLessThanOrEqual(103);
-  expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+  // Windows has no POSIX mode bits.
+  if (process.platform !== "win32")
+    expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
   cleanup();
 });
 

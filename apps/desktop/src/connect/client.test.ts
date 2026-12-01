@@ -101,11 +101,15 @@ test("the storage reads back what it wrote, at once and after a reopen", () => {
   expect(createFileStorage(path).getItem("a")).toBeNull();
 });
 
-test("the storage file is mode 0600", () => {
-  const path = fresh();
-  createFileStorage(path).setItem("a", "one");
-  expect(statSync(path).mode & 0o777).toBe(0o600);
-});
+// Windows has no POSIX mode bits.
+test.skipIf(process.platform === "win32")(
+  "the storage file is mode 0600",
+  () => {
+    const path = fresh();
+    createFileStorage(path).setItem("a", "one");
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  },
+);
 
 test("sealed storage writes only what the vault sealed", () => {
   const path = fresh();

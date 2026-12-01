@@ -6,6 +6,7 @@ import {
   randomBytes,
 } from "node:crypto";
 import type { Secrets } from "../secrets.js";
+import { DAY_MS } from "../update.js";
 
 export type BackupContents = {
   secrets: Omit<Secrets, "backupKey" | "backupKeySeen">;
@@ -201,7 +202,6 @@ export function toPrune(names: string[], id: string, keep: number): string[] {
   return mine.slice(0, Math.max(0, mine.length - keep));
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const KEPT = 7;
 
 /** At launch: whether to write a backup into the folder, and which older ones of this key to remove after. */

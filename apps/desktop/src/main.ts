@@ -18,7 +18,6 @@ import {
   dialog,
   ipcMain,
   Menu,
-  type MenuItemConstructorOptions,
   net,
   protocol,
   safeStorage,
@@ -50,6 +49,7 @@ import {
   hardenSession,
   hardenWindow,
   mayOpenExternally,
+  menuTemplate,
 } from "./harden.js";
 import {
   mayCall,
@@ -82,6 +82,7 @@ import {
   LOCAL_ACCOUNT_EMAIL,
   placeRestore,
   prepareStart,
+  processEnv,
   recoverRestore,
   restoreLeftovers,
   restorePending,
@@ -200,7 +201,7 @@ function main() {
         {
           stdio: "pipe",
           serviceName: "aios-server",
-          env: { PATH: process.env.PATH ?? "" },
+          env: processEnv(process.platform, process.env),
         },
       );
       child.stdout?.on("data", (b: Buffer) => log(b.toString()));
@@ -365,7 +366,7 @@ function main() {
   async function startServer(s: Secrets, dir: string) {
     socket = socketName(process.platform, app.getPath("temp"));
     const token = randomBytes(32).toString("base64url");
-    const giveUp = async () => {
+    const stopAndBlock = async () => {
       await supervisor.stop();
       stopUsingServer();
       if (checkOnly) fail("quitting with exit code 1");
@@ -383,7 +384,7 @@ function main() {
       });
     } catch (e) {
       log(`standalone did not start: ${e instanceof Error ? e.message : e}`);
-      await giveUp();
+      await stopAndBlock();
       return;
     }
     log("standalone ready");
@@ -401,7 +402,7 @@ function main() {
     } catch {
       // The stored password does not open this database's account.
       log("local sign-in failed");
-      await giveUp();
+      await stopAndBlock();
       return;
     }
     await openProduct();
@@ -757,6 +758,16 @@ function main() {
       restoring = false;
     }
     log("restored from a backup");
+    // As "Forget this server" does, so a late sign-in link cannot replace the local session; serverUrl stays saved.
+    clearTimeout(giveUp);
+    try {
+      connect?.forget();
+    } catch (e) {
+      // The exchange is already cut off; only the saved session's removal failed, and the start must go on.
+      log(`the saved session could not be removed: ${(e as Error).name}`);
+    }
+    connect = undefined;
+    server = undefined;
     if (settings.mode !== "standalone") {
       settings = { ...settings, mode: "standalone" };
       saveSettings(userData, settings);
@@ -814,6 +825,11 @@ function main() {
         credentials: "omit",
       }),
     );
+    // Another choice (this computer only, a restore) was made while the address was checked.
+    if (status.view !== "choose" && status.view !== "connect-address") {
+      log("an address check ended after another choice; it changes nothing");
+      return;
+    }
     if (answer !== "ok") {
       show({
         view: "connect-address",
@@ -898,6 +914,13 @@ function main() {
   serve("shell:open-release-page", async () => {
     const u = updates?.state();
     if (u?.kind === "available") await openExternal(u.url);
+  });
+  serve("shell:back", () => {
+    if (displayed.view !== "settings") return;
+    if (productWin !== undefined && !productWin.isDestroyed()) {
+      shellWin?.close();
+      productWin.focus();
+    } else display(status);
   });
   serve("app:take-backup-key", takeBackupKey);
   serve("app:backup-key-seen", backupKeySeen);
@@ -1003,33 +1026,14 @@ function main() {
       },
     );
 
-    const settingsItem: MenuItemConstructorOptions = {
-      label: "Settings…",
-      accelerator: "CmdOrCtrl+,",
-      click: openSettings,
-    };
     Menu.setApplicationMenu(
-      Menu.buildFromTemplate([
-        process.platform === "darwin"
-          ? {
-              role: "appMenu",
-              submenu: [
-                { role: "about" },
-                { type: "separator" },
-                settingsItem,
-                { type: "separator" },
-                { role: "hide" },
-                { role: "hideOthers" },
-                { role: "unhide" },
-                { type: "separator" },
-                { role: "quit" },
-              ],
-            }
-          : { label: "File", submenu: [settingsItem, { role: "quit" }] },
-        { role: "editMenu" },
-        { role: "viewMenu" },
-        { role: "windowMenu" },
-      ]),
+      Menu.buildFromTemplate(
+        menuTemplate(process.platform, app.isPackaged, {
+          label: "Settings…",
+          accelerator: "CmdOrCtrl+,",
+          click: openSettings,
+        }),
+      ),
     );
 
     // Never in --check-only: that run must not reach GitHub or change the app.

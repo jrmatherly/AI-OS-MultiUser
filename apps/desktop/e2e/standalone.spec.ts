@@ -406,6 +406,14 @@ test("a killed server process shows the stopped page", async () => {
   expect(await serverPid(app)).toBeUndefined();
   expect(count(logText(), "standalone ready")).toBe(ready);
 
+  // Settings…, then Back: the stopped page and its way out are shown again.
+  await openSettings(app);
+  await shell.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(shell.getByText(STOPPED)).toBeVisible();
+  await expect(
+    shell.getByRole("button", { name: "Start again" }),
+  ).toBeVisible();
+
   if (process.platform === "darwin") {
     // Settings…, then the window closed and the dock icon clicked: the stopped page comes back.
     await app.evaluate(({ Menu }) =>

@@ -20,6 +20,7 @@ import {
   planRecovery,
   planStart,
   prepareStart,
+  processEnv,
   type RestoreMarker,
   recoverRestore,
   restoreFs,
@@ -97,6 +98,23 @@ test("no data and unreadable secrets: blocked", () => {
       vaultAvailable: true,
     }),
   ).toEqual({ kind: "blocked", reason: "secrets-missing" });
+});
+
+test("the server process gets PATH alone, and on Windows SystemRoot and windir too", () => {
+  const env = {
+    PATH: "/usr/bin",
+    HOME: "/Users/example",
+    SystemRoot: "C:\\Windows",
+    windir: "C:\\Windows",
+    BETTER_AUTH_SECRETS: "1:x",
+  };
+  expect(processEnv("darwin", env)).toEqual({ PATH: "/usr/bin" });
+  expect(processEnv("win32", env)).toEqual({
+    PATH: "/usr/bin",
+    SystemRoot: "C:\\Windows",
+    windir: "C:\\Windows",
+  });
+  expect(processEnv("win32", {})).toEqual({ PATH: "" });
 });
 
 test("standaloneEnv never includes a key ending in PASSWORD", () => {

@@ -185,7 +185,7 @@ The desktop app signs in to this server through the person's browser. It opens `
 - Removing a member ends the app's session as it ends the browser's. (Checked here: `desktop.test.ts`.)
 - Each approval writes a `desktop.approved` audit entry, and the app's session writes a sign-in entry with method `desktop`. (Checked here: `desktop.test.ts`.)
 - `AUTH_DESKTOP_SIGN_IN=false` turns it off: both routes answer `404`. (Checked here: `desktop.test.ts`.)
-- `compose.yaml` does not pass this variable today, so add `AUTH_DESKTOP_SIGN_IN: "false"` to the app's `environment` there to set it. (Read from `compose.yaml`.)
+- `compose.yaml` passes it from `deploy/.env` to the app, as it passes the OAuth variables, so set `AUTH_DESKTOP_SIGN_IN=false` in `deploy/.env`. Unset or empty keeps it on. (Read from `compose.yaml` and the config loader, which reads an empty value as unset; the stack was not started with it.)
 - The standalone desktop app turns it off for its own embedded server. (Read from `apps/desktop/src/standalone/first-run.ts`; checked here for the server side by `apps/server/src/standalone.test.ts`.)
 - Approvals and exchanges are each limited to 60 a minute from one client address. (Checked here: `apps/server/src/auth/attempt-limits.test.ts`.)
 

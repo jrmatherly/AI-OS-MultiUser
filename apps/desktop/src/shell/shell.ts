@@ -20,6 +20,7 @@ declare global {
       setConnector(enabled: boolean, port?: number): Promise<void>;
       installUpdate(): Promise<{ error: "BUSY" } | undefined>;
       openReleasePage(): Promise<void>;
+      back(): Promise<void>;
       onState(fn: (state: ShellState) => void): void;
     };
   }
@@ -428,6 +429,11 @@ function render(state: ShellState) {
     );
   } else {
     heading = "Settings";
+    // Settings… can open over a page that is the only way out of a state: Back returns to it.
+    parts.push(
+      button("Back", () => window.aiosShell.back(), true),
+      " ",
+    );
     if (state.update !== undefined)
       parts.push(el("h2", "Update"), ...updateParts(state.update));
     if (state.mode === "standalone") {

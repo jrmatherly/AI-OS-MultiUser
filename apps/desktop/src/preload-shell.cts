@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld("aiosShell", {
     ),
   installUpdate: () => ipcRenderer.invoke("shell:install-update"),
   openReleasePage: () => ipcRenderer.invoke("shell:open-release-page"),
+  back: () => ipcRenderer.invoke("shell:back"),
   onState: (fn: (state: unknown) => void) => {
     ipcRenderer.on("shell:state-changed", (_e, state) => fn(state));
   },

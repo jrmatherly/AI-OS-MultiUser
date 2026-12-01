@@ -46,7 +46,7 @@ The spec and the research do not settle these. Each is open to the owner's corre
 
 ## Global Constraints
 
-- **Pinned versions.** `electron` 45.5.0 exactly. Not 46: `@better-auth/electron` calls the synchronous `safeStorage` functions that 46 removes. `better-auth`, every `@better-auth/*` package and `@better-auth/electron` at 1.7.29, all the same version (Task 1b moves the server from 1.7.28). `electron-builder` 26.18.0. `electron-updater` 6.8.11 exactly (what `npm view electron-updater version` printed on 2026-12-01, Task 11). `@electric-sql/pglite` 0.6.1. `@playwright/test` 1.65.1, as `apps/web`.
+- **Pinned versions.** `electron` 45.5.0 exactly. Not 46: the app's own secure-storage calls are the synchronous `safeStorage` functions that 46 removes (Revision 4). `better-auth` and every `@better-auth/*` package the server uses, `@better-auth/electron` among them, at 1.7.29, all the same version (Task 1b moves the server from 1.7.28). `apps/desktop` does not depend on `@better-auth/electron`. `electron-builder` 26.18.0. `electron-updater` 6.8.11 exactly (what `npm view electron-updater version` printed on 2026-12-01, Task 11). `@electric-sql/pglite` 0.6.1. `@playwright/test` 1.65.1, as `apps/web`.
 - **One codebase.** `apps/desktop` holds no route, no query and no copy of server code. Standalone starts only through `startStandalone` (Task 3). No file under `apps/server/src/http/` or `apps/server/src/connector/` reads a mode flag. The seams are: `createApp`'s `webRoot` option, `mcpCalls`, `dumpDatabase` and `restoreDatabase`, the session role, and `Config.desktopSignIn`.
 - **No TCP port by default.** In standalone the server listens on a socket or pipe only. The connector port opens only after the person turns it on.
 - **The socket.** On macOS: `s.sock` inside a folder made with `mkdtemp`, mode 0700, and a path of at most 103 bytes. On Windows: `\\.\pipe\aios-` followed by 32 random hex characters. A name already taken is an error, and the app picks another.
@@ -161,14 +161,14 @@ No packager has been run against this pnpm workspace, and PGlite has not been op
 - Produces:
   - Package `@aios/desktop`, private, `"main": "dist/main.js"`, `"type": "module"`, scripts `build` (`tsc -p tsconfig.build.json`, then copy `src/shell/` to `dist/shell/`), `typecheck`, `test` (`vitest run`), `e2e`, `stage`, `package:dir` (`pnpm -w turbo run build --filter=@aios/desktop... --filter=@aios/web`, so the staged server and web UI are never stale, then `stage`, then `electron-builder --dir`), `package` and `check:packaged`.
   - `socketName(platform: NodeJS.Platform, tmp: string): { path: string; cleanup(): void }` in `transport/socket.ts`. On `win32` it returns the pipe name and a no-op cleanup.
-  - `scripts/check-packaged.mjs <path to the packaged app>`: starts it with a fresh `--user-data-dir` and `--mode=standalone`, waits up to 60 s for the line `standalone ready` in `logs/app.log`, lists the listening TCP sockets of the app's processes (`lsof -nP -iTCP -sTCP:LISTEN -a -p <pids>` on macOS, `Get-NetTCPConnection -State Listen -OwningProcess <pid>` on Windows), quits it, and exits non-zero when the line is missing or any socket is listed.
+  - `scripts/check-packaged.mjs <path to the packaged app>`: starts it with a fresh `--user-data-dir` and `--mode=standalone`, waits up to 60 s for the line `standalone ready` in `logs/app.log` (as built: there is no `--mode` switch; the check passes `--check-only` and waits for `window loaded`), lists the listening TCP sockets of the app's processes (`lsof -nP -iTCP -sTCP:LISTEN -a -p <pids>` on macOS, `Get-NetTCPConnection -State Listen -OwningProcess <pid>` on Windows), quits it, and exits non-zero when the line is missing or any socket is listed.
 
 Decisions:
 - `vitest.config.ts` merges `vitest.base.ts`, as `repo-rules.test.ts` requires.
 - `turbo.json` needs no new task: `build` and `test` already depend on `^build`.
 - `stage.mjs` runs `pnpm --filter @aios/desktop deploy --prod` into `apps/desktop/stage/` with a hoisted `node_modules`, then copies `apps/web/dist/` to `stage/web/`. `electron-builder.yml` packs `stage/`. `@aios/server`, `@aios/core` and `@aios/skills` arrive as real folders with their `dist/`.
 - `electron-builder.yml` in this task: `appId: com.example.aios`, `productName: AIOS`, `directories.output: release`, `asar: true`, the fuses from Global Constraints, `mac.target` `dir` and `win.target` `dir`. Signing is off: `CSC_IDENTITY_AUTO_DISCOVERY=false`.
-- The app honours `--mode=standalone` or `--mode=connect` only when no mode is saved yet. Tests and `check-packaged.mjs` use it. It is documented in `DESKTOP.md`.
+- The app honours `--mode=standalone` or `--mode=connect` only when no mode is saved yet. Tests and `check-packaged.mjs` use it. It is documented in `DESKTOP.md`. (As built: there is no `--mode` switch; the check waits for `window loaded`.)
 - **Spike first**, each answered by running it and recorded:
   1. `allowBuilds` in `pnpm-workspace.yaml` lets `electron` run its install script on pnpm 12.23.0 (the plan review ran a scratch install). Confirm it in this workspace.
   2. `pnpm deploy` with a hoisted layout produces a folder electron-builder packs with no symbolic link pointing outside it. If not, bundle `main.ts`, the preloads and `server-process.ts` with `esbuild`, keep `@electric-sql/pglite` external, and say so in "Calls made in this plan".
@@ -345,7 +345,7 @@ Tests:
   - `a redirect to the upstream's own origin is rewritten to app://aios`, and `a redirect elsewhere is left as sent`, and `a redirect to https://notes.example.com.evil.example is left as sent` with upstream `https://notes.example.com`.
   - `a 204 has no body`.
 - `harden.test.ts`: `mayNavigate` is true for `app://aios/notes` with own `app://aios`, false for `app://shell/`, `https://example.com/` and `file:///etc/passwd`; `mayOpenExternally` is true for `https://notes.example.com/sign-in` with that server, false for `https://evil.example.com/`, `file:///x`, `javascript:alert(1)` and `aios:/auth/callback`.
-- `transport.spec.ts` (the unpackaged app, `--mode=standalone`, a fresh data folder, and for this task a fixed test account passed by `AIOS_E2E_ACCOUNT` that only an unpackaged build reads):
+- `transport.spec.ts` (the unpackaged app, `--mode=standalone` (as built: there is no `--mode` switch; the specs choose "On this computer only"), a fresh data folder, and for this task a fixed test account passed by `AIOS_E2E_ACCOUNT` that only an unpackaged build reads):
   - `the window loads the web UI from app://aios`: `location.origin` is `app://aios`, `isSecureContext` is true, and the page's heading is the web UI's.
   - `the page cannot see a cookie`: after a sign-in posted from the page, `document.cookie` is `""` and `GET /api/me` answers 200.
   - `the page has no Node`: `typeof require` and `typeof process` are both `"undefined"`.
@@ -523,7 +523,7 @@ The research read `@better-auth/electron` and ran it against a bare Better Auth.
   - Web route `/desktop-approve`.
 
 Decisions:
-- `electron()` is added to `plugins` after `buildSso`. When `config.desktopSignIn` is true, `trustedOrigins` gains `DESKTOP_ORIGIN`. When it is false, every `/electron/*` path is in `disabledPaths`. `/electron/init-oauth-proxy` is in `disabledPaths` always: this plan does not use it.
+- `electron()` is added to `plugins` after `buildSso`. When `config.desktopSignIn` is true, `trustedOrigins` gains `DESKTOP_ORIGIN` (as built: removed in the final fixes; the desktop routes check `Origin` themselves, and the server and connect tests pass without it). When it is false, every `/electron/*` path is in `disabledPaths`. `/electron/init-oauth-proxy` is in `disabledPaths` always: this plan does not use it.
 - **What the package does, read at 1.7.28** (`dist/index.mjs`, `dist/client.mjs`). The installed package is 1.7.29: spike 3 reads each line below again there before any code rests on it:
   - `/electron/transfer-user` answers `{ url, redirect, electron_authorization_code }`. `url` is the request's `callbackURL` or null. It never returns an `aios:` address.
   - The app's client accepts only `aios:/auth/callback#token=<t>`, where `<t>` is the base64url of the JSON `{ "identifier": <code>, "state": <state> }`.

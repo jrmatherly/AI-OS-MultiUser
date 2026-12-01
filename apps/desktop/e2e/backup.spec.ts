@@ -457,3 +457,49 @@ test("a journal that cannot be read blocks the start and changes nothing", async
   expect(existsSync(join(d, "data"))).toBe(false);
   expect(logOf(d)).toContain("an unfinished restore could not be settled");
 });
+
+test("a restore made in connect mode leaves no sign-in that a late link could finish", async () => {
+  await quit();
+  const e = install("e");
+  mkdirSync(e);
+  // Connect mode with no saved session: the Sign in view, and nothing sent to the address.
+  writeFileSync(
+    join(e, "settings.json"),
+    JSON.stringify({ mode: "connect", serverUrl: "http://127.0.0.1:9" }),
+  );
+  app = await launch(e);
+  const running = app;
+  const shell = await windowAt(running, "app://shell");
+  await expect(h1(shell, "Sign in")).toBeVisible();
+  await answerDialogs(running, join(dir, "backups", "a.aiosbackup"));
+  expect(
+    await shell.evaluate(
+      (key) =>
+        (
+          window as unknown as {
+            aiosShell: { restore(k: string): Promise<unknown> };
+          }
+        ).aiosShell.restore(key),
+      keyA,
+    ),
+  ).toEqual({ ok: true });
+  page = await windowAt(running, "app://aios");
+  await unlock(page);
+  const settings = JSON.parse(readFileSync(join(e, "settings.json"), "utf8"));
+  expect(settings).toMatchObject({
+    mode: "standalone",
+    serverUrl: "http://127.0.0.1:9",
+  });
+  // A link now finds no connect client: by the next turn of the main process, nothing has logged it.
+  await running.evaluate(async ({ app }) => {
+    app.emit(
+      "open-url",
+      { preventDefault() {} },
+      "aios:/auth/callback#token=x",
+    );
+    await new Promise((r) => setImmediate(r));
+  });
+  expect(logOf(e)).toContain("restored from a backup");
+  expect(logOf(e)).not.toContain("sign-in link:");
+  await seesNote(page, "personal", "A personal", "A heron by the pond.");
+});

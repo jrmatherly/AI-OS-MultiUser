@@ -19,6 +19,7 @@ export const CHANNELS: Record<string, "shell" | "product"> = {
   "shell:set-connector": "shell",
   "shell:install-update": "shell",
   "shell:open-release-page": "shell",
+  "shell:back": "shell",
   "app:take-backup-key": "product",
   "app:backup-key-seen": "product",
 };
