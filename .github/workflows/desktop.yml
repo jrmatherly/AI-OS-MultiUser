@@ -77,6 +77,9 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       # --check-only: a throwaway folder and in-memory secrets, so an unsigned build never touches the runner's keychain.
       - run: pnpm --filter @aios/desktop check:packaged
+      # The same build as a person's first run: the real secure storage and no --check-only. This is the only way the
+      # release workflow can start its signed build, so the mode is proved here on every pull request.
+      - run: pnpm --filter @aios/desktop check:packaged --first-run
       - run: pnpm --filter @aios/desktop checksums
       # Only from main: a fork's pull request would otherwise publish unsigned installers under this repository's runs.
       - if: github.event_name == 'push'
