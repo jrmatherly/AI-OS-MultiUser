@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { chmod } from "node:fs/promises";
-import { ConfigError, loadConfig, openDatabase } from "@aios/core";
-import { createAdaptorServer } from "@hono/node-server";
+import { ConfigError, type Db, loadConfig, openDatabase } from "@aios/core";
+import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { completeWithToken, prepareBootstrap } from "./auth/bootstrap.js";
 import { pruneDelistedClients, seedClients } from "./connector/clients.js";
 import type { ServerDeps } from "./deps.js";
@@ -12,7 +12,9 @@ import { migrateAll } from "./migrate-all.js";
 export type StandaloneOptions = {
   /** PUBLIC_URL, PGLITE_DIR, BETTER_AUTH_SECRETS, PERSONAL_KEY_PEPPER. Never process.env. */
   env: Record<string, string>;
+  /** Inside a fresh 0700 folder the caller makes: that folder and the token are the guard, and it holds no stale socket. */
   socketPath: string;
+  /** 32 random bytes in base64url, new at each launch. */
   launchToken: string;
   account: { email: string; password: string };
   webRoot: string;
@@ -27,6 +29,8 @@ export type Standalone = {
 
 export const STANDALONE_NAMES = { name: "You", organizationName: "Personal" };
 
+const TOKEN_BYTES = 32;
+
 const NO_LAUNCH_TOKEN = {
   error: { code: "NO_LAUNCH_TOKEN", message: "Not allowed" },
 };
@@ -39,6 +43,10 @@ const NO_LAUNCH_TOKEN = {
 export async function startStandalone(
   opts: StandaloneOptions,
 ): Promise<Standalone> {
+  // An empty token would compare equal to a missing header.
+  if (Buffer.from(opts.launchToken, "base64url").length !== TOKEN_BYTES) {
+    throw new ConfigError("The launch token must be 32 bytes in base64url");
+  }
   const config = loadConfig(opts.env);
   if (config.engine !== "pglite" || config.pgliteDir === undefined) {
     throw new ConfigError(
@@ -47,8 +55,10 @@ export async function startStandalone(
   }
   await migrateAll(config);
   const db = await openDatabase(config);
-  const deps = buildDeps(config, db, opts.log);
+  let deps: ServerDeps | undefined;
+  let server: ServerType | undefined;
   try {
+    deps = buildDeps(config, db, opts.log);
     // The token stays in this function: the account is made here, not at /setup.
     const { token } = await prepareBootstrap(deps);
     if (token !== undefined) {
@@ -68,7 +78,7 @@ export async function startStandalone(
 
     const app = createApp(deps, { webRoot: opts.webRoot });
     const expected = Buffer.from(opts.launchToken);
-    const server = createAdaptorServer({
+    const listening = createAdaptorServer({
       fetch: (req, env) => {
         const sent = Buffer.from(req.headers.get("x-launch-token") ?? "");
         if (
@@ -80,27 +90,47 @@ export async function startStandalone(
         return app.fetch(req, env);
       },
     });
+    server = listening;
     await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(opts.socketPath, resolve);
+      listening.once("error", reject);
+      listening.listen(opts.socketPath, () => {
+        listening.off("error", reject);
+        resolve();
+      });
     });
     // The 0700 folder the caller makes is the real guard; this narrows the socket too.
     if (process.platform === "darwin") await chmod(opts.socketPath, 0o600);
 
+    const started = deps;
     return {
       firstRun: token !== undefined,
-      deps,
-      async close() {
-        await new Promise<void>((resolve, reject) =>
-          server.close((e) => (e ? reject(e) : resolve())),
-        );
-        deps.unlock.stop();
-        await deps.db.close();
-      },
+      deps: started,
+      close: () => shutdown(listening, started, db),
     };
   } catch (e) {
-    deps.unlock.stop();
-    await db.close();
+    // The start error is the one that matters, not a cleanup failure.
+    await shutdown(server, deps, db).catch(() => {});
     throw e;
+  }
+}
+
+/** Each step runs even when an earlier one fails, and a second call is harmless. */
+async function shutdown(
+  server: ServerType | undefined,
+  deps: ServerDeps | undefined,
+  db: Db,
+): Promise<void> {
+  try {
+    if (server?.listening) {
+      await new Promise<void>((resolve, reject) =>
+        server.close((e) => (e ? reject(e) : resolve())),
+      );
+    }
+  } finally {
+    try {
+      deps?.unlock.stop();
+    } finally {
+      await db.close();
+    }
   }
 }

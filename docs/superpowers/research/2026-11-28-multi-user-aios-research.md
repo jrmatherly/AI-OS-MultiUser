@@ -296,7 +296,7 @@ Run on macOS with Better Auth 1.7.29 and PGlite 0.6.1, by the session that wrote
 | Finding | Source | Status |
 |---|---|---|
 | Five `POST /api/auth/sign-in/email` with a wrong password and no `x-real-ip` each answered 401 `INVALID_EMAIL_OR_PASSWORD`, and a sixth with the right password answered 200. Nothing was refused for the missing address | the spike script | Ran it |
-| The limiter keyed all six on one row, `no-trusted-ip\|/sign-in/email`, count 6: one bucket per path shared by every request without an address, under the same ceiling as a single address (30 in 10 s for this path) | `auth."rateLimit"` read through the adapter; `better-auth/dist/api/rate-limiter/index.mjs` `resolveRateLimitConfig` | Ran it; the source is read |
+| The limiter keyed all six on one row, `no-trusted-ip\|/sign-in/email`, count 6: one bucket per path shared by every request without an address, under the same ceiling as a single address (30 in 10 s for this path) | `auth."rateLimit"` read through the adapter; the bucket key from `better-auth/dist/api/rate-limiter/index.mjs` `resolveRateLimitConfig`, whose built-in sign-in rule is 3 in 10 s; the 30 from `rateLimit.customRules` in `apps/server/src/auth/auth.ts` | Ran it; the source is read |
 | Better Auth falls back to `127.0.0.1` only when `NODE_ENV` is `test` or `development`, or `TEST` is set | `@better-auth/core/dist/utils/ip.mjs` `getIP` | Read here |
 
 Consequence: over the socket the app is the only client, so a shared bucket and a bucket for `127.0.0.1` behave the same. `startStandalone` does not refuse a request without `x-real-ip`. The handler still sets it (Task 4).

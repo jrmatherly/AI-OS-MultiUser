@@ -210,6 +210,16 @@ describe("startStandalone", () => {
     expect(existsSync(socketPath)).toBe(false);
   });
 
+  it("an empty or short launch token is refused at start", async () => {
+    const socketPath = join(dir, "short.sock");
+    for (const launchToken of ["", randomBytes(16).toString("base64url")]) {
+      await expect(
+        startStandalone({ ...opts, socketPath, launchToken }),
+      ).rejects.toThrow(/32 bytes/);
+      expect(existsSync(socketPath)).toBe(false);
+    }
+  });
+
   it(
     "the first start creates the account and the second does not",
     async () => {
@@ -242,6 +252,33 @@ describe("startStandalone", () => {
       expect(JSON.parse(r.text)).toMatchObject({
         body: "kept across a restart",
       });
+    },
+    SLOW,
+  );
+
+  it(
+    "close still closes the database when the server close fails, and again is harmless",
+    async () => {
+      const running = current;
+      if (running === undefined) throw new Error("not started");
+      current = undefined;
+      const closeDb = vi.spyOn(running.deps.db, "close");
+      const original = Server.prototype.close;
+      const failing = vi
+        .spyOn(Server.prototype, "close")
+        .mockImplementation(function (this: Server, cb) {
+          return original.call(this, () => cb?.(new Error("close failed")));
+        });
+      try {
+        await expect(running.close()).rejects.toThrow("close failed");
+      } finally {
+        failing.mockRestore();
+      }
+      expect(closeDb).toHaveBeenCalledTimes(1);
+      await expect(running.close()).resolves.toBeUndefined();
+
+      await start();
+      expect((await call("GET", "/healthz")).status).toBe(200);
     },
     SLOW,
   );
