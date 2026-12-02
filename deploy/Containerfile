@@ -1,5 +1,8 @@
 # Built from the repository root: podman compose -f deploy/compose.yaml build
-FROM docker.io/library/node:24-slim AS build
+# The build stage runs on the builder's own platform, and its output is JavaScript, so building for another
+# architecture needs no emulator: the final stage has no RUN. Buildah fills BUILDPLATFORM only when it is declared.
+ARG BUILDPLATFORM
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24-slim AS build
 WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
