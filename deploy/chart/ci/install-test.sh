@@ -188,7 +188,6 @@ for (const p of ["/healthz", "/startupz", "/readyz"]) {
 
 uid_1000() {
   name="the app runs as uid 1000"
-  false
   local uid
   uid="$(app id -u)"
   [ "$uid" = 1000 ] || failed "$name" "id -u: $uid"
