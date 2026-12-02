@@ -1,7 +1,8 @@
 name: Server release
 
 # Publishes the server image and its Helm chart to the GitHub Container Registry. Only a pushed tag server-v<version>
-# publishes: only someone who can push to this repository makes one. A run started by hand does everything else.
+# publishes: only someone who can push to this repository makes one, and only the release job holds a write scope.
+# A run started by hand, or a pull request, runs dry-run instead: the same build and test with a read-only token.
 # The pull request trigger exists because a workflow can be started by hand only once it is on the default branch:
 # it runs the same dry run on a pull request that changes the release path, so that path is tried before a tag.
 on:
@@ -13,6 +14,7 @@ on:
     paths:
       - .github/workflows/server-release.yml
       - deploy/Containerfile
+      - deploy/release-check.sh
 
 # Every action is pinned to a commit: a tag can be moved.
 permissions:
@@ -65,26 +67,24 @@ jobs:
       # Among its checks: the chart's version and appVersion are the server's.
       - run: node deploy/chart/check.mjs
 
-  # One job, so the image tested on the cluster and the one pushed come from one builder cache.
-  release:
+
+  # Pull requests and runs started by hand. The same build and test as release, in its own builder, with a token
+  # that can only read: nothing this job runs can push. It also asks the registry what a release would find.
+  dry-run:
     needs: check
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # permissions takes no expression, so a pull request from this repository gets these too. Every step that uses
-    # them runs only when PUBLISH is true; a pull request from a fork gets read-only.
     permissions:
       contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    env:
-      # The one condition for every step that logs in, pushes or attests.
-      PUBLISH: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'server-v') }}
+      packages: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Names
+      - &names
+        name: Names
         id: names
         run: |
           repo="${GITHUB_REPOSITORY,,}"
@@ -93,10 +93,18 @@ jobs:
             echo "image=ghcr.io/$repo/server"
             echo "charts=ghcr.io/$repo/charts"
           } | tee -a "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # QEMU only for the arm64 start below: the final stage has no RUN, so the build needs no emulator.
+      - &qemu
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 # qemu-v10.2.3-68
+      - &buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=docker.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c # v0.35.1
 
-      - name: Build linux/amd64
+      - &build-amd64
+        name: Build linux/amd64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -110,7 +118,8 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
       # The arm64 image is never installed on a cluster. This shows the server's own code loads on that architecture:
       # with no configuration it stops with its ConfigError.
-      - name: Build linux/arm64
+      - &build-arm64
+        name: Build linux/arm64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -120,7 +129,8 @@ jobs:
           tags: aios:arm64
           labels: *labels
       # main() runs only when main.js is node's script, so the image's own command runs, not an import of it.
-      - name: The arm64 image starts
+      - &arm64-starts
+        name: The arm64 image starts
         run: |
           out="$(docker run --rm --platform linux/arm64 aios:arm64 \
             sh -c 'echo "arch $(node -p process.arch)" && exec node dist/main.js' 2>&1)" || true
@@ -129,20 +139,24 @@ jobs:
           grep -q 'Missing or invalid' <<<"$out" || { echo "FAILED: no ConfigError from dist/main.js" >&2; exit 1; }
           echo "ok: the arm64 image loads dist/main.js"
 
-      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+      - &kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: aios-ci
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - &helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.2
-      - name: Install the linux/amd64 image on kind
+      - &install-test
+        name: Install the linux/amd64 image on kind
         env:
           AIOS_IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.version }}
         run: |
           kind load docker-image "$AIOS_IMAGE" --name aios-ci
           deploy/chart/ci/install-test.sh deploy/chart
       # The log is public: the last 50 lines of each container, never a Secret.
-      - name: Print the cluster's state
+      - &cluster-state
+        name: Print the cluster's state
         if: failure() || cancelled()
         run: |
           kubectl --context kind-aios-ci -n aios get pods,events || true
@@ -153,57 +167,97 @@ jobs:
             done
           done
 
-      - name: Dry run, nothing is pushed
-        if: env.PUBLISH != 'true'
-        env:
-          IMAGE: ${{ steps.names.outputs.image }}
-          CHARTS: ${{ steps.names.outputs.charts }}
-          VERSION: ${{ steps.names.outputs.version }}
-        run: |
-          echo "skipped: push of the image $IMAGE:$VERSION, a $GITHUB_EVENT_NAME run publishes nothing"
-          echo "skipped: push of the chart oci://$CHARTS/aios $VERSION, a $GITHUB_EVENT_NAME run publishes nothing"
-          echo "skipped: the registry sign-in, the registry check and the attestation"
-
-      # The only step that holds the token. Helm keeps its own registry sign-in.
-      - name: Log in to ghcr.io
-        if: env.PUBLISH == 'true'
+      # Signs in docker and Helm from stdin. Later steps in this job can read the stored sign-in.
+      - &login
+        name: Log in to ghcr.io
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      # A released version never changes, and there is no latest tag. Only the registry's "manifest unknown" counts
-      # as absent: a network or sign-in error stops the job instead of being read as "not there".
-      - name: What the registry already holds
-        id: absent
-        if: env.PUBLISH == 'true'
+      # Only the registry's "manifest unknown" counts as absent: a network or sign-in error stops the job instead of
+      # being read as "not there". Here and in release, so a pull request shows what the first tag's run would find.
+      - &registry
+        name: What the registry already holds
+        id: registry
         env:
           IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.version }}
           CHART: ${{ steps.names.outputs.charts }}/aios:${{ steps.names.outputs.version }}
         run: |
-          absent() { # ref: prints true or false, or stops the job on any other answer
+          classify() { # ref: prints absent, present, or stop: <the registry's answer>
             local err
             if err="$(docker manifest inspect "$1" 2>&1 >/dev/null)"; then
-              echo false
+              echo present
             elif [[ "$err" == *"manifest unknown"* ]]; then
-              echo true
+              echo absent
             else
-              echo "refusing: asking the registry for $1 failed: $err" >&2
-              exit 1
+              echo "stop: $(tr '\n' ' ' <<<"$err")"
             fi
           }
-          image="$(absent "$IMAGE")"
-          chart="$(absent "$CHART")"
-          echo "image absent: $image, chart absent: $chart"
-          if [ "$image" = false ] && [ "$chart" = false ]; then
-            echo "refusing: $IMAGE and the chart $CHART are both published, and a released version never changes" >&2
+          image="$(classify "$IMAGE")"
+          chart="$(classify "$CHART")"
+          echo "image $IMAGE: $image"
+          echo "chart $CHART: $chart"
+          if [[ "$image" == stop:* || "$chart" == stop:* ]]; then
+            echo "refusing: the registry gave an answer that is neither present nor manifest unknown" >&2
             exit 1
           fi
           { echo "image=$image"; echo "chart=$chart"; } >>"$GITHUB_OUTPUT"
+      - &logout
+        name: Log out of ghcr.io
+        if: always()
+        run: |
+          docker logout ghcr.io || true
+          helm registry logout ghcr.io || true
+
+  # Only a pushed tag. The same steps as dry-run, then the publishing ones, in one builder, so the image tested on
+  # the cluster and the one pushed come from one cache. A tag push needs check, which compares the tag.
+  release:
+    needs: check
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'server-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - *checkout
+      - *names
+      - *qemu
+      - *buildx
+      - *build-amd64
+      - *build-arm64
+      - *arm64-starts
+      - *kind
+      - *helm
+      - *install-test
+      - *cluster-state
+      - *login
+      - *registry
+      # A released version never changes, and there is no latest tag.
+      - name: Both are published already
+        if: steps.registry.outputs.image == 'present' && steps.registry.outputs.chart == 'present'
+        run: |
+          echo "refusing: the image and the chart of this version are both published, and a released version never changes" >&2
+          exit 1
+      # An image already there is used only when this workflow, on this tag, attested it: a re-run after a failed
+      # attestation, or an image pushed by any other holder of packages: write, stops here.
+      - name: The image already there is this workflow's
+        if: steps.registry.outputs.image == 'present'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.version }}
+        run: |
+          digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')"
+          gh attestation verify "oci://${IMAGE%:*}@$digest" --repo "$GITHUB_REPOSITORY" \
+            --source-ref "$GITHUB_REF" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/server-release.yml" ||
+            { echo "refusing: $IMAGE ($digest) is in the registry, and this workflow did not attest it for $GITHUB_REF" >&2; exit 1; }
 
       - name: Push linux/amd64 and linux/arm64
         id: push
-        if: env.PUBLISH == 'true' && steps.absent.outputs.image == 'true'
+        if: steps.registry.outputs.image == 'absent'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -214,27 +268,26 @@ jobs:
           labels: *labels
       # The action reads the job's token by default, to store the attestation.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: env.PUBLISH == 'true' && steps.absent.outputs.image == 'true'
+        if: steps.registry.outputs.image == 'absent'
         with:
           subject-name: ${{ steps.names.outputs.image }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
       - name: The image digest
-        if: env.PUBLISH == 'true' && steps.absent.outputs.image == 'true'
+        if: steps.registry.outputs.image == 'absent'
         env:
           IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.version }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: echo "Pushed \`$IMAGE\` with digest \`$DIGEST\`" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The chart has no attestation, so a chart already there is taken on trust. That proves less than the image
+      # check above, but no more than ghcr.io can promise after a release either: any holder of packages: write can
+      # overwrite a published tag. An operator who wants a fixed release sets image.digest.
       - name: Push the chart
-        if: env.PUBLISH == 'true' && steps.absent.outputs.chart == 'true'
+        if: steps.registry.outputs.chart == 'absent'
         env:
           CHARTS: ${{ steps.names.outputs.charts }}
           VERSION: ${{ steps.names.outputs.version }}
         run: |
           helm package deploy/chart --destination "$RUNNER_TEMP"
           helm push "$RUNNER_TEMP/aios-$VERSION.tgz" "oci://$CHARTS"
-      - name: Log out of ghcr.io
-        if: always() && env.PUBLISH == 'true'
-        run: |
-          docker logout ghcr.io || true
-          helm registry logout ghcr.io || true
+      - *logout

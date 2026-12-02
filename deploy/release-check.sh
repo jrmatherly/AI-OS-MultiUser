@@ -17,7 +17,7 @@ else
   echo "ok: the tag ${GITHUB_REF_NAME} is the server's version"
 fi
 
-if ! grep -qx "## $version" apps/server/CHANGELOG.md; then
+if ! grep -qxF "## $version" apps/server/CHANGELOG.md; then
   echo "refusing: apps/server/CHANGELOG.md has no heading \"## $version\"" >&2
   exit 1
 fi
