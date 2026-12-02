@@ -564,6 +564,7 @@ describe("the connector port", () => {
   let running: Standalone;
   let port: number;
   const token = randomBytes(32).toString("base64url");
+  const lines: string[] = [];
 
   const call = (
     method: string,
@@ -648,7 +649,7 @@ describe("the connector port", () => {
       launchToken: randomBytes(32).toString("base64url"),
       account: ACCOUNT,
       webRoot: join(dir, "web"),
-      log: () => {},
+      log: (line) => lines.push(line),
     };
     running = await startStandalone(opts);
     port = await freePort();
@@ -735,6 +736,21 @@ describe("the connector port", () => {
     }
     const raw = await mcp(toolCall(1, "whoami", {}), { authorization: token });
     expect(raw.status).toBe(401);
+  });
+
+  it("each request on the port leaves one log line, without the token or the path asked for", async () => {
+    lines.length = 0;
+    await tool("whoami", {});
+    const wrong = randomBytes(32).toString("base64url");
+    await mcp(toolCall(1, "whoami", {}), {}, wrong);
+    await sendTcp(port, "GET", "/api/notes/a-secret-path?q=1", {});
+    expect(lines.map((l) => l.replace(/\d+ms$/, "Nms"))).toEqual([
+      "connector port: POST /mcp 200 Nms",
+      "connector port: POST /mcp 401 Nms",
+      "connector port: GET another path 404 Nms",
+    ]);
+    expect(lines.join("\n")).not.toContain(token);
+    expect(lines.join("\n")).not.toContain(wrong);
   });
 
   it("a Host of evil.example.com answers 403", async () => {

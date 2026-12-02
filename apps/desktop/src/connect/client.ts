@@ -23,6 +23,8 @@ const SESSION = "session";
 export const WAIT_MS = 120_000;
 export const LOCK_UNCONFIRMED =
   "The server did not confirm that your personal space is locked, so AIOS did not open it. Try again.";
+export const SESSION_ENDED =
+  "Your session on this server ended. It may have expired, or an administrator may have ended it. Sign in again.";
 export const BROWSER_DID_NOT_RETURN =
   "The browser did not return to AIOS. Another program may have taken the link, or the tab was closed.";
 

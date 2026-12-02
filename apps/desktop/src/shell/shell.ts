@@ -399,6 +399,8 @@ function render(state: ShellState) {
         `AIOS is connected to ${hostOf(state.server)}. Sign in with your browser, and approve this app there.`,
       ),
     );
+    if (state.notice !== undefined)
+      parts.push(el("p", state.notice, { role: "alert" }));
     if (state.error !== undefined)
       parts.push(el("p", state.error, { role: "alert" }));
     else if (state.waiting)

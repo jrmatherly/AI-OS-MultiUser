@@ -57,6 +57,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      # A test file holds up to 21 connections to its own database, and files run side by side: more than PostgreSQL's 100.
+      - name: Raise the test database's connection limit
+        run: |
+          psql "$TEST_PG_URL" -c "alter system set max_connections = 300"
+          docker restart "${{ job.services.postgres.id }}"
+          for _ in $(seq 60); do pg_isready -q -d "$TEST_PG_URL" && break; sleep 1; done
+          test "$(psql "$TEST_PG_URL" -Atc "show max_connections")" = 300
       - run: pnpm test
 
   browser:
