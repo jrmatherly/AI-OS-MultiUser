@@ -780,12 +780,19 @@ export function createAuth(deps: {
           });
         }
         // A SAML sign-in started without an error page of ours sends its
-        // refusal to Better Auth's bare error page.
+        // refusal to Better Auth's bare error page, and a signed-out GET to
+        // `<origin>/error`, a page the app does not have.
         if (ctx.path.startsWith("/sso/saml2/sp/acs")) {
           const errorPage = URL.parse(
             ctx.context.responseHeaders?.get("location") ?? "",
           );
-          if (!errorPage?.href.startsWith(`${ctx.context.baseURL}/error?`)) {
+          if (
+            !errorPage ||
+            ![
+              `${ctx.context.baseURL}/error`,
+              `${new URL(ctx.context.baseURL).origin}/error`,
+            ].includes(`${errorPage.origin}${errorPage.pathname}`)
+          ) {
             return;
           }
           const error = errorPage.searchParams.get("error") ?? "saml_error";

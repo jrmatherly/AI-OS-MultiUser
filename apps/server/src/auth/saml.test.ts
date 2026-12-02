@@ -647,9 +647,9 @@ forEachEngine(
         ),
       );
       expect(r.status).toBe(302);
-      // The plugin's own answer to a GET with no session, not our check's.
+      // The plugin's answer to a GET with no session, sent to our sign-in page.
       expect(location(r)).toBe(
-        "http://localhost:8787/error?error=invalid_request",
+        "http://localhost:8787/sign-in?error=invalid_request",
       );
       expect(sessionCookie(r)).toBeUndefined();
       expect(await sessionCount(kit)).toBe(before);

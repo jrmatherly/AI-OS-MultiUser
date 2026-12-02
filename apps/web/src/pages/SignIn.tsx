@@ -52,6 +52,10 @@ const PROVIDER_ERRORS = new Map([
     "invalid_saml_response",
     "That sign-in took too long or was used twice. Try again.",
   ],
+  [
+    "invalid_request",
+    "That sign-in link was incomplete. Start again from here.",
+  ],
 ]);
 
 // The codes apps/server/src/auth/auth.ts sends a refused app here with. The
