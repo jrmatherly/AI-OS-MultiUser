@@ -58,7 +58,11 @@ k label namespace aios pod-security.kubernetes.io/enforce=restricted
 
 secrets="$tmp/secrets"
 (umask 077 && mkdir "$secrets")
-put() { (umask 077 && printf '%s' "$2" >"$secrets/$1"); }
+# Masked first: PostgreSQL logs a failed statement whole, and a failure prints the end of its log.
+put() {
+  echo "::add-mask::$2"
+  (umask 077 && printf '%s' "$2" >"$secrets/$1")
+}
 # Hex, so a password needs no escaping inside a URL.
 for role in postgres aios_owner aios_auth aios_app; do put "${role}_password" "$(openssl rand -hex 24)"; done
 url_for() { printf 'postgres://%s:%s@postgres.aios.svc:5432/aios' "$1" "$(cat "$secrets/$1_password")"; }
@@ -110,11 +114,14 @@ the_pod_is_ready_with_no_restart() {
   local name="the pod is Ready with no restart"
   local ready restarts
   ready="$(pod_fields '{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')"
-  restarts="$(pod_fields '{range .items[*]}{range .status.containerStatuses[*]}{.restartCount}{"\n"}{end}{end}')"
-  [ "$ready" = True ] && [ "$restarts" = 0 ] || failed "$name" "Ready: $ready" "restarts: $restarts"
+  restarts="$(pod_fields '{range .items[*]}{range .status.initContainerStatuses[*]}{.restartCount}{end}{range .status.containerStatuses[*]}{.restartCount}{end}{"\n"}{end}')"
+  [ "$ready" = True ] && [ "$restarts" = 00 ] || failed "$name" "Ready: $ready" "restarts: $restarts"
   ok "$name"
 }
 the_pod_is_ready_with_no_restart
+
+# The spikes are answered in the research record. They run again only when the workflow is started by hand with them on.
+[ "${AIOS_SPIKES:-}" = 1 ] || exit 0
 
 # --- spikes: questions the chart's design rests on. Each prints what it saw; the research record keeps the answers. ---
 # expect prints ok, or UNEXPECTED with the evidence, and goes on: a spike records, it does not stop the run.

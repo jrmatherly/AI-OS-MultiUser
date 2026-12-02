@@ -19,6 +19,12 @@ on:
   push:
     branches: [main]
     paths: *paths
+  workflow_dispatch:
+    inputs:
+      spikes:
+        description: Also run the six spikes from the plan's Task 1
+        type: boolean
+        default: false
 
 # Every action is pinned to a commit: a tag can be moved.
 permissions:
@@ -42,9 +48,11 @@ jobs:
           version: v4.3.2
       # The scratch chart from the research until Task 6 replaces it with deploy/chart.
       - run: deploy/chart/ci/install-test.sh docs/superpowers/research/phase-4/scripts/kubernetes/aios
+        env:
+          AIOS_SPIKES: ${{ inputs.spikes && '1' || '' }}
       # The log is public: the last 50 lines of each container, never a Secret.
       - name: Print the cluster's state
-        if: failure()
+        if: failure() || cancelled()
         run: |
           kubectl --context kind-aios-ci -n aios get pods,events || true
           for pod in $(kubectl --context kind-aios-ci -n aios get pods -o name); do
