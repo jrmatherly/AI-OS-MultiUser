@@ -554,6 +554,23 @@ Not run: the owner Secret's file mode inside the init container (it mounts with 
 
 For the two breaks the render checks also refuse, the break commit dropped `install`'s `needs: render` so the cluster job still ran, and its put-back restored it.
 
+### Kubernetes plan, Task 7 (2026-12-02)
+
+`.github/workflows/server-release.yml` publishes only on a pushed tag `server-v<version>`. Started by hand, or on a pull request that changes the workflow or `deploy/Containerfile`, it runs the same dry run: `check` (`deploy/release-check.sh`, the main check, `deploy/chart/check.mjs`), then `release` builds `linux/amd64` and `linux/arm64`, starts the arm64 image, and runs `install-test.sh` on the amd64 image in kind, and pushes nothing. The pull request trigger exists because a workflow can be started by hand only once it is on the default branch.
+
+| Finding | Run | Status |
+|---|---|---|
+| The dry run passes. `check` printed `skipped: the tag check, no tag on a pull_request run of 29/merge` and `skipped: the main check, ...`. `release` built both architectures, `install-test.sh` on `ghcr.io/jrmatherly/ai-os-multiuser/server:0.1.0` ended `every check passed`, and the log shows `skipped: push of the image ghcr.io/jrmatherly/ai-os-multiuser/server:0.1.0, a pull_request run publishes nothing` and the same for the chart. Sign-in, registry check, push, attestation and chart push all show as skipped steps | 46895667352 | Ran it |
+| Spike 2: the arm64 image starts under emulation. `node -p process.arch` printed `arm64`, and `node dist/main.js` with no configuration stopped with `ConfigError: Missing or invalid: PUBLIC_URL, BETTER_AUTH_SECRETS, PERSONAL_KEY_PEPPER`. The brief's `node -e "import('./dist/main.js')"` printed no error: it loads the module, but `main()` runs only when `main.js` is node's script, so the check runs the image's own command | 46895667352 (passing), 46895167593 (the import, failed) | Ran it |
+| The arm64 build took 11 s after the amd64 one (25 s): every build-stage step was `CACHED`, so the build stage ran once on the runner's platform and the arm64 final stage only copies. The whole `release` job took 4 min 49 s, the install test 2 min 43 s of it | 46895667352 | Ran it |
+| Spike 1, Docker: `deploy/Containerfile` with `ARG BUILDPLATFORM` and `FROM --platform=$BUILDPLATFORM` builds with `docker build` and passes every install check | 46895167401 (`kubernetes`) | Ran it |
+| Spike 1, Buildah: containers/common's `docs/Containerfile.5.md` (commit 432ef33) says the platform ARG values "are **not** automatically populated" and must be declared, and lists `BUILDPLATFORM`. So the file declares `ARG BUILDPLATFORM` before the first `FROM`. Buildah's own `buildah-build.1.md` (v1.46.1) does not mention it | | Inferred, until the owner's next `./deploy/up.sh` |
+| `deploy/release-check.sh` refuses a wrong tag: `GITHUB_REF_NAME=server-v9.9.9` exited 1 with `refusing: the tag is server-v9.9.9, and apps/server/package.json's version is 0.1.0`; `server-v0.1.0` exited 0; the changelog heading renamed exited 1 with `refusing: apps/server/CHANGELOG.md has no heading "## 0.1.0"` | local | Ran it |
+| The registry's answer for something absent, asked anonymously of public ghcr.io paths: `docker manifest inspect` printed `manifest unknown` for a missing tag and for a missing repository; `helm show chart` printed `... : not found`. So the absence check asks with `docker manifest inspect` for both the image and the chart, and only `manifest unknown` counts as absent | local | Ran it |
+| Spike 3: whether a package pushed with `GITHUB_TOKEN` is created private | | Not run: needs the first tag, Task 10 |
+| Spike 4: whether `gh attestation verify` works for a public image with no GitHub sign-in | | Not run: needs the first tag, Task 10 |
+| What ghcr.io answers the job's signed-in `docker manifest inspect` for a package that does not exist yet. Anonymous asks said `manifest unknown`; if the signed-in answer differs, the first tag's job stops before pushing anything | | Not run: needs the first tag, Task 10 |
+
 ## Database
 
 | Finding | Status |
