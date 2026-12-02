@@ -119,10 +119,11 @@ jobs:
           load: true
           tags: aios:arm64
           labels: *labels
+      # main() runs only when main.js is node's script, so the image's own command runs, not an import of it.
       - name: The arm64 image starts
         run: |
           out="$(docker run --rm --platform linux/arm64 aios:arm64 \
-            node -e "console.log('arch', process.arch); import('./dist/main.js')" 2>&1)" || true
+            sh -c 'echo "arch $(node -p process.arch)" && exec node dist/main.js' 2>&1)" || true
           head -n 20 <<<"$out"
           grep -qx 'arch arm64' <<<"$out" || { echo "FAILED: node did not run as arm64" >&2; exit 1; }
           grep -q 'Missing or invalid' <<<"$out" || { echo "FAILED: no ConfigError from dist/main.js" >&2; exit 1; }
