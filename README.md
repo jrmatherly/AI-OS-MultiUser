@@ -139,7 +139,7 @@ A server that gives an organization three enforced knowledge scopes (organizatio
 - Run the server and read its limits: [deploy/README.md](deploy/README.md)
 - Connect an AI client: [deploy/CONNECTOR.md](deploy/CONNECTOR.md)
 - Install or build the desktop app: [deploy/DESKTOP.md](deploy/DESKTOP.md)
-- Plans for each built phase: [docs/superpowers/plans/](docs/superpowers/plans/)
+- Plans for each built phase: [docs/superpowers/plans/completed/](docs/superpowers/plans/completed/)
 
 ---
 

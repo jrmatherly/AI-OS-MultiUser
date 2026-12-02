@@ -795,7 +795,7 @@ Decisions:
 ### Task 13: The acceptance run
 
 **Files:**
-- Modify: `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("Open and unverified", and the phase 3 row's status in "Phases"), `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, `deploy/DESKTOP.md`, `docs/superpowers/plans/phase-3-desktop-app.skeleton.md` (one line pointing to this plan)
+- Modify: `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("Open and unverified", and the phase 3 row's status in "Phases"), `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, `deploy/DESKTOP.md`, `docs/superpowers/plans/completed/phase-3-desktop-app.skeleton.md` (one line pointing to this plan)
 
 Acceptance run (a person or an agent on an Apple Silicon Mac, with the signed build from Task 12, or the unsigned one if Task 12 is waiting on the owner, and the report says which):
 Steps 2 to 5 and 9 were run by the owner on 2026-12-01 in a clean macOS 27.2.1 virtual machine (UTM, disposable mode), not on a second account of the build Mac, with the signed 0.1.2 downloaded from the release in the guest's browser. Each step's evidence is a file the guest wrote to a shared folder, together with the owner's screenshots and what he reported seeing: the files hold the sockets, the folder and the app's log, and what a page or Claude Code showed is his. The results are in the spec's "From phase 3's acceptance run".
