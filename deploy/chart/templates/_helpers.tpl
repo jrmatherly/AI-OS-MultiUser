@@ -31,6 +31,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- define "aios.publicUrl" -}}
 {{- $url := required "publicUrl is required" .Values.publicUrl -}}
 {{- $u := urlParse $url -}}
+{{- if not $u.hostname -}}
+{{- fail (printf "publicUrl has no host: %s. Write it as https://<name>" $url) -}}
+{{- end -}}
 {{- $local := and (eq $u.scheme "http") (has $u.hostname (list "localhost" "127.0.0.1" "::1")) -}}
 {{- if not (or (eq $u.scheme "https") $local) -}}
 {{- fail (printf "publicUrl must be https unless its host is localhost, 127.0.0.1 or [::1]: %s" $url) -}}

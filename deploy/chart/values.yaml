@@ -48,10 +48,13 @@ clientAddress:
 
 networkPolicy:
   enabled: true
-  # The ingress controller's namespace. Only its pods reach the server.
+  # The ingress controller's namespace. Every pod in that namespace reaches the server.
   ingressNamespace: ""
   # Or NetworkPolicy peers, used in place of the namespace: an ipBlock for a controller
   # on the host network or a load balancer that reaches pods directly.
+  # Each peer is admitted as written. An empty selector (namespaceSelector: {} or
+  # podSelector: {}), or an ipBlock that holds the pod range, admits every pod, and any
+  # of them can then claim HTTPS and any client address.
   from: []
 
 resources:

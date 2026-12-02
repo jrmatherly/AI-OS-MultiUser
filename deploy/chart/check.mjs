@@ -104,6 +104,8 @@ const succeeding = [
   [...minimal, "publicUrl=http://localhost:8080"],
   [...minimal, "publicUrl=https://aios.example.com:8443"],
   [...minimal, "publicUrl=https://192.0.2.10", "ingress.enabled=false"],
+  [...minimal, "publicUrl=http://127.0.0.1:8080", "ingress.enabled=false"],
+  [...minimal, "publicUrl=http://[::1]:8080", "ingress.enabled=false"],
   [...minimal, proxies],
   rawPeer,
   [...minimal, "networkPolicy.enabled=false"],
@@ -485,6 +487,28 @@ const checks = {
     assert.equal(spec.rules[0].host, "localhost");
   },
 
+  "a publicUrl with no host is refused"() {
+    for (const url of ["https://", "https:///x", "https:aios.example.com"]) {
+      for (const ingress of ["true", "false"]) {
+        failed(
+          [...minimal, `publicUrl=${url}`, `ingress.enabled=${ingress}`],
+          "publicUrl has no host",
+        );
+      }
+    }
+  },
+
+  "http is allowed on each local address"() {
+    for (const url of ["http://127.0.0.1:8080", "http://[::1]:8080"]) {
+      const { app } = containers([
+        ...minimal,
+        `publicUrl=${url}`,
+        "ingress.enabled=false",
+      ]);
+      assert.equal(envValue(app, "PUBLIC_URL"), url);
+    }
+  },
+
   "the Ingress host carries no port"() {
     const { spec } = only(
       [...minimal, "publicUrl=https://aios.example.com:8443"],
@@ -496,6 +520,10 @@ const checks = {
   "an address as host is refused with an Ingress"() {
     failed(
       [...minimal, "publicUrl=https://192.0.2.10"],
+      "an Ingress host must be a name",
+    );
+    failed(
+      [...minimal, "publicUrl=https://[2001:db8::1]"],
       "an Ingress host must be a name",
     );
     none(
