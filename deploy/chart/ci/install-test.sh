@@ -19,6 +19,7 @@ failed() { # name evidence...
   echo "FAILED: $1" >&2
   shift
   printf '%s\n' "$@" >&2
+  reported=1
   exit 1
 }
 
@@ -88,7 +89,13 @@ fi
 
 # Traefik with its defaults, an echo server behind it, and two pods to send from: one in namespace
 # client, which the policy shuts out, and one in namespace traefik, which it admits.
-h -n traefik install traefik traefik --repo https://traefik.github.io/charts --version 42.3.1 \
+# The fetch is the one step that leaves the runner, so it alone gets three attempts.
+for attempt in 1 2 3; do
+  h pull traefik --repo https://traefik.github.io/charts --version 42.3.1 --destination "$tmp" && break
+  [ "$attempt" = 3 ] && failed "the Traefik chart is fetched" "three attempts failed"
+  sleep 5
+done
+h -n traefik install traefik "$tmp/traefik-42.3.1.tgz" \
   --create-namespace --set service.spec.type=ClusterIP --wait --timeout 5m >/dev/null
 k create namespace echo
 k -n echo apply -f - <<'YAML'
@@ -165,7 +172,8 @@ app() { k -n aios exec "deploy/$svc" -c app -- "$@"; }
 
 # --- the checks: each runs in a subshell, so a failure is recorded and the next still runs ---
 probe_paths() {
-  local name="the three probe paths answer inside the pod" out
+  name="the three probe paths answer inside the pod"
+  local out
   # shellcheck disable=SC2016 # JavaScript, expanded in the pod
   out="$(app node --input-type=module -e '
 for (const p of ["/healthz", "/startupz", "/readyz"]) {
@@ -179,21 +187,23 @@ for (const p of ["/healthz", "/startupz", "/readyz"]) {
 }
 
 uid_1000() {
-  local name="the app runs as uid 1000" uid
+  name="the app runs as uid 1000"
+  local uid
   uid="$(app id -u)"
   [ "$uid" = 1000 ] || failed "$name" "id -u: $uid"
   ok "$name"
 }
 
 read_only_root() {
-  local name="the root is read-only and /tmp is not"
+  name="the root is read-only and /tmp is not"
   if app touch /x 2>/dev/null; then failed "$name" "touch /x succeeded"; fi
   app touch /tmp/x || failed "$name" "touch /tmp/x failed"
   ok "$name"
 }
 
 no_core_dumps() {
-  local name="core dumps are off and node is process 1" cmdline core soft hard
+  name="core dumps are off and node is process 1"
+  local cmdline core soft hard
   cmdline="$(app cat /proc/1/cmdline | tr '\0' ' ')"
   core="$(app cat /proc/1/limits | grep 'Max core file size')"
   read -r _ _ _ _ soft hard _ <<<"$core"
@@ -202,25 +212,41 @@ no_core_dumps() {
 }
 
 no_owner_url() {
-  local name="the app holds no owner URL" held
+  name="the app holds no owner URL"
+  local held
   # Prints only the names of what it finds, never a value. "checked" shows the command ran.
   # shellcheck disable=SC2016 # expanded in the pod
   held="$(app sh -c 'for v in MIGRATE_DATABASE_URL_FILE MIGRATE_DATABASE_URL; do printenv "$v" >/dev/null && echo "$v"; done
-    test -e /run/secrets/owner && echo /run/secrets/owner; echo checked')"
+    test -e /run/secrets/owner && echo /run/secrets/owner; find /run/secrets -name owner_database_url; echo checked')"
   [ "$held" = checked ] || failed "$name" "the app container holds: ${held%checked}"
   ok "$name"
 }
 
 pepper_where_it_belongs() {
-  local name="the app holds the pepper and the migration did not" mounts
+  name="the app holds the pepper and the migration did not"
+  local mounts sources keys s
   app test -f /run/secrets/pepper/personal_key_pepper || failed "$name" "no /run/secrets/pepper/personal_key_pepper in the app container"
   mounts="$(pod_fields '{.items[0].spec.initContainers[?(@.name=="migrate")].volumeMounts[*].name}')"
   [[ " $mounts " == *" app "* && " $mounts " != *" pepper "* ]] || failed "$name" "migrate mounts: $mounts"
+  # Whatever the volumes are named: each Secret key migrate's mounts hold. A volume with no items holds the whole Secret.
+  sources="$(k "${pods[@]}" -o json | jq -r '.items[0].spec as $s
+    | [$s.initContainers[] | select(.name == "migrate") | .volumeMounts[].name] as $m
+    | $s.volumes[] | select(.name as $n | $m | index($n)) | .secret // empty
+    | if .items then .items[].key else "secret:" + .secretName end')"
+  keys="$(while read -r s; do
+    case "$s" in
+      secret:*) k -n aios get secret "${s#secret:}" -o json | jq -r '.data | keys[]' ;;
+      ?*) echo "$s" ;;
+    esac
+  done <<<"$sources")"
+  if grep -qx personal_key_pepper <<<"$keys"; then failed "$name" "migrate's mounts hold the keys:" "$keys"; fi
+  grep -qx app_database_url <<<"$keys" || failed "$name" "migrate's mounts hold no app_database_url, so this read the wrong container:" "$keys"
   ok "$name"
 }
 
 app_grants() {
-  local name="aios_app holds exactly its grants" roles
+  name="aios_app holds exactly its grants"
+  local roles
   # The query deploy/smoke.sh runs: no temporary tables, no row-security bypass, no DELETE on notes or the audit log.
   roles="$(sql "
     select has_database_privilege('aios_app', 'aios', 'TEMP'), rolbypassrls, rolsuper,
@@ -233,7 +259,8 @@ app_grants() {
 }
 
 through_the_controller() {
-  local name="the sign-in page and the security header arrive through the controller" code headers
+  name="the sign-in page and the security header arrive through the controller"
+  local code headers
   until_200 -H 'Host: aios.example.com' http://traefik.traefik.svc/healthz || failed "$name" "Traefik never routed /healthz to the server"
   code="$(via /sign-in -o /dev/null -w '%{http_code}')"
   headers="$(via / -o /dev/null -D -)"
@@ -243,15 +270,20 @@ through_the_controller() {
 }
 
 forged_address() {
-  local name="a forged address does not become the rate-limit key" key
-  via /api/auth/get-session -o /dev/null -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Real-IP: 192.0.2.2'
-  key="$(sql "select key from auth.\"rateLimit\" where key like '%|/get-session' order by \"lastRequest\" desc limit 1")"
-  [[ "$key" == "$client_ip|"* ]] || failed "$name" "newest key: $key" "the client pod: $client_ip"
+  name="a forged address does not become the rate-limit key"
+  local start code key
+  # The database's clock, so only the row this request wrote or touched counts, even on a database used before.
+  start="$(sql 'select (extract(epoch from clock_timestamp()) * 1000)::bigint')"
+  code="$(via /api/auth/get-session -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Real-IP: 192.0.2.2')"
+  [ "$code" = 200 ] || failed "$name" "GET /api/auth/get-session answered $code"
+  key="$(sql "select key from auth.\"rateLimit\" where key like '%|/get-session' and \"lastRequest\" >= $start")"
+  [[ "$key" == "$client_ip|/get-session" ]] || failed "$name" "keys written by this request: ${key:-none}" "the client pod: $client_ip"
   ok "$name"
 }
 
 plain_http() {
-  local name="plain HTTP is not passed off as HTTPS" proto
+  name="plain HTTP is not passed off as HTTPS"
+  local proto
   proto="$(probe -H 'Host: echo.example.test' -H 'X-Forwarded-Proto: https' http://traefik.traefik.svc/ |
     tr -d '\r' | awk 'tolower($1) == "x-forwarded-proto:" { print $2 }')"
   [ "$proto" = http ] || failed "$name" "the echo server got X-Forwarded-Proto: $proto"
@@ -259,7 +291,8 @@ plain_http() {
 }
 
 around_the_controller() {
-  local name="the app cannot be reached around the controller" url="http://$svc.aios.svc/healthz" inside rc out
+  name="the app cannot be reached around the controller"
+  local url="http://$svc.aios.svc/healthz" inside rc out
   inside="$(k -n traefik exec inside -- curl -sS -m 5 -o /dev/null -w '%{http_code}' "$url" 2>&1)" || true
   [ "$inside" = 200 ] || failed "$name" "from namespace traefik, $url answered: $inside"
   if out="$(probe -o /dev/null -w '%{http_code}' "$url" 2>&1)"; then rc=0; else rc=$?; fi
@@ -269,7 +302,8 @@ around_the_controller() {
 }
 
 upgrade_replaces_pod() {
-  local name="an upgrade replaces the pod and passes" old now
+  name="an upgrade replaces the pod and passes"
+  local old now
   old="$(pod_name)"
   h -n aios upgrade aios "$chart" "${release_args[@]}" --set podAnnotations.run=upgrade --wait --timeout 120s >/dev/null ||
     failed "$name" "helm upgrade exited non-zero" "$(k "${pods[@]}")"
@@ -279,7 +313,8 @@ upgrade_replaces_pod() {
 }
 
 deleted_pod_returns() {
-  local name="a deleted pod stops in time and comes back" t took back
+  name="a deleted pod stops in time and comes back"
+  local t took back
   t="$(ms)"
   k -n aios delete pod "$(pod_name)" --timeout=60s >/dev/null
   took="$(seconds_since "$t")"
@@ -293,20 +328,25 @@ deleted_pod_returns() {
 
 # Held on migrate's advisory lock (LOCK_KEY in packages/core/src/db/migrate.ts), not a wrong host:
 # the 5 s connect timeout would end the init container by itself.
-release_lock() {
+# Ends the session that holds the lock, however the check ends. The sleep bounds a session that connects after this ran.
+stop_lock() {
+  kill "$lock_pid" 2>/dev/null || true
   sql "select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'aios-ci-lock'" >/dev/null || true
 }
 lock_rows() { sql "select count(*) from pg_locks where locktype = 'advisory' and objid = 7301001 and $1"; }
 deleted_while_migrating() {
-  local name="a pod deleted while migrating goes within 30 seconds" pod state waiting t took
+  name="a pod deleted while migrating goes within 30 seconds"
+  local pod state waiting t took
   k -n aios exec "$psql_pod" -- env PGAPPNAME=aios-ci-lock psql -U postgres -d aios \
-    -c 'select pg_advisory_lock(7301001)' -c 'select pg_sleep(900)' >/dev/null 2>&1 &
-  trap release_lock EXIT
+    -c 'select pg_advisory_lock(7301001)' -c 'select pg_sleep(300)' >/dev/null 2>&1 &
+  lock_pid=$!
+  on_exit=stop_lock
+  held_by_us="granted and pid in (select pid from pg_stat_activity where application_name = 'aios-ci-lock')"
   for _ in $(seq 1 30); do
-    [ "$(lock_rows granted)" = 1 ] && break
+    [ "$(lock_rows "$held_by_us")" = 1 ] && break
     sleep 1
   done
-  [ "$(lock_rows granted)" = 1 ] || failed "$name" "the test session never held the lock"
+  [ "$(lock_rows "$held_by_us")" = 1 ] || failed "$name" "the test session never held the lock"
   k -n aios delete pod "$(pod_name)" --timeout=60s >/dev/null
   for _ in $(seq 1 120); do
     pod="$(pod_name)"
@@ -320,20 +360,24 @@ deleted_while_migrating() {
     failed "$name" "not held: waiting lock rows $waiting, migrate state of $pod: $state"
   echo "held: $pod's migrate is running and its session waits on the lock"
   t="$(ms)"
-  k -n aios delete pod "$pod" --timeout=120s >/dev/null
+  # Gives up at the 30 s this check allows, so a missing handler fails below with the time it took.
+  k -n aios delete pod "$pod" --timeout=30s >/dev/null || true
   took="$(seconds_since "$t")"
-  release_lock
+  stop_lock
   echo "deleting the pod while its init container waited to migrate took ${took}s (terminationGracePeriodSeconds 130)"
+  under "$took" 30 || failed "$name" "deleting the pod took ${took}s"
   wait_ready 60 || failed "$name" "no pod Ready within 60s after the lock went" "$(k "${pods[@]}")"
-  under "$took" 30 || failed "$name" "deletion took ${took}s"
   ok "$name"
 }
 
+# The aios-owner Secret as the check found it, whoever made it, so the same one goes back.
+saved="$secrets/owner.json"
+put_owner_back() { k -n aios replace -f "$saved" >/dev/null || true; }
 failed_migration() {
-  local name="a failed migration fails the upgrade and says nothing secret" t rc out took running pod wrong log
-  local saved="$secrets/owner.json"
-  # The Secret found, whoever made it, so the same one goes back.
+  name="a failed migration fails the upgrade and says nothing secret"
+  local t rc out took running pod wrong log
   (umask 077 && k -n aios get secret aios-owner -o json | jq 'del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.managedFields)' >"$saved")
+  on_exit=put_owner_back
   put wrong_password "$(openssl rand -hex 24)"
   wrong="$(cat "$secrets/wrong_password")"
   (umask 077 && jq -r '.data.owner_database_url' "$saved" | base64 -d |
@@ -353,7 +397,7 @@ failed_migration() {
   printf '%s\n' "$out" | tail -5 | sed 's/^/  /'
 
   # Put back before judging, so a failure here leaves a working release for the checks after it.
-  k -n aios replace -f "$saved" >/dev/null
+  put_owner_back
   k -n aios delete pod "$pod" --timeout=60s >/dev/null
   wait_ready 60 || failed "$name" "with the right Secret back, no pod Ready within 60s" "$(k "${pods[@]}")"
 
@@ -366,7 +410,8 @@ failed_migration() {
 }
 
 uninstall_keeps_secrets() {
-  local name="uninstall leaves the operator's Secrets" left
+  name="uninstall leaves the operator's Secrets"
+  local left
   h -n aios uninstall aios --wait --timeout 120s >/dev/null || failed "$name" "helm uninstall exited non-zero"
   left="$(k -n aios get secret aios-app aios-pepper aios-owner -o name 2>&1 || true)"
   [ "$(grep -c '^secret/' <<<"$left")" = 3 ] || failed "$name" "after uninstall: $left"
@@ -374,10 +419,15 @@ uninstall_keeps_secrets() {
 }
 
 failures=()
+# Runs one check in a subshell. Any non-zero exit, from failed or from a bare command under set -e,
+# prints FAILED with the check's name; the check's on_exit cleanup runs however it ends; the next check still runs.
 check() {
   set +e
   (
-    set -e
+    set -eE
+    name="$1" reported="" on_exit="" why="no command failed"
+    trap 'why="line $LINENO: $BASH_COMMAND exited $?"' ERR
+    trap 'rc=$?; [ -z "$on_exit" ] || $on_exit; [ "$rc" = 0 ] || [ -n "$reported" ] || echo "FAILED: $name ($why)" >&2' EXIT
     "$1"
   )
   local rc=$?
@@ -386,9 +436,15 @@ check() {
 }
 for c in probe_paths uid_1000 read_only_root no_core_dumps no_owner_url pepper_where_it_belongs app_grants \
   through_the_controller forged_address plain_http around_the_controller upgrade_replaces_pod deleted_pod_returns \
-  deleted_while_migrating failed_migration uninstall_keeps_secrets; do
+  deleted_while_migrating failed_migration; do
   check "$c"
 done
+if [ "${#failures[@]}" -gt 0 ]; then
+  echo "not run: uninstall leaves the operator's Secrets, because an earlier check failed; the release is left for the failure step"
+  printf 'FAILED checks: %s\n' "${failures[*]}" >&2
+  exit 1
+fi
+check uninstall_keeps_secrets
 if [ "${#failures[@]}" -gt 0 ]; then
   printf 'FAILED checks: %s\n' "${failures[*]}" >&2
   exit 1
