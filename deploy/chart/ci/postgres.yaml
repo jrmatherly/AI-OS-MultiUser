@@ -1,0 +1,57 @@
+# A test fixture for install-test.sh, not a way to run the database: one pod, its data in an emptyDir.
+# It reads the same files compose's db service does, and runs initdb/roles.sh the same way.
+apiVersion: v1
+kind: Service
+metadata: { name: postgres }
+spec:
+  selector: { app: postgres }
+  ports: [{ name: postgres, port: 5432, targetPort: postgres }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: postgres }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata: { labels: { app: postgres } }
+    spec:
+      # The token would otherwise be mounted under /run/secrets too.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {
+          runAsNonRoot: true,
+          runAsUser: 999,
+          runAsGroup: 999,
+          fsGroup: 999,
+          seccompProfile: { type: RuntimeDefault },
+        }
+      containers:
+        - name: postgres
+          image: postgres:18
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          env:
+            - {
+                name: POSTGRES_PASSWORD_FILE,
+                value: /run/secrets/postgres_password,
+              }
+          ports: [{ name: postgres, containerPort: 5432 }]
+          volumeMounts:
+            - { name: passwords, mountPath: /run/secrets, readOnly: true }
+            - {
+                name: initdb,
+                mountPath: /docker-entrypoint-initdb.d,
+                readOnly: true,
+              }
+            - { name: data, mountPath: /var/lib/postgresql }
+      volumes:
+        - name: passwords
+          secret: { secretName: aios-db-passwords, defaultMode: 0440 }
+        # Executable, as the file in the repository is: the image runs it rather than sourcing it.
+        - name: initdb
+          configMap: { name: aios-initdb, defaultMode: 0555 }
+        - { name: data, emptyDir: {} }
