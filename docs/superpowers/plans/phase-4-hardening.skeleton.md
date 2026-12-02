@@ -57,7 +57,7 @@ This phase is several independent pieces. The full plan may split it.
 
 ## Done when
 
-- A Helm install passes its probes. **Met (2026-12-02)** by job `install` of workflow `kubernetes`, on a throwaway kind cluster: run 46919133586, on commit `5573396`, in which `changes`, `render`, `install` and `cloudnative-pg` all passed and the `install` log ends `every check passed` (read with `gh run view`). The commits after it have no run yet, because of a GitHub Actions outage that day. What was not run is in the spec's "Open and unverified".
+- A Helm install passes its probes. **Met (2026-12-02)** by job `install` of workflow `kubernetes`, on a throwaway kind cluster: run 46951607268, on the branch head `9afc5b4`, in which `changes`, `render`, `install` and `cloudnative-pg` all passed and the `install` log holds `every check passed` (read with `gh run view` and in its log). What was not run is in the spec's "Open and unverified".
 - A user deactivated in the identity provider loses access and their unlocked key within one request.
 - The server never receives a vault key, shown by inspecting every request the desktop app sends.
 - An escrow recovery cannot happen without two custodians, and the affected user can see that it happened.
