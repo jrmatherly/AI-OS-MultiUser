@@ -6,7 +6,7 @@ This page is for an operator who installs the server on their own cluster with t
 
 Each statement says how it is known:
 
-- **checked in CI**: a named check of `deploy/chart/ci/install-test.sh`, run by job `install` of workflow `kubernetes` (`.github/workflows/kubernetes.yml`). The name is the text of the check's `ok:` line. Run 46890722427 printed every name used here. The cluster is kind v0.33.0 (its node image is `kindest/node:v1.37.0`, read in that run's log), with Helm v4.3.2, Traefik chart 42.3.1 with its default values, and `postgres:18`.
+- **checked in CI**: a named check of `deploy/chart/ci/install-test.sh`, run by job `install` of workflow `kubernetes` (`.github/workflows/kubernetes.yml`). The name is the text of the check's `ok:` line. Run 46908207992, on commit `385954d`, printed every name used here and `every check passed`. The cluster is kind v0.33.0 (its node image is `kindest/node:v1.37.0`, read in that run's log), with Helm v4.3.2 and `postgres:18`. The controller is Traefik, chart 42.3.1, installed with one value, `service.spec.type=ClusterIP` (read in `install-test.sh`). So every client in CI was a pod inside the cluster. None came through a node port or a load balancer.
 - **checked by `deploy/chart/check.mjs`**: a named check that renders the chart with no cluster, run by job `render` of the same workflow.
 - **ran it**: a row of the research record, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, with its run number.
 - **checked here**: a command run on a Mac on 2026-12-02 with Helm v4.3.2 and no cluster (`helm template`, `kubectl --dry-run=client`, both with `KUBECONFIG=/dev/null`).
@@ -19,14 +19,14 @@ The examples use a release named `aios` in a namespace named `aios`. The chart t
 
 ## 1. What you need
 
-| What                                  | Checked with                                                              | Anything else                                                                                                                                                     |
-| ------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Kubernetes                            | v1.37.0, on kind (checked in CI)                                          | Any older version: not run. The chart sets no `kubeVersion` (read in `deploy/chart/Chart.yaml`), so Helm does not refuse an older cluster.                        |
-| Helm                                  | v4.3.2 (checked in CI)                                                    | Helm 3: not run.                                                                                                                                                  |
-| An ingress controller                 | Traefik v3.7.17, chart 42.3.1, default values (checked in CI)             | Any other controller: not run. Section 6 says what the server needs from one.                                                                                     |
-| PostgreSQL 18                         | The image `postgres:18` (checked in CI)                                   | Any older version, and any managed service: not run.                                                                                                              |
-| A network that enforces NetworkPolicy | kind's (checked in CI: `the app cannot be reached around the controller`) | On a network that does not enforce it, a NetworkPolicy has no effect (inferred from Kubernetes' "Network Policies" page). Section 6 says what that exposes.       |
-| A node architecture                   | `linux/amd64` (checked in CI)                                             | `linux/arm64`: the image started under emulation and stopped at its missing configuration, as it should (ran it: run 46905096729). It is not tested on a cluster. |
+| What                                  | Checked with                                                                                                                                         | Anything else                                                                                                                                                     |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kubernetes                            | v1.37.0, on kind (checked in CI)                                                                                                                     | Any older version: not run. The chart sets no `kubeVersion` (read in `deploy/chart/Chart.yaml`), so Helm does not refuse an older cluster.                        |
+| Helm                                  | v4.3.2 (checked in CI)                                                                                                                               | Helm 3: not run.                                                                                                                                                  |
+| An ingress controller                 | Traefik v3.7.17, chart 42.3.1, its defaults except `service.spec.type=ClusterIP` (checked in CI; the Traefik version is read in the research record) | Any other controller: not run. Section 6 says what the server needs from one.                                                                                     |
+| PostgreSQL 18                         | The image `postgres:18` (checked in CI)                                                                                                              | Any older version, and any managed service: not run.                                                                                                              |
+| A network that enforces NetworkPolicy | kind's (checked in CI: `the app cannot be reached around the controller`)                                                                            | On a network that does not enforce it, a NetworkPolicy has no effect (inferred from Kubernetes' "Network Policies" page). Section 6 says what that exposes.       |
+| A node architecture                   | `linux/amd64` (checked in CI)                                                                                                                        | `linux/arm64`: the image started under emulation and stopped at its missing configuration, as it should (ran it: run 46905096729). It is not tested on a cluster. |
 
 The pod runs in a namespace that enforces the `restricted` Pod Security Standard (checked in CI: `helm install --wait exits 0 and the pod is Ready`, in a namespace the script labels `pod-security.kubernetes.io/enforce=restricted`).
 
@@ -34,7 +34,11 @@ The pod runs in a namespace that enforces the `restricted` Pod Security Standard
 
 The chart creates no database. You bring PostgreSQL 18 and make three roles, the database `aios` and the schema `auth` in it before the first install.
 
-**Your own PostgreSQL 18.** A superuser runs lines 9 to 17 of `deploy/initdb/roles.sh`, with your passwords. Section 3 makes the three password files. From the folder that holds them, and from a checkout of this repository:
+**Your own PostgreSQL 18.** A superuser runs lines 9 to 17 of `deploy/initdb/roles.sh`, with your passwords. The block "Database passwords and URLs" in section 3 makes the three password files.
+
+**Turn statement logging off first** (`log_statement`, `log_min_duration_statement`), and keep it off. A logged `create role` holds the password: it "might also be logged in the client's command history or the server log" (inferred from PostgreSQL 18's `CREATE ROLE` page). Later, search terms reach the database as query parameters. See the last rule of [`README.md`, "If you put your own proxy in front"](README.md#if-you-put-your-own-proxy-in-front).
+
+From the folder that holds the password files, and from a checkout of this repository:
 
 ```sh
 {
@@ -49,6 +53,8 @@ psql -v ON_ERROR_STOP=1 -h <host> -U <superuser> -d postgres -f roles.sql
 
 - The first command was checked here: `roles.sql` holds the three `\set` lines and the nine lines of the script. The `psql` command was not run. The script itself, with the same statements, runs in CI against `postgres:18` (checked in CI: `the database roles exist`).
 - `psql` reads each password from its file, so none is on a command line (read in `deploy/initdb/roles.sh`).
+- The file's `\connect aios` opens a second connection, which may ask for the superuser's password again. Not run.
+- The statements are written for a new server. On one that already has these roles or the database `aios`: not run.
 - Why a superuser:
   - `aios_owner` is created with `BYPASSRLS`, and "only superuser roles or roles with `BYPASSRLS` can specify `BYPASSRLS`" (inferred from PostgreSQL 18's `CREATE ROLE` page).
   - The schema `auth` must be owned by `aios_auth`, and `aios_owner` may not create a schema owned by another role (read in `deploy/initdb/roles.sh`).
@@ -57,8 +63,6 @@ psql -v ON_ERROR_STOP=1 -h <host> -U <superuser> -d postgres -f roles.sql
 - A TLS connection to the database (for example `sslmode` in the URL): not run.
 
 CloudNativePG: not run. What the database must hold is in `deploy/initdb/roles.sh`.
-
-**Keep statement logging off** (`log_statement`, `log_min_duration_statement`). Search terms reach the database as query parameters. See the last rule of [`README.md`, "If you put your own proxy in front"](README.md#if-you-put-your-own-proxy-in-front).
 
 ## 3. The three Secrets
 
@@ -74,17 +78,19 @@ The chart creates no Secret (checked by `deploy/chart/check.mjs`: `no render hol
 
 How that is known: [`README.md`, "Backups"](README.md#backups) and ["Restore"](README.md#restore), where a replaced pepper was checked on the compose stack. A wrong pepper looks the same as a lost one until the right one is back.
 
+**A wrong pepper is not detected at start.** The server checks only that the pepper is 32 bytes (read in `packages/core/src/config/config.ts`). It starts, reports ready, and each person's unlock then fails with **Decryption failed** (read in `packages/core/src/keys/user-keys.ts`; the message is in the table of "Backups"). Not run on a cluster.
+
 ### Make the values
 
-Run this once, on a machine you trust, in an empty folder. Every command here was checked here with throwaway values.
+Two blocks, on a machine you trust, in one empty folder. They are apart on purpose: the first may be run again, the second never. Every command in both was checked here with throwaway values.
+
+**Database passwords and URLs.** Run this for the first install, and again whenever you make a new database, a restore included. Each run makes new passwords.
 
 ```sh
 umask 077
 for role in aios_owner aios_auth aios_app; do
   printf '%s' "$(openssl rand -hex 24)" > "${role}_password"
 done
-printf '%s' "$(openssl rand -base64 32)" > personal_key_pepper
-printf '1:%s' "$(openssl rand -base64 32)" > auth_secrets
 
 db=<host>:5432
 printf 'postgres://aios_owner:%s@%s/aios' "$(cat aios_owner_password)" "$db" > owner_database_url
@@ -92,10 +98,22 @@ printf 'postgres://aios_auth:%s@%s/aios' "$(cat aios_auth_password)" "$db" > aut
 printf 'postgres://aios_app:%s@%s/aios' "$(cat aios_app_password)" "$db" > app_database_url
 ```
 
-- The pepper must be 32 bytes in base64 (read in `packages/core/src/config/config.ts`). `openssl rand -base64 32` gives that (checked here: the file decodes to 32 bytes).
-- `auth_secrets` is `<version>:<secret>`. See `BETTER_AUTH_SECRETS` in [`README.md`, "Configuration"](README.md#configuration) for rotation.
 - Use hex passwords, as above, or percent-encode them. The characters `@ : / # ?` in a password break a hand-written URL (inferred from RFC 3986; CI uses hex for this reason, read in `deploy/chart/ci/install-test.sh`).
 - The files are mode `0600` (checked here). Run section 2 now, from this folder, to make the roles.
+- These files can be made again. A lost role password costs no data: set a new one in PostgreSQL and rewrite the URL (see the table of [`README.md`, "Backups"](README.md#backups)).
+
+**The pepper and the auth secrets, once ever.** Run this block once, for the first install only. **Never run it again, a restore included.** A restore takes both from your offline copy (section 8).
+
+```sh
+umask 077
+set -o noclobber
+printf '%s' "$(openssl rand -base64 32)" > personal_key_pepper
+printf '1:%s' "$(openssl rand -base64 32)" > auth_secrets
+```
+
+- `set -o noclobber` makes the shell refuse to write over a file that exists, so a second run in the same folder fails and changes nothing (checked here in bash and zsh). It cannot protect you in another folder.
+- The pepper must be 32 bytes in base64 (read in `packages/core/src/config/config.ts`). `openssl rand -base64 32` gives that (checked here: the file decodes to 32 bytes).
+- `auth_secrets` is `<version>:<secret>`. See `BETTER_AUTH_SECRETS` in [`README.md`, "Configuration"](README.md#configuration) for rotation.
 
 ### Create the Secrets
 
@@ -108,14 +126,19 @@ kubectl -n aios create secret generic aios-owner --from-file=owner_database_url
 ```
 
 - Checked here with `--dry-run=client -o yaml`: each command printed a Secret with exactly the keys in the table. Against a cluster, CI makes its Secrets the same way, with `--from-file` (read in `deploy/chart/ci/install-test.sh`).
-- Then copy `personal_key_pepper` and `auth_secrets` to offline storage, and remove this folder from the machine.
 - Use three Secrets, not one. Separate Secrets can be backed up apart (section 8) and given different access rules.
 - Each volume mounts only its own keys (read in `deploy/chart/templates/deployment.yaml`, the `items` of each volume). So:
   - A key you add to a Secret does not reach the pod.
   - A key missing from a Secret fails the pod at start (inferred from Kubernetes' "Secrets" page: a pod that names a missing key "fails during startup"; not run).
   - Naming one Secret for all three values still keeps the owner URL out of the server's container and the pepper out of the migration's (checked by `deploy/chart/check.mjs`: `one Secret for everything still keeps the owner URL and the pepper apart`).
-- Where the values end up (checked in CI: `the app holds no owner URL`, `the app holds the pepper and the migration did not`).
+- The server's container holds the pepper and no owner URL, and the migration's holds no pepper (checked in CI: `the app holds no owner URL`, `the app holds the pepper and the migration did not`).
 - Secrets reach the server as files, never as environment values (checked by `deploy/chart/check.mjs`: `secrets arrive as files`).
+
+Then, in this order:
+
+1. Copy `personal_key_pepper` and `auth_secrets` to offline storage, away from where the database's backups go.
+2. Check the copy. From this folder, `cmp personal_key_pepper <the copy>` prints nothing when they match, and `base64 -d < <the copy> | wc -c` prints 32 (both checked here).
+3. Only then remove this folder from the machine. The role passwords and URLs go with it, and can be made again.
 
 ### What can lose or leak the pepper
 
@@ -129,9 +152,12 @@ kubectl -n aios create secret generic aios-owner --from-file=owner_database_url
   Checked here with `kubectl patch --local` on the Secret's YAML: the result holds `immutable: true`. Not run on a cluster. An immutable Secret cannot be made mutable again, only deleted and created again (inferred from Kubernetes' "Secrets" page).
 
 - **Who can read it.**
-  - Anyone with `get secrets` in the namespace reads the pepper and the owner URL. So does anyone who may create a pod in the namespace, a Deployment included (inferred from Kubernetes' "Secrets" page).
+  - Anyone with `get`, `list` or `watch` on Secrets in the namespace reads the pepper and the owner URL: "`list` and `watch` access also effectively allow for users to reveal the Secret contents" (inferred from Kubernetes' "Role Based Access Control Good Practices" page). So does anyone who may create a pod in the namespace, a Deployment included (inferred from Kubernetes' "Secrets" page).
   - Anyone holding an etcd snapshot reads them too, unless the cluster encrypts Secrets at rest: by default they are "stored unencrypted" in etcd (inferred from the same page). An etcd snapshot kept beside a database backup is the case the pepper exists to prevent.
-- **`exec` is control of the server.** Anyone who can `exec` into the pod, or attach an ephemeral container to it, controls the server and can read the keys of the spaces that are unlocked (from review; see "Who can read what" in [`README.md`, "Limits"](README.md#limits)). Grant `pods/exec` in this namespace as you would grant the database's superuser.
+- **`exec` is control of the server.** Anyone who can `exec` into the pod, or add an ephemeral container to it, controls the server and can read the keys of the spaces that are unlocked (from review; see "Who can read what" in [`README.md`, "Limits"](README.md#limits)). Grant these in this namespace as you would grant the database's superuser:
+  - `pods/exec` (the subresource is named in Kubernetes' "Using RBAC Authorization" page).
+  - `pods/ephemeralcontainers`, with `patch` or `update`. It is not in the default `admin` and `edit` roles (inferred from Kubernetes' "Ephemeral Containers" page).
+  - `pods/portforward`, with `create`. Port-forwarding "can provide direct network access to workloads and may bypass network-level controls" (inferred from Kubernetes' "Use Port Forwarding to Access Applications in a Cluster" page). Whether it gets past this chart's NetworkPolicy: not run. If it does, its holder can reach port 8787 and claim HTTPS and any client address (section 6).
 
 ### Optional Secrets
 
@@ -175,15 +201,32 @@ helm install aios oci://ghcr.io/jrmatherly/ai-os-multiuser/charts/aios --version
 
 Not run from the public registry: the first release has not been tagged. The path is read in `.github/workflows/server-release.yml`. Whether the registry serves the chart and the image to a cluster with no sign-in is not run either. If it does not, sign in with `helm registry login ghcr.io` and set `imagePullSecrets`.
 
-Until then, from a checkout, with an image you built from `deploy/Containerfile` and pushed to your own registry:
+Until then, this is the only install that works. From the root of a checkout, build the image and push it to a registry your cluster can pull from:
+
+```sh
+docker build -f deploy/Containerfile -t <your registry>/aios:<your tag> .
+docker push <your registry>/aios:<your tag>
+```
+
+- The build is the command CI runs, with CI's own tag (read in `.github/workflows/kubernetes.yml`; checked in CI, where the image it builds passes every check). The compose stack builds the same file with Podman (read in `deploy/Containerfile`).
+- The push, and a pull from your own registry: not run. CI loads its image into kind directly.
+- CI builds on `linux/amd64`. A build on, or for, another architecture: not run here. See section 1 for `linux/arm64`.
+- If the registry needs a sign-in, make a `docker-registry` Secret in `aios` and name it in `values.yaml`. The chart puts the list in the pod as written (checked here: the render):
+
+  ```yaml
+  imagePullSecrets:
+    - name: aios-registry
+  ```
+
+Then install:
 
 ```sh
 helm install aios deploy/chart -n aios -f values.yaml \
-  --set image.repository=<your registry>/aios --set image.tag=<your tag> \
+  --set image.repository=<your registry>/aios --set-string image.tag=<your tag> \
   --wait --timeout 5m
 ```
 
-This is the form CI runs, with its own image and values (checked in CI: `helm install --wait exits 0 and the pod is Ready`). Rendering this page's `values.yaml` with `helm template` gave a NetworkPolicy, a Service, a Deployment and an Ingress (checked here).
+This is the form CI runs, with its own image and values (checked in CI: `helm install --wait exits 0 and the pod is Ready`). Rendering this page's `values.yaml` with `helm template` gave a NetworkPolicy, a Service, a Deployment and an Ingress (checked here). Use `--set-string` for the tag: `--set image.tag=20261202` is refused with "got number, want string" (checked here).
 
 `ingress.className` is your controller's class. Empty uses the cluster's default class (read in `deploy/chart/values.yaml`). `networkPolicy.ingressNamespace` is the namespace your controller's pods run in.
 
@@ -238,14 +281,16 @@ kubectl -n aios logs deploy/aios -c app | grep 'one-time token'
 
 - **Who can read it:** anyone with `pods/log` in the namespace, and whatever collects the cluster's logs. A log collector keeps the line after the pod is gone (from review). So finish setup soon, and treat the collected logs of that hour as holding a credential until setup is done. After setup the token opens nothing, and no later start logs one (read in `apps/server/src/auth/bootstrap.ts`).
 
-**From a Secret.** Before the first install:
+**From a Secret.** Before the first install, in a folder made with `umask 077`:
 
 ```sh
+printf '%s' '<email>' > bootstrap_admin_email
+printf '%s' '<password>' > bootstrap_admin_password
 kubectl -n aios create secret generic aios-bootstrap \
   --from-file=bootstrap_admin_email --from-file=bootstrap_admin_password
 ```
 
-Set `secrets.bootstrap: aios-bootstrap`. The server creates the administrator when it starts and logs no token. That administrator must choose a new password at first sign-in. The password must be 12 to 128 characters. See "Finish setup" for how each is known. Not run on a cluster.
+Set `secrets.bootstrap: aios-bootstrap`. The server creates the administrator when it starts and logs no token. That administrator must choose a new password at first sign-in. The password must be 12 to 128 characters. See "Finish setup" for how each is known. The three commands were checked here with `--dry-run=client`. Not run on a cluster. Typing the password on a command line leaves it in the shell's history, so write the file with an editor if that matters.
 
 Afterwards, clear `secrets.bootstrap`, upgrade, and delete the Secret. While it is still set, each start logs a warning (read in `apps/server/src/auth/bootstrap.ts`). The upgrade restarts the pod, which locks every personal space (section 7).
 
@@ -255,11 +300,11 @@ The server limits sign-in attempts per client address. It reads that address fro
 
 Find your case:
 
-| What sits in front of the server                                                                 | Set                                                                                                                                          | How it is known                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A controller that replaces the header with the one address it saw. Traefik does this by default. | Leave `clientAddress.trustedProxies` empty.                                                                                                  | Ran it (run 46810363212): Traefik dropped the sender's `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto`, and sent the sender's own address alone and `http`. Checked in CI: `a forged address does not become the rate-limit key`.               |
-| A controller that appends to what the client sent, with nothing in front of it.                  | Set the controller to replace the header. Or set `clientAddress.header` to a header the controller overwrites. Leave `trustedProxies` empty. | Not run with any controller. Left alone, the header holds two values and the server takes no address from it, so every client shares one limit (see `CLIENT_IP_TRUSTED_PROXIES` in "Client addresses").                                                |
-| A load balancer in front of the controller, and the controller appends the balancer's address.   | List the balancer's addresses in `clientAddress.trustedProxies`. Tell the controller to trust the balancer too.                              | Ran it (run 46810363212) for Traefik's side: with `forwardedHeaders.trustedIPs` naming the sender, Traefik appended the sender's address to the list it was sent and passed `X-Real-IP` through. The server behind such a chain on a cluster: not run. |
+| What sits in front of the server                                                                 | Set                                                                                                                                          | How it is known                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A controller that replaces the header with the one address it saw. Traefik does this by default. | Leave `clientAddress.trustedProxies` empty.                                                                                                  | Ran it (run 46810363212): Traefik dropped the sender's `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto`, and sent the sender's own address alone and `http`. Checked in CI: `a forged address does not become the rate-limit key`. In both the sender was a pod, so the address Traefik saw was a pod's. |
+| A controller that appends to what the client sent, with nothing in front of it.                  | Set the controller to replace the header. Or set `clientAddress.header` to a header the controller overwrites. Leave `trustedProxies` empty. | Not run with any controller. Left alone, a client that sends its own header arrives with two values and gets no address, so such clients share one limit. A client that sends none arrives with one value, which is taken (the first two rows of the next table).                                              |
+| A load balancer in front of the controller, and the controller appends the balancer's address.   | List the balancer's addresses in `clientAddress.trustedProxies`. Tell the controller to trust the balancer too.                              | Ran it (run 46810363212) for Traefik's side: with `forwardedHeaders.trustedIPs` naming the sender, Traefik appended the sender's address to the list it was sent and passed `X-Real-IP` through. The server behind such a chain on a cluster: not run.                                                         |
 
 Every controller but Traefik: not run.
 
@@ -268,14 +313,16 @@ Every controller but Traefik: not run.
 1. **The controller's own address is never in the header.** The last proxy is the connection's source, not an entry. So do not list the controller, or the pod range it runs in. List only proxies in front of it.
 2. **A range must never hold clients or pods.** Anyone inside it can pick their address, or loses theirs.
 
-The examples were run against Better Auth 1.7.29's own address parser, with no cluster (ran it: the research record, "Kubernetes plan: what its author checked" and the review under it):
+In these examples a client is in `198.51.100.0/24`, the load balancer in front of the controller is in `203.0.113.0/24`, and `192.0.2.1` is a value a client wrote itself. None is a pod range. Each row was run here against Better Auth 1.7.29's own address parser, `getIPFromHeader`, with no cluster (checked here). The plan's runs gave the same results with other addresses (ran it: the research record, "Kubernetes plan: what its author checked" and the review under it).
 
-| `X-Forwarded-For` as it arrives      | `trustedProxies` | The address the server takes | Why                                                                       |
-| ------------------------------------ | ---------------- | ---------------------------- | ------------------------------------------------------------------------- |
-| `192.0.2.1, 203.0.113.9`             | empty            | none                         | Two values and no proxy to believe.                                       |
-| `192.0.2.1, 203.0.113.9`             | `10.42.0.0/16`   | `203.0.113.9`                | The rightmost entry that is not a trusted proxy.                          |
-| `192.0.2.1, 10.42.0.9, 10.42.0.7`    | `10.42.0.0/16`   | `192.0.2.1`                  | Every hop to the right is trusted, so the client's own value is believed. |
-| one address inside the trusted range | that range       | none                         | The range covers the client itself.                                       |
+| `X-Forwarded-For` as it arrives        | `trustedProxies`                               | The address the server takes | Why                                                                                |
+| -------------------------------------- | ---------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------- |
+| `198.51.100.7`                         | empty                                          | `198.51.100.7`               | One value is taken as sent.                                                        |
+| `192.0.2.1, 198.51.100.7`              | empty                                          | none                         | Two values and no proxy to believe.                                                |
+| `198.51.100.7, 203.0.113.9`            | `203.0.113.0/24`, the balancer                 | `198.51.100.7`               | The balancer is skipped, and the entry before it is the client.                    |
+| `192.0.2.1, 198.51.100.7, 203.0.113.9` | `203.0.113.0/24`, the balancer                 | `198.51.100.7`               | The rightmost entry that is not a trusted proxy. What the client wrote is ignored. |
+| `192.0.2.1, 198.51.100.7`              | `198.51.100.0/24`, **wrong: it holds clients** | `192.0.2.1`                  | The client itself is skipped as a proxy, so the value it wrote is believed.        |
+| `198.51.100.7`                         | `198.51.100.0/24`, **wrong: it holds clients** | none                         | The range covers the client itself.                                                |
 
 A client with no address shares one limit with every such client.
 
@@ -291,9 +338,9 @@ A client with no address shares one limit with every such client.
 
 - The chart refuses an entry that is not an address or a range, a host name included (checked by `deploy/chart/check.mjs`: `a trusted proxy that is not a range is refused`; checked here).
 - `--set clientAddress.trustedProxies={}` does not clear the list. It gives a list holding one empty string, which the chart refuses. To clear it use a values file, or `--set-json 'clientAddress.trustedProxies=[]'` (both checked here).
-- The server itself refuses at start what the chart's pattern lets through: an entry that is not an address or range, an address with a zone such as `fe80::1%eth0`, and an IPv4-mapped IPv6 address with a prefix above 32 (read in `packages/core/src/config/config.ts`, `isAddressOrRange`; see "Client addresses" for the tests).
+- The chart also refuses an address with a zone, such as `fe80::1%eth0` (checked here). The server itself refuses at start what the chart's pattern lets through: text made of those characters that is not an address or range, and an IPv4-mapped IPv6 address with a prefix above 32 (read in `packages/core/src/config/config.ts`, `isAddressOrRange`; see "Client addresses" for the tests).
 
-**A Service in front of the controller can hide every client.** With `externalTrafficPolicy: Cluster`, a node replaces the packet's source address with its own before the controller sees it, so every client arrives as a node (inferred from Kubernetes' tutorial "Using Source IP"; not run). No setting of this chart recovers the address then. Change the Service, or use a balancer that passes the address on.
+**A Service in front of the controller can hide every client.** By default a Service of type `NodePort` or `LoadBalancer` replaces the packet's source address with a node's before the controller sees it, so every client arrives as a node. Some cloud balancers replace it with their own instead (both inferred from Kubernetes' tutorial "Using Source IP"; not run). No setting of this chart recovers the address then. Set the Service's `externalTrafficPolicy` to `Local`, which the same page says keeps the client's address, or use a balancer that passes the address on. CI's Traefik had neither kind of Service, so none of this was run.
 
 ### TLS
 
@@ -336,7 +383,8 @@ networkPolicy:
 - **A raw peer is admitted as written.** An empty selector (`namespaceSelector: {}` or `podSelector: {}`), or an `ipBlock` that covers the pod range, admits every pod. Any of them can then claim HTTPS and any client address (read in `deploy/chart/values.yaml` and `networkpolicy.yaml`; checked by `deploy/chart/check.mjs`: `raw peers replace the namespace`).
 - **`networkPolicy.enabled=false`**, or a network that does not enforce policies, leaves port 8787 open to every pod in the cluster, with the same result.
 - The pod's own node always reaches it, whatever the policy says (inferred from Kubernetes' "Network Policies" page). The kubelet's probes still passed under the policy (ran it: run 46810363212).
-- The policy has no egress rule, so the server reaches a database anywhere (checked by `deploy/chart/check.mjs`: `only the ingress namespace reaches the app`).
+- This policy sets no egress rule, so it does not limit where the server connects (checked by `deploy/chart/check.mjs`: `only the ingress namespace reaches the app`). Another policy in the namespace still can.
+- `kubectl port-forward` may get around the policy. See `pods/portforward` in section 3. Not run.
 
 ### Rules for any controller
 
@@ -347,7 +395,7 @@ The controller stands where Caddy stands in the compose stack. It must meet the 
 - Allow a read timeout of 120 seconds on `/api/import` and `/api/export`.
 - Log no request body for the paths listed there.
 
-Traefik's defaults were checked in CI for the address and for `X-Forwarded-Proto` only. Its body limits, timeouts and access log: not run.
+Traefik was checked in CI for the address and for `X-Forwarded-Proto` only, on its plain-HTTP entry point, from pods inside the cluster. Its body limits, timeouts and access log: not run.
 
 ## 7. Upgrade
 
@@ -366,7 +414,7 @@ What happens:
 - **The site is down while it upgrades.** The old pod stops before the new one's init container migrates, so no old server runs against a new schema (read in `deploy/chart/templates/deployment.yaml`: one replica, `Recreate`; ran it: run 46810363212, where no sample showed the old server beside the new pod). It is down for as long as the migrations take.
 - **Every personal space locks.** The new pod is a new process. People unlock again with their passphrase (see "Locking" in [`README.md`, "Limits"](README.md#limits)).
 - **A failed upgrade is an outage until you fix it.** The old pod is gone before the new init container runs. If the migration fails, no server runs at all (checked in CI: `a failed migration fails the upgrade and says nothing secret`, which sees no running `app` container).
-  - `helm upgrade --wait` exits non-zero when its timeout ends (checked in CI, the same check).
+  - `helm upgrade --wait` exits non-zero (checked in CI, the same check). In the plan's first run of it, Helm ended at its timeout with `context deadline exceeded` (ran it: run 46810363212).
   - The cause is in the init container's log, which held no password and no database URL in that check:
 
     ```sh
@@ -375,12 +423,13 @@ What happens:
 
     CI reads the same log by the pod's name (read in `deploy/chart/ci/install-test.sh`). The `deploy/aios` form was not run.
 
-  - Helm's timeout ends Helm's wait, not the pod. The pod went on retrying after Helm gave up (ran it: run 46810363212). Give `--timeout` more than your migration needs.
+  - The init container was restarted three times within Helm's 90-second wait (ran it: run 46810363212). Whether the pod goes on retrying after Helm gives up: not run. Give `--timeout` more than your migration needs.
+  - **Do not `helm rollback`.** Each migration commits by itself, so the ones before the one that failed are already in the database, which may now be newer than the old code (read in `packages/core/src/db/migrate.ts`: `apply` runs each migration in its own transaction). Fix forward, or restore the backup.
   - After the cause is fixed, delete the pod. In the check, a new pod was Ready within 60 seconds of the right Secret going back (read in `deploy/chart/ci/install-test.sh`, part of the same check).
   - Or restore the backup (section 8).
 - **Going back across a migration is a restore, not `helm rollback`.** Nothing undoes a schema change: a migration has only a forward step (read in `packages/core/src/db/migrate.ts`). And the old code reports ready on a newer schema, because `/readyz` asks only whether the database records the last migration that code knows (read in `apps/server/src/http/routes/health.ts`). So a rollback would look healthy while old code runs on a schema it was never run against. Not run.
 - **Do not use `--rollback-on-failure` on an upgrade that carries a migration**, for the same reason: it rolls back to the previous release on failure (checked here: `helm upgrade --help`). Not run.
-- A migration that is stopped part-way is safe to run again. Each migration is one transaction, and the init container exits at once on `SIGTERM` (read in `packages/core/src/db/migrate.ts` and `apps/server/src/migrate-all.ts`; checked in CI: `a pod deleted while migrating goes within 30 seconds`).
+- A migration stopped part-way is safe to run again: each migration is one transaction, and one that is recorded is skipped (read in `packages/core/src/db/migrate.ts`; not run part-way). The init container exits at once on `SIGTERM` (read in `apps/server/src/migrate-all.ts`; checked in CI: `a pod deleted while migrating goes within 30 seconds`, on a pod that was waiting for the migration lock, before any migration ran).
 
 ## 8. Backups
 
@@ -399,13 +448,44 @@ kubectl -n aios label secret aios-pepper velero.io/exclude-from-backup=true
 - An etcd snapshot holds the pepper too (section 3).
 - The same goes for `aios-app` if you want sessions and stored provider tokens kept out of that backup. What each lost secret costs is in the table of [`README.md`, "Backups"](README.md#backups).
 
-**Test a restore.** A restore on a cluster was not run. The steps that were checked are the compose stack's, in [`README.md`, "Restore"](README.md#restore). On a cluster they come to this (inferred from those steps, not run):
+### Restore
 
-1. `helm uninstall aios -n aios`. Your Secrets stay (checked in CI: `uninstall leaves the operator's Secrets`).
-2. Make a new, empty database with section 2.
-3. Load the dump as "Restore" says: drop the empty schema `auth` first, in one transaction with the load.
-4. Put back the same pepper and auth secrets, if they are gone. A database restored with another pepper loses every personal space for good.
-5. Install again (section 4). The server logs no token, because setup is in the dump.
+**Test a restore before you need one.** A restore on a cluster was not run. The steps that were checked are the compose stack's, in [`README.md`, "Restore"](README.md#restore). On a cluster they come to the steps below (inferred from those steps; not run, except where a step says otherwise).
+
+**A restore never makes a pepper. The pepper and the auth secrets come from your offline copy. A new pepper makes every restored personal space unreadable for good.**
+
+1. Get the dump, and your offline copies of `personal_key_pepper` and `auth_secrets`. Without that copy of the pepper, stop: the personal spaces in the dump cannot be opened by anyone.
+2. If the release is still there, `helm uninstall aios -n aios`. Your Secrets stay (checked in CI: `uninstall leaves the operator's Secrets`).
+3. Make a new, empty database on a new PostgreSQL server. In a new folder, run the block "Database passwords and URLs" of section 3, and only that block. Then run section 2. **Never run the pepper block on a restore.**
+4. Load the dump as "Restore" says: drop the empty schema `auth` first, in one transaction with the load.
+5. Copy your offline `auth_secrets` and `personal_key_pepper` into that folder. Copy them. Do not make them.
+6. Replace the two Secrets that hold database URLs. `aios-app` gets the new URLs and the old `auth_secrets`:
+
+   ```sh
+   kubectl -n aios delete secret aios-app aios-owner --ignore-not-found
+   kubectl -n aios create secret generic aios-app \
+     --from-file=app_database_url --from-file=auth_database_url --from-file=auth_secrets
+   kubectl -n aios create secret generic aios-owner --from-file=owner_database_url
+   ```
+
+7. Make sure `aios-pepper` is the pepper that goes with this database. If the Secret exists, compare it with your copy:
+
+   ```sh
+   kubectl -n aios get secret aios-pepper -o jsonpath='{.data.personal_key_pepper}' | base64 -d | cmp - personal_key_pepper
+   ```
+
+   It prints nothing and exits 0 when they match. The `base64 -d | cmp` part was checked here on a Secret's YAML, with a matching file and with another. The `kubectl get` was not run. If the Secret is missing, or differs, make it from your copy, after deleting the one that differs:
+
+   ```sh
+   kubectl -n aios create secret generic aios-pepper --from-file=personal_key_pepper
+   ```
+
+8. Install again (section 4). The server logs no token, because setup is in the dump.
+9. Before you tell anyone the site is back, have one person unlock their personal space. Nothing else shows a wrong pepper: the server starts and reports ready with it. An unlock that answers **Decryption failed** to the right passphrase means the pepper is not the one this database was written with. Put the right one in `aios-pepper` and restart the pod.
+
+- While a wrong pepper is in place, keep people off the site. A person who sets up a personal space then gets a key wrapped under the wrong pepper, which the right one will not open (read in `packages/core/src/keys/user-keys.ts`, `saveUserKey`; not run).
+- A wrong `auth_secrets` costs less: every session ends, and stored provider tokens are unreadable (see the table of [`README.md`, "Backups"](README.md#backups)).
+- Restoring into the same PostgreSQL server needs the database `aios` and the three roles dropped first, since section 2's statements make them. Not run.
 
 ## 9. Limits
 
@@ -476,10 +556,11 @@ Job `render` runs `deploy/chart/check.mjs`, which renders the chart with no clus
 
 **Not run.**
 
-- Any pull from the public registry: the first release has not been tagged.
+- Any pull from the public registry: the first release has not been tagged. A push to, and a pull from, your own registry, and `imagePullSecrets`.
 - Any cluster but kind, and any managed Kubernetes.
 - Any Kubernetes version but v1.37.0, and Helm 3.
-- Any controller but Traefik, and Traefik with anything but its default values on its plain-HTTP entry point.
+- Any controller but Traefik, and Traefik with any values but CI's, or on any entry point but its plain-HTTP one.
+- A client from outside the cluster: through a node port, a load balancer, or any Service with an `externalTrafficPolicy`. Every client in CI was a pod.
 - A real TLS certificate, a TLS entry point, cert-manager, and a redirect from HTTP.
 - The Gateway API.
 - `linux/arm64` on a cluster.
@@ -487,6 +568,7 @@ Job `render` runs `deploy/chart/check.mjs`, which renders the chart with no clus
 - A network that does not enforce NetworkPolicy.
 - Argo CD and Flux.
 - Finishing setup on a cluster, by token or from `secrets.bootstrap`. Single sign-on and mail on a cluster.
-- A backup and a restore on a cluster, Velero, and an etcd snapshot.
+- A backup and a restore on a cluster, Velero, and an etcd snapshot. A server started on a cluster with a wrong pepper.
+- `kubectl port-forward` against the network policy, and an ephemeral container.
 - A managed PostgreSQL, CloudNativePG, and TLS to the database.
 - A real upgrade between two released versions: CI upgrades a release to itself with a changed annotation.
