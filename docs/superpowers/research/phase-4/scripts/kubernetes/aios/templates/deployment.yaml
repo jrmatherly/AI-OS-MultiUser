@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: aios}
+spec:
+  replicas: 1
+  # Unlock keys live in one process: never two pods, not even during an upgrade.
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: aios}}
+  template:
+    metadata: {labels: {app: aios}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {fsGroup: 1000}
+      {{- if eq .Values.migration.mode "init" }}
+      initContainers:
+        - name: migrate
+          image: {{ .Values.image }}
+          command: [node, dist/migrate-all.js]
+          {{- include "aios.sc" . | nindent 10 }}
+          env:
+            {{- include "aios.env" . | nindent 12 }}
+            - {name: MIGRATE_DATABASE_URL_FILE, value: /run/secrets/owner/owner_database_url}
+          volumeMounts:
+            - {name: app-secrets, mountPath: /run/secrets/aios, readOnly: true}
+            - {name: owner-secret, mountPath: /run/secrets/owner, readOnly: true}
+      {{- end }}
+      containers:
+        - name: app
+          image: {{ .Values.image }}
+          {{- include "aios.sc" . | nindent 10 }}
+          ports: [{name: http, containerPort: 8787}]
+          env:
+            {{- include "aios.env" . | nindent 12 }}
+          startupProbe: {httpGet: {path: /startupz, port: http}, periodSeconds: 2, failureThreshold: 60}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 3}
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5, timeoutSeconds: 6}
+          volumeMounts:
+            - {name: app-secrets, mountPath: /run/secrets/aios, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: app-secrets
+          secret: {secretName: {{ .Values.secrets.app }}, defaultMode: 0440}
+        {{- if eq .Values.migration.mode "init" }}
+        - name: owner-secret
+          secret: {secretName: {{ .Values.secrets.owner }}, defaultMode: 0440}
+        {{- end }}
+        - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}

@@ -1,0 +1,14 @@
+{
+  "name": "p4-identity-scratch",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@better-auth/sso": "1.7.29",
+    "@better-auth/scim": "1.7.29",
+    "@better-auth/passkey": "1.7.29",
+    "@electric-sql/pglite": "0.6.0",
+    "better-auth": "1.7.29",
+    "jose": "*",
+    "kysely": "0.29.9"
+  }
+}

@@ -1,0 +1,14 @@
+image: localhost/aios:latest
+publicUrl: https://aios.example.test
+migration:
+  mode: init   # init | hook
+secrets:
+  app: aios-app          # app_database_url auth_database_url auth_secrets personal_key_pepper
+  owner: aios-owner      # owner_database_url, only for migration
+generatePepper: false
+ingress:
+  className: ""
+  host: aios.example.test
+  tlsSecret: aios-tls
+pdb:
+  enabled: false

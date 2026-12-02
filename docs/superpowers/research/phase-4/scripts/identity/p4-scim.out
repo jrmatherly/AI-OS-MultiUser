@@ -1,0 +1,462 @@
+
+## tables created
+ [
+ "user",
+ "session",
+ "account",
+ "verification",
+ "organization",
+ "team",
+ "teamMember",
+ "member",
+ "invitation",
+ "ssoProvider",
+ "scimManagedConnection",
+ "scimManagedCredential",
+ "scimManagedConnectionEvent",
+ "scimConnectionBinding",
+ "scimIdentityTombstone",
+ "scimSubject",
+ "scimUser",
+ "scimProjectionGrant",
+ "scimGroup",
+ "scimGroupMember",
+ "passkey"
+]
+
+## passkey columns
+ [
+ "id:text",
+ "name:text",
+ "publicKey:text",
+ "userId:text",
+ "credentialID:text",
+ "counter:integer",
+ "deviceType:text",
+ "backedUp:boolean",
+ "transports:text",
+ "createdAt:timestamp with time zone",
+ "aaguid:text"
+]
+
+## ssoProvider columns
+ [
+ "id",
+ "issuer",
+ "oidcConfig",
+ "samlConfig",
+ "userId",
+ "providerId",
+ "organizationId",
+ "domain"
+]
+
+## SCIM no token
+ {
+ "status": 401,
+ "json": {
+  "schemas": [
+   "urn:ietf:params:scim:api:messages:2.0:Error"
+  ],
+  "status": "401",
+  "detail": "SCIM bearer token is required"
+ }
+}
+
+## SCIM ServiceProviderConfig
+ {
+ "schemas": [
+  "urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"
+ ],
+ "patch": {
+  "supported": true
+ },
+ "bulk": {
+  "supported": false,
+  "maxOperations": 0,
+  "maxPayloadSize": 0
+ },
+ "filter": {
+  "supported": true,
+  "maxResults": 100
+ },
+ "changePassword": {
+  "supported": false
+ },
+ "sort": {
+  "supported": false
+ },
+ "etag": {
+  "supported": false
+ },
+ "authenticationSchemes": [
+  {
+   "name": "OAuth Bearer Token",
+   "description": "Authentication using a bearer token in the Authorization header.",
+   "specUri": "https://www.rfc-editor.org/info/rfc6750",
+   "type": "oauthbearertoken",
+   "primary": true
+  }
+ ],
+ "meta": {
+  "resourceType": "ServiceProviderConfig",
+  "location": "http://localhost:3000/api/auth/scim/v2/ServiceProviderConfig"
+ }
+}
+
+## 1. SCIM create
+ {
+ "status": 201,
+ "id": "NehzuxRfmrWDWsjYG2ITHvZgwDaDhTAd",
+ "active": true,
+ "events": [
+  {
+   "type": "projection.reconcileUser",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt",
+   "active": true,
+   "grants": []
+  },
+  {
+   "type": "identity.reconcileUser",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt",
+   "active": true,
+   "sources": 1
+  },
+  {
+   "type": "user.create.after",
+   "email": "carol@example.com",
+   "path": "/scim/v2/Users"
+  }
+ ]
+}
+
+## 1. after create
+ {
+ "user": {
+  "email": "carol@example.com",
+  "banned": false,
+  "emailVerified": false
+ },
+ "sessions": 0,
+ "members": [],
+ "accounts": [],
+ "scimUsers": [
+  {
+   "active": true,
+   "externalId": "ext-carol"
+  }
+ ],
+ "tombstones": 0
+}
+
+## 2. member with two sessions
+ {
+ "user": {
+  "email": "carol@example.com",
+  "banned": false,
+  "emailVerified": false
+ },
+ "sessions": 2,
+ "members": [
+  "member"
+ ],
+ "accounts": [
+  "credential"
+ ],
+ "scimUsers": [
+  {
+   "active": true,
+   "externalId": "ext-carol"
+  }
+ ],
+ "tombstones": 0
+}
+
+## 3. PATCH active=False (Entra shape)
+ {
+ "status": 200,
+ "active": false,
+ "events": [
+  {
+   "type": "projection.reconcileUser",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt",
+   "active": false,
+   "grants": []
+  },
+  {
+   "type": "identity.reconcileUser",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt",
+   "active": false,
+   "sources": 1
+  },
+  {
+   "type": "session.delete.after",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt"
+  },
+  {
+   "type": "session.delete.after",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt"
+  }
+ ]
+}
+
+## 3. after deactivate
+ {
+ "user": {
+  "email": "carol@example.com",
+  "banned": false,
+  "emailVerified": false
+ },
+ "sessions": 0,
+ "members": [
+  "member"
+ ],
+ "accounts": [
+  "credential"
+ ],
+ "scimUsers": [
+  {
+   "active": false,
+   "externalId": "ext-carol"
+  }
+ ],
+ "tombstones": 0
+}
+
+## 3. old cookie getSession (cookie cache off)
+ null
+
+## 3. password sign-in after deactivate
+ carol@example.com
+
+## 3b. PATCH {active:true} no path (Okta shape)
+ {
+ "status": 200,
+ "active": true
+}
+
+## 3c. PUT active=false, content-type application/json
+ {
+ "status": 200,
+ "active": false
+}
+
+## 4. reconcileUser throws
+ {
+ "status": 500,
+ "detail": "SCIM identity reconciliation failed",
+ "scimActiveAfter": [
+  {
+   "active": true,
+   "externalId": "ext-carol"
+  }
+ ]
+}
+
+## 5. group create
+ {
+ "status": 201,
+ "id": "cMvaiCgFbeR0MU9ehxw4cAu5S8HNH8JH",
+ "members": [
+  {
+   "value": "NehzuxRfmrWDWsjYG2ITHvZgwDaDhTAd",
+   "$ref": "http://localhost:3000/api/auth/scim/v2/Users/NehzuxRfmrWDWsjYG2ITHvZgwDaDhTAd",
+   "display": "Carol Jones",
+   "type": "User"
+  }
+ ],
+ "events": [
+  {
+   "type": "projection.reconcileUser",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt",
+   "active": true,
+   "grants": [
+    "team:Engineering"
+   ]
+  }
+ ]
+}
+
+## 5. group PATCH remove member
+ {
+ "status": 200,
+ "events": [
+  {
+   "type": "projection.reconcileUser",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt",
+   "active": true,
+   "grants": []
+  }
+ ]
+}
+
+## 5. filter userName eq
+ 1
+
+## 5. filter externalId eq
+ 1
+
+## 6. DELETE
+ {
+ "status": 204,
+ "events": [
+  {
+   "type": "projection.reconcileUser",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt",
+   "active": false,
+   "grants": []
+  },
+  {
+   "type": "identity.reconcileUser",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt",
+   "active": false,
+   "sources": 0
+  },
+  {
+   "type": "session.delete.after",
+   "userId": "wNFT5VatCEvx6iyQlIClipJiBWIebQKt"
+  }
+ ]
+}
+
+## 6. after delete
+ {
+ "user": {
+  "email": "carol@example.com",
+  "banned": false,
+  "emailVerified": false
+ },
+ "sessions": 0,
+ "members": [
+  "member"
+ ],
+ "accounts": [
+  "credential"
+ ],
+ "scimUsers": [],
+ "tombstones": 1
+}
+
+## 6. GET after delete
+ 404
+
+## 7. re-create same externalId
+ {
+ "status": 201,
+ "sameUser": true,
+ "newScimId": true
+}
+
+## 7. create with an existing user's email, no resolveUser link
+ {
+ "status": 409,
+ "detail": "A Better Auth User already uses this email",
+ "scimType": "uniqueness"
+}
+
+## 8. managed connection create
+ {
+ "connectionId": "ba_scim_connection_zGMri9w0tUAkHeC3YE8YgeKoAgn-9R6k",
+ "credentialId": "ba_scim_credential_7RGFtjW-1IyrifXviMsI7HjnojE4IKkb",
+ "tokenShape": "<51>.<48>",
+ "expiresAt": "2026-12-03T02:18:08.045Z"
+}
+
+## 8. stored credential row
+ [
+ {
+  "id": "78bdvxm6tWjjDFmFgOZ3RUUAdk0SEeLB",
+  "connectionRecordId": "YC9yw3KH8K6ioZeIfSKm2iYiPGjPaCB1",
+  "credentialId": "ba_scim_credential_7RGFtjW-1IyrifXviMsI7HjnojE4IKkb",
+  "tokenDigest": "<digest 43 chars, token inside: false>",
+  "hashVersion": "v1",
+  "activeSlotKey": "YC9yw3KH8K6ioZeIfSKm2iYiPGjPaCB1:active:0",
+  "status": "active",
+  "serializedScopes": "[\"scim.users.read\",\"scim.users.write\"]",
+  "expiresAt": "2026-12-03T02:18:08.045Z",
+  "createdAt": "2026-12-02T02:18:08.045Z",
+  "createdBy": "yi2vSLMPd6MulwDBlnJiIegSdECgTCPz",
+  "lastUsedAt": null,
+  "revokedAt": null,
+  "revokedBy": null,
+  "decommissionedAt": null
+ }
+]
+
+## 8. managed token works
+ 200
+
+## 8. managed token on Groups (no groups scope)
+ 403
+
+## 8. revoke
+ [
+ "revoked"
+]
+
+## 8. revoked token
+ 401
+
+## 8. is there an HTTP route for it
+ 404
+
+## 9. listSSOProviders (deploy-time only)
+ {
+ "providers": []
+}
+
+## 9. getSSOProvider corp -> ERROR
+ NOT_FOUND 404  Provider not found
+
+## 9. updateSSOProvider corp -> ERROR
+ NOT_FOUND 404  Provider not found
+
+## 9. deleteSSOProvider corp -> ERROR
+ NOT_FOUND 404  Provider not found
+
+## 9. register runtime provider with a deploy-time id -> ERROR
+ UNPROCESSABLE_ENTITY 422  This providerId is reserved and cannot be used for an SSO provider
+
+## 9. register runtime SAML provider
+ {
+ "providerId": "runtime-saml",
+ "keys": [
+  "issuer",
+  "oidcConfig",
+  "samlConfig",
+  "userId",
+  "providerId",
+  "organizationId",
+  "domain",
+  "id",
+  "redirectURI"
+ ]
+}
+
+## 9. stored row
+ [
+ {
+  "providerId": "runtime-saml",
+  "userId": "yi2vSLMPd6MulwDBlnJiIegSdECgTCPz",
+  "organizationId": "J3nQGaziNDxpic1HqPuqc86E2XUDaxKF",
+  "domain": "example.net",
+  "saml": "{\"issuer\":\"http://localhost:3000/saml/runtime-saml\",\"entryPoint\":\"https://idp.example.net/sso\",\"cert\":\"-----BEGIN CERTIF"
+ }
+]
+
+## 9. update runtime provider
+ example.org
+
+## 9. member registers a provider -> ERROR
+ FORBIDDEN 403  SSO provider registration is disabled
+
+## 9. member updates the runtime provider -> ERROR
+ FORBIDDEN 403  You don't have access to this provider
+
+## 9. member lists providers
+ 0
+
+## 9. delete runtime provider
+ {
+ "success": true
+}

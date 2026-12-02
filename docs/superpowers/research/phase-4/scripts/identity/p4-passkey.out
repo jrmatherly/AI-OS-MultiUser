@@ -1,0 +1,91 @@
+
+## register options
+ {
+ "status": 200,
+ "rp": {
+  "name": "AIOS",
+  "id": "aios.example.test"
+ },
+ "residentKey": "preferred",
+ "userVerification": "preferred",
+ "attestation": "none",
+ "challengeCookie": true
+}
+
+## register
+ {
+ "status": 200,
+ "body": {
+  "deviceType": "singleDevice",
+  "backedUp": false
+ }
+}
+
+## register options without a session
+ 401
+
+## sign in, origin = public URL
+ {
+ "status": 200,
+ "user": "pat@example.org",
+ "sessionCookie": true,
+ "rpId": "aios.example.test"
+}
+
+## session.create hook saw path
+ [
+ "/passkey/verify-authentication"
+]
+2026-12-02T02:19:41.619Z ERROR [Better Auth]: Invalid origin
+
+## sign in, origin = app://aios (untrusted)
+ {
+ "status": 403,
+ "code": "INVALID_ORIGIN",
+ "sessionCookie": false,
+ "rpId": "aios.example.test"
+}
+2026-12-02T02:19:41.620Z ERROR [Better Auth]: Invalid origin
+
+## sign in, origin = https://evil.example.test
+ {
+ "status": 403,
+ "code": "INVALID_ORIGIN",
+ "sessionCookie": false,
+ "rpId": "aios.example.test"
+}
+
+## sign in, origin = app://aios, listed in trustedOrigins
+ {
+ "status": 200,
+ "user": "pat@example.org",
+ "sessionCookie": true,
+ "rpId": "aios.example.test"
+}
+
+## sign in after ban
+ {
+ "status": 403,
+ "code": "BANNED_USER",
+ "sessionCookie": false,
+ "rpId": "aios.example.test"
+}
+
+## passkey rows
+ [
+ {
+  "name": "software key",
+  "deviceType": "singleDevice",
+  "backedUp": false,
+  "counter": 5,
+  "transports": "internal",
+  "aaguid": "00000000-0000-0000-0000-000000000000"
+ }
+]
+
+## passkey foreign key
+ [
+ {
+  "confdeltype": "c"
+ }
+]

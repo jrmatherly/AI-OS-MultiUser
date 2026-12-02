@@ -1,0 +1,184 @@
+Construct identity  provider - missing endpoint of SingleLogoutService
+
+## SP metadata (strict)
+ <EntityDescriptor entityID="http://localhost:3000/sp/saml-strict" xmlns="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:assertion="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</NameIDFormat><AssertionConsumerService index="0" Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="http://localhost:3000/api/auth/sso/saml2/sp/acs/saml-strict"></AssertionConsumerService></SPSSODescriptor></EntityDescriptor>
+
+## a. AuthnRequest
+ {
+ "id": "_508fb723-832b-4f58-88ab-4374e5ea29e5",
+ "signed": false,
+ "xml": "<samlp:AuthnRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_508fb723-832b-4f58-88ab-4374e5ea29e5\" Version=\"2.0\" IssueInstant=\"2026-12-02T02:19:03.442Z\" Destination=\"https://idp.example.test/sso\" ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\" AssertionConsumerServiceURL=\"http://localhost:3000/api/auth/sso/saml2/sp/"
+}
+
+## a. response signatures
+ {
+ "count": 3,
+ "assertionSigned": true
+}
+
+## a. valid response
+ {
+ "status": 302,
+ "location": "/app",
+ "sessionCookie": true
+}
+
+## a. resolveUser input
+ {
+ "protocol": "saml",
+ "providerId": "saml-strict",
+ "accountKey": {
+  "issuer": "https://idp.example.test/entity",
+  "accountId": "alice@example.com"
+ },
+ "providerUser": {
+  "email": "alice@example.com",
+  "name": "alice@example.com",
+  "emailVerified": false
+ },
+ "providerAttributes": {},
+ "providerReference": {
+  "providerId": "saml-strict",
+  "source": {
+   "type": "configured"
+  },
+  "authenticationConfigurationFingerprint": "WUIeOYiBsFZMqFmkAbY-Zzr3purHJXW88YNIZ9OUUh0"
+ }
+}
+
+## a. provisionUser calls
+ [
+ {
+  "email": "alice@example.com",
+  "providerId": "saml-strict"
+ }
+]
+
+## a. users and accounts
+ [
+ {
+  "email": "alice@example.com",
+  "emailVerified": false,
+  "providerId": "saml-strict",
+  "accountId": "alice@example.com"
+ }
+]
+   [ba error] Failed to parse relay state State mismatch: verification not found
+   [ba error] SAML InResponseTo validation failed: unknown or expired request ID {"inResponseTo":"_508fb723-832b-4f58-88ab-4374e5ea29e5","providerId":"saml-strict"}
+
+## b. replay of the same response
+ {
+ "status": 302,
+ "location": "/app?error=invalid_saml_response&error_description=Unknown%20or%20expired%20request%20ID",
+ "sessionCookie": false
+}
+   [ba error] SAML response validation failed 
+
+## c. unsigned response (strict)
+ {
+ "status": 302,
+ "location": "http://localhost:3000/api/auth/error?error=saml_error&error_description=Invalid+SAML+response",
+ "sessionCookie": false
+}
+   [ba error] SAML response validation failed 
+
+## c. unsigned response (wantAssertionsSigned false)
+ {
+ "status": 302,
+ "location": "http://localhost:3000/api/auth/error?error=saml_error&error_description=Invalid+SAML+response",
+ "sessionCookie": false
+}
+Construct identity  provider - missing endpoint of SingleLogoutService
+   [ba error] SAML response validation failed 
+
+## d. signed with a different key
+ {
+ "status": 302,
+ "location": "http://localhost:3000/api/auth/error?error=saml_error&error_description=Invalid+SAML+response",
+ "sessionCookie": false
+}
+
+## e. comment injection
+ {
+ "status": 302,
+ "location": "/app",
+ "sessionCookie": true
+}
+
+## e. email the server saw
+ mallory@example.com.evil.test
+   [ba error] SAML response validation failed 
+
+## f. NameID changed after signing
+ {
+ "status": 302,
+ "location": "http://localhost:3000/api/auth/error?error=saml_error&error_description=Invalid+SAML+response",
+ "sessionCookie": false
+}
+
+## g. forged assertion beside the signed one
+ {
+ "status": 302,
+ "location": "http://localhost:3000/api/auth/error?error=saml_multiple_assertions&error_description=SAML+response+contains+2+assertions%2C+expected+exactly+1",
+ "sessionCookie": false
+}
+   [ba error] SAML IdP-initiated SSO rejected: InResponseTo missing and allowIdpInitiated is false {"providerId":"saml-strict"}
+
+## h. IdP-initiated response
+ {
+ "status": 302,
+ "location": "/app?error=unsolicited_response&error_description=IdP-initiated%20SSO%20not%20allowed",
+ "sessionCookie": false
+}
+   [ba error] SAML response validation failed 
+
+## i. strict response posted to loose ACS
+ {
+ "status": 302,
+ "location": "http://localhost:3000/api/auth/error?error=saml_error&error_description=Invalid+SAML+response",
+ "sessionCookie": false
+}
+
+## j. loose provider response signatures
+ 1
+
+## j. loose provider accepted
+ {
+ "status": 302,
+ "location": "/app",
+ "sessionCookie": true
+}
+
+## final users and accounts
+ [
+ {
+  "email": "alice@example.com",
+  "emailVerified": false,
+  "providerId": "saml-strict",
+  "accountId": "alice@example.com"
+ },
+ {
+  "email": "mallory@example.com.evil.test",
+  "emailVerified": false,
+  "providerId": "saml-strict",
+  "accountId": "mallory@example.com.evil.test"
+ },
+ {
+  "email": "gina@example.com",
+  "emailVerified": false,
+  "providerId": "saml-loose",
+  "accountId": "gina@example.com"
+ }
+]
+
+## verification rows by kind
+ [
+ {
+  "kind": "saml-authn-request",
+  "n": 6
+ },
+ {
+  "kind": "saml-used-assertion",
+  "n": 3
+ }
+]

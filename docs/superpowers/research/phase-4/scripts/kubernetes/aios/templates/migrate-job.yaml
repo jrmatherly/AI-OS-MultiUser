@@ -1,0 +1,30 @@
+{{- if eq .Values.migration.mode "hook" }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aios-migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: migrate
+          image: {{ .Values.image }}
+          command: [node, dist/migrate-all.js]
+          {{- include "aios.sc" . | nindent 10 }}
+          env:
+            {{- include "aios.env" . | nindent 12 }}
+            - {name: MIGRATE_DATABASE_URL_FILE, value: /run/secrets/owner/owner_database_url}
+          volumeMounts:
+            - {name: app-secrets, mountPath: /run/secrets/aios, readOnly: true}
+            - {name: owner-secret, mountPath: /run/secrets/owner, readOnly: true}
+      volumes:
+        - {name: app-secrets, secret: {secretName: {{ .Values.secrets.app }}}}
+        - {name: owner-secret, secret: {secretName: {{ .Values.secrets.owner }}}}
+{{- end }}

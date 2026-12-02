@@ -440,6 +440,38 @@ On the signed 0.1.2 in a clean macOS 27.2.1 virtual machine, by the owner. The s
 
 Not run: single sign-on from the app through Keycloak (the plan's Step 8), by the owner's decision.
 
+## Phase 4 research (2026-12-01)
+
+Four researchers each covered one part of the phase and wrote one file. Each file marks every finding with the status words above, lists what the plan must decide, what is the owner's to choose, the spikes to schedule and what was not checked. The scripts they ran are kept in `phase-4/scripts/`, without dependencies, lock files or private keys.
+
+| Part | File | Model |
+|---|---|---|
+| Identity: SAML, SCIM, providers in the UI, passkey sign-in, providers to test | `phase-4/identity.md` | Fable |
+| Kubernetes: the chart, the migration, the database, replicas, proving an install | `phase-4/kubernetes.md` | Opus |
+| Recovery: escrow designs, changing the mode, departed members | `phase-4/recovery.md` | Fable |
+| Vault: where the cryptography runs, a second device, search, what the server refuses | `phase-4/vault.md` | Fable |
+
+A researcher's finding is a lead. The controller checked these itself, and nothing else in the four files:
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| In connect mode the notes window runs pages the organization's server serves: the window loads `app://aios/personal` and the handler forwards each request to the server's origin | `apps/desktop/src/main.ts` (`loadURL`), `apps/desktop/src/transport/forward.ts:46` | Checked at source |
+| No code reads the `tier` column. It is written as `"standard"` in one place and constrained by the migration | `grep` over `packages/core/src` and `apps/server/src` | Checked at source |
+| A person cannot read audit rows about themselves: the read policy admits owners, administrators and members of the row's team | `packages/core/src/db/migrations/0004_audit_log.ts:23-26` | Checked at source |
+| There is no settings table | `grep` over the migrations | Checked at source |
+| The server reads the client's address from the one header named by `CLIENT_IP_HEADER` (default `x-real-ip`) and does not set Better Auth's `trustedProxies`. `TRUSTED_PROXIES` belongs to the bundled Caddy proxy | `apps/server/src/auth/auth.ts:412`, `packages/core/src/config/config.ts:60`, `deploy/Caddyfile:8` | Checked at source |
+| `resolveUser` answers `UNKNOWN_PROVIDER` and `ACCOUNT_EXISTS` at the lines the identity file names | `apps/server/src/auth/sso-rules.ts:115`, `:170`. Not checked: that every SAML sign-in reaches the first | Checked at source, in part |
+| Only an owner may act on an owner or an administrator | `apps/server/src/auth/access.ts:33-41` | Checked at source |
+| A key passed between two devices by key agreement wraps to 40 bytes, and the comparison code changes when the relay swaps a key | `phase-4/scripts/vault/enrol.mjs`, Node 24.22.3 | Ran it |
+| 50,000 notes of 2,000 characters open in about 1 s and scan in about 15 ms in memory | `phase-4/scripts/vault/search.mjs` | Ran it. The researcher's 10,000-note figure was not run again |
+| Two of three custodians release shares and only the recipient rebuilds the key; a custodian hands a share to a successor alone | `phase-4/scripts/recovery/flow.mjs` | Ran it |
+| `shamir-secret-sharing` is at 0.0.4, last published 2025-01-10 | `npm view` | Ran it. Its audits are as its README states them; no report was read |
+| A SCIM deactivate leaves no session, and our deletes inside `reconcileUser` commit with it; a query on the database's own handle inside that callback gets no answer on PGlite | `phase-4/scripts/identity/p4-scim-revoke.mjs`, with the scratch install of 1.7.29 | Ran it |
+
+Not checked by the controller: every Helm rendering, the CloudNativePG versions, that ingress-nginx is retired, the SAML attack tests, the passkey test in Electron, and all prior art read from vendors' pages.
+
+One correction to what the researchers were told: the server does not take `TRUSTED_PROXIES`, the bundled proxy does. The Kubernetes researcher found it.
+
 ## Database
 
 | Finding | Status |

@@ -3,7 +3,7 @@
 **Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Sign-in and membership", "Personal-space encryption" and "Deployment".
-**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Better Auth" and "Encrypting the personal space".
+**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Better Auth" and "Encrypting the personal space". The research for this phase, done on 2026-12-01, is under "Phase 4 research" in the same file and in `docs/superpowers/research/phase-4/`. It answers the list under "To research before planning" and leaves choices for the owner.
 **Depends on:** Phase 1. The vault also needs phase 3, because its guarantee holds only in the signed desktop app.
 
 ## Goal
