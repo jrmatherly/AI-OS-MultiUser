@@ -10,5 +10,5 @@ allowBuilds:
   electron-winstaller: false
 
 overrides:
-  # electron-builder 26.18.0 and node-gyp ask for tar ^7.5.7, and every fix for the open advisories is in 8.x. Remove when electron-builder asks for 8 itself.
+  # electron-builder 26.18.0 and node-gyp 12.4.0 ask for tar 7, and every fix for the open advisories is in 8.x. Remove when both ask for 8.
   tar: 8.0.4
