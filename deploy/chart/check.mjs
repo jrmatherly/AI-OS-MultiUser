@@ -30,6 +30,7 @@ const minimal = [
   "secrets.app=aios-app",
   "secrets.pepper=aios-pepper",
   "secrets.owner=aios-owner",
+  "networkPolicy.ingressNamespace=traefik",
 ];
 const everySecret = [
   ...minimal,
@@ -74,6 +75,39 @@ function containers(sets) {
   assert.ok(app, "a container named app");
   return { migrate, app, volumes: spec.volumes };
 }
+
+/** The one resource of this kind, or none when `none` is true. */
+function only(sets, kind) {
+  const found = docs(sets).filter((d) => d.kind === kind);
+  assert.equal(found.length, 1, `one ${kind}`);
+  return found[0];
+}
+const none = (sets, kind) =>
+  assert.deepEqual(
+    docs(sets).filter((d) => d.kind === kind),
+    [],
+    `no ${kind}`,
+  );
+const without = (sets, key) => sets.filter((s) => !s.startsWith(`${key}=`));
+
+// Each render that succeeds in the checks below; kubeconform validates them all.
+const proxies = "clientAddress.trustedProxies={10.42.0.0/16,192.0.2.7}";
+const rawPeer = [
+  ...without(minimal, "networkPolicy.ingressNamespace"),
+  "networkPolicy.from[0].ipBlock.cidr=192.0.2.0/24",
+];
+const succeeding = [
+  minimal,
+  everySecret,
+  [...minimal, "ingress.tlsSecretName=aios-tls"],
+  [...minimal, "ingress.enabled=false"],
+  [...minimal, "publicUrl=http://localhost:8080"],
+  [...minimal, "publicUrl=https://aios.example.com:8443"],
+  [...minimal, "publicUrl=https://192.0.2.10", "ingress.enabled=false"],
+  [...minimal, proxies],
+  rawPeer,
+  [...minimal, "networkPolicy.enabled=false"],
+];
 
 const envNames = (c) => (c.env ?? []).map((e) => e.name);
 const envValue = (c, name) => c.env.find((e) => e.name === name)?.value;
@@ -121,7 +155,7 @@ const checks = {
   },
 
   "kubeconform -strict passes"() {
-    for (const sets of [minimal, everySecret]) {
+    for (const sets of succeeding) {
       const r = run(
         "kubeconform",
         ["-strict", "-summary", "-kubernetes-version", "1.35.0", "-"],
@@ -164,6 +198,12 @@ const checks = {
     for (const c of [migrate, app]) {
       assert.equal(envValue(c, "PERSONAL_IDLE_SECONDS"), "600");
     }
+    const ingress = only(
+      [...minimal, "ingress.annotations.a=b", "ingress.className=example"],
+      "Ingress",
+    );
+    assert.deepEqual(ingress.metadata.annotations, { a: "b" });
+    assert.equal(ingress.spec.ingressClassName, "example");
   },
 
   "the package holds no test file"() {
@@ -289,6 +329,7 @@ const checks = {
     const { migrate, app, volumes } = containers([
       "publicUrl=https://aios.example.com",
       ...["app", "pepper", "owner", "oidc"].map((s) => `secrets.${s}=aios`),
+      "networkPolicy.ingressNamespace=traefik",
     ]);
     assert.ok(
       !secretFiles(app, volumes).includes("owner_database_url"),
@@ -395,6 +436,141 @@ const checks = {
       assert.equal(migrate.image, image);
       assert.equal(app.image, image);
     }
+  },
+
+  "the Ingress serves the host in publicUrl"() {
+    const { spec } = only(minimal, "Ingress");
+    const service = only(minimal, "Service");
+    assert.equal(spec.rules.length, 1, "one rule");
+    assert.equal(spec.rules[0].host, "aios.example.com");
+    assert.deepEqual(spec.rules[0].http.paths, [
+      {
+        path: "/",
+        pathType: "Prefix",
+        backend: {
+          service: { name: service.metadata.name, port: { name: "http" } },
+        },
+      },
+    ]);
+    assert.ok(
+      service.spec.ports.some((p) => p.name === "http"),
+      "the Service has a port named http",
+    );
+  },
+
+  "TLS names the given Secret"() {
+    const { spec } = only(
+      [...minimal, "ingress.tlsSecretName=aios-tls"],
+      "Ingress",
+    );
+    assert.deepEqual(spec.tls, [
+      { hosts: ["aios.example.com"], secretName: "aios-tls" },
+    ]);
+    assert.ok(!("tls" in only(minimal, "Ingress").spec), "no tls key");
+  },
+
+  "no Ingress when it is turned off"() {
+    none([...minimal, "ingress.enabled=false"], "Ingress");
+  },
+
+  "an http publicUrl is refused off localhost"() {
+    failed(
+      [...minimal, "publicUrl=http://aios.example.com"],
+      "publicUrl must be https",
+    );
+    const { spec } = only(
+      [...minimal, "publicUrl=http://localhost:8080"],
+      "Ingress",
+    );
+    assert.equal(spec.rules[0].host, "localhost");
+  },
+
+  "the Ingress host carries no port"() {
+    const { spec } = only(
+      [...minimal, "publicUrl=https://aios.example.com:8443"],
+      "Ingress",
+    );
+    assert.equal(spec.rules[0].host, "aios.example.com");
+  },
+
+  "an address as host is refused with an Ingress"() {
+    failed(
+      [...minimal, "publicUrl=https://192.0.2.10"],
+      "an Ingress host must be a name",
+    );
+    none(
+      [...minimal, "publicUrl=https://192.0.2.10", "ingress.enabled=false"],
+      "Ingress",
+    );
+  },
+
+  "no trusted proxy is the default"() {
+    const { migrate, app } = containers(minimal);
+    for (const c of [migrate, app]) {
+      assert.ok(
+        !envNames(c).includes("CLIENT_IP_TRUSTED_PROXIES"),
+        `${c.name} CLIENT_IP_TRUSTED_PROXIES`,
+      );
+    }
+  },
+
+  "a trusted proxy that is not a range is refused"() {
+    failed(
+      [...minimal, "clientAddress.trustedProxies={example.com}"],
+      "trustedProxies",
+    );
+  },
+
+  "the app is told where its proxies are"() {
+    const { migrate, app } = containers([...minimal, proxies]);
+    assert.equal(envValue(app, "CLIENT_IP_HEADER"), "x-forwarded-for");
+    assert.equal(
+      envValue(app, "CLIENT_IP_TRUSTED_PROXIES"),
+      "10.42.0.0/16,192.0.2.7",
+    );
+    assert.deepEqual(
+      envNames(migrate).filter((n) => n.startsWith("CLIENT_IP_")),
+      [],
+    );
+  },
+
+  "only the ingress namespace reaches the app"() {
+    const policy = only(minimal, "NetworkPolicy");
+    const deployment = only(minimal, "Deployment");
+    assert.deepEqual(
+      policy.spec.podSelector.matchLabels,
+      deployment.spec.selector.matchLabels,
+    );
+    assert.deepEqual(policy.spec.policyTypes, ["Ingress"]);
+    assert.ok(!("egress" in policy.spec), "no egress rule");
+    assert.deepEqual(policy.spec.ingress, [
+      {
+        from: [
+          {
+            namespaceSelector: {
+              matchLabels: { "kubernetes.io/metadata.name": "traefik" },
+            },
+          },
+        ],
+        ports: [{ protocol: "TCP", port: 8787 }],
+      },
+    ]);
+  },
+
+  "raw peers replace the namespace"() {
+    const { spec } = only(rawPeer, "NetworkPolicy");
+    assert.equal(spec.ingress.length, 1, "one ingress rule");
+    assert.deepEqual(spec.ingress[0].from, [
+      { ipBlock: { cidr: "192.0.2.0/24" } },
+    ]);
+  },
+
+  "a policy with no source is refused"() {
+    failed(
+      without(minimal, "networkPolicy.ingressNamespace"),
+      "networkPolicy.ingressNamespace or networkPolicy.from.*networkPolicy.enabled=false",
+    );
+    none([...minimal, "networkPolicy.enabled=false"], "NetworkPolicy");
   },
 
   "the chart's version is the server's"() {

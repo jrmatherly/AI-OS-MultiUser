@@ -27,13 +27,24 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 {{- end -}}
 
+{{/* publicUrl, refused unless https or http on a local host: the server's isSecureUrl rule, so the mistake fails here and not at start. */}}
+{{- define "aios.publicUrl" -}}
+{{- $url := required "publicUrl is required" .Values.publicUrl -}}
+{{- $u := urlParse $url -}}
+{{- $local := and (eq $u.scheme "http") (has $u.hostname (list "localhost" "127.0.0.1" "::1")) -}}
+{{- if not (or (eq $u.scheme "https") $local) -}}
+{{- fail (printf "publicUrl must be https unless its host is localhost, 127.0.0.1 or [::1]: %s" $url) -}}
+{{- end -}}
+{{- $url -}}
+{{- end -}}
+
 {{/*
 What both containers get. The migration checks the same settings as the server,
 so a setting given to one container alone would fail the other.
 */}}
 {{- define "aios.env.shared" -}}
 - name: PUBLIC_URL
-  value: {{ required "publicUrl is required" .Values.publicUrl | quote }}
+  value: {{ include "aios.publicUrl" . | quote }}
 - name: DATABASE_URL_FILE
   value: /run/secrets/app/app_database_url
 - name: AUTH_DATABASE_URL_FILE

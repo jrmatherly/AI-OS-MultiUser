@@ -96,6 +96,12 @@ spec:
             {{- include "aios.env.shared" . | nindent 12 }}
             - name: PERSONAL_KEY_PEPPER_FILE
               value: /run/secrets/pepper/personal_key_pepper
+            - name: CLIENT_IP_HEADER
+              value: {{ .Values.clientAddress.header | quote }}
+            {{- with .Values.clientAddress.trustedProxies }}
+            - name: CLIENT_IP_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
           volumeMounts:
             {{- include "aios.volumeMounts.shared" . | nindent 12 }}
             - name: pepper

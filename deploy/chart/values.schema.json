@@ -40,6 +40,42 @@
         "SMTP_FROM": { "type": ["string", "integer", "boolean"] }
       }
     },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "tlsSecretName": { "type": "string" }
+      }
+    },
+    "clientAddress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "header": { "type": "string", "minLength": 1 },
+        "trustedProxies": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$"
+          }
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingressNamespace": { "type": "string" },
+        "from": { "type": "array", "items": { "type": "object" } }
+      }
+    },
     "resources": { "type": "object" },
     "podAnnotations": {
       "type": "object",

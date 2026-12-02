@@ -1,0 +1,30 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- if not (or $np.from $np.ingressNamespace) }}
+{{- fail "networkPolicy.ingressNamespace or networkPolicy.from is required: the ingress controller's namespace, or the peers that reach the server. To install without a policy, set networkPolicy.enabled=false" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "aios.name" . }}
+  labels:
+    {{- include "aios.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "aios.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  # No egress rule: the database may be anywhere.
+  ingress:
+    - from:
+        {{- if $np.from }}
+        {{- toYaml $np.from | nindent 8 }}
+        {{- else }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.ingressNamespace | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8787
+{{- end }}

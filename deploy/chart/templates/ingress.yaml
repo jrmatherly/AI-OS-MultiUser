@@ -1,0 +1,37 @@
+{{- if .Values.ingress.enabled }}
+{{- $host := (urlParse (include "aios.publicUrl" .)).hostname }}
+{{- if or (regexMatch "^[0-9.]+$" $host) (contains ":" $host) }}
+{{- fail (printf "publicUrl's host %s is an address, and an Ingress host must be a name: use a name, or set ingress.enabled=false" $host) }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "aios.name" . }}
+  labels:
+    {{- include "aios.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ . | quote }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "aios.name" . }}
+                port:
+                  name: http
+{{- end }}

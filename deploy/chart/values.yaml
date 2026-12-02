@@ -30,6 +30,30 @@ secrets:
 # AUTH_OAUTH_CLIENTS, PERSONAL_IDLE_SECONDS, SMTP_FROM.
 env: {}
 
+ingress:
+  enabled: true
+  # The cluster's default class when empty.
+  className: ""
+  annotations: {}
+  # An existing kubernetes.io/tls Secret. Empty leaves TLS to the controller.
+  tlsSecretName: ""
+
+# How the server finds the client's address.
+clientAddress:
+  header: x-forwarded-for
+  # Addresses or ranges of proxies in front of the ingress controller whose forwarded
+  # address the server may believe, such as a load balancer that appends the client's.
+  # Never a range that holds clients or pods: anyone inside it could pick their address.
+  trustedProxies: []
+
+networkPolicy:
+  enabled: true
+  # The ingress controller's namespace. Only its pods reach the server.
+  ingressNamespace: ""
+  # Or NetworkPolicy peers, used in place of the namespace: an ipBlock for a controller
+  # on the host network or a load balancer that reaches pods directly.
+  from: []
+
 resources:
   requests:
     cpu: 100m
