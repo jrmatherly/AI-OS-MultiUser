@@ -79,6 +79,8 @@ jobs:
             for c in $(kubectl --context kind-aios-ci -n aios get "$pod" -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do
               echo "--- $pod $c"
               kubectl --context kind-aios-ci -n aios logs "$pod" -c "$c" --tail=50 || true
+              # A restarted container's failed attempt: the line above shows only the latest.
+              kubectl --context kind-aios-ci -n aios logs "$pod" -c "$c" --previous --tail=50 2>/dev/null | sed 's/^/previous: /' || true
             done
           done
 
@@ -231,5 +233,7 @@ jobs:
             for c in $(k -n aios get "$pod" -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do
               echo "--- $pod $c"
               k -n aios logs "$pod" -c "$c" --tail=50 || true
+              # A restarted container's failed attempt: the line above shows only the latest.
+              k -n aios logs "$pod" -c "$c" --previous --tail=50 2>/dev/null | sed 's/^/previous: /' || true
             done
           done
