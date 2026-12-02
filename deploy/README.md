@@ -10,6 +10,8 @@ Statements here were checked on Podman 6.2.1 on macOS (Apple silicon), unless th
 
 ## Start it
 
+This section starts the stack under Podman. To install on a Kubernetes cluster instead, with the Helm chart in `deploy/chart`, see [`KUBERNETES.md`](KUBERNETES.md).
+
 You need these programs:
 
 - Podman. This stack was tested with 6.2.1. On macOS a Podman machine must be running: `podman machine init`, then `podman machine start`. Windows needs one too (not run here).
@@ -361,7 +363,7 @@ So by default every client shares one address. The per-address limits then act a
   - Not run here: this stack's own `compose.yaml` under this setting.
 - **Rootful Podman on Linux.** netavark forwards published ports in the kernel. Checked in the machine's VM with `sudo podman`: the client at `10.250.0.2` was seen as `10.250.0.2`. A client on the VM's own loopback was seen as the network's gateway, `10.89.0.1`. Through gvproxy from the Mac's LAN address, a rootful container in the VM saw `192.168.1.69`. A rootful Podman machine (`podman machine set --rootful`) was not run here.
 - **`--network pasta`** without a bridge network also kept the client's address (checked in the machine's VM: `10.250.0.2`). This stack needs a bridge network so its services find each other by name.
-- **Kubernetes.** A cluster has no Caddy, so `TRUSTED_PROXIES` does not apply there. The app reads the client's address itself with `CLIENT_IP_TRUSTED_PROXIES`, below. See `deploy/KUBERNETES.md`.
+- **Kubernetes.** A cluster has no Caddy, so `TRUSTED_PROXIES` does not apply there. The app reads the client's address itself with `CLIENT_IP_TRUSTED_PROXIES`, below. See [`KUBERNETES.md`, "The client's address"](KUBERNETES.md#6-the-clients-address).
 
 **`TRUSTED_PROXIES`.** When another proxy or load balancer sits in front of Caddy, put its addresses in `deploy/.env`, separated by spaces:
 
@@ -409,7 +411,7 @@ podman machine ssh 'sudo podman rm -f lan-c && sudo podman rmi docker.io/traefik
 
 A proxy in front of this stack's Caddy is covered by `TRUSTED_PROXIES`. See **Client addresses**. That proxy must overwrite `X-Forwarded-Proto` with what it served, because Caddy passes a trusted proxy's value on (inferred: Caddy's `reverse_proxy` documentation).
 
-A proxy that replaces Caddy must meet the rules Caddy here meets:
+A proxy that replaces Caddy must meet the rules Caddy here meets. On Kubernetes that proxy is the ingress controller: [`KUBERNETES.md`, "The client's address"](KUBERNETES.md#6-the-clients-address) says which of these were checked there.
 
 - Serve HTTPS. The personal space refuses plain HTTP with `400 INSECURE_ORIGIN`, except on localhost.
 - Set `X-Forwarded-Proto` and `X-Real-IP` (or the header named by `CLIENT_IP_HEADER`) yourself. Overwrite what the client sent. Never append to it: the app reads the first value of `X-Forwarded-Proto`, so an appended `https, http` counts as HTTPS (from review). Without a correct client address, every client shares one per-address rate limit.
@@ -433,7 +435,7 @@ These are deliberate limits of this release. Tell your users the ones that affec
 - Anyone who can run `podman exec` on the `db` container is a database superuser.
 - `aios_app` can still connect to the server's default database `postgres` and create temporary tables there (checked). That database holds nothing, and the app's URL names `aios`.
 
-**One replica.** Run one `app` container. Unlocked spaces and the key-material limit live in that process's memory, and two app processes starting together before setup could both run bootstrap (inferred from the code).
+**One replica.** Run one `app` container. Unlocked spaces and the key-material limit live in that process's memory, and two app processes starting together before setup could both run bootstrap (inferred from the code). The Helm chart runs one pod and refuses a `replicas` value. See [`KUBERNETES.md`, "Limits"](KUBERNETES.md#9-limits).
 
 **Locking.** A restart of the app, or 15 idle minutes (`PERSONAL_IDLE_SECONDS`), locks every personal space. People unlock again with their passphrase.
 
