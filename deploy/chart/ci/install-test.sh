@@ -39,7 +39,7 @@ for role in postgres aios_owner aios_auth aios_app; do put "${role}_password" "$
 url_for() { printf 'postgres://%s:%s@postgres.aios.svc:5432/aios' "$1" "$(cat "$secrets/$1_password")"; }
 put owner_database_url "$(url_for aios_owner)"
 put auth_database_url "$(url_for aios_auth)"
-put app_database_url "$(url_for aios_app)"
+put app_database_url "$(url_for aios_app | sed s/postgres.aios.svc/nowhere.aios.svc/)"
 put auth_secrets "1:$(openssl rand -base64 32)"
 put personal_key_pepper "$(openssl rand -base64 32)"
 
