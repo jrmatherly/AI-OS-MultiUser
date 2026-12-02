@@ -58,7 +58,7 @@ spec:
           image: {{ include "aios.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           # No core dumps: a dump would hold unlocked personal keys.
-          command: [sh, -c, "exec node dist/main.js"]
+          command: [sh, -c, "ulimit -c 0 && exec node dist/main.js"]
           ports:
             - name: http
               containerPort: 8787
