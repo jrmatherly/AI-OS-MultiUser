@@ -70,7 +70,7 @@ import {
   writeSecrets,
 } from "./secrets.js";
 import { loadSettings, saveSettings } from "./settings.js";
-import { honoursCheckOnly, releaseSignature } from "./signature.js";
+import { checkFault, honoursCheckOnly, releaseSignature } from "./signature.js";
 import {
   type BackupContents,
   BackupError,
@@ -116,8 +116,14 @@ import {
   updatePlan,
 } from "./update.js";
 
+/** Why the last signature check could not answer, for the log. */
+let signatureFault = "";
 const signature = () =>
-  releaseSignature(process.platform, process.execPath, spawnSync);
+  releaseSignature(process.platform, process.execPath, (...args) => {
+    const r = spawnSync(...args);
+    signatureFault = checkFault(r);
+    return r;
+  });
 
 const SHELL_ORIGIN = "app://shell";
 const SHELL_FILES: Record<string, string> = {
@@ -164,7 +170,9 @@ function main() {
   const log = (line: string) =>
     appendFileSync(logFile, `${new Date().toISOString()} ${line.trimEnd()}\n`);
   if (asked && !checkOnly)
-    log(`--check-only refused: the signature is ${signed}`);
+    log(
+      `--check-only refused: the signature is ${signed}${signed === "unknown" ? ` (the check: ${signatureFault})` : ""}`,
+    );
 
   protocol.registerSchemesAsPrivileged([
     {

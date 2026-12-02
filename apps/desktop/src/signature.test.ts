@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { honoursCheckOnly, type Run, releaseSignature } from "./signature.js";
+import {
+  checkFault,
+  honoursCheckOnly,
+  type Run,
+  releaseSignature,
+} from "./signature.js";
 
 const ran =
   (r: ReturnType<Run>): Run =>
@@ -54,7 +59,7 @@ test("a tool that cannot start is unknown, not a throw", () => {
   expect(releaseSignature("win32", "C:\\A.exe", failedToStart)).toBe("unknown");
 });
 
-test("each check runs its tool by full path, with a 5 s timeout", () => {
+test("each check runs its tool by full path, with a timeout", () => {
   const calls: Parameters<Run>[] = [];
   const record: Run = (...args) => {
     calls.push(args);
@@ -68,7 +73,9 @@ test("each check runs its tool by full path, with a 5 s timeout", () => {
     "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
   ]);
-  for (const [, , options] of calls) expect(options.timeout).toBe(5000);
+  expect(calls.map(([, , options]) => options.timeout)).toEqual([
+    5000, 20_000, 20_000,
+  ]);
 });
 
 test("a check that timed out is unknown", () => {
@@ -119,4 +126,27 @@ test("--check-only is honoured only by a build known to be unsigned", () => {
   expect(honoursCheckOnly("unsigned")).toBe(true);
   expect(honoursCheckOnly("signed")).toBe(false);
   expect(honoursCheckOnly("unknown")).toBe(false);
+});
+
+test("the log's reason names the error, or the exit status and what the tool said", () => {
+  expect(
+    checkFault({
+      status: null,
+      error: Object.assign(new Error("spawnSync ETIMEDOUT"), {
+        code: "ETIMEDOUT",
+      }),
+    }),
+  ).toBe("ETIMEDOUT");
+  expect(checkFault({ status: null, error: new TypeError("x") })).toBe(
+    "TypeError",
+  );
+  expect(checkFault({ status: 0, stdout: "HashMismatch\r\n" })).toBe(
+    'exit 0, "HashMismatch"',
+  );
+  expect(checkFault({ status: 1, stdout: "", stderr: "" })).toBe(
+    "exit 1, no output",
+  );
+  expect(checkFault({ status: 0, stdout: "x".repeat(500) })).toHaveLength(
+    'exit 0, ""'.length + 200,
+  );
 });
