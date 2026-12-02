@@ -1,0 +1,55 @@
+name: kubernetes
+
+# Not a required check: the paths filter skips it on pull requests that touch none of these,
+# and a required check that never starts would hold such a pull request forever.
+on:
+  pull_request:
+    paths: &paths
+      - deploy/**
+      - apps/server/**
+      - apps/web/**
+      - packages/**
+      - .claude/skills/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - mise.toml
+      - .github/workflows/kubernetes.yml
+  push:
+    branches: [main]
+    paths: *paths
+
+# Every action is pinned to a commit: a tag can be moved.
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f deploy/Containerfile -t aios:ci .
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: aios-ci
+      - run: kind load docker-image aios:ci --name aios-ci
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      # The scratch chart from the research until Task 6 replaces it with deploy/chart.
+      - run: deploy/chart/ci/install-test.sh docs/superpowers/research/phase-4/scripts/kubernetes/aios
+      # The log is public: the last 50 lines of each container, never a Secret.
+      - name: Print the cluster's state
+        if: failure()
+        run: |
+          kubectl --context kind-aios-ci -n aios get pods,events || true
+          for pod in $(kubectl --context kind-aios-ci -n aios get pods -o name); do
+            for c in $(kubectl --context kind-aios-ci -n aios get "$pod" -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do
+              echo "--- $pod $c"
+              kubectl --context kind-aios-ci -n aios logs "$pod" -c "$c" --tail=50 || true
+            done
+          done
