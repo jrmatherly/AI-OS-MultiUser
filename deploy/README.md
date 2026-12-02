@@ -126,6 +126,7 @@ The address is set in one place: `PUBLIC_URL` in `deploy/.env`. `up.sh`, `smoke.
 What the name decides:
 
 - `localhost` and names ending in `.localhost`: Caddy issues the certificate itself, and the proxy listens on `127.0.0.1` only.
+- A name under `.internal`: Caddy issues the certificate itself, as for `localhost`, and the proxy listens on every interface of the host, so another machine that resolves the name and trusts Caddy's root certificate can use the stack (checked here on 2026-12-01 with `aios.internal`, from a virtual machine). `up.sh` then reports "Not ready" unless this host resolves the name too, though the stack is up.
 - Any other name: Caddy asks a public certificate authority (Let's Encrypt or ZeroSSL) for a certificate, and the proxy listens on every interface of the host. DNS for the name must point at this host, and the port must be reachable from the internet (inferred: Caddy's documented behaviour). A public name must use port 443, because port 80 is not published and the one check left, TLS-ALPN, uses port 443 (inferred: RFC 8737).
 - Only the HTTPS port is published. Port 80 is not, so `http://` gets no answer. Caddy can still prove the name over port 443 with the TLS-ALPN challenge (inferred: Caddy's documentation).
 - Register new SSO redirect URIs for the new address. See **Single sign-on**.

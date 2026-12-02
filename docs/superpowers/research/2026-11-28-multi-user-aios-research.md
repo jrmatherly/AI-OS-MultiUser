@@ -417,7 +417,7 @@ Read on macOS in the installed `app-builder-lib` 26.18.0 and `electron-updater` 
 | macOS hands `aios:/auth/callback#token=x` to the running app unchanged | `a link arrived: aios:/auth/callback#token… (7 characters)` in 0.1.1's log | Ran it |
 | A runner's keychain gives a packaged build secure storage without a prompt, signed or not | `check:packaged --first-run` in runs 46699606390 and 46714368542 | Ran it |
 
-Not run: an update from a feed whose build another developer signed, or nobody, which must be refused (the plan's tamper check; no local feed was arranged). Not run: anything in connect mode with the signed build, and any install on Windows by a person. Not run and no longer needed: a build under the old bundle id reading `secrets.bin`. The id changed before any build left this Mac, so no tester holds data made under the old one.
+Not run: an update from a feed whose build another developer signed, or nobody, which must be refused (the plan's tamper check; no local feed was arranged). Not run: any install on Windows by a person. Not run then, and run since in the acceptance run (see "Task 13 results"): connect mode with the signed build. Not run and no longer needed: a build under the old bundle id reading `secrets.bin`. The id changed before any build left this Mac, so no tester holds data made under the old one.
 
 ### Task 13 results: the acceptance run (2026-12-01)
 
@@ -434,7 +434,7 @@ On the signed 0.1.2 in a clean macOS 27.2.1 virtual machine, by the owner. The s
 
 | Safari hands the `aios:` link to the signed app after the approval page, and the app signs in | the app's log (`a link arrived`, `sign-in link: signed-in`); the server's audit log (`desktop.approved`, sign-in by `desktop`) | Ran it |
 | A browser that is already signed in still shows the approval page | a second sign-in after "Sign out" in the app; a second `desktop.approved` row | Ran it |
-| Removing a member ends the app's session at its next request | `member.removed`, then `shell: signed-out` 17 seconds later | Ran it |
+| Removing a member ends the app's session at the next click in it | `member.removed`, then `shell: signed-out` 17 seconds later | Ran it |
 | Caddy issues its own certificate for an `.internal` name, and the stack then listens on every interface | `tls.obtain` with issuer `local`; the stack reached from a virtual machine with the root certificate trusted | Ran it |
 | A member cannot import into the organization scope; the personal scope moves from standalone to a server | the import pages; the audit log's two `import` rows | Ran it |
 
