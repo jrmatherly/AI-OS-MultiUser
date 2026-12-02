@@ -301,7 +301,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 ## Phases
 
-Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phase 3 has one: `../plans/2026-12-01-phase-3-desktop-app.md`. It was built, released as the desktop app 0.1.2, and passed its acceptance run on 2026-12-01, with the gaps listed in the same place. Phases 3 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
+Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phase 3 has one: `../plans/2026-12-01-phase-3-desktop-app.md`. It was built, released as the desktop app 0.1.2, and passed its acceptance run on 2026-12-01, with the gaps listed in the same place. Phase 4 is planned as four plans, in the order Kubernetes, identity, recovery, vault. The first is written and not yet built: `../plans/2026-12-02-phase-4-kubernetes.md`. Phases 3 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
 
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
