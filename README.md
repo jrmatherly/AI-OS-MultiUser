@@ -102,9 +102,9 @@ The kit includes setup, ongoing context interviews, routing, verification, a wee
 
 Turn your growing collection of notes, projects, and assistant memories into one place you can explore. See which ideas connect, search for something you remember, open the original note, and spot knowledge that needs attention. The growth replay also gives you a visual way to show someone what your AI OS contains.
 
-[![Watch the 3D Brain grow from one idea into a connected knowledge globe](docs/media/3d-brain-preview.gif)](https://github.com/nateherkai/AIS-OS/raw/refs/heads/main/docs/media/3d-brain-demo.mp4)
+[![Watch the 3D Brain grow from one idea into a connected knowledge globe](docs/media/3d-brain-preview.gif)](docs/media/3d-brain-demo.mp4)
 
-The preview above plays the full growth sequence. **[Download the original 36-second video](https://github.com/nateherkai/AIS-OS/raw/refs/heads/main/docs/media/3d-brain-demo.mp4)** for full-resolution playback. This recording shows Nate's HerkBrain. The skill builds yours with the name, categories, and saved knowledge you choose.
+The preview above plays the full growth sequence. **[Download the original 36-second video](docs/media/3d-brain-demo.mp4)** for full-resolution playback. This recording shows Nate's HerkBrain. The skill builds yours with the name, categories, and saved knowledge you choose.
 
 Run `/3d-brain` in Claude Code or `$3d-brain` in Codex. It asks what to call your brain and which categories to show, with suggested source folders. Then it creates `apps/3d-brain/` using the included application template. Your name, categories, colors, and paths live in a local config.
 
@@ -118,7 +118,7 @@ The complete [skill package](.claude/skills/3d-brain/README.md) includes source 
 
 The six skills are also installed under `.agents/skills/`. Use the skill picker (`/skills` in Codex CLI or the IDE extension), or type `$` and select `audit`, `link`, `onboard`, `level-up`, `grill-me`, or `3d-brain`. Codex normally detects skill updates automatically; restart it if the list does not refresh.
 
-`.claude/skills/` remains the authoring source. In Claude Code, hooks in `.claude/settings.json` regenerate a skill's Codex copy after each edit and block edits to the copy; they need `jq` and do nothing without it. Anywhere else, run `bash scripts/sync-codex-skills.sh <skill-name>` after editing a skill to regenerate its Codex copy, supporting files, and menu metadata. The onboard intake template and level-up framework travel with their skills; existing projects retain their own canonical context routes.
+`.claude/skills/` remains the authoring source. In Claude Code, hooks in `.claude/settings.json` regenerate a skill's Codex copy after each edit and block edits to the copy; they need `jq`. Without it the block is skipped and the sync only prints a warning. Anywhere else, run `bash scripts/sync-codex-skills.sh <skill-name>` after editing a skill to regenerate its Codex copy, supporting files, and menu metadata. The onboard intake template and level-up framework travel with their skills; existing projects retain their own canonical context routes.
 
 ### First-time setup
 
@@ -131,13 +131,15 @@ The six skills are also installed under `.agents/skills/`. Use the skill picker 
 
 ---
 
-## Multi-user server (in development)
+## Multi-user server and desktop app (in development)
 
-A server that gives an organization three enforced knowledge scopes (organization, team, personal) with sign-in, built on this kit. Phase 1 of six is built: the knowledge core, a web UI and a container image. It is not released, and the kit above works without it.
+A server that gives an organization three enforced knowledge scopes (organization, team, personal) with sign-in, built on this kit. Phases 1 to 3 of six are built: the knowledge core with a web UI and a container image, a connector that lets a person's own AI client reach the notes they may read, and a desktop app for macOS and Windows. The desktop app is released, at 0.1.3. The server has no release yet, so you build its image yourself with `./deploy/up.sh`. The kit above works without any of it.
 
-- Design: [docs/superpowers/specs/2026-11-28-multi-user-aios-design.md](docs/superpowers/specs/2026-11-28-multi-user-aios-design.md)
-- Phase 1 plan: [docs/superpowers/plans/2026-11-28-phase-1-knowledge-core.md](docs/superpowers/plans/2026-11-28-phase-1-knowledge-core.md)
-- Run it and read its limits: [deploy/README.md](deploy/README.md)
+- Design and phases: [docs/superpowers/specs/2026-11-28-multi-user-aios-design.md](docs/superpowers/specs/2026-11-28-multi-user-aios-design.md)
+- Run the server and read its limits: [deploy/README.md](deploy/README.md)
+- Connect an AI client: [deploy/CONNECTOR.md](deploy/CONNECTOR.md)
+- Install or build the desktop app: [deploy/DESKTOP.md](deploy/DESKTOP.md)
+- Plans for each built phase: [docs/superpowers/plans/](docs/superpowers/plans/)
 
 ---
 
@@ -162,10 +164,15 @@ AIS-OS/
 ├── brainstorms/                     ← Created by /grill-me; saved interviews (gitignored)
 ├── audits/                          ← Created on first audit; dated private reports (gitignored)
 ├── scripts/sync-codex-skills.sh      ← Regenerates the Codex skill copies
+├── apps/                            ← The server, the web UI and the desktop app
+├── packages/                        ← core (data and access rules) and skills (the plugin builder)
+├── deploy/                          ← The container stack and the product's documents
+├── docs/                            ← The design, the phase plans and media
 ├── .agents/skills/                  ← Codex copies of all six skills and supporting files
 └── .claude/
     ├── settings.json                ← Skill-mirror hooks and the .env read deny
     ├── rules/skills.md              ← Skill authoring rule
+    ├── rules/server.md              ← The server's rules and what enforces each
     └── skills/
         ├── onboard/SKILL.md
         ├── audit/SKILL.md

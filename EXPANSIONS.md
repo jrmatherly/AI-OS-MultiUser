@@ -19,6 +19,9 @@ The AIOS structure should look like a small, well-run business. Not a hoarder's 
 | `.claude/skills/` | Your skills: `/onboard`, `/audit`, `/level-up`, `/link`, `/grill-me`, `/3d-brain`. Add more only when they solve a real need. |
 | `aios-intake.md` | Source-of-truth for `/onboard`. Edit and re-run any time. |
 | `AGENTS.md` | Root operating manual. Filled by `/onboard`. Edit when your role/voice changes. `CLAUDE.md` only imports it. |
+| `scripts/sync-codex-skills.sh` | Regenerates the Codex skill copies. |
+| `.agents/skills/` | Generated Codex copies of the skills. Never edit. |
+| `apps/`, `packages/`, `deploy/`, `docs/` | The multi-user server and desktop app. See `.claude/rules/server.md`. |
 
 ---
 
@@ -31,7 +34,7 @@ The AIOS structure should look like a small, well-run business. Not a hoarder's 
 | `brand-assets/` | You generate visual content (carousels, slides, thumbnails, images) | Centralizes logos, palettes, fonts, voice/tone — the AIOS reaches in instead of guessing |
 | `references/sops/` | You document how recurring processes run | Standard operating procedures the AIOS reads to run things consistently |
 | `references/{tool}-api.md` | You connect a new API or MCP and figure out how it works | Researched-once-saved-forever. `/audit` rewards this; future skills don't re-research. |
-| `scripts/` | You write Python or Bash to hit APIs not covered by MCPs | Most people's second connection is a script, not an MCP |
+| `scripts/` (more scripts) | You write Python or Bash to hit APIs not covered by MCPs | Most people's second connection is a script, not an MCP |
 | `.claude/agents/` | You need a sub-assistant for repeatable, multi-step research/writing | Agents run on cheaper models in their own context — keep your main session lean |
 | Sub-OS folders (e.g. `youtube-os/`) | You have a vertical with its own data, sheets, transcripts, scripts | Isolation pattern — vertical workflows get their own scoped operating manual + skills |
 
@@ -46,7 +49,7 @@ When each surface gets routinely touched:
 - `references/sops/` — when a process gets re-run by someone new, write the SOP
 - `connections.md` — every time a new tool gets wired in, add a row
 - `references/{tool}-api.md` — same time as `connections.md` update; capture the API once
-- `AGENTS.md` — quarterly review; rewrite the persona/priorities section after `/level-up` Q90
+- `AGENTS.md` — quarterly review; rewrite the persona/priorities section when your 90-day priorities change
 
 ---
 

@@ -5,7 +5,7 @@ paths:
 
 # Skill authoring
 
-- `.claude/skills/` is canonical. `.agents/skills/` is a generated mirror for Codex. In Claude Code a hook syncs the mirror after each Edit or Write and blocks those tools on the mirror. Shell writes bypass both, and the hooks do nothing without `jq`. Anywhere else, run `bash scripts/sync-codex-skills.sh <name>` after changing a skill.
+- `.claude/skills/` is canonical. `.agents/skills/` is a generated mirror for Codex. In Claude Code a hook syncs the mirror after each Edit or Write and blocks those tools on the mirror. Shell writes bypass both. Without `jq` the block is skipped and the sync only prints a warning. Anywhere else, run `bash scripts/sync-codex-skills.sh <name>` after changing a skill.
 - Write `.claude/skills/` paths inside skill markdown. The sync rewrites them for the mirror.
 - Keep `SKILL.md` under 500 lines. Move detail into `references/` in the skill folder and say when to read it.
 - The `description` says when to use the skill. A skill with side effects gets `disable-model-invocation: true`.

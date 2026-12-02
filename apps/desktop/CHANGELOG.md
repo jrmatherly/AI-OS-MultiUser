@@ -16,6 +16,7 @@ Each `## <version>` section below is shown to people in the app's update window,
 - The app has its own icon.
 - **Open the release page** now opens the page of the new version. It used to open a page that does not exist.
 - A **Settings** window you closed no longer comes back by itself when an update arrives.
+- **Back** in **Settings**, with your notes closed, opens your notes again. It used to show a page that said AIOS was starting.
 
 ## 0.1.1
 

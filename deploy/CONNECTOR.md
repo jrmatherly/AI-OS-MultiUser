@@ -13,7 +13,7 @@ Each statement says how it is known:
 - **From the vendor** means it was read on the vendor's page named beside it, and not run here.
 - **Not run here** means nobody has checked it.
 
-One real AI client has been run against this server: Claude Code 2.1.332, in a container. It signed in, read, was refused, wrote, and lost access when its member was removed. Each of those is marked "run with Claude Code" below. No other client has been run, and nothing on this page says one works.
+Two real AI clients have been run against this server, each in a container. Claude Code 2.1.332 signed in, read, was refused, wrote, and lost access when its member was removed. Each of those is marked "run with Claude Code" below. Codex 0.172.0 signed in and called no tool. No other client has been run, and nothing on this page says one works.
 
 ## What a connected app can do
 
@@ -28,7 +28,7 @@ When a person connects an app, the server shows a consent page that names the ap
 
 - A client need not ask for a note permission. A token holding only "Stay connected" is served and reaches the skills (from the tests). It reaches `whoami` and no notes (inferred: `whoami` checks no permission and each note tool checks a read permission, read in `apps/server/src/connector/tools.ts`). A token with no permission at all was refused once while the connector was built. No test checks that.
 - Personal notes are never available to a connected app. No tool takes a personal note, and a personal note's id answers "Not found." (run here, as for another team's note).
-- Writes need `notes:write`, the read permission for that kind of note, and the person's own right to edit, as in the web UI. Without the read permission a write answers "Not found." (inferred: read in `apps/server/src/connector/tools.ts`). A member wrote a team note through the scripted client (run here).
+- Writes need `notes:write`, the read permission for that kind of note, and the person's own right to edit, as in the web UI. Without the read permission a write answers "Not found." (from the tests: `apps/server/src/connector/tools-write.test.ts`). A member wrote a team note through the scripted client (run here).
 - Every connection shows the consent page. The server deletes the consent as soon as it is answered, so nothing is remembered between connections (from the tests).
 - A connection request expires after 10 minutes. The page then says "This connection request has expired. Start it again from the app." (from the tests).
 - A note written through a connection records the client on its revision. The scripted client's note had `"client":"scratch-cli"` on revision 1 (run here). The web UI shows it after "via" on the note's history (inferred: read in `apps/web/src/pages/NoteView.tsx`). A note Claude Code wrote reads "by you via claude.ai" there (run with Claude Code).
@@ -45,7 +45,7 @@ A person's connections also end when an administrator removes them, when an admi
 - **A real `https` host name**, for anything but a local test. Hosted clients need one that the internet can reach. See **Hosted clients**. A `localhost` or `.localhost` name works only for clients on the same computer (inferred: the proxy listens on `127.0.0.1` for those names, see `README.md`).
 - **The client's host in `AUTH_OAUTH_CLIENT_HOSTS`**, when the client identifies itself with a metadata document. A metadata document is a JSON file at an `https` address that the client uses as its client id. The server fetches it before sign-in, and only from listed hosts.
 - **Outbound `https`** from the app container to each listed host. A server that cannot reach the internet cannot read any metadata document. Use a pre-registered client in `AUTH_OAUTH_CLIENTS` instead.
-- **The real client address at the app.** The token and authorize endpoints are limited per address, so behind a proxy that hides addresses every person shares one limit. See **Client addresses** in `README.md`.
+- **The real client address at the app.** The token and authorize endpoints are limited per address, so behind a proxy that hides addresses every person shares one limit. Per address and per minute the token endpoint allows 300 requests, authorize 60 and revoke 300 (read in `apps/server/src/auth/auth.ts`). See **Client addresses** in `README.md`.
 
 ### Settings
 
@@ -67,9 +67,9 @@ Rules for `AUTH_OAUTH_CLIENT_HOSTS` (from the tests):
 Rules for `AUTH_OAUTH_CLIENTS` (from the tests):
 
 - Each entry is `{ "id", "name", "redirectUris" }`.
-- `id` is 3 to 64 characters of `a` to `z`, `0` to `9` and `-`.
+- `id` is 3 to 64 characters of `a` to `z`, `0` to `9` and `-`. The id `electron` is refused, because it is the desktop app's. Two entries with the same id stop the server with a configuration error (read in `packages/core/src/config/clients.ts`).
 - A redirect is `https://` on any host, or `http://` on exactly `localhost`, `127.0.0.1` or `[::1]`. An entry has 1 to 5 redirects.
-- A redirect on `127.0.0.1` matches any port (from the research record).
+- A redirect on `127.0.0.1` matches any port. One on `localhost` does not (from the tests: `apps/server/src/connector/authorize.test.ts`).
 - A client removed from the list is turned off at start-up, and its connections end. A changed `PUBLIC_URL` is picked up at start-up.
 
 Wrap the JSON in single quotes in `deploy/.env`. This line reached the app, and its client completed sign-in (run here):
@@ -148,8 +148,12 @@ With the plugin installed, leave MCP skills off for this server, or each skill a
 From the repository root:
 
 ```sh
+pnpm install
+pnpm --filter @aios/skills build
 pnpm --filter @aios/skills plugin --url <PUBLIC_URL> --out <new folder> [--name aios]
 ```
+
+The build comes first on a fresh clone: the generator reads the built `packages/skills/dist`, which git does not hold (read in `packages/skills/plugin.mjs`).
 
 - The folder holds `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json` with the server at `<PUBLIC_URL>/mcp`, and `skills/` with six skills (run here, for `https://aios.localhost:9443`).
 - It refuses a folder that is not empty, unless the generator made it (from the tests).
@@ -229,7 +233,7 @@ An address allowlist says the call came from the vendor. It does not say which p
 
 From the tests:
 
-- 120 requests to `/mcp` per person per minute. Every request counts, `initialize` and `tools/list` too, not only tool calls. A request over the limit answers `429` with `Retry-After: 60` (inferred: read in `apps/server/src/connector/mount.ts`).
+- 120 requests to `/mcp` per person per minute. Every request counts, `initialize` and `tools/list` too, not only tool calls. A request over the limit answers `429` with `Retry-After: 60` (from the tests: `apps/server/src/connector/mount.test.ts`).
 - One call per request. A JSON array body, a batch, is refused.
 - A request body is at most 8 MiB. A note is at most 1 MiB.
 - `list_notes` returns at most 200 notes. `search_notes` returns at most 50.

@@ -79,3 +79,21 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** MCP prompts for skills. Dynamic client registration for clients with no metadata document, such as Cursor: any program could then register itself and appear on the consent page under a name of its choosing.
 
 **Consequence:** Every connection shows the consent page, and no consent is stored. Access tokens last five minutes and cannot be revoked, so a removed member's app can keep working for up to five minutes. A removal, a password change or a reset ends the person's connections. Proven on 2026-11-30 with Claude Code 2.1.332 in a container. No other client has been run. What is unrecorded or never run is listed in `deploy/CONNECTOR.md` and the design's "Open and unverified".
+
+## 2026-12-01 - Multi-user server, phase 3: the desktop app
+
+**Decision:** Phase 3 is built and released as the desktop app 0.1.3, for macOS on Apple Silicon and for Windows. One Electron app has two modes. Standalone runs the same server inside the app on PGlite for one person, with no sign-in screen and no open TCP port. Connect signs in to an organization's server through the system browser. macOS builds are signed and notarized from the first release and update themselves, with a window that shows what changed and installs nothing until the person says so. Windows builds are unsigned and updated by hand. A backup carries the server's secret under a backup key shown once.
+
+**Why:** A person without a coding agent needs something to open. The same server in both modes keeps one codebase and one set of access rules.
+
+**Alternatives considered:** Signing Windows builds now. Every route warns about a new publisher at first, so none meets "no warning" on day one, and signing is a later task.
+
+**Consequence:** In connect mode the notes window shows pages the organization's server serves, so the app adds no protection there beyond a browser's. No person has installed the app on Windows. Single sign-on from the app has run against a stand-in only. Limits and what was never run are listed in `deploy/DESKTOP.md` and the design's "Open and unverified".
+
+## 2026-12-01 - Phase 4 choices
+
+**Decision:** Eleven choices for phase 4 (hardening) are made and recorded in the design's "Owner decisions" table, each marked "phase 4". Only an owner may add or change an identity provider. A person a directory pushes becomes a member at once. The server image is published publicly. Custodians never recover a departed member's space, an administrator may not be a custodian, a person who wrote notes before escrow may refuse it and export first, and purge stays by hand. The vault key is never stored on the server in any form, a browser only shows that vault notes exist, a recovery key the person keeps is required before the first vault note, and an organization may turn the vault off. The phase is planned as four plans in the order Kubernetes, identity, recovery, vault.
+
+**Why:** The phase 4 research left these open, and no plan could be written without them. Each takes the option that keeps the plainest promise to the person whose notes they are.
+
+**Consequence:** Escrow gives an organization no way to produce a leaver's personal notes, and a lost vault recovery key with every device gone loses those notes for good. The research is in `docs/superpowers/research/phase-4/`.

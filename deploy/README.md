@@ -45,8 +45,8 @@ It prints `smoke ok`. It fails in each of these cases:
 - The app's port answers on `localhost:8787`.
 - The app runs as root.
 - The app holds the owner database URL, as a variable or as the mounted secret file.
-- The app's database role can create temporary tables, bypass row security, or delete notes, note revisions or audit-log rows.
-- An `X-Forwarded-For` or `X-Real-IP` that `smoke.sh` sends itself becomes its client address. It reads this from the sign-in rate limiter's table. See **Client addresses**.
+- The app's database role is a superuser, or can create temporary tables, bypass row security, or delete notes, note revisions or audit-log rows.
+- An `X-Forwarded-For` or `X-Real-IP` that `smoke.sh` sends itself becomes its client address. It reads this from the sign-in rate limiter's table. It also fails when the app cannot tell the client's address at all (no `X-Real-IP` from the proxy, or a wrong `CLIENT_IP_HEADER`), since every client then shares one limit. See **Client addresses**.
 - The connector's protected-resource document does not answer `200` or does not name `<PUBLIC_URL>/mcp`, `POST /mcp` with no token does not answer `401` with a `resource_metadata` challenge, or client registration answers `2xx`. Each of these was broken once on a scratch stack, and `smoke.sh` failed on it. See `CONNECTOR.md`.
 
 Stop the stack and keep the data:
@@ -88,6 +88,7 @@ The app image holds the built server, the built web UI and production dependenci
 Health checks:
 
 - The compose health check on `app` calls `/healthz`. It is a liveness check only. It stays healthy while the database is down (from review).
+- `/startupz` answers `200` whenever the process serves, as `/healthz` does (read in `apps/server/src/http/routes/health.ts`).
 - `/readyz` is the readiness check. It answers `200` only when the database answers and records the last migration this version of the code holds. Otherwise it answers `503`.
 
 The three database roles:
@@ -110,11 +111,11 @@ Anyone who can read the app's log in that hour can use the token, so finish setu
 - Readable by anyone who can run `podman` as the host user that owns the machine (`podman logs`, `podman machine ssh journalctl`). On macOS that is the owning user, since the machine's SSH key is mode `0600` in their home folder. Inside the machine, members of the groups `systemd-journal`, `adm` and `wheel` can read it (inferred: journald's defaults). The machine's user `core`, which `podman machine ssh` logs in as, is in all three.
 - Kept after `down`. The token line stays in the journal after its container is removed, until the journal rotates. On Linux without a machine, the host's own journal holds it (inferred).
 
-**From variables.** Before the first start, give the app `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`, as secret files through their `_FILE` forms. The app then creates the administrator when it starts and prints no token (inferred from the code). The password must be 12 to 128 characters. After the first start, remove both. The app logs a warning while they are still set.
+**From variables.** Before the first start, give the app `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`, as secret files through their `_FILE` forms. The app then creates the administrator when it starts and prints no token (from the tests: `apps/server/src/auth/bootstrap.test.ts`). That administrator must choose a new password at first sign-in. The password must be 12 to 128 characters. After the first start, remove both. The app logs a warning while they are still set.
 
 When setup is complete, no later start prints a token.
 
-To connect an AI client, such as Claude Code, or to give people the kit's skills as a Claude Code plugin (`pnpm --filter @aios/skills plugin --url <PUBLIC_URL> --out <new folder>`), see `CONNECTOR.md`.
+To connect an AI client, such as Claude Code, or to give people the kit's skills as a Claude Code plugin (`pnpm --filter @aios/skills plugin --url <PUBLIC_URL> --out <new folder>`, after the skills are built), see `CONNECTOR.md`.
 
 ## Use another address
 
@@ -152,25 +153,25 @@ The app reads each variable `NAME` from the environment, or from the file named 
 2. List it under `secrets:` in `compose.yaml`, and add it to the service's `secrets`.
 3. Set `NAME_FILE: /run/secrets/<file>` in the service's `environment`.
 
-| Variable                                            | Default     | Meaning                                                                                                                                                        |
-| --------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PUBLIC_URL`                                        | none        | The address people open. For this stack, set it in `deploy/.env` only. The app accepts `https`, or `http` on localhost; the stack's proxy serves `https` only. |
-| `DATABASE_URL`                                      | none        | PostgreSQL as `aios_app`. Without it the server uses the embedded database in `PGLITE_DIR`, which is for the desktop app.                                      |
-| `AUTH_DATABASE_URL`                                 | none        | PostgreSQL as `aios_auth`. Required with `DATABASE_URL`.                                                                                                       |
-| `MIGRATE_DATABASE_URL`                              | none        | PostgreSQL as `aios_owner`. Only `migrate` gets it. When the app has it, the app also migrates when it starts.                                                 |
-| `PGLITE_DIR`                                        | none        | The embedded database's folder. Not used by this stack.                                                                                                        |
-| `BETTER_AUTH_SECRETS`                               | none        | Signing secrets as `<version>:<secret>`, comma-separated, current first. To rotate, put a new entry with a higher version first and keep the old one after it. |
-| `AUTH_PASSWORD_LOGIN`                               | `true`      | `false` turns off email and password sign-in. Then at least one provider must be set.                                                                          |
-| `AUTH_OIDC_PROVIDERS`                               | none        | A JSON array of OpenID Connect providers. See the next section.                                                                                                |
-| `AUTH_DESKTOP_SIGN_IN`                              | `true`      | `false` turns off sign-in from the desktop app. See **Desktop app sign-in**.                                                                                   |
-| `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                       |
-| `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                  |
-| `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                               |
-| `PERSONAL_IDLE_SECONDS`                             | `900`       | Idle time, 60 to 3600 seconds, before an unlocked personal space locks.                                                                                        |
-| `CLIENT_IP_HEADER`                                  | `x-real-ip` | The header the proxy sets to the client's address. The per-address rate limits key on it.                                                                      |
-| `PORT`                                              | `8787`      | The app's port inside its container.                                                                                                                           |
-| `AUTH_OAUTH_CLIENT_HOSTS`                           | `claude.ai` | Hosts whose client metadata documents may identify a connector client, comma-separated, or `none`. Set it in `deploy/.env`. See `CONNECTOR.md`.                |
-| `AUTH_OAUTH_CLIENTS`                                | none        | Pre-registered connector clients, a JSON array. Set it in `deploy/.env`, in single quotes. See `CONNECTOR.md`.                                                 |
+| Variable                                            | Default     | Meaning                                                                                                                                                                                  |
+| --------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`                                        | none        | The address people open. For this stack, set it in `deploy/.env` only. The app accepts `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; the stack's proxy serves `https` only. |
+| `DATABASE_URL`                                      | none        | PostgreSQL as `aios_app`. Without it the server uses the embedded database in `PGLITE_DIR`, which is for the desktop app.                                                                |
+| `AUTH_DATABASE_URL`                                 | none        | PostgreSQL as `aios_auth`. Required with `DATABASE_URL`.                                                                                                                                 |
+| `MIGRATE_DATABASE_URL`                              | none        | PostgreSQL as `aios_owner`. Only `migrate` gets it. When the app has it, the app also migrates when it starts.                                                                           |
+| `PGLITE_DIR`                                        | none        | The embedded database's folder. Not used by this stack.                                                                                                                                  |
+| `BETTER_AUTH_SECRETS`                               | none        | Signing secrets as `<version>:<secret>`, comma-separated, current first. To rotate, put a new entry with a higher version first and keep the old one after it.                           |
+| `AUTH_PASSWORD_LOGIN`                               | `true`      | `false` turns off email and password sign-in. Then at least one provider must be set.                                                                                                    |
+| `AUTH_OIDC_PROVIDERS`                               | none        | A JSON array of OpenID Connect providers. See the next section.                                                                                                                          |
+| `AUTH_DESKTOP_SIGN_IN`                              | `true`      | `false` turns off sign-in from the desktop app. See **Desktop app sign-in**.                                                                                                             |
+| `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                                                 |
+| `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                                            |
+| `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                                                         |
+| `PERSONAL_IDLE_SECONDS`                             | `900`       | Idle time, 60 to 3600 seconds, before an unlocked personal space locks.                                                                                                                  |
+| `CLIENT_IP_HEADER`                                  | `x-real-ip` | The header the proxy sets to the client's address. The per-address rate limits key on it.                                                                                                |
+| `PORT`                                              | `8787`      | The app's port inside its container. It has no `_FILE` form. This stack's health check and `Caddyfile` expect 8787.                                                                      |
+| `AUTH_OAUTH_CLIENT_HOSTS`                           | `claude.ai` | Hosts whose client metadata documents may identify a connector client, comma-separated, or `none`. Set it in `deploy/.env`. See `CONNECTOR.md`.                                          |
+| `AUTH_OAUTH_CLIENTS`                                | none        | Pre-registered connector clients, a JSON array. Set it in `deploy/.env`, in single quotes. See `CONNECTOR.md`.                                                                           |
 
 `compose.yaml` passes `AUTH_OAUTH_CLIENT_HOSTS` and `AUTH_OAUTH_CLIENTS` from `deploy/.env` to the app. Compose passes an unset variable as an empty string, and the app reads an empty value as unset, so each keeps its default. A value set in the shell that runs `up.sh` wins over `deploy/.env` (checked with `podman compose config`).
 
@@ -192,7 +193,7 @@ The desktop app signs in to this server through the person's browser. It opens `
 
 ## Single sign-on
 
-Nothing in this section was run against this stack. It is read from the code and from Better Auth's source (inferred).
+Nothing in this section was run against this stack. The decision rules and their codes are checked by `apps/server/src/auth/sso.test.ts`, against a mock provider. The one code with no test is `UNKNOWN_PROVIDER` (read in `sso-rules.ts`). The rest is read from the code and from Better Auth's source (inferred).
 
 The browser tests sign in through Keycloak 26.8's real login form in Chromium, covering auto-join, an invitation, an unverified address and signing in again, but no test signs in through a real Entra or Google tenant.
 
@@ -411,8 +412,9 @@ A proxy that replaces Caddy must meet the rules Caddy here meets:
 - Set `X-Forwarded-Proto` and `X-Real-IP` (or the header named by `CLIENT_IP_HEADER`) yourself. Overwrite what the client sent. Never append to it: the app reads the first value of `X-Forwarded-Proto`, so an appended `https, http` counts as HTTPS (from review). Without a correct client address, every client shares one per-address rate limit.
 - Keep the app reachable only through the proxy. The app trusts both headers as they arrive.
 - Allow request bodies of at least 50 MiB on `/api/import`. nginx's default `client_max_body_size` is 1 MiB. Caddy documents no default limit, and a 49 MiB upload passed through this stack's proxy.
+- Allow request bodies of at least 8 MiB on every other `/api/` path and on `/mcp`. A 1 MiB note can take six times that as JSON (read in `apps/server/src/http/app.ts`).
 - Allow a read timeout of at least 120 seconds on `/api/import` and `/api/export`. Caddy has none by default (inferred: Caddy's documentation; from review: a 130-second answer passed). An export is a zip of up to about 50 MiB.
-- Log no request body for `/api/personal`, `/api/notes`, `/api/search`, `/api/import` and `/api/export`. Search terms travel in the body of `POST /api/search` and can be personal text. This Caddy writes no access log at all. The app's own log holds the method, path, status and duration of each request, with no query string, body or header.
+- Log no request body for `/api/personal`, `/api/notes`, `/api/search`, `/api/import`, `/api/export` and `/mcp`. A connected app's requests to `/mcp` carry note text and search terms too. Search terms travel in the body of `POST /api/search` and can be personal text. This Caddy writes no access log at all. The app's own log holds the method, path, status and duration of each request, with no query string, body or header.
 - Keep PostgreSQL's statement logging off (`log_statement`, `log_min_duration_statement`). Search terms reach the database as query parameters (inferred).
 
 ## Limits
@@ -459,7 +461,7 @@ These are deliberate limits of this release. Tell your users the ones that affec
 
 **Key changes.** Changing a person's key re-encrypts their whole space. It takes longer as the space grows, about 0.6 to 1.5 ms per revision on PostgreSQL (from review). Meanwhile that person's other personal requests wait up to 3 seconds each and then answer `409 PERSONAL_BUSY` (inferred: read in the code). A waiting request holds one of the app's 10 `aios_app` connections, so a large key change can slow everyone's requests (from review, measured before the 3-second limit existed).
 
-**Imports.** Allow about 300 MiB of memory for each import running at once (from review). An import's error answer may carry `committed: n`, the number of notes already saved. Never retry an import automatically.
+**Imports.** An import is at most 50 MiB once unpacked and 5,000 files. An export is at most 5,000 notes and 50 MiB of text (read in `packages/core/src/transfer/`). Allow about 300 MiB of memory for each import running at once (from review). An import's error answer may carry `committed: n`, the number of notes already saved. Never retry an import automatically.
 
 **Membership.**
 

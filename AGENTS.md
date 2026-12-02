@@ -28,7 +28,7 @@ Read `references/3ms-framework.md` once. It's how {{Your Name}} thinks about AI 
 - `brainstorms/` - Dated interview captures and resume points. Read relevant captures on demand; confirmed current context belongs in its canonical page.
 - `audits/` — dated audit reports and finding history; point-in-time evidence, not live business state
 - `archives/` — old stuff. Don't delete. Move here.
-- `apps/`, `packages/`, `deploy/` — the multi-user server, in development. Its rules, and what enforces each, are in `.claude/rules/server.md`. Read that file before changing anything there.
+- `apps/`, `packages/`, `deploy/` — the multi-user server, web UI, connector and desktop app, in development. Its rules, and what enforces each, are in `.claude/rules/server.md`. Read that file before changing anything there.
 
 See `EXPANSIONS.md` for what to add as you grow.
 
