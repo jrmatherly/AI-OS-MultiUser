@@ -1,0 +1,367 @@
+Construct identity  provider - missing endpoint of SingleLogoutService
+
+## 1. create
+ {
+ "status": 201,
+ "events": [
+  {
+   "type": "scim.provisioned",
+   "subjectId": "yMWxkV8oXXf6JArOZ7UsBbdxjLa2ws5r"
+  }
+ ],
+ "order": [
+  "scim resolveUser email=carol@example.com existing=false",
+  "reconcile active=true sources=1 store=true"
+ ],
+ "ownHandleAfterTheHandler": "answered"
+}
+
+## 1. after create
+ {
+ "email": "carol@example.com",
+ "banned": false,
+ "banReason": null,
+ "emailVerified": false,
+ "sessions": 0,
+ "member": [
+  "member"
+ ],
+ "accounts": [],
+ "scimActive": [
+  true
+ ]
+}
+
+## 2. SAML sign-in of the pushed user
+ {
+ "status": 302,
+ "location": "/app",
+ "session": true,
+ "order": [
+  "resolveUser: pushed, externalId=entra-object-id-1, link=this user"
+ ]
+}
+
+## 2. after sign-in
+ {
+ "email": "carol@example.com",
+ "banned": false,
+ "banReason": null,
+ "emailVerified": false,
+ "sessions": 1,
+ "member": [
+  "member"
+ ],
+ "accounts": [
+  {
+   "providerId": "saml",
+   "accountId": "carol@example.com"
+  }
+ ],
+ "scimActive": [
+  true
+ ]
+}
+
+## 2. SAML sign-in of someone the directory never pushed
+ {
+ "status": 302,
+ "location": "http://localhost:3000/api/auth/error?error=JOIN_RULE",
+ "session": false,
+ "order": [
+  "resolveUser: nobody, the join rule decides"
+ ]
+}
+
+## 2. SAML sign-in of the pushed user again
+ {
+ "status": 302,
+ "location": "/app",
+ "session": true,
+ "order": [
+  "resolveUser: pushed, externalId=entra-object-id-1, link=this user"
+ ]
+}
+
+## 3. deactivate
+ {
+ "status": 200,
+ "events": [
+  {
+   "type": "scim.deprovisioned",
+   "subjectId": "yMWxkV8oXXf6JArOZ7UsBbdxjLa2ws5r"
+  }
+ ],
+ "order": [
+  "reconcile active=false sources=1 store=true",
+  "user.update.after email=carol@example.com",
+  "user.update.after email=carol@example.com",
+  "session.delete.after",
+  "session.delete.after"
+ ],
+ "ownHandleAfterTheHandler": "answered"
+}
+
+## 3. after deactivate
+ {
+ "email": "carol@example.com",
+ "banned": true,
+ "banReason": "Deactivated by the identity provider",
+ "emailVerified": false,
+ "sessions": 0,
+ "member": [],
+ "accounts": [
+  {
+   "providerId": "saml",
+   "accountId": "carol@example.com"
+  }
+ ],
+ "scimActive": [
+  false
+ ]
+}
+
+## 3. SAML sign-in while deactivated
+ {
+ "status": 302,
+ "location": "http://localhost:3000/api/auth/error?error=ACCOUNT_DISABLED",
+ "session": false,
+ "order": [
+  "resolveUser: pushed, externalId=entra-object-id-1, link=none"
+ ]
+}
+
+## 3. the same deactivation again
+ {
+ "status": 200,
+ "events": [],
+ "order": []
+}
+
+## 4. reactivate
+ {
+ "status": 200,
+ "events": [
+  {
+   "type": "scim.provisioned",
+   "subjectId": "yMWxkV8oXXf6JArOZ7UsBbdxjLa2ws5r"
+  }
+ ],
+ "order": [
+  "reconcile active=true sources=1 store=true",
+  "user.update.after email=carol@example.com",
+  "user.update.after email=carol@example.com"
+ ]
+}
+
+## 4. after reactivate
+ {
+ "email": "carol@example.com",
+ "banned": false,
+ "banReason": null,
+ "emailVerified": false,
+ "sessions": 0,
+ "member": [
+  "member"
+ ],
+ "accounts": [
+  {
+   "providerId": "saml",
+   "accountId": "carol@example.com"
+  }
+ ],
+ "scimActive": [
+  true
+ ]
+}
+
+## 4. SAML sign-in after reactivation
+ {
+ "status": 302,
+ "location": "/app",
+ "session": true,
+ "order": [
+  "resolveUser: pushed, externalId=entra-object-id-1, link=this user"
+ ]
+}
+
+## 5. email change
+ {
+ "status": 200,
+ "events": [],
+ "order": [
+  "reconcile active=true sources=1 store=true",
+  "user.update.after email=carol.new@example.com"
+ ]
+}
+
+## 5. after email change
+ {
+ "email": "carol.new@example.com",
+ "banned": false,
+ "banReason": null,
+ "emailVerified": false,
+ "sessions": 1,
+ "member": [
+  "member"
+ ],
+ "accounts": [
+  {
+   "providerId": "saml",
+   "accountId": "carol@example.com"
+  }
+ ],
+ "scimActive": [
+  true
+ ]
+}
+
+## 6. groups with a users-only token
+ 403
+
+## 6. a wrong token
+ 401
+
+## 7. delete
+ {
+ "status": 204,
+ "events": [
+  {
+   "type": "scim.deprovisioned",
+   "subjectId": "yMWxkV8oXXf6JArOZ7UsBbdxjLa2ws5r"
+  }
+ ],
+ "order": [
+  "reconcile active=false sources=0 store=true",
+  "user.update.after email=carol.new@example.com",
+  "session.delete.after",
+  "session.delete.after"
+ ]
+}
+
+## 7. after delete
+ {
+ "email": "carol.new@example.com",
+ "banned": true,
+ "banReason": "Deactivated by the identity provider",
+ "emailVerified": false,
+ "sessions": 0,
+ "member": [],
+ "accounts": [
+  {
+   "providerId": "saml",
+   "accountId": "carol@example.com"
+  }
+ ],
+ "scimActive": []
+}
+
+## 8. create again with the same externalId
+ {
+ "status": 201,
+ "sameUser": true,
+ "events": [
+  {
+   "type": "scim.provisioned",
+   "subjectId": "yMWxkV8oXXf6JArOZ7UsBbdxjLa2ws5r"
+  }
+ ],
+ "order": [
+  "reconcile active=true sources=1 store=true",
+  "user.update.after email=carol.new@example.com",
+  "user.update.after email=carol.new@example.com"
+ ]
+}
+
+## 8. after create again
+ {
+ "email": "carol.new@example.com",
+ "banned": false,
+ "banReason": null,
+ "emailVerified": false,
+ "sessions": 0,
+ "member": [
+  "member"
+ ],
+ "accounts": [
+  {
+   "providerId": "saml",
+   "accountId": "carol@example.com"
+  }
+ ],
+ "scimActive": [
+  true
+ ]
+}
+
+## 9. push an existing member inside the domain
+ {
+ "status": 201,
+ "linked": true,
+ "events": [],
+ "order": [
+  "scim resolveUser email=dave@example.com existing=true",
+  "reconcile active=true sources=1 store=true",
+  "user.update.after email=dave@example.com"
+ ]
+}
+
+## 9. the existing member afterwards
+ {
+ "email": "dave@example.com",
+ "banned": false,
+ "banReason": null,
+ "emailVerified": false,
+ "sessions": 0,
+ "member": [
+  "editor"
+ ],
+ "accounts": [
+  {
+   "providerId": "credential",
+   "accountId": "6crUs7L3e5TR2SX2zS1lgLlJxcdLmbdv"
+  }
+ ],
+ "scimActive": [
+  true
+ ]
+}
+
+## 9. push an existing member outside the domain
+ {
+ "status": 409,
+ "scimType": "uniqueness",
+ "order": [
+  "scim resolveUser email=eve@other.test existing=true"
+ ]
+}
+
+## 9. deactivate the linked member
+ {
+ "status": 200,
+ "events": [
+  {
+   "type": "scim.deprovisioned",
+   "subjectId": "6crUs7L3e5TR2SX2zS1lgLlJxcdLmbdv"
+  }
+ ]
+}
+
+## 9. the linked member afterwards
+ {
+ "email": "dave@example.com",
+ "banned": true,
+ "banReason": "Deactivated by the identity provider",
+ "emailVerified": false,
+ "sessions": 0,
+ "member": [],
+ "accounts": [
+  {
+   "providerId": "credential",
+   "accountId": "6crUs7L3e5TR2SX2zS1lgLlJxcdLmbdv"
+  }
+ ],
+ "scimActive": [
+  false
+ ]
+}

@@ -1,0 +1,22 @@
+
+## metadata that is not XML
+  start: no error
+  sign-in start: threw Reporting fatalError "missing root element" caused Error: XML fatal error: missing root element
+  our metadata: 200 <EntityDescriptor entityID="http://localhost:3000/saml/saml" xmlns="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:assertion="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><SPSSODescriptor AuthnRequestsSi
+
+## metadata with no certificate
+  start: no error
+  sign-in start: 200 {"url":"https://idp.example.test/sso?SAMLRequest=fZJvS8MwEMa%2FSsj7NmmqYwvroDrEgX%2FGNn3hG8naqwukSc1ddX57WacwQX1z4S7Pc5dfkima1nW67GnnV%2FDaAxLbt86jHjYK3kevg0GL2psWUFOl1%2BXtjVap1F0MFKrg%2BInlf4dBhEg2e
+  our metadata: 200 <EntityDescriptor entityID="http://localhost:3000/saml/saml" xmlns="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:assertion="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><SPSSODescriptor AuthnRequestsSi
+
+## three fields, a certificate that is not one
+  start: no error
+Construct identity  provider - missing endpoint of SingleLogoutService
+  sign-in start: 200 {"url":"https://idp.example.test/sso?SAMLRequest=fZLbTsMwDIZfJcp9mzTdoIvWSWUTYhKHiQ0uuEFZ67FIaVJil8Pbo3UggQTcOLLz%2F3a%2BJFM0ret01dPe38JzD0jsrXUe9bBR8j56HQxa1N60gJpqva6uLrVKpe5ioFAHx79Z%2FncYRIhkg%2Bd
+  our metadata: 200 <EntityDescriptor entityID="http://localhost:3000/saml/saml" xmlns="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:assertion="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><SPSSODescriptor AuthnRequestsSi
+
+## three fields, a real certificate
+  start: no error
+Construct identity  provider - missing endpoint of SingleLogoutService
+  sign-in start: 200 {"url":"https://idp.example.test/sso?SAMLRequest=fZLBbtswDIZfRdDdlsI0qSPEAbwGRQN0W9BkO%2BwycDa7CJAlT6S37u2HOBvQAl0vFEj9P6lP0pqxD4NrRjnFB%2FoxEot66kNkN23UeszRJWTPLmJP7KR1h%2Bb9vYPSuiEnSW0K%2BpnlbQcyUxa
+  our metadata: 200 <EntityDescriptor entityID="http://localhost:3000/saml/saml" xmlns="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:assertion="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><SPSSODescriptor AuthnRequestsSi

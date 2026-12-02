@@ -1,0 +1,98 @@
+
+## empty database, every planned plugin
+ {
+ "statements": 47,
+ "refused": [],
+ "tables": [
+  "user",
+  "session",
+  "account",
+  "verification",
+  "organization",
+  "team",
+  "teamMember",
+  "member",
+  "invitation",
+  "ssoProvider",
+  "scimConnectionBinding",
+  "scimIdentityTombstone",
+  "scimSubject",
+  "scimUser",
+  "scimProjectionGrant",
+  "scimGroup",
+  "scimGroupMember",
+  "passkey"
+ ],
+ "altered": []
+}
+
+## tables in schema auth afterwards
+ 18
+
+## empty database, today's plugins
+ {
+ "statements": 20,
+ "refused": [],
+ "tables": [
+  "user",
+  "session",
+  "account",
+  "verification",
+  "organization",
+  "team",
+  "teamMember",
+  "member",
+  "invitation",
+  "ssoProvider"
+ ],
+ "altered": []
+}
+
+## a database that holds a user, upgraded to the planned plugins
+ {
+ "statements": 31,
+ "refused": [],
+ "tables": [
+  "scimConnectionBinding",
+  "scimIdentityTombstone",
+  "scimSubject",
+  "scimUser",
+  "scimProjectionGrant",
+  "scimGroup",
+  "scimGroupMember",
+  "passkey"
+ ],
+ "altered": [
+  "alter table \"auth\".\"ssoProvider\" add column \"label\" text",
+  "alter table \"auth\".\"ssoProvider\" add column \"joinRule\" text",
+  "alter table \"auth\".\"ssoProvider\" add column \"defaultRole\" text",
+  "alter table \"auth\".\"ssoProvider\" add column \"trusted\" boolean"
+ ]
+}
+
+## the user is still there, and the new provider columns exist
+ {
+ "users": [
+  {
+   "email": "admin@example.org"
+  }
+ ],
+ "ssoProviderColumns": [
+  "defaultRole",
+  "domain",
+  "id",
+  "issuer",
+  "joinRule",
+  "label",
+  "oidcConfig",
+  "organizationId",
+  "providerId",
+  "samlConfig",
+  "trusted",
+  "userId"
+ ],
+ "tables": 18
+}
+
+## a second run compiles nothing
+ ";"

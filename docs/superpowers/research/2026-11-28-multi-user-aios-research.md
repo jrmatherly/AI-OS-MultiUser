@@ -636,6 +636,25 @@ After the outage. The head of `phase-4-kubernetes-build` is `9afc5b4`. Each row 
 
 Not run at this step: anything on CloudNativePG 1.31; `podman compose up` with the pinned image names; any command of the guide that no CI job runs.
 
+### Identity plan: what its author checked (2026-12-02)
+
+The plan is `../plans/2026-12-02-phase-4-identity.md`. Its table "Checked for this plan" lists every finding of `phase-4/identity.md` that was read in the code or in the plugins' source again. These were run. Each ran on PGlite in memory with a bare Better Auth 1.7.29 and only the plugins under test, in a scratch install of `phase-4/scripts/identity/package.json`. None ran through this repository's `createAuth`, its hooks or PostgreSQL. No container was started.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The research's five scripts give their recorded results again: every step of `p4-saml` has the same status, redirect and session, and `p4-scim`, `p4-scim-revoke`, `p4-scim-entra` and `p4-passkey` differ from their `.out` files only in ids and times | ran each, with a new `idp.key` and `other.key`, and compared with the kept output | Ran it |
+| The single sign-on plugin checks neither the metadata nor the certificate of a deploy-time SAML provider at start. Metadata that is not XML throws at the first sign-in start. Metadata with no certificate, and a certificate text that is not one, both pass the sign-in start | `phase-4/scripts/identity/p4-plan-saml-config.mjs` | Ran it |
+| A store of our own `AsyncLocalStorage`, set around `auth.handler`, is visible inside the SCIM plugin's `identity.reconcileUser`. When the handler returns, a query on the database's own handle answers, so the transaction has committed | `p4-plan-deprovision.mjs`, steps 1 and 3 | Ran it |
+| A `member` row created with the supplied `database` inside `reconcileUser` exists after the one create request. A deactivation's ban and row deletes are there after its one request | the same script, steps 1 and 3 | Ran it |
+| The same deactivation sent a second time answers 200 and does not call `reconcileUser`. DELETE calls it with `active` false and no sources. A create with a known `externalId` returns to the same user and calls it with `active` true | the same script, steps 3, 7 and 8 | Ran it |
+| A user that SCIM made signs in through SAML when our `resolveUser` finds them by email, reads their `scimUser` row and calls `acquireActiveSCIMUserLink` with that row's `externalId`, then answers `link`. The `externalId` (`entra-object-id-1`) was not the NameID. A second sign-in answers `continue`. While deactivated the function returns no link | the same script, steps 2 to 4 | Ran it. No two requests ran at once, so its locking was not exercised |
+| With `identity.resolveUser` returning `link`, a pushed person who already has a password account and the role `editor` is linked, keeps the role and keeps the account. With `create` for an address that is taken, the push answers 409 `uniqueness` | the same script, step 9 | Ran it |
+| A SCIM update that changes the email rewrites `user.email`. `databaseHooks.user.update.after` fires for every SCIM write to a managed user, after `reconcileUser`, whether or not the email changed. `session.delete.after` fires once per deleted session | the same script, steps 3, 5 and 7 | Ran it |
+| A token whose scopes are the two user scopes gets 403 on `/Groups`. A wrong token gets 401 | the same script, step 6 | Ran it. The plan's token also holds `scim.groups.read`, which was not run |
+| The statements Better Auth compiles for three extra `ssoProvider` columns, the seven SCIM tables and the `passkey` table all match `EXPECTED` of `apps/server/src/migrate-all.ts`, on an empty database (47 statements) and on one made by today's plugins that holds a user (31 statements: 8 tables, 4 added columns, their indexes). The user is still there, and a second run compiles nothing | `p4-plan-migrations.mjs`, with the pattern copied from `migrate-all.ts` | Ran it. The script declares a fourth column, `trusted`, that the plan does not keep |
+
+Not run for the plan: stored providers through the register, update and delete calls, the mutation guard, Keycloak as a SAML provider, a browser's WebAuthn, and anything with two requests at once. Each is a spike in the task that needs it.
+
 ## Database
 
 | Finding | Status |

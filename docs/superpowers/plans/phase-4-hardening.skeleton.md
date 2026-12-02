@@ -20,11 +20,12 @@ This phase is several independent pieces. The full plan may split it.
 - As built: the chart is `deploy/chart/` and the guidance is `deploy/KUBERNETES.md`. The migration is an init container, not a job, so the old pod is gone before a schema changes. The chart creates no Secret: the operator makes them and names them. What building changed is in the plan's "Revision after building".
 - Not done: publishing. `.github/workflows/server-release.yml` is built and has never published. No tag `server-v0.1.0` exists, and the first release waits for the owner's tag.
 
-**Identity**
+**Identity** (plan: `docs/superpowers/plans/2026-12-02-phase-4-identity.md`, written 2026-12-02, not built)
 - SAML single sign-on, through the same Better Auth plugin that provides OpenID Connect in phase 1.
 - SCIM, so an identity provider creates and deactivates users automatically.
 - An owner adding and editing identity providers in the UI. Phase 1 takes them from the deployment only.
 - Passkey sign-in.
+- As planned: four pull requests, in the order SAML, SCIM, passkeys, providers in the UI. Nothing is built until the owner approves the plan. Its "For the owner" holds one open choice: what happens when the directory deactivates the only owner.
 
 **Recovery**
 - The recovery mode as a per-deployment setting, shown to every user before they write anything.
