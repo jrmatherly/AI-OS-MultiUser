@@ -37,6 +37,8 @@ export type Config = {
   oauthClients: OAuthClientConfig[];
   /** The desktop app may sign in through the approval page. */
   desktopSignIn: boolean;
+  /** The directory's tokens and the provider its people sign in through. */
+  scim?: { tokens: string[]; providerId: string };
   /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
   connectTimeoutMs?: number;
 };
@@ -76,6 +78,18 @@ const migrationSchema = z.object({
     .refine((list) => list.every(isAddressOrRange)),
   AUTH_OAUTH_CLIENT_HOSTS: z.string().optional(),
   AUTH_OAUTH_CLIENTS: z.string().optional(),
+  AUTH_SCIM_TOKENS: z
+    .string()
+    .transform((v) => v.split(/[\s,]+/).filter(Boolean))
+    .refine(
+      (list) =>
+        list.length >= 1 &&
+        list.length <= 5 &&
+        new Set(list).size === list.length &&
+        list.every((t) => t.length >= 32),
+    )
+    .optional(),
+  AUTH_SCIM_PROVIDER: z.string().optional(),
 });
 
 const schema = migrationSchema.extend({
@@ -115,12 +129,12 @@ function readsAsIPv4(address: string): boolean {
 const CONNECT_TIMEOUT_MS = 5_000;
 
 /** Both or neither of a pair, so a half-configured feature fails at start. */
-function pair<T>(
+function pair<A, B, T>(
   nameA: string,
   nameB: string,
-  a: string | undefined,
-  b: string | undefined,
-  make: (a: string, b: string) => T,
+  a: A | undefined,
+  b: B | undefined,
+  make: (a: A, b: B) => T,
 ): T | undefined {
   if (a === undefined && b === undefined) return undefined;
   if (a === undefined || b === undefined) {
@@ -182,6 +196,22 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
       "There is no sign-in method: AUTH_PASSWORD_LOGIN is false, and AUTH_OIDC_PROVIDERS and AUTH_SAML_PROVIDERS are empty",
     );
   }
+  const scim = pair(
+    "AUTH_SCIM_TOKENS",
+    "AUTH_SCIM_PROVIDER",
+    v.AUTH_SCIM_TOKENS,
+    v.AUTH_SCIM_PROVIDER,
+    (tokens, providerId) => ({ tokens, providerId }),
+  );
+  // Its people join with no invitation, so only a trusted provider may vouch for them.
+  if (
+    scim !== undefined &&
+    ![...oidcProviders, ...samlProviders].some(
+      (p) => p.id === scim.providerId && p.trusted,
+    )
+  ) {
+    throw new ConfigError("Missing or invalid: AUTH_SCIM_PROVIDER");
+  }
   return {
     publicUrl: v.PUBLIC_URL,
     engine: v.DATABASE_URL === undefined ? "pglite" : "postgres",
@@ -213,6 +243,7 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     oauthClientHosts: parseClientHosts(v.AUTH_OAUTH_CLIENT_HOSTS),
     oauthClients: parseClients(v.AUTH_OAUTH_CLIENTS),
     desktopSignIn: v.AUTH_DESKTOP_SIGN_IN,
+    scim,
     connectTimeoutMs: CONNECT_TIMEOUT_MS,
   };
 }

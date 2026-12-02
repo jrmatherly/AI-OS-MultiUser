@@ -4,6 +4,7 @@ import { MAX_IMPORT_BYTES } from "@aios/core";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { scimHandler } from "../auth/scim.js";
 import { connectorRoutes } from "../connector/mount.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
@@ -116,6 +117,11 @@ export function createApp(
   );
   app.use("/mcp", bodyCap);
   app.use("/api/*", sessionGate(deps));
+  // Closed without SCIM settings, discovery included, before Better Auth sees it.
+  const scim = scimHandler(deps);
+  app.all("/api/auth/scim/v2/*", (c) =>
+    deps.config.scim === undefined ? c.notFound() : scim(c.req.raw),
+  );
   app.all("/api/auth/*", (c) => deps.auth.handler(c.req.raw));
 
   app.route("/", healthRoutes(deps));

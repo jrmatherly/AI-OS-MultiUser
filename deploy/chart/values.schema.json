@@ -26,6 +26,7 @@
         "bootstrap": { "type": "string" },
         "oidc": { "type": "string" },
         "saml": { "type": "string" },
+        "scim": { "type": "string" },
         "smtp": { "type": "string" }
       }
     },
@@ -37,6 +38,7 @@
         "AUTH_DESKTOP_SIGN_IN": { "type": ["string", "integer", "boolean"] },
         "AUTH_OAUTH_CLIENT_HOSTS": { "type": ["string", "integer", "boolean"] },
         "AUTH_OAUTH_CLIENTS": { "type": ["string", "integer", "boolean"] },
+        "AUTH_SCIM_PROVIDER": { "type": ["string", "integer", "boolean"] },
         "PERSONAL_IDLE_SECONDS": { "type": ["string", "integer", "boolean"] },
         "SMTP_FROM": { "type": ["string", "integer", "boolean"] }
       }

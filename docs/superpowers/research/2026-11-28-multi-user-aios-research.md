@@ -680,6 +680,17 @@ Each ran through this repository's `createAuth`, on PGlite and PostgreSQL (`aios
 | A response started in another browser is accepted: the ACS checks no cookie, and the tests post with none. The after-hook can replace the ACS's location. `samlify` refuses a forged second assertion (`a forged assertion beside the signed one is refused`) | `saml.test.ts` | Ran it. The plan's three "Not verified" expectations hold |
 | Every SAML sign-in prints `Construct identity  provider - missing endpoint of SingleLogoutService` to standard error, from `samlify`'s `IdentityProvider` when the plugin builds one with no logout service | seen in test runs; read in `samlify` 2.15.1 `build/src/metadata-idp.js:136` | Ran it |
 
+### Identity plan, Task 3 (2026-12-02)
+
+Each ran through this repository's `createAuth` and `createApp`, on PGlite and PostgreSQL (`aios-test-pg`), with `@better-auth/scim` 1.7.29.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The plan's stop condition did not occur: a `POST /api/auth/scim/v2/Users` with a bearer token, no `Origin` and no cookie passes the session gate (which calls `getSession` with every header) and the origin check, and answers 201 | `scim.test.ts`: `a create through the app makes a user` | Ran it |
+| An instance built from `createAuth(...).options` with plugin `scim` filtered out, as `provider.test.ts` builds phase 1's, throws `OAuth Provider extensions register client discovery id "cimd" more than once`: `cimd` registers itself with the OAuth provider when the first instance is built. Leaving `cimd` out too works; it declares no table (read in `@better-auth/cimd` 1.7.29, `dist`: no `schema`) | the upgrade test, first as the plan wrote it (failed), then with `cimd` also left out (passes) | Ran it |
+| A full instance (SCIM included) on a database without the SCIM tables refuses to create a user: `BetterAuthError: Database schema mismatch` | the upgrade test, in an intermediate form that created the user through the full instance | Ran it. The server migrates before it builds its instance, so a start is not affected (inferred) |
+| With the rate rule removed both 150-request tests fail; written `/scim/v2/*` only the per-person read fails; with the 404 branch removed `/ServiceProviderConfig` answers 200 with SCIM off | Step 3 of the task | Ran it |
+
 ## Database
 
 | Finding | Status |

@@ -1,6 +1,6 @@
 # Connecting an identity provider
 
-This page is for whoever deploys the server and connects it to their organization's identity provider. OpenID Connect providers are in [`README.md`](README.md#single-sign-on). This page covers SAML.
+This page is for whoever deploys the server and connects it to their organization's identity provider. OpenID Connect providers are in [`README.md`](README.md#single-sign-on). This page covers SAML and SCIM.
 
 Each statement says how it is known:
 
@@ -130,3 +130,43 @@ The browser tests sign in through Keycloak 26.8.2's SAML form (`apps/web/e2e/sam
 `entityId`, `ssoUrl` and `certificate` come from `<issuer>/protocol/saml/descriptor` (`apps/web/e2e/keycloak/descriptor.ts`). The entity ID is the realm's address, and the redirect sign-in address is `<issuer>/protocol/saml` (read in Keycloak 26.8.2, `SamlService.getIDPMetadataDescriptor`).
 
 Entra, Okta and Google Workspace: not run.
+
+## SCIM
+
+An organization's directory (Entra ID, Okta and others) can push its people to the server over SCIM 2.0. This part covers the endpoint and its tokens. Nothing here was run against a real directory. `scim.test.ts` is `apps/server/src/auth/scim.test.ts`; it sends requests through the app with `@better-auth/scim` 1.7.29 and runs on PGlite and PostgreSQL.
+
+### The settings
+
+| Setting              | Meaning                                                                                                                                                    |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_SCIM_TOKENS`   | One to five tokens, separated by commas or spaces. Each is at least 32 characters, and no two are equal. Set it as a secret file, `AUTH_SCIM_TOKENS_FILE`. |
+| `AUTH_SCIM_PROVIDER` | The `id` of the provider the directory's people sign in through, from `AUTH_OIDC_PROVIDERS` or `AUTH_SAML_PROVIDERS`. It must be `trusted`. Not a secret.  |
+
+Set both or neither. The server and the migration refuse to start when one is set alone, when a token is too short, repeated or one of more than five, or when the provider is unknown or not trusted. The message names the setting, never a token (checked by `packages/core/src/config/config.test.ts`: `a SCIM token needs its provider`, `a short token is refused`, `two equal tokens are refused`, `more than five tokens are refused`, `the paired provider must exist and be trusted`, `tokens split on commas and spaces`).
+
+With Compose: set `AUTH_SCIM_PROVIDER` in `deploy/.env`, which `compose.yaml` passes to `migrate` and `app` (read in `deploy/compose.yaml`). Add the tokens as a secret file by the three steps in [`README.md`](README.md#configuration), "Configuration", to both `migrate` and `app`: the migration checks the same settings, so a provider without its tokens stops it (read in `packages/core/src/config/config.ts`, `loadMigrationConfig`). On Kubernetes, set `secrets.scim` to a Secret with the key `auth_scim_tokens`, and `env.AUTH_SCIM_PROVIDER` ([`KUBERNETES.md`](KUBERNETES.md), "Optional Secrets"; checked by `deploy/chart/check.mjs`: `the SCIM Secret reaches both containers`, `AUTH_SCIM_PROVIDER is an accepted env name`).
+
+### What to give the directory
+
+| The directory asks for       | Give it                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------- |
+| Tenant URL or SCIM base URL  | `<PUBLIC_URL>/api/auth/scim/v2`, for example `https://aios.example.com/api/auth/scim/v2` |
+| Secret token or bearer token | One of the tokens in `AUTH_SCIM_TOKENS`                                                  |
+
+Make a token with `openssl rand -hex 32`, which prints 64 characters (not run here).
+
+- Each listed token can list users, and a request with no token or a wrong one is refused with `401` (checked by `scim.test.ts`: `each configured token lists users`, `without a token the list is refused`, `a wrong token is refused`).
+- A token can read and write users and list groups, and cannot write a group: that answers `403` (checked by `scim.test.ts`: `the token cannot write groups and can list them`). Group reads are allowed because a directory may list groups while it tests the connection, and an empty list is a quieter answer than `403`. Which directories do so was not run.
+- A create sent as a directory sends it, with no browser origin and no cookie, makes the person (checked by `scim.test.ts`: `a create through the app makes a user`).
+- `/ServiceProviderConfig` answers without a token, as SCIM asks of discovery (checked by `scim.test.ts`: `discovery answers without a token`). `/Schemas` and `/ResourceTypes` were not run.
+- Without the settings every SCIM path answers `404`, discovery included (checked by `scim.test.ts`: `with SCIM off every SCIM path answers 404`).
+- Requests are limited to 1000 per 10 seconds from one address on one path, so a directory's first sync is not slowed by the default of 100 (checked by `scim.test.ts`: `150 creates in a row from one address are not rate limited`, `150 reads of one person from one address are not rate limited`).
+
+### Where the token is kept
+
+- Only in the setting. The server hands the tokens to the plugin as code-defined credentials, which it compares in memory and never writes to the database (read in `apps/server/src/auth/scim.ts`, `buildScim`, and in `@better-auth/scim` 1.7.29, `dist/index.mjs`, `createSCIMConnectionMiddleware`). The plugin's own stored tokens are not used: each must expire, and an expired token would silently stop deactivations.
+- Never in the log. A refused token is one log line, `scim: a request was refused for its token`, with nothing of the request (checked by `scim.test.ts`: `no token reaches the log`, `a refused token is logged without the token`).
+
+### Rotating and revoking a token
+
+To rotate: add the new token to `AUTH_SCIM_TOKENS` and restart, switch the directory to it, then remove the old one and restart. To revoke a token, remove it and restart. The server reads the tokens only when it starts (read in `apps/server/src/auth/scim.ts`, `buildScim`). Each of these restarts locks every personal space, as any restart does ([`README.md`](README.md), "Locking").

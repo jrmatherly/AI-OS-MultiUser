@@ -18,6 +18,9 @@ x-app: &app
     AUTH_OAUTH_CLIENTS: ${AUTH_OAUTH_CLIENTS:-}
     # Desktop sign-in, from ./.env the same way: unset or empty keeps it on.
     AUTH_DESKTOP_SIGN_IN: ${AUTH_DESKTOP_SIGN_IN:-}
+    # The SCIM provider, from ./.env the same way. Its tokens are a secret file
+    # you add to migrate and app (README, "Configuration"), or both stop at start.
+    AUTH_SCIM_PROVIDER: ${AUTH_SCIM_PROVIDER:-}
 
 services:
   db:

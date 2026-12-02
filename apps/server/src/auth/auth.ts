@@ -47,6 +47,7 @@ import {
 } from "./attempt-limits.js";
 import type { Mailer } from "./mail.js";
 import { samlResponseAllowed } from "./saml-algorithms.js";
+import { buildScim } from "./scim.js";
 import { buildSso, type SsoAuth } from "./sso-rules.js";
 
 export type AuditSink = (event: {
@@ -410,6 +411,9 @@ export function createAuth(deps: {
         "/request-password-reset": { window: 60, max: 30 },
         [DESKTOP_EXCHANGE]: { window: 60, max: 60 },
         [DESKTOP_APPROVE]: { window: 60, max: 60 },
+        // A directory's initial sync is one address. Two stars, since one
+        // stops at a "/" and would leave /scim/v2/Users/<id> at the default.
+        "/scim/v2/**": { window: 10, max: 1000 },
       },
     },
     advanced: {
@@ -902,6 +906,12 @@ export function createAuth(deps: {
         adminRoles: ["admin"],
       }),
       buildSso({ config, audit: deps.audit, auth: (): SsoAuth => auth }),
+      buildScim({
+        config,
+        audit: deps.audit,
+        auth: (): SsoAuth => auth,
+        keyBus,
+      }),
       electron(),
       jwt({ disableSettingJwtHeader: true }),
       mcp({
