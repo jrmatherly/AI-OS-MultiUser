@@ -1,3 +1,4 @@
+import { inflateRawSync } from "node:zlib";
 import type { SamlProvider } from "@aios/core";
 import { forEachEngine } from "@aios/core/testing";
 import { beforeAll, expect, it } from "vitest";
@@ -396,14 +397,60 @@ forEachEngine(
       expect(location(r)).toMatch(/^(http:\/\/localhost:8787)?\/sign-in\?/);
     });
 
-    // Not refused today: the plugin checks algorithms only against a
-    // redirect binding's SigAlg, and samlify reports none for POST. Passes
-    // while a SHA-1 answer still signs in, so it fails once that is fixed.
-    it.fails("a SHA-1 signature is refused", async () => {
+    it("a SHA-1 signature is refused", async () => {
       const r = await refused(get(), () =>
         login("auto", { nameId: "sha@example.com" }, { algorithm: "sha1" }),
       );
-      expect(location(r)).toMatch(/^(http:\/\/localhost:8787)?\/sign-in\?/);
+      atSignIn(r, "saml_error");
+    });
+
+    // The signature no longer verifies either, so this one does not single
+    // out our check: saml-algorithms.test.ts does.
+    it("a SHA-1 digest under a SHA-256 signature method is refused", async () => {
+      const r = await refused(get(), () =>
+        login(
+          "auto",
+          { nameId: "digest@example.com" },
+          {
+            mutate: (xml) =>
+              xml.replace(
+                'DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"',
+                'DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"',
+              ),
+          },
+        ),
+      );
+      atSignIn(r, "saml_error");
+    });
+
+    // Signed with SHA-1 and then respelled, so the signature still verifies
+    // and only a check that reads the document as XML refuses it.
+    it("a SHA-1 algorithm written with a character reference is refused", async () => {
+      const r = await refused(get(), () =>
+        login(
+          "auto",
+          { nameId: "charref@example.com" },
+          {
+            algorithm: "sha1",
+            mutate: (xml) => xml.replaceAll("#rsa-sha1", "#rsa-&#x73;ha1"),
+          },
+        ),
+      );
+      atSignIn(r, "saml_error");
+    });
+
+    it("a response that is not XML is refused", async () => {
+      const kit = get();
+      const r = await refused(kit, async () => {
+        const { relayState } = await startSamlSignIn(kit, "auto");
+        return postSamlResponse(
+          kit,
+          "auto",
+          Buffer.from("not xml").toString("base64"),
+          relayState,
+        );
+      });
+      atSignIn(r, "saml_error");
     });
 
     it("an assertion with no Conditions times is refused", async () => {
@@ -562,6 +609,32 @@ forEachEngine(
         return postSamlResponse(kit, "auto", answer, relayState);
       });
       atSignIn(r, "saml_error");
+    });
+
+    it("our sign-in request asks for no NameID format", async () => {
+      const kit = get();
+      const start = await kit.deps.auth.handler(
+        new Request(`${kit.deps.config.publicUrl}/api/auth/sign-in/sso`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: kit.deps.config.publicUrl,
+          },
+          body: JSON.stringify({ providerId: "auto", callbackURL: "/" }),
+        }),
+      );
+      const { url } = (await start.json()) as { url: string };
+      const request = inflateRawSync(
+        Buffer.from(
+          new URL(url).searchParams.get("SAMLRequest") ?? "",
+          "base64",
+        ),
+      ).toString();
+      expect(request).toMatch(/<samlp:NameIDPolicy\b/);
+      expect(request).not.toMatch(/<samlp:NameIDPolicy[^>]*\bFormat=/);
+      expect(await (await spMetadata(kit, "auto")).text()).not.toContain(
+        "NameIDFormat",
+      );
     });
 
     it("our metadata names us and asks for signed assertions", async () => {

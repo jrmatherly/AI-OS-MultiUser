@@ -64,6 +64,23 @@ export const samlEntityId = (publicUrl: string, id: string): string =>
 export const samlAcsUrl = (publicUrl: string, id: string): string =>
   `${publicUrl}/api/auth/sso/saml2/sp/acs/${id}`;
 
+const escapeXml = (v: string) =>
+  v.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+
+/**
+ * Our metadata, written out because samlify's generated one names the
+ * emailAddress format and our sign-in request then asks for it. With none
+ * here the request names none, and the provider's own setting decides.
+ */
+function spMetadataOf(publicUrl: string, id: string): string {
+  return (
+    `<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="${escapeXml(samlEntityId(publicUrl, id))}">` +
+    `<SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">` +
+    `<AssertionConsumerService index="0" Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="${escapeXml(samlAcsUrl(publicUrl, id))}"/>` +
+    `</SPSSODescriptor></EntityDescriptor>`
+  );
+}
+
 /** The plugin's settings for one SAML provider. Task 8 stores what this returns. */
 export function samlConfigOf(publicUrl: string, p: SamlProvider): SAMLConfig {
   // Unset, so off: identity-provider-started sign-in, single logout, signed
@@ -76,7 +93,7 @@ export function samlConfigOf(publicUrl: string, p: SamlProvider): SAMLConfig {
     wantAssertionsSigned: true,
     // Where a response with no usable RelayState ends, its error included.
     callbackUrl: "/sign-in",
-    spMetadata: {},
+    spMetadata: { metadata: spMetadataOf(publicUrl, p.id) },
     mapping: { email: p.emailAttribute, name: p.nameAttribute },
   };
 }
@@ -142,6 +159,7 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       })),
     ],
     // Single logout stays off: enableSingleLogout is never set.
+    // onDeprecated covers the redirect binding only; auth.ts checks POST.
     saml: { requireTimestamps: true, algorithms: { onDeprecated: "reject" } },
     organizationProvisioning: { disabled: true },
     provisionUserOnEveryLogin: true,
