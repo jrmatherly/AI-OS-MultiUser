@@ -107,9 +107,6 @@ spec:
             - name: pepper
               mountPath: /run/secrets/pepper
               readOnly: true
-            - name: owner
-              mountPath: /run/secrets/owner
-              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
