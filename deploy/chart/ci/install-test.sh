@@ -128,7 +128,7 @@ seconds_since() { awk -v a="$1" -v b="$(ms)" 'BEGIN { printf "%.1f", (b - a) / 1
 app() { k -n aios exec deploy/aios -c app -- "$@"; }
 sql() { k -n aios exec deploy/postgres -- psql -h 127.0.0.1 -U postgres -d aios -tAc "$1"; }
 # The pod that is not being deleted.
-pod_name() { pod_fields '{range .items[*]}{.metadata.name} {.metadata.deletionTimestamp}{"\n"}{end}' | awk 'NF == 1' | tail -1; }
+pod_name() { pod_fields '{range .items[*]}{.metadata.name} {.metadata.deletionTimestamp}{"\n"}{end}' | awk 'NF == 1 { print $1 }' | tail -1; }
 # One pod, Ready. Not rollout status, which can still report the deleted pod as available.
 wait_ready() {
   for _ in $(seq 1 150); do
