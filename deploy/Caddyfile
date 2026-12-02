@@ -11,8 +11,8 @@
 	}
 }
 
-# PUBLIC_URL from deploy/.env. For localhost and *.localhost Caddy issues its own certificate;
-# for any other name it asks a public CA (Let's Encrypt or ZeroSSL).
+# PUBLIC_URL from deploy/.env. For localhost, *.localhost and a name under .internal Caddy issues
+# its own certificate; for a public name it asks a public CA (Let's Encrypt or ZeroSSL).
 {$PUBLIC_URL} {
 	# No request body limit and no read timeout by default, which imports (50 MiB) and exports need.
 	reverse_proxy app:8787 {
