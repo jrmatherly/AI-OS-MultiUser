@@ -11,5 +11,11 @@ export default function setup(): () => void {
   const dir = mkdtempSync(join(tmpdir(), "at-"));
   // os.tmpdir() reads TMPDIR, and TEMP or TMP on Windows; workers inherit them.
   for (const name of ["TMPDIR", "TEMP", "TMP"]) process.env[name] = dir;
-  return () => rmSync(dir, { recursive: true, force: true });
+  return () => {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Windows refuses a file something still holds open. A leftover folder must not fail a green run.
+    }
+  };
 }

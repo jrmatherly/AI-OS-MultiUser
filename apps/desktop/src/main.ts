@@ -1204,8 +1204,10 @@ function main() {
       },
       () => {
         if (mode() !== "connect") return;
-        // A 401 with no session held is the answer after the person's own sign-out.
-        signedOut(connect?.access() === "ready" ? SESSION_ENDED : undefined);
+        const access = connect?.access();
+        // Already signed out, by the person or by an earlier 401: a late answer must not clear the reason shown.
+        if (access === "signed-out") return;
+        signedOut(access === "ready" ? SESSION_ENDED : undefined);
       },
     );
 

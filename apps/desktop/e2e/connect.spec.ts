@@ -362,7 +362,8 @@ test("signing out in the app shows the signed-out view", async () => {
     ),
   ).toBe(401);
   expect(JSON.parse(readFileSync(connectFile(), "utf8"))).toEqual({});
-  // Their own sign-out, and a 401 after it, give no reason.
+  // Their own sign-out, and a 401 after it, give no reason. A moment first: a reason would come from the main process.
+  await new Promise((r) => setTimeout(r, 500));
   await expect(h1(shell, "Sign in")).toBeVisible();
   await expect(shell.getByRole("alert")).toHaveCount(0);
 });
@@ -414,6 +415,10 @@ test("a member removed on the server is signed out on the next request", async (
   const shell = await windowAt(app, "app://shell");
   await expect(h1(shell, "Sign in")).toBeVisible({ timeout: 30_000 });
   await expect(shell.getByRole("alert")).toHaveText(SESSION_ENDED);
+  // Nothing was tried and failed, so the button is not "Try again".
+  await expect(
+    shell.getByRole("button", { name: "Sign in with your browser" }),
+  ).toBeVisible();
 });
 
 test("a changed server address signs the app out", async () => {
@@ -518,11 +523,16 @@ test("forget this server removes the address and the session", async () => {
 test("a lock the server does not confirm keeps the notes closed, from the dock and a second copy too", async () => {
   if (!app) throw new Error("the app is not running");
   // A front that answers the lock route 500 while failLock is set, and forwards everything else.
-  let failLock = false;
+  // 0 passes the lock through to the server.
+  let lockStatus = 0;
   let backPort = 0;
   const front = createServer((req, res) => {
-    if (failLock && req.method === "POST" && req.url === "/api/personal/lock") {
-      res.writeHead(500).end();
+    if (
+      lockStatus !== 0 &&
+      req.method === "POST" &&
+      req.url === "/api/personal/lock"
+    ) {
+      res.writeHead(lockStatus).end();
       return;
     }
     const up = forward(
@@ -567,7 +577,7 @@ test("a lock the server does not confirm keeps the notes closed, from the dock a
     await unlock(await signInThroughBrowser(app, shell, context, back.url));
     await quit();
 
-    failLock = true;
+    lockStatus = 500;
     const a = await start();
     const unconfirmed =
       "The server did not confirm that your personal space is locked, so AIOS did not open it. Try again.";
@@ -599,12 +609,21 @@ test("a lock the server does not confirm keeps the notes closed, from the dock a
     });
     await shows();
 
-    failLock = false;
+    lockStatus = 0;
     await shell.getByRole("button", { name: "Try again" }).click();
     const page = await windowAt(a, "app://aios");
     await expect(h1(page, "Unlock your personal space")).toBeVisible({
       timeout: 60_000,
     });
+
+    // A saved session the server no longer accepts: the next launch says so.
+    await quit();
+    lockStatus = 401;
+    shell = await windowAt(await start(), "app://shell");
+    await expect(shell.getByRole("alert")).toHaveText(SESSION_ENDED);
+    await expect(
+      shell.getByRole("button", { name: "Sign in with your browser" }),
+    ).toBeVisible();
   } finally {
     await quit();
     await context.close();
