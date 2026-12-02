@@ -1,3 +1,4 @@
+import { TRUSTED_PROXY_ENTRIES } from "@aios/core/testing";
 import { expect, it } from "vitest";
 import { forEachServerEngine, type Kit } from "../testing/kit.js";
 
@@ -68,4 +69,20 @@ forEachServerEngine(
     });
   },
   { config: { clientIpHeader: "x-forwarded-for" } },
+);
+
+// Better Auth drops an entry it cannot parse with only a warning, so every
+// entry the config accepts must reach it without one.
+forEachServerEngine(
+  "trusted proxies the config accepts",
+  (get) => {
+    it("Better Auth takes every trusted proxy the config accepts", async () => {
+      const kit = get();
+      await kit.auth.$context;
+      expect(kit.log.text()).not.toContain("trustedProxies");
+    });
+  },
+  {
+    config: { clientIpTrustedProxies: [...TRUSTED_PROXY_ENTRIES.accepted] },
+  },
 );

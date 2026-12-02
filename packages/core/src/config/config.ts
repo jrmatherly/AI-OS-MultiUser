@@ -78,13 +78,29 @@ const schema = migrationSchema.extend({
     .refine((b) => b.length === 32),
 });
 
-/** An IPv4 or IPv6 address, alone or with a `/<prefix>` within its family's width. */
+/** An IPv4 or IPv6 address, alone or with a `/<prefix>` within the width Better Auth gives it. */
 function isAddressOrRange(entry: string): boolean {
   const [address = "", prefix, ...rest] = entry.split("/");
   const family = isIP(address);
-  if (family === 0 || rest.length > 0) return false;
+  // Better Auth refuses an address with a zone, such as fe80::1%eth0.
+  if (family === 0 || rest.length > 0 || address.includes("%")) return false;
   if (prefix === undefined) return true;
-  return /^\d+$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128);
+  const width = family === 4 || readsAsIPv4(address) ? 32 : 128;
+  return /^\d+$/.test(prefix) && Number(prefix) <= width;
+}
+
+// Better Auth reads these IPv6 forms as their 4 IPv4 bytes (extractIPv4FromMapped
+// in @better-auth/core's utils/ip): an IPv4-mapped address, and any seven-part
+// address whose sixth part is ffff and whose last is dotted IPv4.
+function readsAsIPv4(address: string): boolean {
+  const parts = address.toLowerCase().split(":");
+  if (parts.length === 7 && parts[5] === "ffff" && isIP(parts[6] ?? "") === 4) {
+    return true;
+  }
+  // The URL parser writes any IPv6 address in its one compressed form.
+  return /^\[::ffff:[\da-f]{1,4}:[\da-f]{1,4}\]$/.test(
+    new URL(`http://[${address}]`).hostname,
+  );
 }
 
 // Under the compose healthcheck's 10 s, and long past a healthy connect.

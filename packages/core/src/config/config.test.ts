@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { TRUSTED_PROXY_ENTRIES } from "../testing/trusted-proxies.js";
 import { loadConfig, loadMigrationConfig } from "./config.js";
 import { ConfigError } from "./env.js";
 
@@ -133,13 +134,18 @@ test("trusted proxies split on commas and spaces", () => {
   ).toEqual(["10.42.0.0/16", "192.0.2.7", "2001:db8::/32"]);
 });
 
+test("a trusted proxy that is an address or a range is accepted", () => {
+  for (const value of TRUSTED_PROXY_ENTRIES.accepted) {
+    expect(
+      loadConfig({ ...base, CLIENT_IP_TRUSTED_PROXIES: value })
+        .clientIpTrustedProxies,
+      value,
+    ).toEqual([value]);
+  }
+});
+
 test("a trusted proxy that is not an address or a range is refused", () => {
-  for (const value of [
-    "10.42.0.0/33",
-    "example.com",
-    "10.42.0.0/",
-    "10.0.0.0/8x",
-  ]) {
+  for (const value of TRUSTED_PROXY_ENTRIES.refused) {
     const load = () =>
       loadConfig({ ...base, CLIENT_IP_TRUSTED_PROXIES: value });
     expect(load, value).toThrow(ConfigError);
