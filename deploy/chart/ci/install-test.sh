@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # install-test.sh [chart directory, default deploy/chart]
-# Installs the server on the kind cluster the kubernetes workflow makes, then checks it.
+# Installs the chart on the kind cluster the kubernetes workflow makes, then checks what an operator relies on.
 # Run only by that workflow. Its log is public: no set -x, and no secret is ever printed.
+#   AIOS_IMAGE          the server image, already in the cluster (default aios:ci)
+#   AIOS_SKIP_POSTGRES  1: the caller made the database and the Secrets aios-app, aios-pepper and aios-owner in namespace aios
+#   AIOS_PSQL_POD       where `psql -U postgres -d aios` runs as a superuser, in namespace aios (default deploy/postgres, the fixture)
 if [ "$(kubectl config current-context 2>/dev/null)" != kind-aios-ci ]; then
   echo "refusing: the context is not kind-aios-ci" >&2
   exit 1
@@ -20,58 +23,23 @@ failed() { # name evidence...
 }
 
 here="$(cd "$(dirname "$0")" && pwd)"
+chart="${1:-deploy/chart}"
+image="${AIOS_IMAGE:-aios:ci}"
+psql_pod="${AIOS_PSQL_POD:-deploy/postgres}"
 tmp="${RUNNER_TEMP:?run this from the kubernetes workflow}/aios-ci"
 rm -rf "$tmp"
 mkdir -p "$tmp"
-# The chart is copied so the checks can patch it without touching the source.
-cp -R "${1:-deploy/chart}" "$tmp/chart"
-chart="$tmp/chart"
-
-# What the spikes need and the scratch chart lacks: the app command (spike 2), a pod annotation
-# that an upgrade can change (spikes 3 and 6) and a NetworkPolicy (spike 5).
-deployment="$chart/templates/deployment.yaml"
-awk '/containerPort: 8787/ && !done { print "          command: [sh, -c, '\''ulimit -c 0 && exec node dist/main.js'\'']"; done = 1 } { print }' \
-  "$deployment" >"$deployment.new"
-mv "$deployment.new" "$deployment"
-sed -i 's#^    metadata: {labels: {app: aios}}$#    metadata: {labels: {app: aios}, annotations: {aios-ci/run: {{ .Values.run | quote }}}}#' "$deployment"
-if ! grep -q 'exec node dist/main.js' "$deployment" || ! grep -q 'aios-ci/run' "$deployment"; then
-  failed "the chart copy is patched" "$(cat "$deployment")"
-fi
-printf 'run: "0"\nnetworkPolicy: false\n' >>"$chart/values.yaml"
-cat >"$chart/templates/networkpolicy.yaml" <<'YAML'
-{{- if .Values.networkPolicy }}
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: aios}
-spec:
-  podSelector: {matchLabels: {app: aios}}
-  policyTypes: [Ingress]
-  ingress:
-    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}}]
-      ports: [{port: 8787}]
-{{- end }}
-YAML
-
-# --- set-up ---
-k create namespace aios
-k label namespace aios pod-security.kubernetes.io/enforce=restricted
-
 secrets="$tmp/secrets"
 (umask 077 && mkdir "$secrets")
+
+# shortcut: an image named by digest is not split, pass a tag until a caller needs a digest.
+release_args=(-f "$here/values.yaml" --set "image.repository=${image%:*}" --set "image.tag=${image##*:}")
+
 # Masked first: PostgreSQL logs a failed statement whole, and a failure prints the end of its log.
 put() {
   echo "::add-mask::$2"
   (umask 077 && printf '%s' "$2" >"$secrets/$1")
 }
-# Hex, so a password needs no escaping inside a URL.
-for role in postgres aios_owner aios_auth aios_app; do put "${role}_password" "$(openssl rand -hex 24)"; done
-url_for() { printf 'postgres://%s:%s@postgres.aios.svc:5432/aios' "$1" "$(cat "$secrets/$1_password")"; }
-put owner_database_url "$(url_for aios_owner)"
-put auth_database_url "$(url_for aios_auth)"
-put app_database_url "$(url_for aios_app)"
-put auth_secrets "1:$(openssl rand -base64 32)"
-put personal_key_pepper "$(openssl rand -base64 32)"
-
 from_files() { for key in "$@"; do printf -- '--from-file=%s=%s\n' "$key" "$secrets/$key"; done; }
 secret() { # name keys...
   local name="$1"
@@ -79,146 +47,47 @@ secret() { # name keys...
   mapfile -t args < <(from_files "$@")
   k -n aios create secret generic "$name" "${args[@]}"
 }
-
-secret aios-db-passwords postgres_password aios_owner_password aios_auth_password aios_app_password
-k -n aios create configmap aios-initdb --from-file=roles.sh="$here/../../initdb/roles.sh"
-k -n aios apply -f "$here/postgres.yaml"
-k -n aios wait --for=condition=Available deployment/postgres --timeout=180s
-# As compose's health check: schema auth is roles.sh's last step. Over TCP, because during set-up the server listens on its socket only.
-roles_ready() {
-  k -n aios exec deploy/postgres -- psql -h 127.0.0.1 -U postgres -d aios -tAc \
-    "select 1 from pg_roles, pg_namespace where rolname = 'aios_app' and nspname = 'auth'" 2>/dev/null | grep -qx 1
-}
-for _ in $(seq 1 60); do
-  if roles_ready; then break; fi
-  sleep 2
-done
-roles_ready || failed "the database roles exist" "$(k -n aios logs deploy/postgres --tail=50)"
-ok "the database roles exist"
-
-# Task 6 splits the pepper into aios-pepper; the scratch chart still reads it from aios-app.
-secret aios-app app_database_url auth_database_url auth_secrets personal_key_pepper
-secret aios-pepper personal_key_pepper
-secret aios-owner owner_database_url
-
-# --- install ---
-release_args=(--set image=aios:ci --set secrets.app=aios-app --set secrets.owner=aios-owner)
-# Never --rollback-on-failure: a failed install stays for the workflow's failure step to print.
-t0="$(date +%s)"
-h -n aios install aios "$chart" "${release_args[@]}" --wait --timeout 5m
-install_seconds="$(($(date +%s) - t0))"
-
-pod_fields() { k -n aios get pods -l app=aios -o jsonpath="$1"; }
-
-the_pod_is_ready_with_no_restart() {
-  local name="the pod is Ready with no restart"
-  local ready restarts
-  ready="$(pod_fields '{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')"
-  restarts="$(pod_fields '{range .items[*]}{range .status.initContainerStatuses[*]}{.restartCount}{end}{range .status.containerStatuses[*]}{.restartCount}{end}{"\n"}{end}')"
-  [ "$ready" = True ] && [ "$restarts" = 00 ] || failed "$name" "Ready: $ready" "restarts: $restarts"
-  ok "$name"
-}
-the_pod_is_ready_with_no_restart
-
-# The spikes are answered in the research record. They run again only when the workflow is started by hand with them on.
-[ "${AIOS_SPIKES:-}" = 1 ] || exit 0
-
-# --- spikes: questions the chart's design rests on. Each prints what it saw; the research record keeps the answers. ---
-# expect prints ok, or UNEXPECTED with the evidence, and goes on: a spike records, it does not stop the run.
-expect() { # name evidence command...: runs the command as the test
-  local name="$1" evidence="$2"
-  shift 2
-  if "$@"; then echo "ok: $name"; else printf 'UNEXPECTED: %s\n  %s\n' "$name" "$evidence"; fi
-}
+sql() { k -n aios exec "$psql_pod" -- psql -U postgres -d aios -tAc "$1"; }
 ms() { date +%s%3N; }
 seconds_since() { awk -v a="$1" -v b="$(ms)" 'BEGIN { printf "%.1f", (b - a) / 1000 }'; }
-app() { k -n aios exec deploy/aios -c app -- "$@"; }
-sql() { k -n aios exec deploy/postgres -- psql -h 127.0.0.1 -U postgres -d aios -tAc "$1"; }
-# The pod that is not being deleted.
-pod_name() { pod_fields '{range .items[*]}{.metadata.name} {.metadata.deletionTimestamp}{"\n"}{end}' | awk 'NF == 1 { print $1 }' | tail -1; }
-# One pod, Ready. Not rollout status, which can still report the deleted pod as available.
-wait_ready() {
-  for _ in $(seq 1 150); do
-    [ "$(pod_fields '{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')" = True ] && return 0
+under() { awk -v s="$1" -v max="$2" 'BEGIN { exit !(s < max) }'; }
+
+# --- set-up ---
+if [ "${AIOS_SKIP_POSTGRES:-}" != 1 ]; then
+  k create namespace aios
+  k label namespace aios pod-security.kubernetes.io/enforce=restricted
+  # Hex, so a password needs no escaping inside a URL.
+  for role in postgres aios_owner aios_auth aios_app; do put "${role}_password" "$(openssl rand -hex 24)"; done
+  url_for() { printf 'postgres://%s:%s@postgres.aios.svc:5432/aios' "$1" "$(cat "$secrets/$1_password")"; }
+  put owner_database_url "$(url_for aios_owner)"
+  put auth_database_url "$(url_for aios_auth)"
+  put app_database_url "$(url_for aios_app)"
+  put auth_secrets "1:$(openssl rand -base64 32)"
+  put personal_key_pepper "$(openssl rand -base64 32)"
+
+  secret aios-db-passwords postgres_password aios_owner_password aios_auth_password aios_app_password
+  k -n aios create configmap aios-initdb --from-file=roles.sh="$here/../../initdb/roles.sh"
+  k -n aios apply -f "$here/postgres.yaml"
+  k -n aios wait --for=condition=Available deployment/postgres --timeout=180s
+  # As compose's health check: schema auth is roles.sh's last step. Over TCP, because during set-up the server listens on its socket only.
+  roles_ready() {
+    k -n aios exec deploy/postgres -- psql -h 127.0.0.1 -U postgres -d aios -tAc \
+      "select 1 from pg_roles, pg_namespace where rolname = 'aios_app' and nspname = 'auth'" 2>/dev/null | grep -qx 1
+  }
+  for _ in $(seq 1 60); do
+    if roles_ready; then break; fi
     sleep 2
   done
-  failed "a new pod becomes Ready" "$(k -n aios get pods -l app=aios)"
-}
+  roles_ready || failed "the database roles exist" "$(k -n aios logs deploy/postgres --tail=50)"
+  ok "the database roles exist"
 
-echo "--- spike 1: order and readiness"
-echo "spike 1: helm install --wait took ${install_seconds}s"
-created="$(pod_fields '{.items[0].metadata.creationTimestamp}')"
-ready_at="$(pod_fields '{.items[0].status.conditions[?(@.type=="Ready")].lastTransitionTime}')"
-init_done="$(pod_fields '{.items[0].status.initContainerStatuses[0].state.terminated.finishedAt}')"
-init_exit="$(pod_fields '{.items[0].status.initContainerStatuses[0].state.terminated.exitCode}')"
-app_started="$(pod_fields '{.items[0].status.containerStatuses[0].state.running.startedAt}')"
-echo "spike 1: pod created $created, init finished $init_done (exit $init_exit), app started $app_started, Ready $ready_at"
-# RFC 3339 times in UTC compare as strings.
-init_first() { [ "$init_exit" = 0 ] && [ -n "$app_started" ] && [[ ! "$init_done" > "$app_started" ]]; }
-expect "the init container exits 0 before the app container starts" \
-  "init finished $init_done exit $init_exit, app started $app_started" init_first
-echo "spike 1: the app container's secret files, as uid $(app id -u) gid $(app id -g) groups $(app id -G):"
-app stat -L -c '  %a %u:%g %n' /run/secrets/aios/app_database_url /run/secrets/aios/personal_key_pepper
+  secret aios-app app_database_url auth_database_url auth_secrets
+  secret aios-pepper personal_key_pepper
+  secret aios-owner owner_database_url
+fi
 
-echo "--- spike 2: core dumps and signals"
-cmdline="$(app cat /proc/1/cmdline | tr '\0' ' ')"
-echo "spike 2: /proc/1/cmdline: $cmdline"
-expect "process 1 in the app container is node" "$cmdline" test "${cmdline%% *}" = node
-core="$(app cat /proc/1/limits | grep 'Max core file size')"
-echo "spike 2: $core"
-read -r _ _ _ _ soft hard _ <<<"$core"
-expect "the core file size limit is 0, soft and hard" "$core" test "$soft:$hard" = 0:0
-grace="$(k -n aios get deployment aios -o jsonpath='{.spec.template.spec.terminationGracePeriodSeconds}')"
-echo "spike 2: terminationGracePeriodSeconds $grace"
-pod="$(pod_name)"
-t="$(ms)"
-k -n aios delete pod "$pod" --timeout=120s
-took="$(seconds_since "$t")"
-echo "spike 2: deleting the Ready pod took ${took}s"
-expect "kubectl delete pod returns in under 20 seconds" "${took}s" awk -v s="$took" 'BEGIN { exit !(s < 20) }'
-wait_ready
-
-# Held on migrate's advisory lock (LOCK_KEY in packages/core/src/db/migrate.ts), not a wrong host:
-# the 5 s connect timeout in packages/core/src/config/config.ts would end the init container before the grace period.
-k -n aios exec deploy/postgres -- env PGAPPNAME=aios-ci-lock psql -h 127.0.0.1 -U postgres -d aios \
-  -c 'select pg_advisory_lock(7301001)' -c 'select pg_sleep(900)' >/dev/null 2>&1 &
-lock=$!
-for _ in $(seq 1 30); do
-  [ "$(sql "select count(*) from pg_locks where locktype = 'advisory' and objid = 7301001 and granted")" = 1 ] && break
-  sleep 1
-done
-k -n aios delete pod "$(pod_name)" --timeout=120s >/dev/null
-for _ in $(seq 1 120); do
-  [ "$(sql "select count(*) from pg_locks where locktype = 'advisory' and objid = 7301001 and not granted")" = 1 ] && break
-  sleep 1
-done
-pod="$(pod_name)"
-echo "spike 2: init container of $pod: $(k -n aios get pod "$pod" -o jsonpath='{.status.initContainerStatuses[0].state}'), waiting on the lock: $(sql "select count(*) from pg_locks where locktype = 'advisory' and objid = 7301001 and not granted")"
-t="$(ms)"
-k -n aios delete pod "$pod" --timeout=120s
-took="$(seconds_since "$t")"
-echo "spike 2: deleting the pod while its init container waited to migrate took ${took}s (grace period ${grace:-30}s)"
-sql "select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'aios-ci-lock'" >/dev/null
-wait "$lock" || true
-wait_ready
-
-echo "--- spike 3: upgrade order"
-old="$(pod_name)"
-samples="$tmp/samples"
-(while :; do
-  echo "$(date +%T.%3N) $(pod_fields '{range .items[*]}{.metadata.name}[{range .status.containerStatuses[*]}{.name}={.state}{end}];{end}')"
-  sleep 0.5
-done) >"$samples" 2>&1 &
-sampler=$!
-h -n aios upgrade aios "$chart" "${release_args[@]}" --set run=3 --wait --timeout 5m >/dev/null
-kill "$sampler"
-echo "spike 3: $(wc -l <"$samples") samples, old pod $old; each change in what they showed:"
-cut -d' ' -f2- "$samples" | sed -E 's/"startedAt":"[^"]*"//g' | uniq | sed 's/^/  /'
-# A sample is bad when it lists the old pod with its app container running and any other pod beside it.
-both="$(awk -v old="$old" 'index($0, old "[app={\"running\"") && gsub(/;/, ";") > 1' "$samples")"
-expect "no sample shows the old pod's app container running while the new pod exists" "$both" test -z "$both"
-
-echo "--- spike 4: what a controller sends"
+# Traefik with its defaults, an echo server behind it, and two pods to send from: one in namespace
+# client, which the policy shuts out, and one in namespace traefik, which it admits.
 h -n traefik install traefik traefik --repo https://traefik.github.io/charts --version 42.3.1 \
   --create-namespace --set service.spec.type=ClusterIP --wait --timeout 5m >/dev/null
 k create namespace echo
@@ -250,8 +119,12 @@ YAML
 k -n echo rollout status deployment/whoami --timeout=3m >/dev/null
 k create namespace client
 k -n client run probe --image=curlimages/curl:8.23.0 --restart=Never --command -- sleep 3600
+k -n traefik run inside --image=curlimages/curl:8.23.0 --restart=Never --command -- sleep 3600
 k -n client wait --for=condition=Ready pod/probe --timeout=3m >/dev/null
+k -n traefik wait --for=condition=Ready pod/inside --timeout=3m >/dev/null
+client_ip="$(k -n client get pod probe -o jsonpath='{.status.podIP}')"
 probe() { k -n client exec probe -- curl -sS -m 5 "$@"; }
+via() { probe -H 'Host: aios.example.com' "http://traefik.traefik.svc$1" "${@:2}"; }
 until_200() { # curl args: retries until Traefik routes the request
   for _ in $(seq 1 30); do
     [ "$(probe -o /dev/null -w '%{http_code}' "$@" 2>/dev/null)" = 200 ] && return 0
@@ -259,66 +132,265 @@ until_200() { # curl args: retries until Traefik routes the request
   done
   return 1
 }
-echo_headers() {
-  probe -H 'Host: echo.example.test' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Real-IP: 192.0.2.2' \
-    -H 'X-Forwarded-Proto: https' http://traefik.traefik.svc/ | grep -iE '^(x-forwarded-for|x-real-ip|x-forwarded-proto):' | tr -d '\r'
-}
-client_ip="$(k -n client get pod probe -o jsonpath='{.status.podIP}')"
-traefik_ip="$(k -n traefik get pods -l app.kubernetes.io/name=traefik -o jsonpath='{.items[0].status.podIP}')"
-echo "spike 4: the sender's pod is $client_ip, Traefik's pod is $traefik_ip"
 until_200 -H 'Host: echo.example.test' http://traefik.traefik.svc/ || failed "Traefik routes to the echo server"
-got="$(echo_headers)"
-echo "spike 4: Traefik's default sent:"
-echo "  ${got//$'\n'/$'\n'  }"
-xff="$(grep -i '^x-forwarded-for:' <<<"$got" | cut -d' ' -f2-)"
-proto="$(grep -i '^x-forwarded-proto:' <<<"$got" | cut -d' ' -f2-)"
-expect "by default X-Forwarded-For is the sender's address alone and X-Forwarded-Proto is http" \
-  "$got" test "$xff:$proto" = "$client_ip:http"
-h -n traefik upgrade traefik traefik --repo https://traefik.github.io/charts --version 42.3.1 --reuse-values \
-  --set "ports.web.forwardedHeaders.trustedIPs={$client_ip}" --wait --timeout 5m >/dev/null
-until_200 -H 'Host: echo.example.test' http://traefik.traefik.svc/ || failed "Traefik routes to the echo server after the upgrade"
-got="$(echo_headers)"
-echo "spike 4: with forwardedHeaders.trustedIPs={$client_ip}, Traefik sent:"
-echo "  ${got//$'\n'/$'\n'  }"
 
-echo "--- spike 5: NetworkPolicy"
-k -n aios apply -f - <<'YAML'
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata: {name: aios-plain}
-spec:
-  ingressClassName: traefik
-  rules: [{host: aios-plain.example.test, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: aios, port: {name: http}}}}]}}]
-YAML
-direct() { probe -o /dev/null -w '%{http_code}' http://aios.aios.svc/healthz 2>&1; }
-until_200 -H 'Host: aios-plain.example.test' http://traefik.traefik.svc/healthz || failed "Traefik routes to the server"
-code="$(direct)" || failed "the server answers from the client namespace before the policy" "$code"
-echo "spike 5: before the policy, a direct GET /healthz from namespace client: $code"
-release_args+=(--set networkPolicy=true)
-# run stays 3, so the pod spec is unchanged and the pod keeps running.
-h -n aios upgrade aios "$chart" "${release_args[@]}" --set run=3 --wait --timeout 5m >/dev/null
-sleep 5
-if code="$(direct)"; then rc=0; else rc=$?; fi
-echo "spike 5: with the policy, a direct GET /healthz: curl exit $rc, $code"
-expect "the policy stops a direct request from a third namespace" "curl exit $rc: $code" test "$rc" = 28
-via="$(probe -o /dev/null -w '%{http_code}' -H 'Host: aios-plain.example.test' http://traefik.traefik.svc/healthz 2>&1 || true)"
-echo "spike 5: with the policy, GET /healthz through Traefik: $via"
-expect "a request through Traefik still answers" "$via" test "$via" = 200
-sleep 20
-state="$(pod_fields '{.items[0].status.conditions[?(@.type=="Ready")].status} {.items[0].status.containerStatuses[0].restartCount}')"
-expect "the pod stays Ready with no restart under the policy (its probes still reach it)" "Ready, restarts: $state" test "$state" = "True 0"
+pods=(-n aios get pods -l app.kubernetes.io/instance=aios)
+pod_fields() { k "${pods[@]}" -o jsonpath="$1"; }
+# The pod that is not being deleted.
+pod_name() { pod_fields '{range .items[*]}{.metadata.name} {.metadata.deletionTimestamp}{"\n"}{end}' | awk 'NF == 1 { print $1 }' | tail -1; }
+# One pod, Ready, within the seconds given. Not rollout status, which can still report a deleted pod as available.
+wait_ready() {
+  local t
+  t="$(ms)"
+  while under "$(seconds_since "$t")" "$1"; do
+    [ "$(pod_fields '{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')" = True ] && return 0
+    sleep 1
+  done
+  return 1
+}
 
-echo "--- spike 6: a failed migration"
-put owner_database_url "postgres://aios_owner:wrong-password@postgres.aios.svc:5432/aios"
-k -n aios delete secret aios-owner >/dev/null
-secret aios-owner owner_database_url
-t="$(ms)"
-if out="$(h -n aios upgrade aios "$chart" "${release_args[@]}" --set run=6 --wait --timeout 90s 2>&1)"; then rc=0; else rc=$?; fi
-echo "spike 6: helm upgrade exited $rc after $(seconds_since "$t")s:"
-printf '%s\n' "$out" | tail -5 | sed 's/^/  /'
-expect "helm upgrade fails when the migration fails" "exit $rc" test "$rc" != 0
-k -n aios get pods -l app=aios
-pod="$(pod_name)"
-echo "spike 6: init container of $pod: $(k -n aios get pod "$pod" -o jsonpath='{.status.initContainerStatuses[0].restartCount} restarts, {.status.initContainerStatuses[0].state}')"
-echo "spike 6: what the init container logged (last 50 lines):"
-k -n aios logs "$pod" -c migrate --tail=50 || true
+# --- install: every later check needs it, so a failure here stops the run ---
+name="helm install --wait exits 0 and the pod is Ready"
+t0="$(date +%s)"
+# Never --rollback-on-failure: a failed install stays for the workflow's failure step to print.
+h -n aios install aios "$chart" "${release_args[@]}" --wait --timeout 120s || failed "$name" "helm install exited non-zero"
+echo "helm install --wait took $(($(date +%s) - t0))s"
+ready="$(pod_fields '{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')"
+restarts="$(pod_fields '{range .items[*]}{range .status.initContainerStatuses[*]}{.restartCount}{end}{range .status.containerStatuses[*]}{.restartCount}{end}{"\n"}{end}')"
+[ "$ready" = True ] && [ "$restarts" = 00 ] || failed "$name" "Ready: $ready" "restarts (migrate, app): $restarts"
+ok "$name"
+
+svc="$(k -n aios get svc -l app.kubernetes.io/instance=aios -o jsonpath='{.items[0].metadata.name}')"
+app() { k -n aios exec "deploy/$svc" -c app -- "$@"; }
+
+# --- the checks: each runs in a subshell, so a failure is recorded and the next still runs ---
+probe_paths() {
+  local name="the three probe paths answer inside the pod" out
+  # shellcheck disable=SC2016 # JavaScript, expanded in the pod
+  out="$(app node --input-type=module -e '
+for (const p of ["/healthz", "/startupz", "/readyz"]) {
+  const r = await fetch(`http://127.0.0.1:8787${p}`);
+  console.log(p, r.status, await r.text());
+}' 2>&1)" || failed "$name" "$out"
+  for p in /healthz /startupz /readyz; do
+    grep -qxF "$p 200 {\"ok\":true}" <<<"$out" || failed "$name" "$out"
+  done
+  ok "$name"
+}
+
+uid_1000() {
+  local name="the app runs as uid 1000" uid
+  uid="$(app id -u)"
+  [ "$uid" = 1000 ] || failed "$name" "id -u: $uid"
+  ok "$name"
+}
+
+read_only_root() {
+  local name="the root is read-only and /tmp is not"
+  if app touch /x 2>/dev/null; then failed "$name" "touch /x succeeded"; fi
+  app touch /tmp/x || failed "$name" "touch /tmp/x failed"
+  ok "$name"
+}
+
+no_core_dumps() {
+  local name="core dumps are off and node is process 1" cmdline core soft hard
+  cmdline="$(app cat /proc/1/cmdline | tr '\0' ' ')"
+  core="$(app cat /proc/1/limits | grep 'Max core file size')"
+  read -r _ _ _ _ soft hard _ <<<"$core"
+  [ "${cmdline%% *}" = node ] && [ "$soft:$hard" = 0:0 ] || failed "$name" "/proc/1/cmdline: $cmdline" "/proc/1/limits: $core"
+  ok "$name"
+}
+
+no_owner_url() {
+  local name="the app holds no owner URL" held
+  # Prints only the names of what it finds, never a value. "checked" shows the command ran.
+  # shellcheck disable=SC2016 # expanded in the pod
+  held="$(app sh -c 'for v in MIGRATE_DATABASE_URL_FILE MIGRATE_DATABASE_URL; do printenv "$v" >/dev/null && echo "$v"; done
+    test -e /run/secrets/owner && echo /run/secrets/owner; echo checked')"
+  [ "$held" = checked ] || failed "$name" "the app container holds: ${held%checked}"
+  ok "$name"
+}
+
+pepper_where_it_belongs() {
+  local name="the app holds the pepper and the migration did not" mounts
+  app test -f /run/secrets/pepper/personal_key_pepper || failed "$name" "no /run/secrets/pepper/personal_key_pepper in the app container"
+  mounts="$(pod_fields '{.items[0].spec.initContainers[?(@.name=="migrate")].volumeMounts[*].name}')"
+  [[ " $mounts " == *" app "* && " $mounts " != *" pepper "* ]] || failed "$name" "migrate mounts: $mounts"
+  ok "$name"
+}
+
+app_grants() {
+  local name="aios_app holds exactly its grants" roles
+  # The query deploy/smoke.sh runs: no temporary tables, no row-security bypass, no DELETE on notes or the audit log.
+  roles="$(sql "
+    select has_database_privilege('aios_app', 'aios', 'TEMP'), rolbypassrls, rolsuper,
+           has_table_privilege('aios_app', 'app.notes', 'DELETE'),
+           has_table_privilege('aios_app', 'app.note_revisions', 'DELETE'),
+           has_table_privilege('aios_app', 'app.audit_log', 'DELETE')
+    from pg_roles where rolname = 'aios_app'")"
+  [ "$roles" = "f|f|f|f|f|f" ] || failed "$name" "got: $roles"
+  ok "$name"
+}
+
+through_the_controller() {
+  local name="the sign-in page and the security header arrive through the controller" code headers
+  until_200 -H 'Host: aios.example.com' http://traefik.traefik.svc/healthz || failed "$name" "Traefik never routed /healthz to the server"
+  code="$(via /sign-in -o /dev/null -w '%{http_code}')"
+  headers="$(via / -o /dev/null -D -)"
+  [ "$code" = 200 ] || failed "$name" "/sign-in answered $code"
+  grep -qi '^content-security-policy:' <<<"$headers" || failed "$name" "/ answered without content-security-policy:" "$headers"
+  ok "$name"
+}
+
+forged_address() {
+  local name="a forged address does not become the rate-limit key" key
+  via /api/auth/get-session -o /dev/null -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Real-IP: 192.0.2.2'
+  key="$(sql "select key from auth.\"rateLimit\" where key like '%|/get-session' order by \"lastRequest\" desc limit 1")"
+  [[ "$key" == "$client_ip|"* ]] || failed "$name" "newest key: $key" "the client pod: $client_ip"
+  ok "$name"
+}
+
+plain_http() {
+  local name="plain HTTP is not passed off as HTTPS" proto
+  proto="$(probe -H 'Host: echo.example.test' -H 'X-Forwarded-Proto: https' http://traefik.traefik.svc/ |
+    tr -d '\r' | awk 'tolower($1) == "x-forwarded-proto:" { print $2 }')"
+  [ "$proto" = http ] || failed "$name" "the echo server got X-Forwarded-Proto: $proto"
+  ok "$name"
+}
+
+around_the_controller() {
+  local name="the app cannot be reached around the controller" url="http://$svc.aios.svc/healthz" inside rc out
+  inside="$(k -n traefik exec inside -- curl -sS -m 5 -o /dev/null -w '%{http_code}' "$url" 2>&1)" || true
+  [ "$inside" = 200 ] || failed "$name" "from namespace traefik, $url answered: $inside"
+  if out="$(probe -o /dev/null -w '%{http_code}' "$url" 2>&1)"; then rc=0; else rc=$?; fi
+  # 28 is a timeout: the policy dropped the packets. Anything else, a bad name included, is not this check passing.
+  [ "$rc" = 28 ] || failed "$name" "from namespace client, curl exited $rc: $out"
+  ok "$name"
+}
+
+upgrade_replaces_pod() {
+  local name="an upgrade replaces the pod and passes" old now
+  old="$(pod_name)"
+  h -n aios upgrade aios "$chart" "${release_args[@]}" --set podAnnotations.run=upgrade --wait --timeout 120s >/dev/null ||
+    failed "$name" "helm upgrade exited non-zero" "$(k "${pods[@]}")"
+  now="$(pod_fields '{range .items[*]}{.metadata.name}{"\n"}{end}')"
+  [ "$(wc -l <<<"$now")" = 1 ] && [ -n "$now" ] && [ "$now" != "$old" ] || failed "$name" "before: $old" "after: $now"
+  ok "$name"
+}
+
+deleted_pod_returns() {
+  local name="a deleted pod stops in time and comes back" t took back
+  t="$(ms)"
+  k -n aios delete pod "$(pod_name)" --timeout=60s >/dev/null
+  took="$(seconds_since "$t")"
+  t="$(ms)"
+  wait_ready 60 || failed "$name" "deleted in ${took}s, no new pod Ready within 60s" "$(k "${pods[@]}")"
+  back="$(seconds_since "$t")"
+  echo "deleting the Ready pod took ${took}s; its successor was Ready ${back}s later"
+  under "$took" 30 || failed "$name" "deleting the pod took ${took}s"
+  ok "$name"
+}
+
+# Held on migrate's advisory lock (LOCK_KEY in packages/core/src/db/migrate.ts), not a wrong host:
+# the 5 s connect timeout would end the init container by itself.
+release_lock() {
+  sql "select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'aios-ci-lock'" >/dev/null || true
+}
+lock_rows() { sql "select count(*) from pg_locks where locktype = 'advisory' and objid = 7301001 and $1"; }
+deleted_while_migrating() {
+  local name="a pod deleted while migrating goes within 30 seconds" pod state waiting t took
+  k -n aios exec "$psql_pod" -- env PGAPPNAME=aios-ci-lock psql -U postgres -d aios \
+    -c 'select pg_advisory_lock(7301001)' -c 'select pg_sleep(900)' >/dev/null 2>&1 &
+  trap release_lock EXIT
+  for _ in $(seq 1 30); do
+    [ "$(lock_rows granted)" = 1 ] && break
+    sleep 1
+  done
+  [ "$(lock_rows granted)" = 1 ] || failed "$name" "the test session never held the lock"
+  k -n aios delete pod "$(pod_name)" --timeout=60s >/dev/null
+  for _ in $(seq 1 120); do
+    pod="$(pod_name)"
+    state="$(k -n aios get pod "$pod" -o jsonpath='{.status.initContainerStatuses[?(@.name=="migrate")].state}' 2>/dev/null || true)"
+    waiting="$(lock_rows 'not granted')"
+    [ "$waiting" = 1 ] && [[ "$state" == *'"running"'* ]] && break
+    sleep 1
+  done
+  # A pod that was never held proves nothing about its handler.
+  [ "$waiting" = 1 ] && [[ "$state" == *'"running"'* ]] ||
+    failed "$name" "not held: waiting lock rows $waiting, migrate state of $pod: $state"
+  echo "held: $pod's migrate is running and its session waits on the lock"
+  t="$(ms)"
+  k -n aios delete pod "$pod" --timeout=120s >/dev/null
+  took="$(seconds_since "$t")"
+  release_lock
+  echo "deleting the pod while its init container waited to migrate took ${took}s (terminationGracePeriodSeconds 130)"
+  wait_ready 60 || failed "$name" "no pod Ready within 60s after the lock went" "$(k "${pods[@]}")"
+  under "$took" 30 || failed "$name" "deletion took ${took}s"
+  ok "$name"
+}
+
+failed_migration() {
+  local name="a failed migration fails the upgrade and says nothing secret" t rc out took running pod wrong log
+  local saved="$secrets/owner.json"
+  # The Secret found, whoever made it, so the same one goes back.
+  (umask 077 && k -n aios get secret aios-owner -o json | jq 'del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.managedFields)' >"$saved")
+  put wrong_password "$(openssl rand -hex 24)"
+  wrong="$(cat "$secrets/wrong_password")"
+  (umask 077 && jq -r '.data.owner_database_url' "$saved" | base64 -d |
+    sed -E "s#^(postgres(ql)?://[^:/@]+:)[^@]*@#\1$wrong@#" >"$secrets/owner_database_url")
+  grep -qF ":$wrong@" "$secrets/owner_database_url" || failed "$name" "could not put a wrong password into the owner URL"
+  k -n aios create secret generic aios-owner --from-file=owner_database_url="$secrets/owner_database_url" \
+    --dry-run=client -o json | k -n aios replace -f - >/dev/null
+
+  t="$(ms)"
+  if out="$(h -n aios upgrade aios "$chart" "${release_args[@]}" --set podAnnotations.run=failed-migration --wait --timeout 90s 2>&1)"; then rc=0; else rc=$?; fi
+  took="$(seconds_since "$t")"
+  running="$(pod_fields '{range .items[*]}{.status.containerStatuses[?(@.name=="app")].state.running.startedAt}{end}')"
+  pod="$(pod_name)"
+  log="$secrets/migrate.log"
+  { k -n aios logs "$pod" -c migrate 2>/dev/null || true; k -n aios logs "$pod" -c migrate --previous 2>/dev/null || true; } >"$log"
+  echo "helm upgrade exited $rc after ${took}s; it printed:"
+  printf '%s\n' "$out" | tail -5 | sed 's/^/  /'
+
+  # Put back before judging, so a failure here leaves a working release for the checks after it.
+  k -n aios replace -f "$saved" >/dev/null
+  k -n aios delete pod "$pod" --timeout=60s >/dev/null
+  wait_ready 60 || failed "$name" "with the right Secret back, no pod Ready within 60s" "$(k "${pods[@]}")"
+
+  [ "$rc" != 0 ] || failed "$name" "helm upgrade exited 0"
+  [ -z "$running" ] || failed "$name" "an app container ran with the wrong owner password (started $running)"
+  grep -q 28P01 "$log" || failed "$name" "the migrate log does not show the password failure (28P01); it has $(wc -l <"$log") lines"
+  if grep -qF "$wrong" "$log"; then failed "$name" "the migrate log holds the wrong password"; fi
+  if grep -qF 'postgres://' "$log"; then failed "$name" "the migrate log holds a postgres:// URL"; fi
+  ok "$name"
+}
+
+uninstall_keeps_secrets() {
+  local name="uninstall leaves the operator's Secrets" left
+  h -n aios uninstall aios --wait --timeout 120s >/dev/null || failed "$name" "helm uninstall exited non-zero"
+  left="$(k -n aios get secret aios-app aios-pepper aios-owner -o name 2>&1 || true)"
+  [ "$(grep -c '^secret/' <<<"$left")" = 3 ] || failed "$name" "after uninstall: $left"
+  ok "$name"
+}
+
+failures=()
+check() {
+  set +e
+  (
+    set -e
+    "$1"
+  )
+  local rc=$?
+  set -e
+  [ "$rc" = 0 ] || failures+=("$1 (exit $rc)")
+}
+for c in probe_paths uid_1000 read_only_root no_core_dumps no_owner_url pepper_where_it_belongs app_grants \
+  through_the_controller forged_address plain_http around_the_controller upgrade_replaces_pod deleted_pod_returns \
+  deleted_while_migrating failed_migration uninstall_keeps_secrets; do
+  check "$c"
+done
+if [ "${#failures[@]}" -gt 0 ]; then
+  printf 'FAILED checks: %s\n' "${failures[*]}" >&2
+  exit 1
+fi
+echo "every check passed"
