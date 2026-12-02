@@ -21,7 +21,7 @@ x-app: &app
 
 services:
   db:
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     environment:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets:
@@ -85,7 +85,7 @@ services:
     restart: unless-stopped
 
   proxy:
-    image: docker.io/library/caddy:2.11.9
+    image: docker.io/library/caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
     # up.sh sets AIOS_PUBLISH from PUBLIC_URL. The default only lets other compose commands read this file.
     ports: ["${AIOS_PUBLISH:-127.0.0.1:8443:8443}"]
     environment:

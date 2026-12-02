@@ -44,7 +44,7 @@ jobs:
         with:
           version: v4.3.2
       # The checksum is the release's CHECKSUMS entry for this file.
-      - name: Install kubeconform 0.8.0
+      - name: Install kubeconform
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSLO https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
@@ -127,13 +127,13 @@ jobs:
         with:
           version: v4.3.2
       # The checksum is the release asset's sha256 digest as GitHub lists it.
-      - name: Install CloudNativePG 1.30.2
+      - name: Install CloudNativePG
         run: |
           k() { kubectl --context kind-aios-ci "$@"; }
           cd "$RUNNER_TEMP"
-          curl -fsSLO https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml
-          echo "ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c  cnpg-1.30.2.yaml" | sha256sum -c -
-          k apply --server-side -f cnpg-1.30.2.yaml
+          curl -fsSL -o cnpg.yaml https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml
+          echo "ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c  cnpg.yaml" | sha256sum -c -
+          k apply --server-side -f cnpg.yaml
           k -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=180s
       - name: Make the database
         run: |

@@ -93,12 +93,13 @@ fi
 # client, which the policy shuts out, and one in namespace traefik, which it admits.
 # The fetch is the one step that leaves the runner, so it alone gets three attempts.
 for attempt in 1 2 3; do
-  h pull traefik --repo https://traefik.github.io/charts --version 42.3.1 --destination "$tmp" && break
+  rm -rf "$tmp"/traefik*  # helm refuses to untar over an earlier attempt
+  h pull oci://ghcr.io/traefik/helm/traefik:42.3.1@sha256:a702a4316735397ecd1c3ed5287cccf87cdbc69abb0451c0b2d371408473bc33 --untar --untardir "$tmp" && break
   [ "$attempt" = 3 ] && failed "the Traefik chart is fetched" "three attempts failed"
   sleep 5
 done
-h -n traefik install traefik "$tmp/traefik-42.3.1.tgz" \
-  --create-namespace --set service.spec.type=ClusterIP --wait --timeout 5m >/dev/null
+h -n traefik install traefik "$tmp/traefik" --create-namespace --set service.spec.type=ClusterIP \
+  --set image.digest=sha256:f4bb143d1135a579b630ed491e17ec50f6f7c9c6a30585ff3d385471d2a86f5a --set versionOverride=v3.7.17 --wait --timeout 5m >/dev/null
 k create namespace echo
 k -n echo apply -f - <<'YAML'
 apiVersion: apps/v1
@@ -109,7 +110,7 @@ spec:
   template:
     metadata: {labels: {app: whoami}}
     spec:
-      containers: [{name: whoami, image: traefik/whoami:v1.12.0, ports: [{containerPort: 80}]}]
+      containers: [{name: whoami, image: docker.io/traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44, ports: [{containerPort: 80}]}]
 ---
 apiVersion: v1
 kind: Service
@@ -127,8 +128,8 @@ spec:
 YAML
 k -n echo rollout status deployment/whoami --timeout=3m >/dev/null
 k create namespace client
-k -n client run probe --image=curlimages/curl:8.23.0 --restart=Never --command -- sleep 3600
-k -n traefik run inside --image=curlimages/curl:8.23.0 --restart=Never --command -- sleep 3600
+k -n client run probe --image=docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 --restart=Never --command -- sleep 3600
+k -n traefik run inside --image=docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 --restart=Never --command -- sleep 3600
 k -n client wait --for=condition=Ready pod/probe --timeout=3m >/dev/null
 k -n traefik wait --for=condition=Ready pod/inside --timeout=3m >/dev/null
 client_ip="$(k -n client get pod probe -o jsonpath='{.status.podIP}')"
