@@ -536,11 +536,11 @@ Not run: the owner Secret's file mode inside the init container (it mounts with 
 
 ### Kubernetes plan, Task 6 (2026-12-02)
 
-`deploy/chart/ci/install-test.sh deploy/chart` now installs the real chart with `deploy/chart/ci/values.yaml`, behind Traefik 42.3.1 with its defaults, and runs sixteen named checks. Each check runs in its own subshell, so one failure is printed and the rest still run; the log ends with `every check passed` or `FAILED checks:` and the list. The spikes and the workflow's `spikes` input are gone: Task 1's rows above keep their answers. Same versions as Task 1.
+`deploy/chart/ci/install-test.sh deploy/chart` now installs the real chart with `deploy/chart/ci/values.yaml`, behind Traefik 42.3.1 with its defaults, and runs seventeen named checks: the install, then sixteen that each run in their own subshell, so one failure prints `FAILED: <name>` and the rest still run. The log ends with `every check passed` or `FAILED checks:` and the list. The uninstall check runs only when every check before it passed, so a failed release stays for the workflow's failure step. The spikes and the workflow's `spikes` input are gone: Task 1's rows above keep their answers. Same versions as Task 1.
 
 | Finding | Run | Status |
 |---|---|---|
-| Every check passes, sixteen `ok:` lines and `every check passed` | 46821822456 | Ran it |
+| Every check passes, eighteen `ok:` lines (one per check, plus the fixture's `the database roles exist`) and `every check passed` | 46821822456 | Ran it |
 | `helm install --wait` printed `STATUS: deployed` and took 4 s, inside the 120 s the check allows | 46821822456 | Ran it |
 | Deleting the Ready pod took 2.1 s; its successor was Ready 3.3 s later | 46821822456 | Ran it |
 | A pod deleted while its init container waited on migrate's lock (held by a `psql` session, the waiting lock row and the `migrate` container `running` both seen first) went in 0.8 s, with `terminationGracePeriodSeconds` 130. Task 1 measured 30.7 s before the handlers: `migrate-all.js` now ends on `SIGTERM` as process 1 | 46821822456 | Ran it |
@@ -548,6 +548,9 @@ Not run: the owner Secret's file mode inside the init container (it mounts with 
 | Break: the owner Secret mounted in the app container. Only `the app holds no owner URL` failed (`the app container holds: /run/secrets/owner`); the render job failed too | 46822474481 | Ran it |
 | Break: `clientAddress.header` set to `x-client-address`, which Traefik never sets. Only `a forged address does not become the rate-limit key` failed (newest key `no-trusted-ip|/get-session`, client pod 10.244.0.8) | 46823115154 | Ran it |
 | Break: the app started without `ulimit -c 0`. Only `core dumps are off and node is process 1` failed (`Max core file size unlimited unlimited`); the render job failed too | 46823721947 | Ran it |
+
+| After review: one wrapper prints `FAILED: <name>` for any non-zero exit and runs the check's cleanup (the lock session, the `aios-owner` Secret); the held pod's delete gives up at 30 s; the forged-address check asserts 200 and reads only the row its request wrote; the owner and pepper checks follow the Secrets' keys. Every check passes, eighteen `ok:` lines. Install took 8 s, the held pod went in 0.8 s | 46888956114 | Ran it |
+| Break: a bare `false` at the top of the uid check, with no `failed` after it. The log printed `FAILED: the app runs as uid 1000 (line 191: false exited 1)`, every other check `ok:`, and `not run: uninstall leaves the operator's Secrets, because an earlier check failed` | 46889809478 | Ran it |
 
 For the two breaks the render checks also refuse, the break commit dropped `install`'s `needs: render` so the cluster job still ran, and its put-back restored it.
 
