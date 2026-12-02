@@ -4,7 +4,8 @@
 # Run only by that workflow. Its log is public: no set -x, and no secret is ever printed.
 #   AIOS_IMAGE          the server image, already in the cluster (default aios:ci)
 #   AIOS_SKIP_POSTGRES  1: the caller made the database and the Secrets aios-app, aios-pepper and aios-owner in namespace aios
-#   AIOS_PSQL_POD       where `psql -U postgres -d aios` runs as a superuser, in namespace aios (default deploy/postgres, the fixture)
+#   AIOS_PSQL_POD       where `psql -U postgres -d aios` runs as a superuser (default deploy/postgres, the fixture)
+#   AIOS_PSQL_NAMESPACE the namespace of AIOS_PSQL_POD (default aios)
 if [ "$(kubectl config current-context 2>/dev/null)" != kind-aios-ci ]; then
   echo "refusing: the context is not kind-aios-ci" >&2
   exit 1
@@ -27,6 +28,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 chart="${1:-deploy/chart}"
 image="${AIOS_IMAGE:-aios:ci}"
 psql_pod="${AIOS_PSQL_POD:-deploy/postgres}"
+psql_ns="${AIOS_PSQL_NAMESPACE:-aios}"
 tmp="${RUNNER_TEMP:?run this from the kubernetes workflow}/aios-ci"
 rm -rf "$tmp"
 mkdir -p "$tmp"
@@ -48,7 +50,7 @@ secret() { # name keys...
   mapfile -t args < <(from_files "$@")
   k -n aios create secret generic "$name" "${args[@]}"
 }
-sql() { k -n aios exec "$psql_pod" -- psql -U postgres -d aios -tAc "$1"; }
+sql() { k -n "$psql_ns" exec "$psql_pod" -- psql -U postgres -d aios -tAc "$1"; }
 ms() { date +%s%3N; }
 seconds_since() { awk -v a="$1" -v b="$(ms)" 'BEGIN { printf "%.1f", (b - a) / 1000 }'; }
 under() { awk -v s="$1" -v max="$2" 'BEGIN { exit !(s < max) }'; }
@@ -337,7 +339,7 @@ lock_rows() { sql "select count(*) from pg_locks where locktype = 'advisory' and
 deleted_while_migrating() {
   name="a pod deleted while migrating goes within 30 seconds"
   local pod state waiting t took
-  k -n aios exec "$psql_pod" -- env PGAPPNAME=aios-ci-lock psql -U postgres -d aios \
+  k -n "$psql_ns" exec "$psql_pod" -- env PGAPPNAME=aios-ci-lock psql -U postgres -d aios \
     -c 'select pg_advisory_lock(7301001)' -c 'select pg_sleep(300)' >/dev/null 2>&1 &
   lock_pid=$!
   on_exit=stop_lock

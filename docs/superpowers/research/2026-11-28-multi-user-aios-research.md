@@ -576,7 +576,7 @@ For the two breaks the render checks also refuse, the break commit dropped `inst
 
 ### Kubernetes plan, Task 9 (2026-12-02)
 
-`deploy/examples/cloudnative-pg.yaml` on CloudNativePG 1.30.2 (its release manifest, SHA-256 `ea4cc355…bc68c` as GitHub lists the asset), PostgreSQL `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`, kind's `kindest/node:v1.37.0`, Helm v4.3.2. Job `cloudnative-pg` of workflow `kubernetes`, in namespace `aios` labelled `restricted`. Three runs of the job's budget of eight in the first round (46916711741, 46917954353, 46919133586). The review's fix round (commits 34a5445 and the next) had none: pending: GitHub Actions outage on 2026-12-02, run to be added.
+`deploy/examples/cloudnative-pg.yaml` on CloudNativePG 1.30.2 (its release manifest, SHA-256 `ea4cc355…bc68c` as GitHub lists the asset), PostgreSQL `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`, kind's `kindest/node:v1.37.0`, Helm v4.3.2. Job `cloudnative-pg` of workflow `kubernetes`, in namespace `aios` labelled `restricted`. Those runs had the database and the server in `aios`; the job now puts the database in `aios-db`, also labelled `restricted`: not run. Three runs of the job's budget of eight in the first round (46916711741, 46917954353, 46919133586). The review's fix round (commits 34a5445 and the next) had none: pending: GitHub Actions outage on 2026-12-02, run to be added.
 
 | Finding | Run | Status |
 |---|---|---|
