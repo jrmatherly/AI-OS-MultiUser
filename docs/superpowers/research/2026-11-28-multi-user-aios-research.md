@@ -472,6 +472,47 @@ Not checked by the controller: every Helm rendering, the CloudNativePG versions,
 
 One correction to what the researchers were told: the server does not take `TRUSTED_PROXIES`, the bundled proxy does. The Kubernetes researcher found it.
 
+### Kubernetes plan: what its author checked (2026-12-01)
+
+The plan is `../plans/2026-12-02-phase-4-kubernetes.md`. Its table "Checked for this plan" lists every finding of `phase-4/kubernetes.md` that was read in the code again. These were run, with no cluster and no container:
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Better Auth 1.7.29's `getIPFromHeader` gives no address for `192.0.2.1, 203.0.113.9` when no proxy is trusted. With `trustedProxies: ["10.42.0.0/16"]` it gives `203.0.113.9`, the rightmost untrusted hop | a script that imports the installed `@better-auth/core/dist/utils/ip.mjs` | Ran it |
+| With the same trusted range, `192.0.2.1, 10.42.0.9, 10.42.0.7` gives `192.0.2.1`: when every hop to the right is trusted, a client's own leftmost value is taken. A trusted range must not also cover clients | the same script | Ran it |
+| The researcher's scratch chart lints and renders a Deployment, a Service and an Ingress on Helm 4.3.2 | `helm lint`, `helm template` with the kept empty kubeconfig | Ran it |
+| A values schema with `additionalProperties: false` refuses `--set replicas=2`, an unlisted key under `env`, and `global`. Helm adds no `global` key to a top-level chart's values by itself | a scratch chart, `helm template` with `KUBECONFIG=/dev/null` | Ran it |
+| `urlParse` gives `hostname` without the port, `host` with it, and `scheme` | the same scratch chart | Ran it |
+| In `sh`, `ulimit -c 0` sets the soft and the hard limit, and `exec` keeps them | `sh -c 'ulimit -c 0 && exec sh -c "ulimit -c; ulimit -Hc"'` on macOS printed `0` twice. Not run in the image's shell | Ran it, in part |
+| The server's production dependencies hold no native module | `find node_modules/.pnpm -name '*.node'`: only `rolldown`, `lightningcss` and `fsevents` | Ran it |
+| Helm 4.3.2 does not wait for readiness unless `--wait` is given | `helm install --help` | Ran it |
+
+Not run: anything on a cluster. The plan's first task is the first time this server meets a Kubernetes API server.
+
+### Kubernetes plan: review (2026-12-01)
+
+Two reviewers read the plan's first draft, one for Kubernetes and security (Fable) and one for whether it could be built against the code (Opus). The controller checked each finding before changing the plan. "Confirmed" means the controller read the code or ran the command itself. "From review" means the reviewer's evidence was taken and the plan marks the point as not run.
+
+| Finding | Check | What changed in the plan |
+|---|---|---|
+| The last proxy's address is never in `X-Forwarded-For`, so a required list of "the controller's range" trusts nothing useful and, if it covers clients, loses or forges their address | Confirmed: the controller's own run of `getIPFromHeader` gave no address for a lone value inside the trusted range | `clientAddress.trustedProxies` is optional and empty by default. It holds only proxies in front of the controller. The guide gets a table of three cases |
+| A policy that can only name a namespace cannot admit a controller on the host network or a load balancer that reaches pods directly | From review, from memory | `networkPolicy.from` takes raw peers in place of the namespace. One of the two is required |
+| A changed Secret alone starts no new pod, so the failed-migration check would pass with nothing tested | Confirmed: a Deployment rolls only when its pod template changes | The spike and the check also change a pod annotation |
+| A closed schema refuses `global` and every key under `nodeSelector` or `podAnnotations` | Confirmed: ran on a scratch chart | The free-form maps stay open, `global` is allowed, and a test renders with them |
+| `urlParse`'s `host` carries the port | Confirmed: ran it | The Ingress uses `hostname`. An address as host fails the render |
+| `createAuth` passes its configuration to `buildSso` and `MCP_RESOURCE`, both typed `Config`, so the narrower type would not compile | Confirmed: read `auth.ts:855,861`, `sso-rules.ts:31`, `connector/resource.ts:4` | Both files are in Task 2 |
+| Under Vitest, Better Auth gives `127.0.0.1` where production gives no address, so a test for `no-trusted-ip` would fail | Confirmed in `getIP`. The Vitest line is from review | The unit tests pin `127.0.0.1`. The cluster check sees `no-trusted-ip` |
+| A new required field breaks six `Config` literals | Confirmed: `git grep -l clientIpHeader` | Task 3 lists them |
+| Biome cannot parse Helm templates and lints `deploy/**` | `biome.json` confirmed. The parse errors are from review | Task 4 excludes `deploy/chart/templates/**` |
+| The `postgres:18` fixture needs a superuser password, the data path compose uses, and no service account token under `/run/secrets` | The password and the path confirmed in `compose.yaml:27,36`. The token collision is from review | The fixture is specified that way |
+| The release could overwrite a version on a registry error, publish from a side branch, and get stuck half-way | From review | One job builds, tests and pushes. It checks both artifacts first, pushes only what is missing, and requires the tagged commit to be on `main` |
+| `node` as process 1 ignores `SIGTERM` until a handler exists, and `main.ts` registers its handlers after it listens | The order in `main.ts:67-77` confirmed. The process 1 rule is from review | A spike, and a small server change only if the spike shows the delay |
+| Two install checks could pass when broken, and a forged `X-Forwarded-Proto` had no standing check | Confirmed by reading the plan | The checks name the expected exit code and keep the echo server |
+| Guidance an operator needs was missing: namespace deletion, an immutable pepper Secret, who can read Secrets, `exec` access, passwords inside URLs, TLS, the token in collected logs | From review | Added to the guide's sections |
+| Smaller: Tasks 2 and 3 share files, `.helmignore`, `--set` typing for `env`, the workflow's paths, annotated tags when pinning, a draft pull request | Confirmed by reading | Fixed where named |
+
+Not taken: checking that a release tag is signed. The check that the tagged commit is on `main` covers a tag pushed on a side branch, and the tag is pushed by the owner.
+
 ## Database
 
 | Finding | Status |

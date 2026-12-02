@@ -95,6 +95,11 @@ Each is verified at the source named, unless marked.
 | Vault notes in a browser (phase 4, 2026-12-01) | The web UI shows that they exist and says they open in the desktop app. It never opens them |
 | Vault recovery (phase 4, 2026-12-01) | A recovery key the person keeps, required before the first vault note. Escrow never covers the vault |
 | Turning the vault off (phase 4, 2026-12-01) | A per-deployment switch, on by default |
+| Server image and chart names (phase 4, 2026-12-01) | The image is `ghcr.io/jrmatherly/ai-os-multiuser/server` and the chart is `aios` under `ghcr.io/jrmatherly/ai-os-multiuser/charts`. Each carries the server's version and no `latest` |
+| Server releases (phase 4, 2026-12-01) | A signed tag `server-v<version>`, pushed on the owner's word, as desktop releases are. The first is 0.1.0. The owner makes the two packages public |
+| Server image architectures (phase 4, 2026-12-01) | `linux/amd64` and `linux/arm64` |
+| Proof of a Helm install (phase 4, 2026-12-01) | A CI job on a throwaway kind cluster. No cluster on the owner's Mac and no install on his home cluster. Traefik is the ingress controller the test uses |
+| Network policy in the chart (phase 4, 2026-12-01) | On by default. It admits the app's port only from the ingress controller, which the operator must name |
 
 ## Calls made in this design
 

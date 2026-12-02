@@ -27,7 +27,10 @@ The plan's author checked these. Each is "read" (in the file named) or "ran it".
 | `SIGTERM` stops the unlock store, closes the listener, closes the database and exits 0 | read `main.ts:70-77` |
 | `migrate` takes a session advisory lock, applies each migration in its own transaction and skips the ones recorded, so a second run is safe. There are no down migrations | read `packages/core/src/db/migrate.ts:36-102` |
 | A migration run needs `DATABASE_URL`, `AUTH_DATABASE_URL` and `MIGRATE_DATABASE_URL` (it opens all three pools), and `BETTER_AUTH_SECRETS` (`authMigrationsFor` builds the real auth object, which parses them) | read `migrate.ts:40-43`, `db/connect.ts:112-145`, `apps/server/src/migrate-all.ts:40-58`, `apps/server/src/auth/auth.ts:286` |
-| A migration run never reads the pepper. Only `config.ts` and `apps/server/src/http/routes/personal.ts` name `personalKeyPepper`. `loadConfig` still refuses to start without it | ran `grep -rl personalKeyPepper apps/server/src packages/core/src`; read `packages/core/src/config/config.ts:55-58` |
+| A migration run never reads the pepper. Outside tests and testing helpers, only `config.ts` and `apps/server/src/http/routes/personal.ts` name `personalKeyPepper`. `loadConfig` still refuses to start without it | ran `grep -rl personalKeyPepper apps/server/src packages/core/src`: those two, plus six test files and helpers; read `packages/core/src/config/config.ts:55-58` |
+| `createAuth` hands its `config` to `buildSso` (`SsoDeps.config: Config`) and to `MCP_RESOURCE(config: Config)` | read `apps/server/src/auth/auth.ts:855,861`, `auth/sso-rules.ts:31`, `connector/resource.ts:4` |
+| Under Vitest, Better Auth gives `127.0.0.1` when no address resolves, because `NODE_ENV` is `test`. The shared bucket `no-trusted-ip` appears only in production | read `getIP` in the installed `ip.mjs`; a reviewer read Vitest's `process.env.NODE_ENV ??= "test"` |
+| Biome's `files.includes` holds `deploy/**`, and Biome 2.6.9 fails to parse a YAML file with Helm template actions | read `biome.json`; a reviewer ran Biome on such a file: 7 parse errors |
 | Every setting reads from `NAME` or `NAME_FILE`, never both, with trailing whitespace trimmed | read `packages/core/src/config/env.ts:8-23` |
 | The server passes Better Auth `ipAddressHeaders: [config.clientIpHeader]` and no `trustedProxies` | read `auth.ts:412` |
 | Better Auth 1.7.29's `getIPFromHeader`: with no trusted proxies, a header holding two addresses gives no address. With `trustedProxies: ["10.42.0.0/16"]`, `192.0.2.1, 203.0.113.9` gives `203.0.113.9`, the rightmost untrusted hop. `192.0.2.1, 10.42.0.9, 10.42.0.7` gives `192.0.2.1`: when every hop to the right is trusted, a forged leftmost value wins | ran it against the installed `@better-auth/core/dist/utils/ip.mjs` |
@@ -36,6 +39,9 @@ The plan's author checked these. Each is "read" (in the file named) or "ran it".
 | The server's production dependencies hold no native module, so the build stage of the image does not depend on the target architecture | ran `find node_modules/.pnpm -name '*.node'`: only `rolldown`, `lightningcss` and `fsevents`, all build tools |
 | The research's scratch chart still lints and renders a Deployment, a Service and an Ingress on Helm 4.3.2 | ran `helm lint` and `helm template` with `KUBECONFIG` set to the kept empty file |
 | Helm 4.3.2: without `--wait` the default is `hookOnly`, and `--wait` alone means `watcher`. `--timeout` defaults to 5 minutes | ran `helm install --help` |
+| A values schema with `additionalProperties: false` refuses `--set replicas=2` and an unlisted `env` name. It also refuses `global`, which Helm passes to a subchart, and any key under a map it closes, such as `nodeSelector.disk` | ran `helm template` on a scratch chart with `KUBECONFIG=/dev/null` |
+| `urlParse` gives `hostname` without the port and `host` with it | the same scratch chart |
+| With a trusted range that covers the client, a single-value header gives no address: `10.42.0.7` with `10.42.0.0/16` trusted | ran it against the same Better Auth file |
 | No workflow builds a server image. CI already runs containers with `docker` on GitHub's Linux runners | read `.github/workflows/ci.yml`, `desktop.yml`, `desktop-release.yml` |
 | `kind` is not installed on this Mac. `helm`, `kubectl`, `kubeconform` 0.8.0 and `actionlint` are | ran `command -v` |
 
@@ -43,24 +49,24 @@ Not checked, and so a spike in the task named: anything a cluster does (Task 1),
 
 ## Calls made in this plan
 
-The spec and the owner's decisions do not settle these. Each is open to the owner's correction. The ones marked **owner** are also listed at the end, under "For the owner".
+The spec does not settle these. Each is open to the owner's correction. The owner decided calls 7 and 12 to 16 on 2026-12-01, on the plan's recommendations, and they are in the spec's "Owner decisions" table.
 
 1. **The chart lives at `deploy/chart/`** and is named `aios`. The guide is `deploy/KUBERNETES.md`, beside `DESKTOP.md` and `CONNECTOR.md`.
 2. **Migration is an init container, with `Recreate`.** A hook Job would run while the old pod still serves, so old code would meet a new schema during every upgrade. The cost: the pod's spec names the owner Secret for the pod's whole life. It is mounted into the init container only.
-3. **Three Secrets, by name, all required:** `secrets.app` (keys `app_database_url`, `auth_database_url`, `auth_secrets`), `secrets.pepper` (key `personal_key_pepper`) and `secrets.owner` (key `owner_database_url`). The pepper has its own Secret so that it can be backed up and restricted apart from the rest, and so the init container never mounts it. Three optional ones: `secrets.bootstrap` (`bootstrap_admin_email`, `bootstrap_admin_password`), `secrets.oidc` (`auth_oidc_providers`) and `secrets.smtp` (`smtp_url`). The key names are compose's file names.
+3. **Three Secrets, by name, all required:** `secrets.app` (keys `app_database_url`, `auth_database_url`, `auth_secrets`), `secrets.pepper` (key `personal_key_pepper`) and `secrets.owner` (key `owner_database_url`). The pepper has its own Secret so that it can be backed up and restricted apart from the rest, and so the init container never mounts it. Three optional ones: `secrets.bootstrap` (`bootstrap_admin_email`, `bootstrap_admin_password`), `secrets.oidc` (`auth_oidc_providers`) and `secrets.smtp` (`smtp_url`). The required keys are compose's file names. The three optional Secrets' keys are new names: compose has no such files.
 4. **The migration stops needing the pepper** (Task 2). It still needs the auth secrets, because it builds the real auth object to read its schema.
 5. **Database URLs stay whole URLs.** The operator writes them into the Secrets. No password-file setting is added: the research found no evidence that the step is error-prone, and Task 9 shows it with CloudNativePG.
-6. **The client's address comes from `X-Forwarded-For`, read from the right** (Task 3). The chart sets `CLIENT_IP_HEADER=x-forwarded-for` and requires `clientAddress.trustedProxies`. This relies only on the controller appending the address it saw, not on it overwriting a client's `X-Real-IP`.
-7. **A NetworkPolicy is on by default** and admits the app port only from the ingress controller's namespace, which is a required value. The app trusts `X-Forwarded-Proto` and the address header as they arrive, so a pod that can reach port 8787 directly can claim HTTPS and any address. `networkPolicy.enabled=false` turns it off for a cluster whose network does not enforce policies.
+6. **The client's address comes from `X-Forwarded-For`** (Tasks 3 and 5). The chart sets `CLIENT_IP_HEADER=x-forwarded-for`. `clientAddress.trustedProxies` is empty by default, which is right when the controller replaces the header with the one address it saw. It is filled only with proxies in front of the controller, such as a load balancer whose address the controller appends. The controller's own address never appears in the header, and a range that holds clients or pods lets them forge an address ("Checked for this plan").
+7. **A NetworkPolicy is on by default** (decided by the owner, 2026-12-01) and admits the app port only from the ingress controller, which the operator must name: by namespace, or by a list of raw peers for a controller on the host network or a load balancer that reaches pods directly. The app trusts `X-Forwarded-Proto` and the address header as they arrive, so a pod that can reach port 8787 directly can claim HTTPS and any address. `networkPolicy.enabled=false` turns it off for a cluster whose network does not enforce policies.
 8. **The chart ships an Ingress and no Gateway API route.** `ingress.enabled=false` leaves routing to the operator. The guide carries an `HTTPRoute` example marked "not run". No controller-specific annotation is set by default.
 9. **No PodDisruptionBudget.** On one replica it either protects nothing or blocks every node drain. The guide says so.
 10. **`replicas` is not a value.** The schema refuses it.
 11. **Core dumps are turned off in the chart's command**, since a Kubernetes container has no ulimit field: `sh -c 'ulimit -c 0 && exec node dist/main.js'`.
-12. **The image is `ghcr.io/jrmatherly/ai-os-multiuser/server`** and the chart is pushed to `oci://ghcr.io/jrmatherly/ai-os-multiuser/charts`. Both carry the server's version and nothing else: no `latest`, so nothing moves under an install. **owner**
-13. **A release is a signed tag `server-v<version>`,** as the desktop app's is `desktop-v<version>`. The version is `apps/server/package.json`'s, 0.1.0 today. The chart's `version` and `appVersion` equal it. **owner**
-14. **The image is built for `linux/amd64` and `linux/arm64`,** with the build stage on the runner's own architecture. **owner**
-15. **The proof is CI, on kind.** No cluster is created on the owner's Mac, and nothing is installed on the owner's home cluster. **owner**
-16. **Traefik is the controller the tests use.** The chart depends on no controller. Ingress NGINX is retired (reported by the research, not re-read). **owner**
+12. **The image is `ghcr.io/jrmatherly/ai-os-multiuser/server`** and the chart is pushed to `oci://ghcr.io/jrmatherly/ai-os-multiuser/charts`. Both carry the server's version and nothing else: no `latest`, so nothing moves under an install. *Decided by the owner, 2026-12-01.*
+13. **A release is a signed tag `server-v<version>`,** as the desktop app's is `desktop-v<version>`. The version is `apps/server/package.json`'s, 0.1.0 today. The chart's `version` and `appVersion` equal it. *Decided by the owner, 2026-12-01.*
+14. **The image is built for `linux/amd64` and `linux/arm64`,** with the build stage on the runner's own architecture. *Decided by the owner, 2026-12-01.*
+15. **The proof is CI, on kind.** No cluster is created on the owner's Mac, and nothing is installed on the owner's home cluster. *Decided by the owner, 2026-12-01.*
+16. **Traefik is the controller the tests use.** The chart depends on no controller. Ingress NGINX is retired (reported by the research, not re-read). *Decided by the owner, 2026-12-01.*
 17. **CI builds with `docker`,** as `ci.yml` already does. The owner's decision "Podman, never Docker Desktop" is about a person's machine and its licence.
 18. **The chart check is a Node script** with one new root dev dependency, `yaml`. Asserting on rendered YAML with `grep` would pass on a key in the wrong container.
 
@@ -75,7 +81,8 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 - **The init container never holds the pepper.**
 - **One replica, `Recreate`.** Never a `RollingUpdate`, never two pods.
 - **Pod security.** Both containers: `runAsNonRoot: true`, `runAsUser: 1000`, `runAsGroup: 1000`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile.type: RuntimeDefault`. The pod: `automountServiceAccountToken: false`, `enableServiceLinks: false`, `fsGroup: 1000`. The test namespace enforces the `restricted` Pod Security Standard.
-- **Pinned versions.** Helm 4.3.2 and kubeconform 0.8.0 in `mise.toml` and in the workflows. PostgreSQL 18. Every action in a workflow is pinned to a commit with its version in a comment, as `desktop-release.yml` does. Read each commit with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`.
+- **Pinned versions.** Helm 4.3.2 and kubeconform 0.8.0 in `mise.toml` and in the workflows. PostgreSQL 18. Every action in a workflow is pinned to a commit with its version in a comment, as `desktop-release.yml` does. Read each commit with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`. When the answer's `object.type` is `tag`, the tag is annotated: read the commit with `git/tags/<sha>`.
+- **CI logs are public.** `install-test.sh` never uses `set -x`, makes every Secret with `--from-file` from files under `$RUNNER_TEMP`, and prints at most the last 50 lines of a container's log on failure. Its secrets are throwaway values.
 - **Names in examples are generic:** `aios.example.com`, `192.0.2.0/24` and `203.0.113.0/24` for addresses.
 - **Every statement in `deploy/KUBERNETES.md` says how it is known:** checked in CI (name the check), read in a named file, inferred from a named document, or not run.
 - **Every rule in `.claude/rules/server.md` and in phases 1 to 3's Global Constraints still holds.**
@@ -85,7 +92,7 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 - **Branch:** `phase-4-kubernetes`, created in Task 1 from `main` after this plan has merged. One commit per task. Stage only the files the task names.
 - **Cycle:** write the task's tests, run them and see them fail for the stated reason, implement, see them pass, run the whole suite, commit.
 - **Run commands, local:** `docker start aios-test-pg`, then `TEST_PG_URL=postgres://postgres:test@localhost:54329/postgres pnpm --filter @aios/server test <pattern>` (and `@aios/core`), `pnpm turbo run typecheck`, `RTK_DISABLED=1 pnpm lint` under `set -o pipefail`, `KUBECONFIG=/dev/null node deploy/chart/check.mjs`, `actionlint`. One suite at a time. Do not set `CI` locally.
-- **Run commands, cluster:** there is no local cluster. Push the branch and open a draft pull request. The `kubernetes` workflow runs `deploy/chart/ci/install-test.sh`. Read the result with `gh run view <id> --log-failed`. A cluster check counts as run only when a workflow run shows it, and the task's commit message or the research record names the run id.
+- **Run commands, cluster:** there is no local cluster. Push the branch and open a pull request, ready for review. The `kubernetes` workflow runs `deploy/chart/ci/install-test.sh`. Read the result with `gh run view <id> --log-failed`. A cluster check counts as run only when a workflow run shows it, and the task's commit message or the research record names the run id.
 - **Test lists.** Each test is a name and the exact result it asserts. One per line.
 - **A behaviour's test must fail when the behaviour is removed.** Remove it once and watch the test fail before the commit. For a cluster check that means one pushed commit that breaks it, and its failing run id in the research record.
 - **A task's implementer sees only that task.** Its Interfaces block names everything it may use.
@@ -104,11 +111,11 @@ Failure modes the spec implies and an operator would hit. Each has a test in the
 ## Landing Order
 
 ```
-1 → 2 → 4 → 5 → 6 → 7 → 8 → 10
-1 → 3 → 5              9 after 6, before 10
+1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 10
+                    9 after 6, before 10
 ```
 
-Task 1 builds the workflow and the cluster fixture that every later cluster check uses. Tasks 2 and 3 touch only the server and can be built beside each other. Tasks 4, 5 and 6 edit the same chart and script, so they go one after another. Task 7 needs the owner for the first tag. Everything before it is buildable without the owner.
+Task 1 builds the workflow and the cluster fixture that every later cluster check uses. Tasks 2 and 3 touch only the server, and go one after the other: both edit `config.ts`, `config.test.ts`, `auth.ts` and `deploy/README.md`, and Task 3's field belongs to the type Task 2 makes. Tasks 4, 5 and 6 edit the same chart and script, so they go one after another. Task 7 needs the owner for the first tag. Everything before it is buildable without the owner.
 
 ## File Structure
 
@@ -150,10 +157,10 @@ Nothing in this repository has ever run on a Kubernetes API server. The research
 **Interfaces:**
 - Consumes: `deploy/Containerfile`; `deploy/initdb/roles.sh`; the scratch chart `docs/superpowers/research/phase-4/scripts/kubernetes/aios/`.
 - Produces:
-  - Workflow `kubernetes`, on `pull_request` and on `push` to `main`, with `paths` `deploy/**`, `apps/server/**`, `apps/web/**`, `packages/**`, `pnpm-lock.yaml` and its own file. `permissions: contents: read`. One job here, `install`, on `ubuntu-latest`, `timeout-minutes: 30`: check out, `docker build -f deploy/Containerfile -t aios:ci .`, create the cluster with `helm/kind-action` and `cluster_name: aios-ci`, `kind load docker-image aios:ci --name aios-ci`, install Helm 4.3.2, run `deploy/chart/ci/install-test.sh`. On failure it prints `kubectl --context kind-aios-ci -n aios get pods,events` and the logs of every container.
-  - `install-test.sh [chart directory, default deploy/chart]`. `set -euo pipefail`. Its first statement: exit 1 with "refusing: the context is not kind-aios-ci" unless `kubectl config current-context` prints exactly `kind-aios-ci`. It defines `k() { kubectl --context kind-aios-ci -n aios "$@"; }` and `h() { helm --kube-context kind-aios-ci -n aios "$@"; }` and calls nothing else against the cluster. Each check is a function named for what it asserts and prints `ok: <name>` or `FAILED: <name>` with the evidence, then exits 1.
-  - What the script sets up, in order: namespace `aios` labelled `pod-security.kubernetes.io/enforce=restricted`; three random role passwords (`openssl rand -hex 24`); Secret `aios-db-passwords` and ConfigMap `aios-initdb` made from `deploy/initdb/roles.sh`; `postgres.yaml`; wait for the roles as compose's health check does; Secrets `aios-app`, `aios-pepper` and `aios-owner` with the keys from "Calls made in this plan" 3, the URLs pointing at `postgres.aios.svc:5432/aios`, the auth secret `1:` followed by `openssl rand -base64 32`, the pepper `openssl rand -base64 32`.
-  - `postgres.yaml`: a Deployment and Service named `postgres`, image `postgres:18`, the three password files mounted at `/run/secrets/` where `roles.sh` reads them, `roles.sh` at `/docker-entrypoint-initdb.d/`, an `emptyDir` for data. It meets the `restricted` standard (the `postgres` image runs as uid 999 when told to). It is a test fixture and the guide says so.
+  - Workflow `kubernetes`, on `pull_request` and on `push` to `main`, with `paths` covering everything the image is built from and the chart: `deploy/**`, `apps/server/**`, `apps/web/**`, `packages/**`, `.claude/skills/**`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `mise.toml` and its own file. Because of the filter it must not be made a required check: a pull request that skips it would wait forever. `permissions: contents: read`. One job here, `install`, on `ubuntu-latest`, `timeout-minutes: 30`: check out, `docker build -f deploy/Containerfile -t aios:ci .`, create the cluster with `helm/kind-action` and `cluster_name: aios-ci`, `kind load docker-image aios:ci --name aios-ci`, install Helm 4.3.2, run `deploy/chart/ci/install-test.sh`. On failure it prints `kubectl --context kind-aios-ci -n aios get pods,events` and the logs of every container.
+  - `install-test.sh [chart directory, default deploy/chart]`. `set -euo pipefail`. Its first statement: exit 1 with "refusing: the context is not kind-aios-ci" unless `kubectl config current-context` prints exactly `kind-aios-ci`. It defines `k() { kubectl --context kind-aios-ci "$@"; }` and `h() { helm --kube-context kind-aios-ci "$@"; }`, with no namespace in them because the script also works in `traefik`, `echo` and `client`, and calls nothing else against the cluster. Each check is a function named for what it asserts and prints `ok: <name>` or `FAILED: <name>` with the evidence, then exits 1.
+  - What the script sets up, in order: namespace `aios` labelled `pod-security.kubernetes.io/enforce=restricted`; three random role passwords and one for the `postgres` superuser (`openssl rand -hex 24`: hex, so a password needs no escaping inside a URL); Secret `aios-db-passwords` and ConfigMap `aios-initdb` made from `deploy/initdb/roles.sh`; `postgres.yaml`; wait for the roles as compose's health check does; Secrets `aios-app`, `aios-pepper` and `aios-owner` with the keys from "Calls made in this plan" 3, the URLs pointing at `postgres.aios.svc:5432/aios`, the auth secret `1:` followed by `openssl rand -base64 32`, the pepper `openssl rand -base64 32`.
+  - `postgres.yaml`: a Deployment and Service named `postgres`, image `postgres:18`, `POSTGRES_PASSWORD_FILE` set as compose does, the four password files mounted at `/run/secrets/` where `roles.sh` reads them, `roles.sh` at `/docker-entrypoint-initdb.d/`, and an `emptyDir` at `/var/lib/postgresql`, the path compose uses for this image. `automountServiceAccountToken: false`: the token would otherwise be mounted under `/run/secrets` too. It should meet the `restricted` standard with `runAsUser: 999` and `fsGroup: 999` (from review, not run: spike 1 shows it). It is a test fixture and the guide says so.
 
 Decisions:
 - In this task the script installs the scratch chart, with `--set image=aios:ci`, the Secret names above and `imagePullPolicy` left at its default (the tag is not `latest`, so the kubelet uses the loaded image). The scratch chart mounts one app Secret holding four keys, so this task makes `aios-app` with the pepper in it too. Task 6 splits it.
@@ -161,15 +168,15 @@ Decisions:
 - `helm install aios <chart> --wait --timeout 5m`. Never `--rollback-on-failure`: a failed install must stay for the failure step to print.
 - **Spike first**, each answered by a workflow run and recorded with its run id:
   1. **Order and readiness.** The init container finishes before the app container starts, the pod reaches Ready, and `helm install --wait` exits 0 only then. Record the seconds from install to Ready. If the Secret files are not readable by uid 1000 with `defaultMode: 0440` and `fsGroup: 1000`, record what mode works under the `restricted` standard.
-  2. **Core dumps and signals.** With the command `sh -c 'ulimit -c 0 && exec node dist/main.js'`, `/proc/1/cmdline` in the app container starts with `node`, `/proc/1/limits` shows `Max core file size` with soft and hard limits of 0, and `kubectl delete pod` returns in under 20 seconds. If `sh` stays as process 1, the pod takes its whole grace period to stop: then set the limit another way and say so in "Calls made in this plan".
+  2. **Core dumps and signals.** With the command `sh -c 'ulimit -c 0 && exec node dist/main.js'`, `/proc/1/cmdline` in the app container starts with `node`, `/proc/1/limits` shows `Max core file size` with soft and hard limits of 0, and `kubectl delete pod` returns in under 20 seconds. If `sh` stays as process 1, the pod takes its whole grace period to stop: then set the limit another way and say so in "Calls made in this plan". Also delete a pod while its init container is still migrating (hold it there with a wrong database host) and record how long the pod takes to go. `node` as process 1 ignores `SIGTERM` until a handler is registered (inferred from how Linux treats process 1), `main.ts` registers its handlers only after it listens, and `migrate-all.ts` registers none. If that deletion takes the whole grace period, Task 4 adds the handlers named there.
   3. **Upgrade order.** Run `helm upgrade --wait` with one changed pod annotation while a loop lists the pods every half second. Record whether any sample shows the old pod's `app` container running while the new pod exists. `Recreate` promises none (Kubernetes' Deployment documentation, not re-read). If a sample shows both, stop and report: the design rests on this.
-  4. **What a controller sends.** Install Traefik with its chart and a `traefik/whoami` echo server behind an Ingress. From a pod outside the namespace, send through Traefik's plain-HTTP entry point with `X-Forwarded-For: 192.0.2.1`, `X-Real-IP: 192.0.2.2` and `X-Forwarded-Proto: https`. Record the three headers as the echo server received them, and the address Traefik's own pod has. Expected, and what Tasks 3 and 5 assume: `X-Forwarded-For` ends with the sender's real address, and `X-Forwarded-Proto` is `http`. If `X-Forwarded-For` arrives as the client sent it, the call in 6 is wrong: stop and report.
+  4. **What a controller sends.** Install Traefik with its chart and a `traefik/whoami` echo server behind an Ingress. From a pod outside the namespace, send through Traefik's plain-HTTP entry point with `X-Forwarded-For: 192.0.2.1`, `X-Real-IP: 192.0.2.2` and `X-Forwarded-Proto: https`. Record the three headers as the echo server received them, and the address Traefik's own pod has. Expected, and what Tasks 5 and 6 assume: `X-Forwarded-For` is the sender's real address alone, and `X-Forwarded-Proto` is `http` (a reviewer read Traefik's `forwarded_header.go`: for a peer it does not trust it deletes the incoming `X-Forwarded-*` headers. Not run). Repeat with Traefik's `forwardedHeaders.trustedIPs` set to the sender's address, to see the appended form. If the default sends the client's own `X-Forwarded-For` through unchanged, call 6 is wrong: stop and report. If it appends, Task 6 trusts one address that is not the sender's, and the guide's table changes to match.
   5. **NetworkPolicy.** Apply a policy that admits port 8787 only from Traefik's namespace. From a pod in a third namespace, `GET http://aios.aios.svc/healthz` must time out, and through Traefik it must answer. If kind's network does not enforce it, record that, and Task 5 creates the cluster with a network that does or drops the live check and says "not run".
-  6. **A failed migration.** Replace `aios-owner` with a wrong password and upgrade with `--wait --timeout 90s`. Record Helm's exit code and message, the pod's status, and what the init container logged.
+  6. **A failed migration.** Replace `aios-owner` with a wrong password and upgrade with a new pod annotation and `--wait --timeout 90s`. The annotation matters: a changed Secret alone starts no new pod, and Helm would exit 0. Record Helm's exit code and message, the pod's status, and what the init container logged.
 - If spike 1 fails for a reason the scratch chart cannot fix in a day, stop and report before Task 4.
 
 - [ ] **Step 1:** `git switch -c phase-4-kubernetes main`. Write the workflow, the fixture and the script up to `helm install --wait` and one check, `the pod is Ready with no restart`. Run `actionlint` and `shellcheck deploy/chart/ci/install-test.sh` if `command -v shellcheck` finds it.
-- [ ] **Step 2:** Push and open a draft pull request. Expected: the `install` job passes. Break it once (point `aios-app`'s `app_database_url` at a wrong host) and see the job fail at `--wait`, then put it back.
+- [ ] **Step 2:** Push and open a pull request. Expected: the `install` job passes. Break it once (point `aios-app`'s `app_database_url` at a wrong host) and see the job fail at `--wait`, then put it back.
 - [ ] **Step 3:** Add spikes 2 to 6 as steps of the script, one push each or together. Read each answer from the run's log.
 - [ ] **Step 4:** Record all six in the research record with run ids. Apply the matching decision for each one that did not come out as expected.
 - [ ] **Step 5:** Commit: "Run the server on a kind cluster in CI and record what the chart rests on".
@@ -179,7 +186,7 @@ Decisions:
 `loadConfig` refuses to start without `PERSONAL_KEY_PEPPER`, so today the migration container must mount it beside the owner credential. Nothing in a migration reads it.
 
 **Files:**
-- Modify: `packages/core/src/config/config.ts`, `packages/core/src/config/config.test.ts`, `packages/core/src/index.ts` (the export), `packages/core/src/db/migrate.ts`, `packages/core/src/db/connect.ts`, `apps/server/src/migrate-all.ts`, `apps/server/src/auth/auth.ts`, `apps/server/src/migrate-all.test.ts`, `deploy/compose.yaml`, `deploy/README.md`
+- Modify: `packages/core/src/config/config.ts`, `packages/core/src/config/config.test.ts`, `packages/core/src/index.ts` (the export), `packages/core/src/db/migrate.ts`, `packages/core/src/db/connect.ts`, `apps/server/src/migrate-all.ts`, `apps/server/src/auth/auth.ts`, `apps/server/src/auth/sso-rules.ts`, `apps/server/src/connector/resource.ts`, `apps/server/src/migrate-all.test.ts`, `deploy/compose.yaml`, `deploy/README.md`
 
 **Interfaces:**
 - Consumes: `schema`, `readEnv`, `Config`, `loadConfig` in `config.ts`.
@@ -192,7 +199,7 @@ Decisions:
 
 Decisions:
 - `loadMigrationConfig` applies every rule `loadConfig` applies except the pepper's. It does not read `PERSONAL_KEY_PEPPER` or `PERSONAL_KEY_PEPPER_FILE` at all, so a file that is not mounted cannot fail it. Share the body with `loadConfig`. Do not copy it.
-- The parameter type of `migrate`, `openDatabase`, `openPglite`, `openPostgres`, `migrateAll`, `authMigrationsFor` and `createAuth`'s `config` becomes `MigrationConfig`. No body changes. A `Config` is still accepted, so `main.ts`, `standalone.ts` and every test compile unchanged. The typecheck is the proof that none of them reads the pepper.
+- The parameter type of `migrate`, `openDatabase`, `openPglite`, `openPostgres`, `migrateAll`, `authMigrationsFor` and `createAuth`'s `config` becomes `MigrationConfig`. So does what `createAuth` hands its `config` to: `SsoDeps.config` in `sso-rules.ts`, with any function there that takes it, and `MCP_RESOURCE` in `connector/resource.ts`. If the typecheck names another, widen that one too. No body changes. A `Config` is still accepted, so `main.ts`, `standalone.ts` and every test compile unchanged. The typecheck is the proof that none of them reads the pepper.
 - `migrate-all.ts`'s entry point calls `loadMigrationConfig()`.
 - `compose.yaml`: `PERSONAL_KEY_PEPPER_FILE` moves from the shared `x-app` environment to the `app` service, and `personal_key_pepper` leaves the `migrate` service's `secrets`.
 - `deploy/README.md`: the `migrate` row of "What runs" says it gets the owner URL, the two other URLs and the auth secrets, and not the pepper.
@@ -204,8 +211,8 @@ Tests:
   - `loadMigrationConfig does not read the pepper's file`: with `PERSONAL_KEY_PEPPER_FILE` naming a path that does not exist, it returns.
   - `loadMigrationConfig still refuses a missing auth secret`: throws `ConfigError` naming `BETTER_AUTH_SECRETS`.
   - `loadConfig still refuses a missing pepper`: throws `ConfigError` naming `PERSONAL_KEY_PEPPER`.
-- `migrate-all.test.ts`, on both engines through `forEachEngine`:
-  - `a migration runs from a configuration with no pepper`: `migrateAll(loadMigrationConfig(env))` resolves on a fresh database, and `public.aios_migrations` holds `latestMigration`.
+- `migrate-all.test.ts`, on both engines. The file is a pure unit file today, and `forEachEngine` hands over a database that is already migrated, so this test makes its own: `createTestDatabase` for PostgreSQL, and for PGlite a `memory://<uuid>` folder opened before migrating, because that folder is freed when its last user closes (`packages/core/src/db/connect.ts:47-77`). The env is built from those URLs, with no pepper in it:
+  - `a migration runs from a configuration with no pepper`: `migrateAll(loadMigrationConfig(env))` resolves on that fresh database, and `public.aios_migrations` holds `latestMigration`.
 
 - [ ] **Step 1:** Write the tests. Run `@aios/core` then `@aios/server`. Expected: fail, `loadMigrationConfig` is not exported.
 - [ ] **Step 2:** Implement. Run both packages on both engines, then typecheck.
@@ -217,7 +224,7 @@ Tests:
 Behind an ingress controller the client's address arrives in `X-Forwarded-For`, after whatever the client wrote there. Today the server gives Better Auth one header name and no trusted proxies, so a header with two values yields no address and the request falls into the bucket every such client shares.
 
 **Files:**
-- Modify: `packages/core/src/config/config.ts`, `packages/core/src/config/config.test.ts`, `apps/server/src/auth/auth.ts`, `deploy/README.md`
+- Modify: `packages/core/src/config/config.ts`, `packages/core/src/config/config.test.ts`, `apps/server/src/auth/auth.ts`, `deploy/README.md`, and every file that builds a `Config` literal, each of which gains `clientIpTrustedProxies: []`. `git grep -l clientIpHeader` lists them today: `apps/server/src/testing/kit.ts`, `apps/server/src/auth/auth.test.ts`, `packages/core/src/testing/engines.ts`, `packages/core/src/db/dump.test.ts`, `packages/core/src/db/session-role.test.ts`, `packages/core/src/testing/dump.test.ts`. The typecheck names any other
 - Create: `apps/server/src/auth/client-address.test.ts`
 
 **Interfaces:**
@@ -227,22 +234,23 @@ Behind an ingress controller the client's address arrives in `X-Forwarded-For`, 
   - `Config.clientIpTrustedProxies: string[]`, also in `MigrationConfig`.
 
 Decisions:
-- Each entry must be an IPv4 or IPv6 address, alone or with `/<prefix>` where the prefix is digits within the family's width. Anything else throws `ConfigError("Missing or invalid: CLIENT_IP_TRUSTED_PROXIES")` at start. Use `node:net`'s `isIP`. Better Auth silently drops an entry it cannot parse, which would turn a typo into "trust nothing".
+- Each entry must be an IPv4 or IPv6 address, alone or with `/<prefix>` where the prefix is digits within the family's width. Anything else throws `ConfigError("Missing or invalid: CLIENT_IP_TRUSTED_PROXIES")` at start. Use `node:net`'s `isIP`. Better Auth drops an entry it cannot parse with only a log warning (`better-auth/dist/context/create-context.mjs`), which would turn a typo into "trust nothing".
 - `auth.ts` passes `trustedProxies` only when the list is not empty. With an empty list the behaviour is today's, so the compose stack and the desktop app do not change.
 - The setting is named apart from Caddy's `TRUSTED_PROXIES` in `deploy/.env`, which configures the bundled proxy and not the server.
 - `deploy/README.md`, "Client addresses": one paragraph for the setting, and the Kubernetes bullet now points to `deploy/KUBERNETES.md`. Its claim that the controller's addresses go in Caddy's `TRUSTED_PROXIES` is wrong for a cluster, where there is no Caddy: remove it.
-- What the list must hold is every proxy that appends to the header between the client and the server. When every hop to the right of a forged value is trusted, the forged value is taken ("Checked for this plan"). So the range must not also cover clients. The guide says this in Task 8.
+- What the list must hold is every proxy in front of the last one whose address the last one appends. The last proxy's own address is never in the header: it is only the connection's source. When every hop to the right of a forged value is trusted, the forged value is taken, and a lone address inside a trusted range gives no address at all ("Checked for this plan"). So a range must never cover clients or pods. The guide says this in Task 8.
 
 Tests:
 - `config.test.ts`:
   - `no trusted proxies by default`: `clientIpTrustedProxies` is `[]`.
   - `trusted proxies split on commas and spaces`: `"10.42.0.0/16, 192.0.2.7 2001:db8::/32"` gives those three strings.
   - `a trusted proxy that is not an address or a range is refused`: each of `"10.42.0.0/33"`, `"example.com"`, `"10.42.0.0/"` and `"10.0.0.0/8x"` throws `ConfigError` naming `CLIENT_IP_TRUSTED_PROXIES`.
-- `client-address.test.ts`, on both engines, with `CLIENT_IP_HEADER` `x-forwarded-for`. No test reads a rate-limit key today. Each test here sends `GET /api/auth/get-session` through the kit (`apps/server/src/testing/kit.ts`) and reads the newest `auth."rateLimit"` key ending `|/get-session`, the row `deploy/smoke.sh:47-49` reads. If the kit cannot build a server with these two settings, give it one option for extra configuration:
+- `client-address.test.ts`, on both engines, with `CLIENT_IP_HEADER` `x-forwarded-for`. No test reads a rate-limit key today. The kit already takes the two settings through `Overrides.config` (`apps/server/src/testing/kit.ts:88`). `kit.request` takes no headers, so each test sends `GET /api/auth/get-session` through `kit.app.request`, as `desktop.test.ts` does, and reads the newest `auth."rateLimit"` key ending `|/get-session`, the row `deploy/smoke.sh:47-49` reads. Under Vitest `NODE_ENV` is `test`, and Better Auth then gives `127.0.0.1` wherever production would give no address ("Checked for this plan"):
   - `with a trusted proxy the key is the rightmost untrusted address`: trusted `10.42.0.0/16`, a request with `x-forwarded-for: 192.0.2.1, 203.0.113.9` writes a rate-limit key that starts `203.0.113.9|`.
   - `a trusted hop on the right is skipped`: `192.0.2.1, 203.0.113.9, 10.42.0.7` gives the same key.
-  - `without a trusted proxy a two-value header shares the bucket`: the key starts `no-trusted-ip|`. This pins today's behaviour.
+  - `without a trusted proxy a two-value header gives no address`: the key starts `127.0.0.1|`, the test-mode stand-in for the shared bucket, and not `192.0.2.1|` or `203.0.113.9|`. This pins today's behaviour. The cluster check in Task 6 sees the real `no-trusted-ip`.
   - `a single value still works without a trusted proxy`: `203.0.113.9` gives `203.0.113.9|`.
+  - `a lone address inside a trusted range gives no address`: trusted `10.42.0.0/16`, header `10.42.0.7`, the key starts `127.0.0.1|`. This pins why a range must not cover clients.
 
 - [ ] **Step 1:** Write the tests. Run. Expected: fail, the first on `clientIpTrustedProxies` being undefined.
 - [ ] **Step 2:** Implement. Run both packages on both engines.
@@ -252,12 +260,13 @@ Tests:
 
 **Files:**
 - Create: `deploy/chart/Chart.yaml`, `values.yaml`, `values.schema.json`, `.helmignore`, `templates/_helpers.tpl`, `templates/deployment.yaml`, `templates/service.yaml`, `templates/NOTES.txt`, `deploy/chart/check.mjs`
-- Modify: `package.json` and `pnpm-lock.yaml` (dev dependency `yaml`, exact version from `npm view yaml version`), `mise.toml` (`helm = "4.3.2"`, `kubeconform = "0.8.0"`), `biome.json` if `deploy/chart/check.mjs` is outside `files.includes`, `.github/workflows/kubernetes.yml` (job `render`)
+- Modify: `package.json` and `pnpm-lock.yaml` (dev dependency `yaml`, exact version from `npm view yaml version`), `mise.toml` (`helm = "4.3.2"`, `kubeconform = "0.8.0"`), `biome.json` (`files.includes` gains `"!deploy/chart/templates/**"`: Biome cannot parse a Helm template, and `pnpm lint` would fail. It still formats `values.schema.json` and `check.mjs`), `.github/workflows/kubernetes.yml` (job `render`)
 
 **Interfaces:**
 - Consumes: the image's command and port (`deploy/Containerfile`); `loadMigrationConfig` (Task 2); the answers to Task 1's spikes 1 and 2.
 - Produces:
-  - Chart `aios`, `version` and `appVersion` `0.1.0`, `kubeVersion: ">=1.33.0-0"`.
+  - Chart `aios`, `version` and `appVersion` `0.1.0`, `sources` naming the repository so the pushed chart links to it. No `kubeVersion`: nothing in the chart needs a floor, and CI runs one version.
+  - `.helmignore` holds `check.mjs` and `ci/`, so `helm package` ships neither the checks nor the test fixture.
   - Values (the whole list for this task):
     ```yaml
     publicUrl: ""                 # required. https, or http on localhost
@@ -282,13 +291,13 @@ Tests:
     tolerations: []
     affinity: {}
     ```
-  - `env` accepts only these names, and the schema refuses any other: `AUTH_PASSWORD_LOGIN`, `AUTH_DESKTOP_SIGN_IN`, `AUTH_OAUTH_CLIENT_HOSTS`, `AUTH_OAUTH_CLIENTS`, `PERSONAL_IDLE_SECONDS`, `SMTP_FROM`. Values are strings.
+  - `env` accepts only these names, and the schema refuses any other: `AUTH_PASSWORD_LOGIN`, `AUTH_DESKTOP_SIGN_IN`, `AUTH_OAUTH_CLIENT_HOSTS`, `AUTH_OAUTH_CLIENTS`, `PERSONAL_IDLE_SECONDS`, `SMTP_FROM`. A value may be a string, an integer or a boolean, since `--set env.PERSONAL_IDLE_SECONDS=600` arrives as a number, and the template quotes it.
   - Helpers: `aios.name`, `aios.labels`, `aios.selectorLabels`, `aios.image`, `aios.env.shared` (what both containers get), `aios.securityContext`.
   - Resource names: Deployment and Service `<release>-aios`, shortened to the release name when it already contains `aios`. Service port 80 named `http`, target port `http` (8787).
   - `node deploy/chart/check.mjs`: exits 0 and prints `chart ok`, or prints each failed assertion by name and exits 1. It runs `helm` and `kubeconform` with `KUBECONFIG=/dev/null` in their environment and refuses to start if `helm version --short` does not begin `v4.3.2`. It exports nothing.
 
 Decisions:
-- `values.schema.json` has `additionalProperties: false` at every level, so `replicas`, a mistyped key or an unknown `env` name fails the render.
+- `values.schema.json` has `additionalProperties: false` at the root and on `image`, `secrets`, `env`, `ingress`, `clientAddress` and `networkPolicy`, so `replicas`, a mistyped key or an unknown `env` name fails the render. The root also allows `global` (an object, unused), which Helm passes when the chart is a dependency. The free-form maps stay open: `podAnnotations`, `nodeSelector`, `affinity`, `resources`, `ingress.annotations`, and the items of `tolerations` and `imagePullSecrets`.
 - Required values use `required` with these messages: `publicUrl is required`, `secrets.app is required: the name of a Secret you created`, and the same form for `secrets.pepper` and `secrets.owner`.
 - The Deployment: `replicas: 1`, `strategy: {type: Recreate}`, `terminationGracePeriodSeconds: 130` (an export may run 120 seconds), `revisionHistoryLimit: 3`, and the pod security settings from Global Constraints.
 - Volumes: `app` from `secrets.app`, `pepper` from `secrets.pepper`, `owner` from `secrets.owner`, each `defaultMode` as Task 1's spike 1 settled, and one for each optional Secret that is named. `tmp` is an `emptyDir` with `medium: Memory` and `sizeLimit: 64Mi` on `/tmp`: the root is read-only and compose gives the app an in-memory `/tmp`.
@@ -301,14 +310,17 @@ Decisions:
   - `startupProbe`: `/startupz`, `periodSeconds: 2`, `failureThreshold: 60`. The server listens only after bootstrap and seeding, and the migration has already run.
   - `livenessProbe`: `/healthz`, `periodSeconds: 10`, `timeoutSeconds: 3`, `failureThreshold: 3`. It stays healthy while the database is down, so a dead database does not restart the pod and lock every space.
   - `readinessProbe`: `/readyz`, `periodSeconds: 5`, `timeoutSeconds: 6`, `failureThreshold: 2`. The server's own connect timeout is 5 seconds, and `/readyz` can hang on a stalled held connection, so the probe's timeout is what turns a hang into "not ready".
+- **Only if Task 1's spike 2 showed a pod deleted during start-up or migration takes its whole grace period:** `apps/server/src/main.ts` registers `SIGTERM` and `SIGINT` at the top of `main()` to exit 0 until the listener exists, and `migrate-all.ts`'s entry point exits 143 on `SIGTERM`. A migration killed this way is safe: each one is a transaction. Add both files to this task's list, and to Task 6 the check `a pod deleted while migrating goes within 30 seconds`.
 - `NOTES.txt`: how to read the one-time token (`kubectl logs`, and that anyone who can read the pod's log can use it for an hour) or that `secrets.bootstrap` was used; that an upgrade stops the site while it migrates and locks every personal space; that a rollback does not undo a migration, so going back across one is a restore; and a pointer to `deploy/KUBERNETES.md`.
 - The `render` job in `kubernetes.yml`: check out, pnpm and Node as `ci.yml` does, `pnpm install --frozen-lockfile`, Helm 4.3.2, kubeconform 0.8.0 downloaded from its release with its SHA-256 checked, `node deploy/chart/check.mjs`. The `install` job `needs: render`.
 
-Tests (`check.mjs`; "minimal" is `publicUrl=https://aios.example.com` and the three required Secret names. Task 5 adds its two required values to it):
+Tests (`check.mjs`; "minimal" is `publicUrl=https://aios.example.com` and the three required Secret names. Task 5 adds its one required value to it):
 - `helm lint --strict passes` on minimal.
 - `kubeconform -strict passes` on minimal and on a render with every optional Secret named, against Kubernetes 1.35.0.
 - `a missing value fails the render and names itself`: leaving out each of `publicUrl`, `secrets.app`, `secrets.pepper` and `secrets.owner` exits non-zero with that value's message.
 - `replicas is refused`: `--set replicas=2` exits non-zero.
+- `the chart renders as a dependency and with free-form maps`: `--set global.x=1`, `--set nodeSelector.disk=ssd`, `--set podAnnotations.a=b` and `--set env.PERSONAL_IDLE_SECONDS=600` together render, and the env value arrives as the string `"600"`.
+- `the package holds no test file`: `helm package` into a temporary folder, and the archive lists neither `check.mjs` nor anything under `ci/`.
 - `an unknown env name is refused`: `--set env.MIGRATE_DATABASE_URL=x` and `--set env.PERSONAL_KEY_PEPPER=x` each exit non-zero.
 - `no render holds a Secret`: no document of kind `Secret` in either render.
 - `two renders are identical`: the same values rendered twice give the same bytes.
@@ -346,35 +358,39 @@ Tests (`check.mjs`; "minimal" is `publicUrl=https://aios.example.com` and the th
     tlsSecretName: ""        # an existing kubernetes.io/tls Secret; empty leaves TLS to the controller
   clientAddress:
     header: x-forwarded-for
-    trustedProxies: []       # required while ingress.enabled
+    trustedProxies: []       # proxies in front of the controller. Never a range that holds clients or pods
   networkPolicy:
     enabled: true
-    ingressNamespace: ""     # required while enabled: the ingress controller's namespace
+    ingressNamespace: ""     # the ingress controller's namespace
+    from: []                 # or raw NetworkPolicy peers, used in place of the namespace
   ```
 
 Decisions:
-- The Ingress is `networking.k8s.io/v1`, one rule, host taken from `publicUrl` with `urlParse`, path `/` with `pathType: Prefix`, backend the Service's port `http`. When `tlsSecretName` is set, one `tls` entry with that host. No annotation is set by the chart.
-- `publicUrl` must be `https` unless its host is `localhost`, `127.0.0.1` or `[::1]`: the same rule as the server's `isSecureUrl`, so a mistake fails at render and not at start.
+- The Ingress is `networking.k8s.io/v1`, one rule, host taken from `publicUrl` with `urlParse`'s `hostname` (`host` would carry the port, which an Ingress refuses), path `/` with `pathType: Prefix`, backend the Service's port `http`. When `tlsSecretName` is set, one `tls` entry with that host. No annotation is set by the chart.
+- `publicUrl` must be `https` unless its host is `localhost`, `127.0.0.1` or `[::1]`: the same rule as the server's `isSecureUrl`, so a mistake fails at render and not at start. With the Ingress on, a `publicUrl` whose hostname is an IP address fails the render: an Ingress host must be a name.
 - The app container gets `CLIENT_IP_HEADER` from `clientAddress.header`, and `CLIENT_IP_TRUSTED_PROXIES` as the list joined with commas when it is not empty.
-- While `ingress.enabled` is true, an empty `clientAddress.trustedProxies` fails the render: `clientAddress.trustedProxies is required: the addresses of the proxies that append to X-Forwarded-For`. The schema requires each entry to look like an address or a range. The server checks it again at start.
-- The NetworkPolicy selects the app's pods, has `policyTypes: [Ingress]`, and admits TCP 8787 from namespaces whose `kubernetes.io/metadata.name` label equals `networkPolicy.ingressNamespace`. It writes no egress rule: the database may be anywhere. An empty `ingressNamespace` while enabled fails the render with a message that names the value and says `networkPolicy.enabled=false` is the way out.
+- `clientAddress.trustedProxies` may be empty. The schema requires each entry to look like an address or a range, and the server checks it again at start. The values file's comment and the guide say what belongs in it (call 6).
+- The NetworkPolicy selects the app's pods, has `policyTypes: [Ingress]`, and admits TCP 8787 from one source. When `networkPolicy.from` is empty, that is namespaces whose `kubernetes.io/metadata.name` label equals `networkPolicy.ingressNamespace`. When `from` is set, it is those peers as written, so an `ipBlock` can name a controller on the host network or a load balancer that reaches pods directly, neither of which a namespace selector matches (from review, not run). While the policy is enabled, both empty fails the render with a message that names the two values and says `networkPolicy.enabled=false` is the way out. It writes no egress rule: the database may be anywhere.
 - Nothing in the chart is specific to Traefik.
 
 Tests (`check.mjs`):
 - `the Ingress serves the host in publicUrl`: with `publicUrl=https://aios.example.com`, the rule's host is `aios.example.com` and the backend is the Service on port `http`.
 - `TLS names the given Secret`: with `tlsSecretName=aios-tls`, `tls[0]` is that Secret and that host. Without it there is no `tls` key.
 - `no Ingress when it is turned off`: `ingress.enabled=false` renders none, and the render passes with an empty `clientAddress.trustedProxies`.
-- `an http publicUrl is refused off localhost`: `http://aios.example.com` exits non-zero. `http://localhost:8080` renders.
-- `trusted proxies are required with an Ingress`: an empty list exits non-zero with its message.
+- `an http publicUrl is refused off localhost`: `http://aios.example.com` exits non-zero. `http://localhost:8080` renders, with host `localhost`.
+- `the Ingress host carries no port`: `publicUrl=https://aios.example.com:8443` renders host `aios.example.com`.
+- `an address as host is refused with an Ingress`: `publicUrl=https://192.0.2.10` exits non-zero, and renders with `ingress.enabled=false`.
+- `no trusted proxy is the default`: minimal renders no `CLIENT_IP_TRUSTED_PROXIES` in either container.
 - `a trusted proxy that is not a range is refused`: `clientAddress.trustedProxies={example.com}` exits non-zero.
 - `the app is told where its proxies are`: with `trustedProxies={10.42.0.0/16,192.0.2.7}`, the app container has `CLIENT_IP_HEADER` `x-forwarded-for` and `CLIENT_IP_TRUSTED_PROXIES` `10.42.0.0/16,192.0.2.7`. The init container has neither.
 - `only the ingress namespace reaches the app`: the NetworkPolicy has one ingress rule, one port 8787, and one `namespaceSelector` with that label.
-- `an empty ingress namespace is refused`, and `networkPolicy.enabled=false` renders none.
+- `raw peers replace the namespace`: with `networkPolicy.from` holding one `ipBlock` of `192.0.2.0/24` and no namespace, the rule's `from` is that block.
+- `a policy with no source is refused`: both empty exits non-zero with its message. `networkPolicy.enabled=false` renders none.
 - `kubeconform -strict passes` on every render above that succeeds.
 
 - [ ] **Step 1:** Add the tests. Run. Expected: fail, the values are unknown to the schema.
-- [ ] **Step 2:** Implement. Run until `chart ok`. Update Task 4's "minimal" in `check.mjs` with `clientAddress.trustedProxies={10.42.0.0/16}` and `networkPolicy.ingressNamespace=traefik`.
-- [ ] **Step 3:** Remove the `required` on `trustedProxies` once and see its test fail. Put it back.
+- [ ] **Step 2:** Implement. Run until `chart ok`. Update Task 4's "minimal" in `check.mjs` with `networkPolicy.ingressNamespace=traefik`.
+- [ ] **Step 3:** Remove the refusal of a policy with no source once and see its test fail. Put it back.
 - [ ] **Step 4:** Whole suite, lint. Commit: "Add the chart's Ingress and network policy, and name its proxies".
 
 ### Task 6: The install test
@@ -387,11 +403,11 @@ Task 1's script installs the research's scratch chart. This task points it at th
 
 **Interfaces:**
 - Consumes: the chart (Tasks 4 and 5); the fixture and the guard (Task 1); the spike answers.
-- Produces: `install-test.sh` as the one entry point for a cluster test. Task 7 and Task 9 call it. It takes two environment variables besides its argument: `AIOS_IMAGE` (default `aios:ci`) and `AIOS_SKIP_POSTGRES=1`, which skips the fixture when the caller has made the database and the three Secrets itself.
+- Produces: `install-test.sh` as the one entry point for a cluster test. Task 7 and Task 9 call it. It takes three environment variables besides its argument: `AIOS_IMAGE` (default `aios:ci`); `AIOS_SKIP_POSTGRES=1`, which skips the fixture when the caller has made the database and the three Secrets itself; and `AIOS_PSQL_POD`, the pod in which `psql -U postgres -d aios` runs as a superuser (default: the fixture's). The failed-migration check saves the `aios-owner` Secret it finds and puts that same one back, so it works on a Secret the caller made.
 
 Decisions:
-- `ci/values.yaml`: `publicUrl: https://aios.example.com`, `image.repository` and `image.tag` split from `AIOS_IMAGE` by the script with `--set`, the Secret names `aios-app`, `aios-pepper` and `aios-owner`, `ingress.className: traefik`, `networkPolicy.ingressNamespace: traefik`, and `clientAddress.trustedProxies` set by the script to the range Task 1's spike 4 showed must be trusted. If the spike showed no hop needs trusting for the rightmost value to be the client, the script passes the Traefik pods' range anyway: the list must not be empty, and the guide explains the single-hop case.
-- The script installs Traefik from its chart at the version Task 1 used, into namespace `traefik`, before the server.
+- `ci/values.yaml`: `publicUrl: https://aios.example.com`, `image.repository` and `image.tag` split from `AIOS_IMAGE` by the script with `--set`, the Secret names `aios-app`, `aios-pepper` and `aios-owner`, `ingress.className: traefik`, `networkPolicy.ingressNamespace: traefik`, and `clientAddress.trustedProxies` as Task 1's spike 4 showed is right for Traefik's default: empty if Traefik sends the sender's address alone. Never the pod range, which holds the test's own client.
+- The script installs Traefik from its chart at the version Task 1 used, into namespace `traefik`, before the server, and keeps Task 1's `traefik/whoami` echo server behind it in namespace `echo`.
 - Requests "through the controller" go from a `curlimages/curl` pod in namespace `client` to Traefik's Service with `Host: aios.example.com`. Requests "around the controller" go from the same pod straight to the server's Service.
 - The live NetworkPolicy check runs only if Task 1's spike 5 found that the cluster enforces policies. Otherwise the script prints `not run: this cluster does not enforce NetworkPolicy` and the guide carries that sentence.
 - Each timing the script asserts has room: Ready within 120 seconds of install, a deleted pod's successor Ready within 60, pod deletion within 30.
@@ -408,15 +424,16 @@ Checks, in the order the script runs them (each is a function, and each failure 
 - `aios_app holds exactly its grants`: the query at `deploy/smoke.sh:37-43` through `psql` in the fixture prints `f|f|f|f|f|f`.
 - `the sign-in page and the security header arrive through the controller`: `/sign-in` answers 200 and `/` carries `content-security-policy`.
 - `a forged address does not become the rate-limit key`: through the controller, `GET /api/auth/get-session` with `X-Forwarded-For: 192.0.2.1` and `X-Real-IP: 192.0.2.2`. The newest `auth."rateLimit"` key ending `|/get-session` starts with the client pod's address. It does not start `192.0.2.` and it is not `no-trusted-ip`.
-- `the app cannot be reached around the controller`: from the client pod, `GET http://<service>.aios.svc/healthz` times out in 5 seconds. Only when the cluster enforces policies.
+- `plain HTTP is not passed off as HTTPS`: through the controller's plain entry point with `X-Forwarded-Proto: https`, the echo server receives `X-Forwarded-Proto: http`.
+- `the app cannot be reached around the controller`: the same `GET http://<service>.aios.svc/healthz` first answers 200 from a pod in namespace `traefik`, then from the client pod `curl --max-time 5` exits with code 28, a timeout. Any other failure fails the check: a mistyped name must not pass it. Only when the cluster enforces policies.
 - `an upgrade replaces the pod and passes`: `helm upgrade --wait` with a new `podAnnotations` value exits 0, exactly one pod exists afterwards, and its name differs.
 - `a deleted pod stops in time and comes back`: deletion returns within 30 seconds and a new pod is Ready within 60.
-- `a failed migration fails the upgrade and says nothing secret`: with `aios-owner` holding a wrong password, `helm upgrade --wait --timeout 90s` exits non-zero, no pod has a running `app` container, and the `migrate` container's log contains neither the wrong password nor the string `postgres://`. Then the right Secret goes back, the pod is deleted, and a new one is Ready.
+- `a failed migration fails the upgrade and says nothing secret`: with `aios-owner` holding a wrong password and a new `podAnnotations` value, so that a new pod starts, `helm upgrade --wait --timeout 90s` exits non-zero, no pod has a running `app` container, and the `migrate` container's log contains neither the wrong password nor the string `postgres://`. Then the right Secret goes back, the pod is deleted, and a new one is Ready.
 - `uninstall leaves the operator's Secrets`: after `helm uninstall --wait`, `aios-app`, `aios-pepper` and `aios-owner` still exist. This runs last.
 
 - [ ] **Step 1:** Write `ci/values.yaml`. Rewrite the script around the checks above, keeping the guard as its first statement. `actionlint`, and `shellcheck` if it is installed.
 - [ ] **Step 2:** Push. Expected: the `install` job passes with every `ok:` line. Record the run id.
-- [ ] **Step 3:** One push that breaks three things at once is not a test of three checks. For each of `the app holds no owner URL` (mount `owner` in the app container), `a forged address does not become the rate-limit key` (empty the trusted list by turning the Ingress's requirement off) and `core dumps are off` (drop the `ulimit`), push the break alone, see that check and only that check fail, and record the run id. Put each back.
+- [ ] **Step 3:** One push that breaks three things at once is not a test of three checks. For each of `the app holds no owner URL` (mount `owner` in the app container), `a forged address does not become the rate-limit key` (set `clientAddress.header` to a header Traefik does not set, and see `no-trusted-ip`) and `core dumps are off` (drop the `ulimit`), push the break alone, see that check and only that check fail, and record the run id. Put each back.
 - [ ] **Step 4:** Record in the research record: the seconds from install to Ready, how long the failed upgrade took to fail, and what Helm printed. Commit: "Install the chart on kind in CI and check what an operator relies on".
 
 ### Task 7: Publish the image and the chart
@@ -433,22 +450,22 @@ Checks, in the order the script runs them (each is a function, and each failure 
 
 Decisions:
 - A tag, never a pull request, as the desktop release: only someone who can push to the repository starts it.
-- `permissions` at the top: `contents: read`. The publishing job adds `packages: write`, `id-token: write` and `attestations: write`.
+- `permissions` at the top: `contents: read`. The `release` job adds `packages: write`, `id-token: write` and `attestations: write`.
 - Jobs, in order:
-  1. `check`: the tag equals `server-v` plus `apps/server/package.json`'s version, `Chart.yaml`'s `version` and `appVersion` equal it (`check.mjs` already asserts this), and `apps/server/CHANGELOG.md` has a heading for it.
-  2. `test`: build the image for the runner's architecture, load it into kind, run `install-test.sh`. The image that is published is built from the same commit and the same file. It is not the same bytes, and the guide says so.
-  3. `publish`, needing both: set up Buildx, log in to `ghcr.io` with `GITHUB_TOKEN`, build and push both architectures with the labels `org.opencontainers.image.source` (the repository URL), `.version` and `.revision`, attest provenance for the pushed digest with `actions/attest-build-provenance`, then `helm package deploy/chart` and `helm push`. It prints the image digest in the job summary.
-- No `latest` tag, and the workflow refuses to push a version tag that already exists in the registry (`docker manifest inspect` succeeding is the refusal). A released version never changes.
+  1. `check`: the tag equals `server-v` plus `apps/server/package.json`'s version, `Chart.yaml`'s `version` and `appVersion` equal it (`check.mjs` already asserts this), `apps/server/CHANGELOG.md` has a heading for it, and the tagged commit is on `main` (`git merge-base --is-ancestor "$GITHUB_SHA" origin/main` after a full fetch), so a tag on a side branch publishes nothing.
+  2. `release`, needing `check`, one job so the tested and the published image come from one builder cache: set up Buildx, build `linux/amd64` with `--load`, load it into kind and run `install-test.sh` on it. Then log in to `ghcr.io` with `GITHUB_TOKEN`, look in the registry (below), build and push both architectures from the same cache with the labels `org.opencontainers.image.source` (the repository URL), `.version` and `.revision`, attest provenance for the pushed digest with `actions/attest-build-provenance`, then `helm package deploy/chart` and `helm push`. It prints the image digest in the job summary. The `amd64` image that was tested and the one pushed share their layers. The `arm64` one is not tested on a cluster, and the guide says so.
+- No `latest` tag, and a released version never changes. After logging in and before pushing anything, the job asks the registry for both the image tag (`docker manifest inspect`) and the chart version (`helm show chart`). Only an answer that says the manifest is unknown counts as absent: any other failure stops the job, so a network or sign-in error is never read as "not there". It pushes only what is absent, so a run that pushed the image and then failed can be run again for the chart. If both exist it stops.
 - `Containerfile`: the build stage becomes `FROM --platform=$BUILDPLATFORM docker.io/library/node:24-slim AS build`. The final stage is unchanged and has no `RUN`, so no emulator is needed to build the other architecture.
 - **Spike first**, each recorded:
   1. `podman build -f deploy/Containerfile` still accepts the file with `$BUILDPLATFORM`. This Mac may not start a container for this plan, so read it in Buildah's documentation of automatic platform arguments and mark it "inferred" until the owner's next `./deploy/up.sh` shows it. If Buildah needs `ARG BUILDPLATFORM` declared, declare it: Docker accepts that too.
-  2. On `workflow_dispatch`, the `arm64` image starts: the `publish` job, before any push, runs `docker run --rm --platform linux/arm64 <image> node -e "import('./dist/main.js')"` under QEMU with no configuration and expects the `ConfigError` text `Missing or invalid`, which shows the server's own code loaded on that architecture.
+  2. On `workflow_dispatch`, the `arm64` image starts: the `release` job, before any push and after `docker/setup-qemu-action` (pinned) and a single-platform `--load` build of `linux/arm64`, runs `docker run --rm --platform linux/arm64 <image> node -e "import('./dist/main.js')"` with no configuration and expects the `ConfigError` text `Missing or invalid`, which shows the server's own code loaded on that architecture.
   3. Whether a package pushed with `GITHUB_TOKEN` is created private. GitHub's documentation says a new package is private until its visibility is changed (not re-read for this plan). Record what the first real tag does.
+  4. Whether `gh attestation verify` works for a public image with no GitHub sign-in, as Task 10 and the guide assume. If it needs a token, the guide says so.
 - The first tag is the owner's to push, and so is making the two packages public in the repository's package settings. The task ends with the dry run. Task 10 records the real release.
 
 Tests:
 - `actionlint` passes on the workflow.
-- A `workflow_dispatch` run on the branch passes `check`, `test` and the build steps of `publish`, and its log shows both pushes skipped.
+- A `workflow_dispatch` run on the branch passes `check` and `release` up to the pushes, and its log shows both pushes skipped.
 - `the tag check refuses a wrong version`: run the `check` job's script locally with `GITHUB_REF_NAME=server-v9.9.9` and see it exit non-zero.
 
 - [ ] **Step 1:** Write the workflow with pinned actions. `actionlint`.
@@ -471,13 +488,17 @@ Decisions:
 - Sections, in this order, with what each must say:
   1. **What you need.** Kubernetes 1.33 or newer (inferred: the chart's `kubeVersion`; CI runs the version kind ships). An ingress controller. A PostgreSQL 18 database. Helm 4. A network that enforces NetworkPolicy, or the switch to turn the policy off and what that exposes.
   2. **The database.** The chart creates none. Two paths. Your own PostgreSQL 18: a superuser runs the statements of `deploy/initdb/roles.sh` lines 9 to 17 with your own passwords, and why a superuser must (the schema `auth` owned by `aios_auth`, and `BYPASSRLS` for `aios_owner`). CloudNativePG: `deploy/examples/cloudnative-pg.yaml`, as Task 9 leaves it. Keep statement logging off, with the link to the reason.
-  3. **The three Secrets.** The exact `kubectl create secret generic … --from-file=` commands, reading files the operator made. How to make the pepper (`openssl rand -base64 32`) and the auth secret, once, before the first install. A paragraph in bold: the chart never makes the pepper, a lost or replaced pepper loses every personal space for good, store a copy offline before the first person signs in.
-  4. **Install.** The `helm install --wait --timeout 5m` command from the published chart, with a values file holding `publicUrl`, the Secret names, `clientAddress.trustedProxies` and `networkPolicy.ingressNamespace`. That plain `helm install` on Helm 4 does not wait for readiness. How to verify the image's attestation with `gh attestation verify`.
-  5. **The first administrator.** The token in the pod's log for an hour and who can read it (anyone with `pods/log` in the namespace), or `secrets.bootstrap`.
-  6. **The client's address.** What `clientAddress.trustedProxies` must hold, with the two examples from "Checked for this plan": the rightmost untrusted hop is taken, and a range that also covers clients lets them forge. What Task 1's spike 4 recorded for Traefik. That a Service with `externalTrafficPolicy: Cluster` in front of the controller hides every client behind a node's address (inferred, as `deploy/README.md` says). The rules for any controller, linking "If you put your own proxy in front": overwrite `X-Forwarded-Proto`, the body limits, the timeouts, no body logging.
+  3. **The three Secrets.** The exact `kubectl create secret generic … --from-file=` commands, reading files the operator made. How to make the pepper (`openssl rand -base64 32`) and the auth secret, once, before the first install. Use hex role passwords, or percent-encode them: `@ : / # ?` in a password breaks a hand-written URL. A paragraph in bold: the chart never makes the pepper, a lost or replaced pepper loses every personal space for good, store a copy offline before the first person signs in. Then, each marked with how it is known:
+     - Deleting the namespace deletes the pepper with it. `helm uninstall` does not (checked in CI).
+     - Mark the pepper's Secret immutable (`kubectl patch secret <name> -p '{"immutable":true}'`), so an edit cannot swap it at the next restart.
+     - Who can read it: anyone with `get secrets` in the namespace reads the pepper and the owner URL, and so does anyone holding an etcd snapshot unless the cluster encrypts Secrets at rest. An etcd snapshot kept beside a database backup is the case the pepper exists to prevent.
+     - Anyone who can `exec` into the pod, or attach an ephemeral container to it, controls the server and can read keys that are unlocked. Grant `pods/exec` in this namespace as you would grant the database's superuser.
+  4. **Install.** The `helm install --wait --timeout 5m` command from the published chart, with a values file holding `publicUrl`, the Secret names and `networkPolicy.ingressNamespace`. That `env` values given with `--set` are safest as `--set-string`. That plain `helm install` on Helm 4 does not wait for readiness. How to verify the image's attestation with `gh attestation verify`.
+  5. **The first administrator.** The token in the pod's log for an hour and who can read it (anyone with `pods/log` in the namespace, and whatever collects the cluster's logs, which keeps the line after the pod is gone), or `secrets.bootstrap`.
+  6. **The client's address.** A table of three cases. The controller replaces the header with the one address it saw (Traefik's default, if Task 1's spike 4 recorded that): leave `trustedProxies` empty. The controller appends to what the client sent and nothing is in front of it: set the controller to replace the header, or set `clientAddress.header` to a header it overwrites. A load balancer in front whose address the controller appends: list the balancer's addresses, and tell the controller to trust the balancer too. Under it, the two rules with their examples from "Checked for this plan": the controller's own address is never in the header, and a range that holds clients or pods lets them forge an address or lose theirs. One complete TLS example (`ingress.tlsSecretName` with a cert-manager annotation), and that plain HTTP must redirect: the personal space refuses it. The network policy's three cases: a controller in its own namespace (`ingressNamespace`), a controller on the host network and a load balancer that reaches pods directly (`from` with an `ipBlock`). That a Service with `externalTrafficPolicy: Cluster` in front of the controller hides every client behind a node's address (inferred, as `deploy/README.md` says). The rules for any controller, linking "If you put your own proxy in front": overwrite `X-Forwarded-Proto`, the body limits, the timeouts, no body logging.
   7. **Upgrade.** Back up first. `helm upgrade --wait`. The site is down while the migration runs, and every personal space locks (checked in CI: `an upgrade replaces the pod and passes`). A failed migration leaves the site down and `kubectl logs -c migrate` says why (checked in CI). Going back across a migration is a restore, not `helm rollback`: nothing undoes a schema change, and the old code reports ready on the newer schema (read in `health.ts` and `migrate.ts`). Do not use `--rollback-on-failure` on an upgrade that carries a migration.
   8. **Backups.** A dump as a role that reads both schemas, as "Backups" describes, or the operator's own backup tool. The pepper and the auth secrets are backed up apart from the database, offline. A cluster backup tool that captures Secrets (Velero is the example) puts the pepper beside the database, which is the case the pepper exists to prevent: exclude `secrets.pepper`'s Secret from it. Test a restore.
-  9. **Limits.** One replica, and what `kubectl scale` to two would break (two unlock stores, the key-material limit doubled, two bootstraps), linking "Limits". Every restart, upgrade and node drain locks every space. No PodDisruptionBudget, and why. A changed Secret takes effect at the next pod start: the server reads its files once.
+  9. **Limits.** Core dumps are off through the process's own limit. On a node whose `core_pattern` pipes to a handler, the kernel hands a dump to the handler whatever the limit, so check the node if that matters (from review, not run). One replica, and what `kubectl scale` to two would break (two unlock stores, the key-material limit doubled, two bootstraps), linking "Limits". Every restart, upgrade and node drain locks every space. No PodDisruptionBudget, and why. A changed Secret takes effect at the next pod start: the server reads its files once.
   10. **Gateway API.** An `HTTPRoute` example to use with `ingress.enabled=false`, marked "not run".
   11. **What was run, and what was not.** The `install` job's checks by name. Not run: any cluster but kind, any controller but Traefik, any managed Kubernetes, Argo CD and Flux, a real TLS certificate, a restore on a cluster.
 - No test file. The check is a reviewer who reads each "checked in CI" against the script and each "read in" against the file.
@@ -492,17 +513,17 @@ The research read that CloudNativePG 1.30 can declare the three roles, the datab
 
 **Files:**
 - Create: `deploy/examples/cloudnative-pg.yaml`
-- Modify: `.github/workflows/kubernetes.yml` (job `cloudnative-pg`), `deploy/KUBERNETES.md`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
+- Modify: `.github/workflows/kubernetes.yml` (job `cloudnative-pg`), `deploy/chart/check.mjs`, `deploy/KUBERNETES.md`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
 
 **Interfaces:**
-- Consumes: `install-test.sh` with `AIOS_SKIP_POSTGRES=1` (Task 6); `deploy/initdb/roles.sh` as the statement of what must exist.
+- Consumes: `install-test.sh` with `AIOS_SKIP_POSTGRES=1` and `AIOS_PSQL_POD` (Task 6); `deploy/initdb/roles.sh` as the statement of what must exist.
 - Produces: one manifest an operator applies after installing the operator: a `Cluster` with `imageName` pinned to a PostgreSQL 18 image, the three roles (`aios_owner` with `bypassrls`, none superuser), the database `aios` owned by `aios_owner`, the schema `auth` owned by `aios_auth`, and `TEMPORARY` revoked from `PUBLIC` on `aios`. The role passwords come from three `kubernetes.io/basic-auth` Secrets the operator makes first.
 
 Decisions:
-- One instance in the example, and the guide says a production cluster wants more and a backup target. This plan tests neither.
+- One instance in the example, and the guide says a production cluster wants more and a backup target. This plan tests neither. The guide also warns, in bold, about what deleting the `Cluster` resource or running `kubectl delete -f` on the example does to its volumes and data. A reviewer said from memory that it deletes them: read CloudNativePG's own page on it before writing the sentence.
 - `imageName` is pinned because the research read that the operator's default image moved to PostgreSQL 19 on its release branch.
 - The job `cloudnative-pg` runs on `workflow_dispatch` and when `deploy/examples/**` or the workflow changes, not on every pull request. It creates kind, installs the operator at 1.30.2 from its release manifest, makes the three password Secrets, applies the example, waits for the cluster to be healthy, writes the three URL Secrets from those passwords and the cluster's read-write Service name, then runs `install-test.sh` with `AIOS_SKIP_POSTGRES=1`.
-- The script's `aios_app holds exactly its grants` check needs `psql` as a superuser. With `AIOS_SKIP_POSTGRES=1` it runs it through `kubectl exec` on the CloudNativePG primary, whose pod name the job passes in `AIOS_PSQL_POD`.
+- The script's `aios_app holds exactly its grants` check needs `psql` as a superuser. The job passes the CloudNativePG primary's pod name in `AIOS_PSQL_POD`, which Task 6 already reads.
 - **Spike first:** whether declarative roles, the `Database` resource and its `schemas` apply in a working order, or whether `postInitApplicationSQL` is needed for the schema and the revoke. Try the declarative form first. Record which worked and the run id.
 - **Budget:** one working day. If neither form passes `install-test.sh`, delete the example and the job, and write in the guide: "CloudNativePG: not run. What the database must hold is in `deploy/initdb/roles.sh`." Record what failed.
 - Zalando's and Crunchy's operators are not tried. The guide names neither.
@@ -551,7 +572,10 @@ Decisions:
 
 - Anything a cluster does. Task 1 is the first time this server meets a Kubernetes API server.
 - That `Recreate` never overlaps two pods. It is Kubernetes' documented behaviour, not re-read. Task 1, spike 3.
-- What Traefik sends to a backend, and that the rightmost `X-Forwarded-For` value is the client. Task 1, spike 4. Call 6 rests on it.
+- What Traefik sends to a backend. A reviewer read in its source that it replaces a client's `X-Forwarded-For` with the address it saw. Not run. Task 1, spike 4. Call 6's empty default rests on it.
+- That a namespace selector does not match a controller on the host network, a load balancer that reaches pods directly, or Cilium's ingress traffic. From review, from memory. It is why `networkPolicy.from` exists.
+- That `node` as process 1 ignores `SIGTERM` before a handler is registered. Task 1, spike 2.
+- That the `postgres:18` fixture starts under the `restricted` standard as described. Task 1, spike 1.
 - That kind's network enforces a NetworkPolicy. Task 1, spike 5.
 - That the `restricted` Pod Security Standard admits the pod as specified, and the mode at which uid 1000 can read a Secret file. Task 1, spike 1.
 - `helm/kind-action`'s current version, Traefik's chart version and every action's commit. Each task reads them when it pins them.
@@ -560,13 +584,17 @@ Decisions:
 - That Buildah accepts `--platform=$BUILDPLATFORM`. Task 7, spike 1.
 - That a package pushed with `GITHUB_TOKEN` starts private. Task 7, spike 3.
 
-## For the owner
+## Decided by the owner (2026-12-01)
 
-Choices that are yours and are not in the spec's "Owner decisions" table. The plan proceeds on the recommendation in each until you say otherwise.
+The owner was shown six choices with a recommendation each and answered: "i defer to your researched, identified, validated and confirmed findings and recommendations". They are in the spec's "Owner decisions" table, marked "phase 4".
 
-1. **The image's and chart's names** (call 12). Recommended: `ghcr.io/jrmatherly/ai-os-multiuser/server` and `…/charts/aios`. A name is hard to change once someone has installed from it.
-2. **The server's release tag and first version** (call 13). Recommended: `server-v0.1.0`, pushed on your word, as desktop releases are. Making the two packages public is a step only you can take.
-3. **Architectures** (call 14). Recommended: `amd64` and `arm64`. `amd64` alone is simpler and leaves out Arm clusters.
-4. **Where the proof runs** (call 15). Recommended: CI on kind only. The alternatives are a second Podman machine on your Mac for a local kind cluster, or an install on your home cluster. Neither is planned.
-5. **The test controller** (call 16). Recommended: Traefik. If the cluster you have in mind runs another controller, the header spike should run against that one as well.
-6. **The network policy on by default** (call 7). Recommended: on. It makes one more value required at install, and it does nothing on a network that does not enforce policies.
+1. **Names.** `ghcr.io/jrmatherly/ai-os-multiuser/server` for the image and `…/charts/aios` for the chart.
+2. **Releases.** A signed tag `server-v<version>`, first 0.1.0, pushed on the owner's word. He makes the two packages public.
+3. **Architectures.** `amd64` and `arm64`.
+4. **Where the proof runs.** CI on kind only.
+5. **The test controller.** Traefik.
+6. **The network policy.** On by default.
+
+## Review (2026-12-01)
+
+Two reviewers read the first draft, one for Kubernetes and security and one for whether it could be built against the code. Each finding was checked against the code, a run or the installed packages before it was folded in, or is marked "from review, not run" where it could not be. What changed is listed in the research record under "Kubernetes plan: review".
