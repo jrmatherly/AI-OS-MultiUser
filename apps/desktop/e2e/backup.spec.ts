@@ -178,6 +178,12 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+// Chromium saves Preferences through a "Preferences<uuid>.tmp" file at moments of its own choosing.
+const listing = (folder: string) =>
+  readdirSync(folder)
+    .filter((name) => !name.endsWith(".tmp"))
+    .sort();
+
 test("the backup key is shown with the recovery codes, once", async () => {
   app = await launch(install("a"));
   page = await chooseStandalone(app);
@@ -251,7 +257,7 @@ test("a restore over existing data keeps the old folder and its keys", async () 
 });
 
 test("a wrong key is refused and nothing changes", async () => {
-  const before = readdirSync(install("a")).sort();
+  const before = listing(install("a"));
   const shell = await openSettings(app as ElectronApplication);
   await restoreFrom(
     app as ElectronApplication,
@@ -260,13 +266,13 @@ test("a wrong key is refused and nothing changes", async () => {
     join(dir, "backups", "a.aiosbackup"),
   );
   await expect(shell.getByRole("alert")).toHaveText(WRONG_KEY);
-  expect(readdirSync(install("a")).sort()).toEqual(before);
+  expect(listing(install("a"))).toEqual(before);
   // The server never stopped: the same page still reads the note.
   await seesNote(page, "personal", "A personal", "A heron by the pond.");
 });
 
 test("text that is not a key is called that, and nothing changes", async () => {
-  const before = readdirSync(install("a")).sort();
+  const before = listing(install("a"));
   const shell = await openSettings(app as ElectronApplication);
   await restoreFrom(
     app as ElectronApplication,
@@ -276,7 +282,7 @@ test("text that is not a key is called that, and nothing changes", async () => {
     join(dir, "backups", "a.aiosbackup"),
   );
   await expect(shell.getByRole("alert")).toHaveText(NOT_A_KEY);
-  expect(readdirSync(install("a")).sort()).toEqual(before);
+  expect(listing(install("a"))).toEqual(before);
 });
 
 test("the replaced folder still opens", async () => {
@@ -436,7 +442,7 @@ test("a text file is refused", async () => {
   const running = app as ElectronApplication;
   const text = join(dir, "notes.txt");
   writeFileSync(text, "just some notes\n");
-  const before = readdirSync(install("c")).sort();
+  const before = listing(install("c"));
   // With text that is not a key either: the file is named first.
   await restoreFrom(
     running,
@@ -446,7 +452,7 @@ test("a text file is refused", async () => {
   );
   const shell = await windowAt(running, "app://shell");
   await expect(shell.getByRole("alert")).toHaveText(NOT_A_BACKUP);
-  expect(readdirSync(install("c")).sort()).toEqual(before);
+  expect(listing(install("c"))).toEqual(before);
 });
 
 test("a journal that cannot be read blocks the start and changes nothing", async () => {
