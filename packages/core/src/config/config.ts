@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { z } from "zod";
 import {
   type OAuthClientConfig,
@@ -22,6 +23,8 @@ export type Config = {
   personalKeyPepper: Buffer;
   personalIdleSeconds: number;
   clientIpHeader: string;
+  /** Proxies whose `X-Forwarded-For` entries are skipped, as addresses or CIDR ranges. */
+  clientIpTrustedProxies: string[];
   /** Hosts whose client metadata documents may identify a connector client. */
   oauthClientHosts: string[];
   /** Public clients registered from configuration, seeded at start-up. */
@@ -57,6 +60,13 @@ const migrationSchema = z.object({
   BOOTSTRAP_ADMIN_PASSWORD: z.string().optional(),
   PERSONAL_IDLE_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   CLIENT_IP_HEADER: z.string().default("x-real-ip"),
+  // Checked here because Better Auth drops an entry it cannot parse with only
+  // a warning, which would turn a typo into trusting nothing.
+  CLIENT_IP_TRUSTED_PROXIES: z
+    .string()
+    .default("")
+    .transform((v) => v.split(/[\s,]+/).filter(Boolean))
+    .refine((list) => list.every(isAddressOrRange)),
   AUTH_OAUTH_CLIENT_HOSTS: z.string().optional(),
   AUTH_OAUTH_CLIENTS: z.string().optional(),
 });
@@ -67,6 +77,15 @@ const schema = migrationSchema.extend({
     .transform((v) => Buffer.from(v, "base64"))
     .refine((b) => b.length === 32),
 });
+
+/** An IPv4 or IPv6 address, alone or with a `/<prefix>` within its family's width. */
+function isAddressOrRange(entry: string): boolean {
+  const [address = "", prefix, ...rest] = entry.split("/");
+  const family = isIP(address);
+  if (family === 0 || rest.length > 0) return false;
+  if (prefix === undefined) return true;
+  return /^\d+$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128);
+}
 
 // Under the compose healthcheck's 10 s, and long past a healthy connect.
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -151,6 +170,7 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     ),
     personalIdleSeconds: v.PERSONAL_IDLE_SECONDS,
     clientIpHeader: v.CLIENT_IP_HEADER,
+    clientIpTrustedProxies: v.CLIENT_IP_TRUSTED_PROXIES,
     oauthClientHosts: parseClientHosts(v.AUTH_OAUTH_CLIENT_HOSTS),
     oauthClients: parseClients(v.AUTH_OAUTH_CLIENTS),
     desktopSignIn: v.AUTH_DESKTOP_SIGN_IN,

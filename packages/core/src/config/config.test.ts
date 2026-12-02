@@ -119,3 +119,30 @@ test("loadConfig still refuses a missing pepper", () => {
   expect(() => loadConfig(migrationEnv)).toThrow(ConfigError);
   expect(() => loadConfig(migrationEnv)).toThrow(/PERSONAL_KEY_PEPPER/);
 });
+
+test("no trusted proxies by default", () => {
+  expect(loadConfig(base).clientIpTrustedProxies).toEqual([]);
+});
+
+test("trusted proxies split on commas and spaces", () => {
+  expect(
+    loadConfig({
+      ...base,
+      CLIENT_IP_TRUSTED_PROXIES: "10.42.0.0/16, 192.0.2.7 2001:db8::/32",
+    }).clientIpTrustedProxies,
+  ).toEqual(["10.42.0.0/16", "192.0.2.7", "2001:db8::/32"]);
+});
+
+test("a trusted proxy that is not an address or a range is refused", () => {
+  for (const value of [
+    "10.42.0.0/33",
+    "example.com",
+    "10.42.0.0/",
+    "10.0.0.0/8x",
+  ]) {
+    const load = () =>
+      loadConfig({ ...base, CLIENT_IP_TRUSTED_PROXIES: value });
+    expect(load, value).toThrow(ConfigError);
+    expect(load, value).toThrow(/CLIENT_IP_TRUSTED_PROXIES/);
+  }
+});

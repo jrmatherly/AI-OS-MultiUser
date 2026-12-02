@@ -409,7 +409,13 @@ export function createAuth(deps: {
       },
     },
     advanced: {
-      ipAddress: { ipAddressHeaders: [config.clientIpHeader] },
+      ipAddress: {
+        ipAddressHeaders: [config.clientIpHeader],
+        // Left out when empty, so a server with none behaves as before.
+        ...(config.clientIpTrustedProxies.length > 0 && {
+          trustedProxies: config.clientIpTrustedProxies,
+        }),
+      },
       useSecureCookies: secureCookies,
       // Otherwise listing teams or pending invitations stops at 100 rows, and
       // removeTeam leaves a removed team on the 101st invitation.
