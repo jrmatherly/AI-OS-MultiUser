@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTestDatabase, type TestDatabase } from "@aios/core/testing";
 import { enginePlan } from "./engine";
+import { keycloakSaml } from "./keycloak/descriptor";
 import { BOOTSTRAP_ADMIN, seed } from "./seed";
 
 export const PORTS = {
@@ -65,7 +66,7 @@ const keycloakProviders = (issuer: string) =>
     join,
   }));
 
-/** The main server's extra variables: Keycloak's providers when `E2E_OIDC_ISSUER` names its realm. */
+/** The main server's extra variables: Keycloak's OIDC and SAML providers when `E2E_OIDC_ISSUER` names its realm. */
 async function oidcEnv(): Promise<Record<string, string>> {
   const issuer = process.env.E2E_OIDC_ISSUER;
   if (!issuer) {
@@ -95,6 +96,16 @@ async function oidcEnv(): Promise<Record<string, string>> {
     AUTH_OIDC_PROVIDERS: JSON.stringify([
       ...PLACEHOLDER_PROVIDERS,
       ...keycloakProviders(issuer),
+    ]),
+    AUTH_SAML_PROVIDERS: JSON.stringify([
+      {
+        id: "kc-saml",
+        label: "Keycloak SAML",
+        domains: ["saml.example.com"],
+        join: "auto",
+        trusted: true,
+        ...(await keycloakSaml(issuer)),
+      },
     ]),
   };
 }

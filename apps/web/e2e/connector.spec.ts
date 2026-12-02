@@ -1,23 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
 import { EXPIRED_CONNECTION } from "../src/copy";
 import { expect, test } from "./fixtures";
+import { authorizeUrl, CLIENT_ID, consentShown, VERIFIER } from "./flows";
 import { RETIRED_CLIENT } from "./seed";
-
-// The client global-setup.ts seeds through AUTH_OAUTH_CLIENTS. Its redirect is loopback, so any port matches.
-const CLIENT_ID = "e2e-app";
-const ALL = [
-  "notes:org:read",
-  "notes:team:read",
-  "notes:write",
-  "offline_access",
-];
-const VERIFIER = randomBytes(32).toString("base64url");
-const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
-const HEADING = "Connect an app to your notes";
 
 /** A loopback listener standing in for the client: resolves with the first callback's query. */
 function listen(): Promise<{
@@ -44,26 +31,6 @@ function listen(): Promise<{
     });
   });
 }
-
-const authorizeUrl = (
-  baseURL: string,
-  clientId: string,
-  redirectUri: string,
-  scopes = ALL,
-) =>
-  `/api/auth/oauth2/authorize?${new URLSearchParams({
-    response_type: "code",
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    scope: scopes.join(" "),
-    state: "e2e-state",
-    code_challenge: CHALLENGE,
-    code_challenge_method: "S256",
-    resource: `${baseURL}/mcp`,
-  })}`;
-
-const consentShown = (page: Page) =>
-  expect(page.getByRole("heading", { name: HEADING })).toBeVisible();
 
 let client: Awaited<ReturnType<typeof listen>>;
 test.beforeEach(async () => {

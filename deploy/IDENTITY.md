@@ -108,10 +108,25 @@ A refused sign-in ends at `/sign-in` with a code, and the page says what it mean
 | `saml_error`                                                                      | The answer could not be checked: often a changed certificate. |
 | `unsolicited_response`                                                            | The sign-in started at the provider, not here.                |
 | `invalid_saml_response`                                                           | The answer took too long or was used twice.                   |
+| `invalid_request`                                                                 | Someone opened the ACS address with no answer.                |
 | `INVITATION_REQUIRED`, `DOMAIN_NOT_ALLOWED`, `ACCOUNT_EXISTS`, `ACCOUNT_DISABLED` | As in [`README.md`](README.md#single-sign-on).                |
 
-A sign-in started without our sign-in page's error address also ends at `/sign-in` (checked by `saml.test.ts`: `a refusal of a sign-in started without an error page ends at the sign-in page`).
+A sign-in started without our sign-in page's error address also ends at `/sign-in` (checked by `saml.test.ts`: `a refusal of a sign-in started without an error page ends at the sign-in page`), and so does a signed-out visit to the ACS address, with `invalid_request` (checked by `saml.test.ts`: `a GET to our ACS reaches the plugin and makes no session`).
 
-An app that asked to connect (the connector's approval) continues after a SAML sign-in: the sign-in returns to `/sign-in` with the app's request, and the page continues it to the consent page (the server side checked by `saml.test.ts`: `an app's authorize request continues after a SAML sign-in`; the page's part is not run).
+An app that asked to connect (the connector's approval) continues after a SAML sign-in: the sign-in returns to `/sign-in` with the app's request, and the page continues it to the consent page (the server side checked by `saml.test.ts`: `an app's authorize request continues after a SAML sign-in`; the page's part by `apps/web/e2e/saml.spec.ts`: `an app's connect request continues after a SAML sign-in at Keycloak`, not yet run).
 
 Every SAML sign-in logs one line from `samlify`, `Construct identity provider - missing endpoint of SingleLogoutService`, on the server's standard error (read in `samlify` 2.15.1, `metadata-idp.js`; seen on standard error in this repository's SAML test runs). It means single logout is off, as intended.
+
+### Keycloak
+
+The browser tests sign in through Keycloak 26.8.2's SAML form (`apps/web/e2e/saml.spec.ts`, provider `kc-saml`; not yet run). The client in `apps/web/e2e/keycloak/aios-realm.json` is a working example:
+
+- `clientId` is our entity ID, and the ACS address is the only redirect URI and `saml_assertion_consumer_url_post`.
+- `saml.assertion.signature` `true`, `saml.server.signature` `false`, `saml.signature.algorithm` `RSA_SHA256`: the assertion is signed with SHA-256 and the `Response` is not.
+- `saml.client.signature` `false`: our sign-in requests are not signed, and Keycloak's import turns the check on when the attribute is missing (read in Keycloak 26.8.2, `SamlProtocolFactory.setupClientDefaults`).
+- `saml_name_id_format` `persistent` with `saml_force_name_id_format` `true`. With no format in the request Keycloak uses the client's (read in Keycloak 26.8.2, `SamlProtocol.getNameIdFormat`), so the force is only a guard.
+- Two `saml-user-property-mapper` mappers: `email` to `email`, and `firstName` to `displayName`. Keycloak has no SAML mapper for the full name (read in Keycloak 26.8.2, `services/.../protocol/saml/mappers`).
+
+`entityId`, `ssoUrl` and `certificate` come from `<issuer>/protocol/saml/descriptor` (`apps/web/e2e/keycloak/descriptor.ts`). The entity ID is the realm's address, and the redirect sign-in address is `<issuer>/protocol/saml` (read in Keycloak 26.8.2, `SamlService.getIDPMetadataDescriptor`).
+
+Entra, Okta and Google Workspace: not run.
