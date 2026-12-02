@@ -62,7 +62,32 @@ psql -v ON_ERROR_STOP=1 -h <host> -U <superuser> -d postgres -f roles.sql
 - A managed PostgreSQL service whose administrator is not a superuser: not run.
 - A TLS connection to the database (for example `sslmode` in the URL): not run.
 
-CloudNativePG: not run. What the database must hold is in `deploy/initdb/roles.sh`.
+**On CloudNativePG 1.30.2.** `deploy/examples/cloudnative-pg.yaml` makes the same database with the CloudNativePG operator: a `Cluster` with one instance of PostgreSQL 18.7, the three roles, the database `aios` and the schema `auth`. Job `cloudnative-pg` of workflow `kubernetes` installs the operator on kind, applies the example and runs every check of `install-test.sh` against it (ran it: run 46916711741, on commit `57db19c`, which printed `every check passed`).
+
+**Deleting the example deletes the database.** `kubectl delete -f` on the example removed the `Cluster` and its volume claim, and on kind's default storage class the volume went too (ran it: run 46916711741, step "Delete the example and list what is left"). CloudNativePG's own documentation does not say what deleting a `Cluster` does: its FAQ entry on whether the data directory is wiped reads "TODO" (read in `docs/src/faq.md` on the `release-1.30` branch). A storage class that retains volumes: not run.
+
+With the operator installed, and from the folder that holds the three password files of section 3:
+
+```sh
+for role in aios_owner aios_auth aios_app; do
+  printf '%s' "$role" > "$role.username"
+  kubectl -n aios create secret generic "${role//_/-}-password" --type=kubernetes.io/basic-auth \
+    --from-file=username="$role.username" --from-file=password="${role}_password"
+  kubectl -n aios label secret "${role//_/-}-password" cnpg.io/reload=true
+done
+kubectl -n aios apply -f <checkout>/deploy/examples/cloudnative-pg.yaml
+kubectl -n aios wait --for=condition=Ready cluster/aios-db --timeout=300s
+```
+
+- The job runs these commands with other file names, in bash (read in `.github/workflows/kubernetes.yml`). It installs the operator with `kubectl apply --server-side -f` on the release's `cnpg-1.30.2.yaml`, after checking its SHA-256.
+- The database's host for the URLs in section 3 is `aios-db-rw.aios.svc` (checked in CI: the job's URLs use it and every check passed).
+- Before any migration, the example alone holds what `roles.sh` makes: the three roles with login, none superuser, none with `CREATEROLE`, `CREATEDB` or `REPLICATION`, only `aios_owner` with `BYPASSRLS`; `aios` owned by `aios_owner`; `auth` owned by `aios_auth`; no `TEMP` for `aios_app` (checked in CI: the job's step "The example holds what roles.sh makes"). It held all of it about 22 seconds after the cluster reported `Ready`, so the job waits for it.
+- The roles, the database and the schema are declared (`managed.roles`, a `Database` resource with `schemas`). The revoke of `TEMPORARY` is in `postInitApplicationSQL`, because the `Database` resource has no field for a database's privileges (inferred from the `DatabaseSpec` table of CloudNativePG 1.30's API reference). Those statements run once, as the superuser, when the cluster is created (inferred from CloudNativePG 1.30's "Bootstrap" page). A cluster made another way, from a backup for example, does not run them: not run.
+- `imageName` is pinned. Operator 1.30.2 defaults to PostgreSQL 18.7, and the 1.30 release branch to 19.0 (read in CloudNativePG's `pkg/versions/versions.go`, recorded in `docs/superpowers/research/phase-4/kubernetes.md`). `deploy/chart/check.mjs` checks the pin: `the example pins PostgreSQL 18`.
+- The database pod ran in the namespace `aios`, which enforces the `restricted` Pod Security Standard (checked in CI: the job labels it, and the cluster became `Ready`).
+- One instance only. A production cluster wants more instances and a backup target. This plan tests neither.
+- CloudNativePG 1.30 supports Kubernetes 1.34 to 1.36 (inferred from its `supported_releases.md`). CI ran it on kind's v1.37.0, outside that list.
+- A role password changed in its Secret: not run.
 
 ## 3. The three Secrets
 
@@ -570,5 +595,5 @@ Job `render` runs `deploy/chart/check.mjs`, which renders the chart with no clus
 - Finishing setup on a cluster, by token or from `secrets.bootstrap`. Single sign-on and mail on a cluster.
 - A backup and a restore on a cluster, Velero, and an etcd snapshot. A server started on a cluster with a wrong pepper.
 - `kubectl port-forward` against the network policy, and an ephemeral container.
-- A managed PostgreSQL, CloudNativePG, and TLS to the database.
+- A managed PostgreSQL, and TLS to the database. CloudNativePG with more than one instance, with a backup target, or restored.
 - A real upgrade between two released versions: CI upgrades a release to itself with a changed annotation.

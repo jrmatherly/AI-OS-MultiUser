@@ -574,6 +574,21 @@ For the two breaks the render checks also refuse, the break commit dropped `inst
 | Spike 3: whether a package pushed with `GITHUB_TOKEN` is created private | | Not run: needs the first tag, Task 10 |
 | Spike 4: whether `gh attestation verify` works for a public image with no GitHub sign-in | | Not run: needs the first tag, Task 10 |
 
+### Kubernetes plan, Task 9 (2026-12-02)
+
+`deploy/examples/cloudnative-pg.yaml` on CloudNativePG 1.30.2 (its release manifest, SHA-256 `ea4cc355…bc68c` as GitHub lists the asset), PostgreSQL `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`, kind's `kindest/node:v1.37.0`, Helm v4.3.2. Job `cloudnative-pg` of workflow `kubernetes`, in namespace `aios` labelled `restricted`. Two runs of the job's budget of eight.
+
+| Finding | Run | Status |
+|---|---|---|
+| The declarative form worked on the first run: `managed.roles` for the three roles (`aios_owner` made by `initdb` as the database's owner, then given `BYPASSRLS` by its managed role), a `Database` resource for `aios` with schema `auth` owned by `aios_auth`. No ordering failure. The database's status read `{"applied":true,...,"schemas":[{"applied":true,"name":"auth"}]}` | 46916711741, 46917954353 | Ran it |
+| The revoke of `TEMPORARY` from `PUBLIC` has no declarative form: `DatabaseSpec` lists no privilege field (CNPG release-1.30 `cloudnative-pg.v1.md`). It is the one statement in `postInitApplicationSQL` | | Checked at source |
+| Before any migration, the example holds what `roles.sh` makes: roles login, not superuser, no `CREATEROLE`/`CREATEDB`/`REPLICATION`, `BYPASSRLS` on `aios_owner` only; `aios` owned by `aios_owner`, `auth` by `aios_auth`; `aios_app` has no `TEMP`. It held about 22 s after `kubectl wait --for=condition=Ready cluster/aios-db` returned, so the step polls | 46916711741 | Ran it |
+| Break: the `postInitApplicationSQL` revoke removed. The step failed with the last line `aios_owner\|aios_auth\|t` (aios_app has `TEMP`), every other line as wanted | 46917954353 | Ran it |
+| `install-test.sh` with `AIOS_SKIP_POSTGRES=1` and `AIOS_PSQL_POD=pod/aios-db-1` passed unchanged: seventeen `ok:` lines and `every check passed`. Its `psql -U postgres -d aios` works in the CloudNativePG pod as is: the operator sets `PGHOST` to the socket directory (`pkg/specs/pods.go` at v1.30.2) and local connections use `peer`. The fixture path (`install`) passed in the same run | 46916711741 | Ran it |
+| `kubectl delete -f` on the example: the `Cluster` and `Database` went, then `get cluster,pods,pvc` listed none in `aios`, and `kubectl get pv` printed `No resources found`. The three password Secrets stayed. CNPG's own docs do not say this: release-1.30 `faq.md`'s entry "Does CloudNativePG wipe the data directory of PostgreSQL when a cluster is deleted?" is `TODO` | 46916711741 | Ran it |
+| CloudNativePG 1.30's pods ran under the `restricted` Pod Security Standard with the operator's defaults | 46916711741 | Ran it |
+| CNPG 1.30 lists Kubernetes 1.34 to 1.36; kind ran v1.37.0 | 46916711741 | Ran it |
+
 ## Database
 
 | Finding | Status |
