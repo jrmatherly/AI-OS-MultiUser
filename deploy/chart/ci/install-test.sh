@@ -262,7 +262,7 @@ echo "spike 4: the sender's pod is $client_ip, Traefik's pod is $traefik_ip"
 until_200 -H 'Host: echo.example.test' http://traefik.traefik.svc/ || failed "Traefik routes to the echo server"
 got="$(echo_headers)"
 echo "spike 4: Traefik's default sent:"
-printf '  %s\n' "$got"
+echo "  ${got//$'\n'/$'\n'  }"
 xff="$(grep -i '^x-forwarded-for:' <<<"$got" | cut -d' ' -f2-)"
 proto="$(grep -i '^x-forwarded-proto:' <<<"$got" | cut -d' ' -f2-)"
 expect "by default X-Forwarded-For is the sender's address alone and X-Forwarded-Proto is http" \
@@ -272,7 +272,7 @@ h -n traefik upgrade traefik traefik --repo https://traefik.github.io/charts --v
 until_200 -H 'Host: echo.example.test' http://traefik.traefik.svc/ || failed "Traefik routes to the echo server after the upgrade"
 got="$(echo_headers)"
 echo "spike 4: with forwardedHeaders.trustedIPs={$client_ip}, Traefik sent:"
-printf '  %s\n' "$got"
+echo "  ${got//$'\n'/$'\n'  }"
 
 echo "--- spike 5: NetworkPolicy"
 k -n aios apply -f - <<'YAML'

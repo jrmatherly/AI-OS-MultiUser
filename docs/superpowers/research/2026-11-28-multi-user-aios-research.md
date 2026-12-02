@@ -513,6 +513,26 @@ Two reviewers read the plan's first draft, one for Kubernetes and security (Fabl
 
 Not taken: checking that a release tag is signed. The check that the tagged commit is on `main` covers a tag pushed on a side branch, and the tag is pushed by the owner.
 
+### Kubernetes plan, Task 1 (2026-12-02)
+
+Run by the `kubernetes` workflow (`.github/workflows/kubernetes.yml`) on `ubuntu-latest`: kind v0.33.0 from `helm/kind-action` v1.15.2, kubectl v1.37.1, Helm v4.3.2, Traefik chart 42.3.1 (Traefik v3.7.17), `traefik/whoami:v1.12.0`, `curlimages/curl:8.23.0`, `postgres:18`. The server is the image `deploy/Containerfile` builds, installed with a copy of the research's scratch chart that `deploy/chart/ci/install-test.sh` patches with the app command, a pod annotation and a NetworkPolicy. Each line quotes or measures the log of the run named. The six spikes all come from run 46810363212.
+
+| Finding | Run | Status |
+|---|---|---|
+| The install check passes: `helm install --wait` printed `STATUS: deployed`, then `ok: the pod is Ready with no restart` | 46808911112 | Ran it |
+| The check fails when broken: with `app_database_url` pointing at `nowhere.aios.svc`, `helm install --wait --timeout 5m` ended `Error: INSTALLATION FAILED: resource Deployment/aios/aios not ready. status: InProgress` and `context deadline exceeded`, the pod in `CrashLoopBackOff` with 5 restarts. Put back, it passed again | 46809232364 (broken), 46810058324 (put back) | Ran it |
+| The `postgres:18` fixture (`deploy/chart/ci/postgres.yaml`, uid 999, `fsGroup: 999`) is admitted in the namespace that enforces `restricted`, and `roles.sh` runs from the ConfigMap: `deployment.apps/postgres condition met`, then `ok: the database roles exist` | 46810363212 | Ran it |
+| 1. Order and readiness. `helm install --wait` took 10 s. Pod created 04:32:06, init container finished 04:32:07 with exit 0, app container started 04:32:13, Ready 04:32:15: the init container ends before the app starts, and Helm returned only once the pod was Ready (the next check saw it Ready). The app's secret files read `440 0:1000` (`defaultMode: 0440`, group from `fsGroup: 1000`) and the app runs as uid 1000, gid 1000, so they are readable under `restricted` | 46810363212 | Ran it. As expected |
+| 2a. With `sh -c 'ulimit -c 0 && exec node dist/main.js'`, `/proc/1/cmdline` is `node dist/main.js` and `/proc/1/limits` shows `Max core file size 0 0 bytes`. `kubectl delete pod` on the Ready pod returned in 3.0 s | 46810363212 | Ran it. As expected |
+| 2b. A pod whose init container waited to migrate (state `running`, its connection waiting on migrate's advisory lock, held by another session) took 30.7 s to delete, with `terminationGracePeriodSeconds` 30: `node dist/migrate-all.js` as process 1 ignores `SIGTERM`. Held on the lock, not a wrong host as the plan said: `CONNECT_TIMEOUT_MS` (5 s, `packages/core/src/config/config.ts`) would end the container long before the grace period | 46810363212 | Ran it. Not as hoped: Task 4 adds the handlers |
+| 3. Upgrade order. `helm upgrade --wait` with a changed pod annotation, pods listed every half second (11 samples): old pod `app` running, then old pod `app` terminated (exit 0), then the new pod `PodInitializing`, then the new pod running. No sample showed the old pod's `app` running beside the new pod | 46810363212 | Ran it. As expected |
+| 4. Traefik's default on its plain-HTTP entry point, sent `X-Forwarded-For: 192.0.2.1`, `X-Real-IP: 192.0.2.2`, `X-Forwarded-Proto: https` from a pod at 10.244.0.13: the echo server got `X-Forwarded-For: 10.244.0.13`, `X-Forwarded-Proto: http`, `X-Real-Ip: 10.244.0.13`. Traefik's own pod was 10.244.0.11. The sender's headers are dropped and replaced | 46810363212 | Ran it. As expected |
+| 4, trusted. With `ports.web.forwardedHeaders.trustedIPs={10.244.0.13}`: `X-Forwarded-For: 192.0.2.1, 10.244.0.13`, `X-Forwarded-Proto: https`, `X-Real-Ip: 192.0.2.2`. Traefik appends the peer to a trusted list and passes `X-Real-IP` through | 46810363212 | Ran it |
+| 5. NetworkPolicy admitting port 8787 only from namespace `traefik`. Before it, a direct `GET http://aios.aios.svc/healthz` from namespace `client` answered 200. With it: `curl: (28) Connection timed out after 5001 milliseconds`, while the same path through Traefik answered 200, and 20 s later the pod was still Ready with no restart (the kubelet's probes still reach it). kind v0.33.0's network enforces the policy | 46810363212 | Ran it. As expected |
+| 6. A failed migration. `aios-owner` replaced with a wrong password, then `helm upgrade --wait --timeout 90s` with a new annotation: Helm exited 1 after 90.2 s with `Error: UPGRADE FAILED: resource Deployment/aios/aios not ready. status: InProgress, message: Available: 0/1` and `context deadline exceeded`. The pod was `Init:Error` with 3 restarts in 90 s. The init container logged `error: password authentication failed for user "aios_owner"` (`code: '28P01'`) with a stack through `migrate.js`, and no secret | 46810363212 | Ran it. As expected |
+
+Not run: the owner Secret's file mode inside the init container (it mounts with the same `defaultMode`, and the init container's exit 0 shows it read the file); the server's own `SIGTERM` handling during the time between start and listening.
+
 ## Database
 
 | Finding | Status |
