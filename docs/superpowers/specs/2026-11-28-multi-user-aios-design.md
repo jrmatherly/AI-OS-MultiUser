@@ -230,7 +230,7 @@ Phase 1 runs the application server as a single replica, because unlock state li
 
 ### Connector
 
-A remote MCP endpoint over Streamable HTTP, with Better Auth's MCP plugin as the OAuth authorization server. The plan is `../plans/2026-11-30-phase-2-connector.md`.
+A remote MCP endpoint over Streamable HTTP, with Better Auth's MCP plugin as the OAuth authorization server. The plan is `../plans/completed/2026-11-30-phase-2-connector.md`.
 
 - Scopes follow the knowledge scopes: organization read, team read, and write.
 - **Personal notes through the connector: not in the first releases, planned for later.** A connector token is not the session that unlocked the personal space, so it has no key. The owner wants this added once it has had its own design round. Two things are built now so that it can be:
@@ -301,7 +301,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 ## Phases
 
-Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phase 3 has one: `../plans/2026-12-01-phase-3-desktop-app.md`. It was built, released as the desktop app 0.1.2, and passed its acceptance run on 2026-12-01, with the gaps listed in the same place. Phase 4 is planned as four plans, in the order Kubernetes, identity, recovery, vault. The first is written and not yet built: `../plans/2026-12-02-phase-4-kubernetes.md`. Phases 3 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
+Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/completed/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/completed/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phase 3 has one: `../plans/completed/2026-12-01-phase-3-desktop-app.md`. It was built, released as the desktop app 0.1.2, and passed its acceptance run on 2026-12-01, with the gaps listed in the same place. Phase 4 is planned as four plans, in the order Kubernetes, identity, recovery, vault. The first is written and not yet built: `../plans/2026-12-02-phase-4-kubernetes.md`. Phases 4 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. The plans of finished phases, and the skeletons they replaced, are in `../plans/completed/`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
 
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
