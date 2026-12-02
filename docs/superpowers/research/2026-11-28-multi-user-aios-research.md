@@ -530,8 +530,26 @@ Run by the `kubernetes` workflow (`.github/workflows/kubernetes.yml`) on `ubuntu
 | 4, trusted. With `ports.web.forwardedHeaders.trustedIPs={10.244.0.13}`: `X-Forwarded-For: 192.0.2.1, 10.244.0.13`, `X-Forwarded-Proto: https`, `X-Real-Ip: 192.0.2.2`. Traefik appends the peer to a trusted list and passes `X-Real-IP` through | 46810363212 | Ran it |
 | 5. NetworkPolicy admitting port 8787 only from namespace `traefik`. Before it, a direct `GET http://aios.aios.svc/healthz` from namespace `client` answered 200. With it: `curl: (28) Connection timed out after 5001 milliseconds`, while the same path through Traefik answered 200, and 20 s later the pod was still Ready with no restart (the kubelet's probes still reach it). kind v0.33.0's network enforces the policy | 46810363212 | Ran it. As expected |
 | 6. A failed migration. `aios-owner` replaced with a wrong password, then `helm upgrade --wait --timeout 90s` with a new annotation: Helm exited 1 after 90.2 s with `Error: UPGRADE FAILED: resource Deployment/aios/aios not ready. status: InProgress, message: Available: 0/1` and `context deadline exceeded`. The pod was `Init:Error` with 3 restarts in 90 s. The init container logged `error: password authentication failed for user "aios_owner"` (`code: '28P01'`) with a stack through `migrate.js`, and no secret | 46810363212 | Ran it. As expected |
+| After the merge, the workflow started by hand with `spikes` on, on main c94c6ee: it passed with no `UNEXPECTED` line and the same answers (deleting the Ready pod 2.5 s, the pod held on migrate's lock 30.7 s, 11 samples with no overlap) | 46813740453 | Ran it |
 
 Not run: the owner Secret's file mode inside the init container (it mounts with the same `defaultMode`, and the init container's exit 0 shows it read the file); the server's own `SIGTERM` handling during the time between start and listening.
+
+### Kubernetes plan, Task 6 (2026-12-02)
+
+`deploy/chart/ci/install-test.sh deploy/chart` now installs the real chart with `deploy/chart/ci/values.yaml`, behind Traefik 42.3.1 with its defaults, and runs sixteen named checks. Each check runs in its own subshell, so one failure is printed and the rest still run; the log ends with `every check passed` or `FAILED checks:` and the list. The spikes and the workflow's `spikes` input are gone: Task 1's rows above keep their answers. Same versions as Task 1.
+
+| Finding | Run | Status |
+|---|---|---|
+| Every check passes, sixteen `ok:` lines and `every check passed` | 46821822456 | Ran it |
+| `helm install --wait` printed `STATUS: deployed` and took 4 s, inside the 120 s the check allows | 46821822456 | Ran it |
+| Deleting the Ready pod took 2.1 s; its successor was Ready 3.3 s later | 46821822456 | Ran it |
+| A pod deleted while its init container waited on migrate's lock (held by a `psql` session, the waiting lock row and the `migrate` container `running` both seen first) went in 0.8 s, with `terminationGracePeriodSeconds` 130. Task 1 measured 30.7 s before the handlers: `migrate-all.js` now ends on `SIGTERM` as process 1 | 46821822456 | Ran it |
+| A failed migration: `helm upgrade --wait --timeout 90s` exited 1 after 90.3 s, printing `Error: UPGRADE FAILED: resource Deployment/aios/aios not ready. status: InProgress, message: Available: 0/1` and `context deadline exceeded`. No `app` container ran, and the `migrate` log held `28P01` and neither the wrong password nor `postgres://` | 46821822456 | Ran it |
+| Break: the owner Secret mounted in the app container. Only `the app holds no owner URL` failed (`the app container holds: /run/secrets/owner`); the render job failed too | 46822474481 | Ran it |
+| Break: `clientAddress.header` set to `x-client-address`, which Traefik never sets. Only `a forged address does not become the rate-limit key` failed (newest key `no-trusted-ip|/get-session`, client pod 10.244.0.8) | 46823115154 | Ran it |
+| Break: the app started without `ulimit -c 0`. Only `core dumps are off and node is process 1` failed (`Max core file size unlimited unlimited`); the render job failed too | 46823721947 | Ran it |
+
+For the two breaks the render checks also refuse, the break commit dropped `install`'s `needs: render` so the cluster job still ran, and its put-back restored it.
 
 ## Database
 
