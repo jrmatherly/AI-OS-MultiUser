@@ -1,0 +1,41 @@
+# Required. The address people open: https, or http on localhost.
+publicUrl: ""
+
+image:
+  repository: ghcr.io/jrmatherly/ai-os-multiuser/server
+  # Default: the chart's appVersion.
+  tag: ""
+  # When set, used instead of the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Names of Secrets you created. The chart creates none.
+secrets:
+  # Required. Keys app_database_url, auth_database_url, auth_secrets.
+  app: ""
+  # Required. Key personal_key_pepper. Only the server mounts it.
+  pepper: ""
+  # Required. Key owner_database_url. Only the migration mounts it.
+  owner: ""
+  # Keys bootstrap_admin_email, bootstrap_admin_password.
+  bootstrap: ""
+  # Key auth_oidc_providers.
+  oidc: ""
+  # Key smtp_url. Set env.SMTP_FROM with it.
+  smtp: ""
+
+# Plain settings: AUTH_PASSWORD_LOGIN, AUTH_DESKTOP_SIGN_IN, AUTH_OAUTH_CLIENT_HOSTS,
+# AUTH_OAUTH_CLIENTS, PERSONAL_IDLE_SECONDS, SMTP_FROM.
+env: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

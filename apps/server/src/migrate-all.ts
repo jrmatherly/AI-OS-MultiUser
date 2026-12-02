@@ -64,5 +64,7 @@ export function migrateAll(config: MigrationConfig): Promise<void> {
 
 // `node dist/migrate-all.js`: the deployment's one-shot migration.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  // As process 1, node ignores an unhandled SIGTERM. Each migration is a transaction, so stopping is safe.
+  process.once("SIGTERM", () => process.exit(143));
   await migrateAll(loadMigrationConfig());
 }

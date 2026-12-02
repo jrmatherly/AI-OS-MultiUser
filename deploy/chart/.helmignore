@@ -1,0 +1,3 @@
+# The chart's own checks and the CI fixture are not part of the package.
+check.mjs
+ci/

@@ -11,7 +11,8 @@
       "apps/server/**",
       "apps/web/**",
       "apps/desktop/**",
-      "deploy/**"
+      "deploy/**",
+      "!deploy/chart/templates"
     ]
   },
   "formatter": {

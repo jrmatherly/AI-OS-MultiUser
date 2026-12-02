@@ -3,3 +3,6 @@ node = "24"
 pnpm = "12.23.0"
 # pg_dump and psql for tests; the major version follows the postgres:18 image.
 "conda:postgresql" = "18"
+# Rendering and checking the Helm chart (deploy/chart/check.mjs).
+helm = "4.3.2"
+kubeconform = "0.8.0"
