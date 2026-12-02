@@ -12,7 +12,6 @@ x-app: &app
     DATABASE_URL_FILE: /run/secrets/app_database_url
     AUTH_DATABASE_URL_FILE: /run/secrets/auth_database_url
     BETTER_AUTH_SECRETS_FILE: /run/secrets/auth_secrets
-    PERSONAL_KEY_PEPPER_FILE: /run/secrets/personal_key_pepper
     # Connector clients, from ./.env. Compose passes an unset variable as an empty
     # string, and the app reads an empty one as unset: hosts default to claude.ai, clients to none.
     AUTH_OAUTH_CLIENT_HOSTS: ${AUTH_OAUTH_CLIENT_HOSTS:-}
@@ -56,19 +55,17 @@ services:
       <<: *app-env
       MIGRATE_DATABASE_URL_FILE: /run/secrets/owner_database_url
     secrets:
-      [
-        app_database_url,
-        auth_database_url,
-        owner_database_url,
-        auth_secrets,
-        personal_key_pepper,
-      ]
+      [app_database_url, auth_database_url, owner_database_url, auth_secrets]
     depends_on:
       db: { condition: service_healthy }
     restart: "no"
 
   app:
     <<: *app
+    environment:
+      <<: *app-env
+      # Only the server reads it: a migration never does.
+      PERSONAL_KEY_PEPPER_FILE: /run/secrets/personal_key_pepper
     secrets:
       [app_database_url, auth_database_url, auth_secrets, personal_key_pepper]
     ulimits: { core: 0 }

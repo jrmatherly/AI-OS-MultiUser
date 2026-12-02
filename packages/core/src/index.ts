@@ -18,7 +18,12 @@ export {
   parseClientHosts,
   parseClients,
 } from "./config/clients.js";
-export { type Config, loadConfig } from "./config/config.js";
+export {
+  type Config,
+  loadConfig,
+  loadMigrationConfig,
+  type MigrationConfig,
+} from "./config/config.js";
 export { ConfigError, isLocalhost, readEnv } from "./config/env.js";
 export { type OidcProvider, parseProviders } from "./config/providers.js";
 export {

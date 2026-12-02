@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { type Dialect, Kysely, PGliteDialect, PostgresDialect } from "kysely";
 import pg from "pg";
-import type { Config } from "../config/config.js";
+import type { MigrationConfig } from "../config/config.js";
 import { ConfigError } from "../config/env.js";
 import type { AppSchema } from "./schema.js";
 
@@ -40,11 +40,11 @@ export function handlesOf(db: Db): Handles {
 // directory twice. `migrate` and the server share it this way.
 const pglites = new Map<string, { pglite: PGlite; users: number }>();
 
-export async function openDatabase(config: Config): Promise<Db> {
+export async function openDatabase(config: MigrationConfig): Promise<Db> {
   return config.engine === "pglite" ? openPglite(config) : openPostgres(config);
 }
 
-async function openPglite(config: Config): Promise<Db> {
+async function openPglite(config: MigrationConfig): Promise<Db> {
   const dir = config.pgliteDir ?? "memory://";
   let entry = pglites.get(dir);
   if (entry === undefined) {
@@ -109,7 +109,7 @@ export async function restoreDatabase(
   }
 }
 
-async function openPostgres(config: Config): Promise<Db> {
+async function openPostgres(config: MigrationConfig): Promise<Db> {
   if (config.databaseUrl === undefined) {
     throw new ConfigError("Set DATABASE_URL");
   }

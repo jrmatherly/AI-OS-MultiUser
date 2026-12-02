@@ -1,9 +1,9 @@
 import {
-  type Config,
   ConfigError,
   type Db,
   isLocalhost,
   type KeyBus,
+  type MigrationConfig,
   sql,
   withSystem,
 } from "@aios/core";
@@ -271,7 +271,7 @@ function parseSecrets(raw: string): { version: number; value: string }[] {
 }
 
 export function createAuth(deps: {
-  config: Config;
+  config: MigrationConfig;
   db: Db;
   keyBus: KeyBus;
   audit: AuditSink;

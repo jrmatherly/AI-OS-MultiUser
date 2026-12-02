@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { loadConfig } from "./config.js";
+import { loadConfig, loadMigrationConfig } from "./config.js";
 import { ConfigError } from "./env.js";
 
 const base = {
@@ -84,4 +84,38 @@ test("AUTH_DESKTOP_SIGN_IN is true unset, false when false, and refused otherwis
   expect(() => loadConfig({ ...base, AUTH_DESKTOP_SIGN_IN: "no" })).toThrow(
     /AUTH_DESKTOP_SIGN_IN/,
   );
+});
+
+const migrationEnv = {
+  PUBLIC_URL: "https://notes.example.com",
+  DATABASE_URL: "postgres://aios_app@db.example.com/aios",
+  AUTH_DATABASE_URL: "postgres://aios_auth@db.example.com/aios",
+  MIGRATE_DATABASE_URL: "postgres://aios_owner@db.example.com/aios",
+  BETTER_AUTH_SECRETS: "1:0123456789abcdef0123456789abcdef",
+};
+
+test("loadMigrationConfig accepts an environment with no pepper", () => {
+  const config = loadMigrationConfig(migrationEnv);
+  expect(config.migrateDatabaseUrl).toBe(migrationEnv.MIGRATE_DATABASE_URL);
+  expect(config).not.toHaveProperty("personalKeyPepper");
+});
+
+test("loadMigrationConfig does not read the pepper's file", () => {
+  expect(() =>
+    loadMigrationConfig({
+      ...migrationEnv,
+      PERSONAL_KEY_PEPPER_FILE: "/nonexistent/aios/personal_key_pepper",
+    }),
+  ).not.toThrow();
+});
+
+test("loadMigrationConfig still refuses a missing auth secret", () => {
+  const { BETTER_AUTH_SECRETS: _, ...env } = migrationEnv;
+  expect(() => loadMigrationConfig(env)).toThrow(ConfigError);
+  expect(() => loadMigrationConfig(env)).toThrow(/BETTER_AUTH_SECRETS/);
+});
+
+test("loadConfig still refuses a missing pepper", () => {
+  expect(() => loadConfig(migrationEnv)).toThrow(ConfigError);
+  expect(() => loadConfig(migrationEnv)).toThrow(/PERSONAL_KEY_PEPPER/);
 });

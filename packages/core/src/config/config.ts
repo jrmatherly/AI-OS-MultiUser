@@ -32,7 +32,10 @@ export type Config = {
   connectTimeoutMs?: number;
 };
 
-const schema = z.object({
+/** Everything a migration reads. The pepper is not in it. */
+export type MigrationConfig = Omit<Config, "personalKeyPepper">;
+
+const migrationSchema = z.object({
   PUBLIC_URL: z.string().refine(isSecureUrl),
   DATABASE_URL: z.string().optional(),
   AUTH_DATABASE_URL: z.string().optional(),
@@ -52,14 +55,17 @@ const schema = z.object({
   SMTP_FROM: z.string().optional(),
   BOOTSTRAP_ADMIN_EMAIL: z.string().optional(),
   BOOTSTRAP_ADMIN_PASSWORD: z.string().optional(),
-  PERSONAL_KEY_PEPPER: z
-    .base64()
-    .transform((v) => Buffer.from(v, "base64"))
-    .refine((b) => b.length === 32),
   PERSONAL_IDLE_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   CLIENT_IP_HEADER: z.string().default("x-real-ip"),
   AUTH_OAUTH_CLIENT_HOSTS: z.string().optional(),
   AUTH_OAUTH_CLIENTS: z.string().optional(),
+});
+
+const schema = migrationSchema.extend({
+  PERSONAL_KEY_PEPPER: z
+    .base64()
+    .transform((v) => Buffer.from(v, "base64"))
+    .refine((b) => b.length === 32),
 });
 
 // Under the compose healthcheck's 10 s, and long past a healthy connect.
@@ -81,16 +87,35 @@ function pair<T>(
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const v = parse(schema, env);
+  return { ...toConfig(v), personalKeyPepper: v.PERSONAL_KEY_PEPPER };
+}
+
+/** `loadConfig` without the pepper: neither it nor its file is read. */
+export function loadMigrationConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): MigrationConfig {
+  return toConfig(parse(migrationSchema, env));
+}
+
+// Reads only the variables `s` names, so a variable outside it is never touched.
+function parse<S extends typeof migrationSchema>(
+  s: S,
+  env: NodeJS.ProcessEnv,
+): z.output<S> {
   const raw = Object.fromEntries(
-    Object.keys(schema.shape).map((name) => [name, readEnv(name, env)]),
+    Object.keys(s.shape).map((name) => [name, readEnv(name, env)]),
   );
-  const result = schema.safeParse(raw);
+  const result = s.safeParse(raw);
   if (!result.success) {
     // Built from variable names only, so no value reaches the message.
     const names = new Set(result.error.issues.map((i) => String(i.path[0])));
     throw new ConfigError(`Missing or invalid: ${[...names].join(", ")}`);
   }
-  const v = result.data;
+  return result.data;
+}
+
+function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
   if (v.DATABASE_URL === undefined && v.PGLITE_DIR === undefined) {
     throw new ConfigError("Set DATABASE_URL or PGLITE_DIR");
   }
@@ -124,7 +149,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       v.BOOTSTRAP_ADMIN_PASSWORD,
       (email, password) => ({ email, password }),
     ),
-    personalKeyPepper: v.PERSONAL_KEY_PEPPER,
     personalIdleSeconds: v.PERSONAL_IDLE_SECONDS,
     clientIpHeader: v.CLIENT_IP_HEADER,
     oauthClientHosts: parseClientHosts(v.AUTH_OAUTH_CLIENT_HOSTS),
