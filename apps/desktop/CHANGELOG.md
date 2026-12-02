@@ -2,6 +2,13 @@
 
 Each `## <version>` section below is shown to people in the app's update window, and copied to the release page. Write it for the person using the app, in plain words, as lines that start with `- `. Use `**bold**` for a name on the screen, and `### ` for a subheading when a version needs one. The window draws nothing else: no links, no pull request numbers. The entry is part of the pull request that sets the version, and a test fails without it.
 
+## 0.1.3
+
+- If the notes AIOS kept on this computer are gone, it asks before it makes new ones. A page **No notes on this computer** offers **Start new** or **Restore from a backup**.
+- When you restore a backup and what you typed is not a backup key, AIOS says so and says what a key looks like. It used to say the key was wrong.
+- When your organization's server ends your session, the sign-in page says so.
+- The app's log has a line for each request an AI app on this computer makes.
+
 ## 0.1.2
 
 - AIOS tells you when a new version is there. A window shows what changed, and nothing is installed until you say so. If you close it, **Update Available…** stays in the menu and the app's icon is marked.
