@@ -10,6 +10,8 @@ Statements here were checked on Podman 6.2.1 on macOS (Apple silicon), unless th
 
 ## Start it
 
+This section starts the stack under Podman. To install on a Kubernetes cluster instead, with the Helm chart in `deploy/chart`, see [`KUBERNETES.md`](KUBERNETES.md).
+
 You need these programs:
 
 - Podman. This stack was tested with 6.2.1. On macOS a Podman machine must be running: `podman machine init`, then `podman machine start`. Windows needs one too (not run here).
@@ -76,12 +78,12 @@ If the first start is interrupted before PostgreSQL writes `PG_VERSION`, `up.sh`
 
 ## What runs
 
-| Service   | Image            | Role                                                                                                                                                                                              |
-| --------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `db`      | `postgres:18`    | The database, in the volume `aios_db` at `/var/lib/postgresql`. On the first start, `initdb/roles.sh` creates the three roles, the database `aios` (owned by `aios_owner`) and the schema `auth`. |
-| `migrate` | `localhost/aios` | Runs `node dist/migrate-all.js` and exits. It is the only service that gets the owner URL.                                                                                                        |
-| `app`     | `localhost/aios` | The server on port 8787 inside the network. It starts after `migrate` succeeds. It gets the `aios_app` and `aios_auth` URLs only.                                                                 |
-| `proxy`   | `caddy:2.11.9`   | TLS on the port in `PUBLIC_URL`. It is the only service that publishes a port.                                                                                                                    |
+| Service   | Image            | Role                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `db`      | `postgres:18`    | The database, in the volume `aios_db` at `/var/lib/postgresql`. On the first start, `initdb/roles.sh` creates the three roles, the database `aios` (owned by `aios_owner`) and the schema `auth`.                                                                                                                                                                                                                                       |
+| `migrate` | `localhost/aios` | Runs `node dist/migrate-all.js` and exits. It gets the owner URL, the two other URLs and the auth secrets, and not the pepper. A migration does not read it (checked by `apps/server/src/migrate-all.test.ts`, which migrates from a configuration with no pepper), and the service does not get it (read in `deploy/compose.yaml` and rendered with `docker compose config`, not run). It is the only service that gets the owner URL. |
+| `app`     | `localhost/aios` | The server on port 8787 inside the network. It starts after `migrate` succeeds. It gets the `aios_app` and `aios_auth` URLs only.                                                                                                                                                                                                                                                                                                       |
+| `proxy`   | `caddy:2.11.9`   | TLS on the port in `PUBLIC_URL`. It is the only service that publishes a port.                                                                                                                                                                                                                                                                                                                                                          |
 
 The app image holds the built server, the built web UI and production dependencies. `app` and `migrate` run as user `1000`, with a read-only root file system, no Linux capabilities and `no-new-privileges`. `app` also has core dumps off. Podman mounts in-memory `/tmp`, `/var/tmp`, `/dev/shm` and `/run`, and the app can write to the first three. The proxy runs with one capability, `NET_BIND_SERVICE`, and `no-new-privileges`. Caddy needs that capability because it also listens on port 80 inside its container; with none it does not start.
 
@@ -169,6 +171,7 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                                                         |
 | `PERSONAL_IDLE_SECONDS`                             | `900`       | Idle time, 60 to 3600 seconds, before an unlocked personal space locks.                                                                                                                  |
 | `CLIENT_IP_HEADER`                                  | `x-real-ip` | The header the proxy sets to the client's address. The per-address rate limits key on it.                                                                                                |
+| `CLIENT_IP_TRUSTED_PROXIES`                         | none        | Proxies in front of the app, as addresses or CIDR ranges separated by commas or spaces. The app then reads the client's address from a forwarded chain. See **Client addresses**.        |
 | `PORT`                                              | `8787`      | The app's port inside its container. It has no `_FILE` form. This stack's health check and `Caddyfile` expect 8787.                                                                      |
 | `AUTH_OAUTH_CLIENT_HOSTS`                           | `claude.ai` | Hosts whose client metadata documents may identify a connector client, comma-separated, or `none`. Set it in `deploy/.env`. See `CONNECTOR.md`.                                          |
 | `AUTH_OAUTH_CLIENTS`                                | none        | Pre-registered connector clients, a JSON array. Set it in `deploy/.env`, in single quotes. See `CONNECTOR.md`.                                                                           |
@@ -360,7 +363,7 @@ So by default every client shares one address. The per-address limits then act a
   - Not run here: this stack's own `compose.yaml` under this setting.
 - **Rootful Podman on Linux.** netavark forwards published ports in the kernel. Checked in the machine's VM with `sudo podman`: the client at `10.250.0.2` was seen as `10.250.0.2`. A client on the VM's own loopback was seen as the network's gateway, `10.89.0.1`. Through gvproxy from the Mac's LAN address, a rootful container in the VM saw `192.168.1.69`. A rootful Podman machine (`podman machine set --rootful`) was not run here.
 - **`--network pasta`** without a bridge network also kept the client's address (checked in the machine's VM: `10.250.0.2`). This stack needs a bridge network so its services find each other by name.
-- **Kubernetes.** Not run here. A Service with `externalTrafficPolicy: Local` keeps the client's source address for `NodePort` and `LoadBalancer` traffic, and the default `Cluster` hides it (inferred: Kubernetes' "Create an External Load Balancer" page). Behind an ingress controller, the controller adds the client's address to `X-Forwarded-For`, so list the controller's addresses in `TRUSTED_PROXIES` (inferred).
+- **Kubernetes.** A cluster has no Caddy, so `TRUSTED_PROXIES` does not apply there. The app reads the client's address itself with `CLIENT_IP_TRUSTED_PROXIES`, below. See [`KUBERNETES.md`, "The client's address"](KUBERNETES.md#6-the-clients-address).
 
 **`TRUSTED_PROXIES`.** When another proxy or load balancer sits in front of Caddy, put its addresses in `deploy/.env`, separated by spaces:
 
@@ -373,6 +376,8 @@ TRUSTED_PROXIES=10.0.0.5 192.168.1.0/24 fd00::/8
 - Never list the address the port forwarder gives every client. Under rootless Podman that is Caddy's own container address, in the compose network's range. Any client could then choose its address by sending `X-Forwarded-For`. `smoke.sh` fails in that case (checked here with `TRUSTED_PROXIES=10.89.0.0/24`).
 - `up.sh` accepts only IPv4 and IPv6 addresses and CIDR ranges, and refuses anything else before it starts the stack, Caddy's `private_ranges` included (checked). A `TRUSTED_PROXIES` set in the shell is ignored, as for `PUBLIC_URL` (checked).
 - The app reads only `X-Real-IP`. The front proxy's `X-Forwarded-For` reaches the app as it was sent, client entries included (checked here), and nothing in the app reads it (inferred from the code).
+
+**`CLIENT_IP_TRUSTED_PROXIES`.** This is the app's own setting, apart from Caddy's `TRUSTED_PROXIES`, for when no Caddy stands in front of the app, as in a cluster behind an ingress controller. Set `CLIENT_IP_HEADER=x-forwarded-for` and list the proxies, as addresses or CIDR ranges separated by commas or spaces. The app then reads `X-Forwarded-For` from the right, skips entries in the list, and keys its rate limits on the first one that is not (checked by `apps/server/src/auth/client-address.test.ts`). List every proxy in front of the last one, since the last proxy's own address is the connection's source and never in the header. A range must never cover clients or pods. A client inside it whose request carries no other address gets none (checked by `apps/server/src/auth/client-address.test.ts`) and shares one limit with every such client, Better Auth's `no-trusted-ip` key (inferred from Better Auth's rate limiter; the test sees its test-mode stand-in, `127.0.0.1`). A client inside it that writes its own `X-Forwarded-For` gets whatever address it wrote, since every hop to the right of that value is trusted (checked by `apps/server/src/auth/client-address.test.ts`, through the skipped trusted hop). An entry that is not an address or a range, or that Better Auth would not parse (an IPv6 zone such as `%eth0`, or a prefix above 32 on an IPv4-mapped address such as `::ffff:10.0.0.0`), stops the app at start, because Better Auth would otherwise drop it with only a warning. So does a range with prefix `/0`, such as `0.0.0.0/0` or `::/0`: it would trust every hop, and a client's own first entry would be believed (both checked by `packages/core/src/config/config.test.ts`; that every accepted test entry reaches Better Auth without a warning is checked by `apps/server/src/auth/client-address.test.ts`). Unset, the app reads one address from `CLIENT_IP_HEADER` as before, and a header holding two values gives no address (checked by `apps/server/src/auth/client-address.test.ts`).
 
 **Testing from a second device.** A second device on the LAN was not run here. To check what a remote client looks like on a Mac, start three echo servers on the Mac:
 
@@ -406,7 +411,7 @@ podman machine ssh 'sudo podman rm -f lan-c && sudo podman rmi docker.io/traefik
 
 A proxy in front of this stack's Caddy is covered by `TRUSTED_PROXIES`. See **Client addresses**. That proxy must overwrite `X-Forwarded-Proto` with what it served, because Caddy passes a trusted proxy's value on (inferred: Caddy's `reverse_proxy` documentation).
 
-A proxy that replaces Caddy must meet the rules Caddy here meets:
+A proxy that replaces Caddy must meet the rules Caddy here meets. On Kubernetes that proxy is the ingress controller: [`KUBERNETES.md`, "The client's address"](KUBERNETES.md#6-the-clients-address) says which of these were checked there.
 
 - Serve HTTPS. The personal space refuses plain HTTP with `400 INSECURE_ORIGIN`, except on localhost.
 - Set `X-Forwarded-Proto` and `X-Real-IP` (or the header named by `CLIENT_IP_HEADER`) yourself. Overwrite what the client sent. Never append to it: the app reads the first value of `X-Forwarded-Proto`, so an appended `https, http` counts as HTTPS (from review). Without a correct client address, every client shares one per-address rate limit.
@@ -430,7 +435,7 @@ These are deliberate limits of this release. Tell your users the ones that affec
 - Anyone who can run `podman exec` on the `db` container is a database superuser.
 - `aios_app` can still connect to the server's default database `postgres` and create temporary tables there (checked). That database holds nothing, and the app's URL names `aios`.
 
-**One replica.** Run one `app` container. Unlocked spaces and the key-material limit live in that process's memory, and two app processes starting together before setup could both run bootstrap (inferred from the code).
+**One replica.** Run one `app` container. Unlocked spaces and the key-material limit live in that process's memory, and two app processes starting together before setup could both run bootstrap (inferred from the code). The Helm chart runs one pod and refuses a `replicas` value. See [`KUBERNETES.md`, "Limits"](KUBERNETES.md#9-limits).
 
 **Locking.** A restart of the app, or 15 idle minutes (`PERSONAL_IDLE_SECONDS`), locks every personal space. People unlock again with their passphrase.
 

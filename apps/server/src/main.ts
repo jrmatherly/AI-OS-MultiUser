@@ -44,6 +44,11 @@ export function buildDeps(
 }
 
 async function main(): Promise<void> {
+  // As process 1 in a container, node ignores a signal it has no handler for, so a pod
+  // deleted before the listener exists would wait out its whole grace period.
+  const early = () => process.exit(0);
+  process.once("SIGINT", early);
+  process.once("SIGTERM", early);
   const log = (line: string) => console.log(line);
   const config = loadConfig();
   // A container deployment migrates in its own one-shot service, which alone holds the owner URL.
@@ -73,6 +78,8 @@ async function main(): Promise<void> {
       void db.close().then(() => process.exit(0));
     });
   };
+  process.off("SIGINT", early);
+  process.off("SIGTERM", early);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 }

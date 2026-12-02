@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { loadConfig } from "./config.js";
+import { TRUSTED_PROXY_ENTRIES } from "../testing/trusted-proxies.js";
+import { loadConfig, loadMigrationConfig } from "./config.js";
 import { ConfigError } from "./env.js";
 
 const base = {
@@ -84,4 +85,70 @@ test("AUTH_DESKTOP_SIGN_IN is true unset, false when false, and refused otherwis
   expect(() => loadConfig({ ...base, AUTH_DESKTOP_SIGN_IN: "no" })).toThrow(
     /AUTH_DESKTOP_SIGN_IN/,
   );
+});
+
+const migrationEnv = {
+  PUBLIC_URL: "https://notes.example.com",
+  DATABASE_URL: "postgres://aios_app@db.example.com/aios",
+  AUTH_DATABASE_URL: "postgres://aios_auth@db.example.com/aios",
+  MIGRATE_DATABASE_URL: "postgres://aios_owner@db.example.com/aios",
+  BETTER_AUTH_SECRETS: "1:0123456789abcdef0123456789abcdef",
+};
+
+test("loadMigrationConfig accepts an environment with no pepper", () => {
+  const config = loadMigrationConfig(migrationEnv);
+  expect(config.migrateDatabaseUrl).toBe(migrationEnv.MIGRATE_DATABASE_URL);
+  expect(config).not.toHaveProperty("personalKeyPepper");
+});
+
+test("loadMigrationConfig does not read the pepper's file", () => {
+  expect(() =>
+    loadMigrationConfig({
+      ...migrationEnv,
+      PERSONAL_KEY_PEPPER_FILE: "/nonexistent/aios/personal_key_pepper",
+    }),
+  ).not.toThrow();
+});
+
+test("loadMigrationConfig still refuses a missing auth secret", () => {
+  const { BETTER_AUTH_SECRETS: _, ...env } = migrationEnv;
+  expect(() => loadMigrationConfig(env)).toThrow(ConfigError);
+  expect(() => loadMigrationConfig(env)).toThrow(/BETTER_AUTH_SECRETS/);
+});
+
+test("loadConfig still refuses a missing pepper", () => {
+  expect(() => loadConfig(migrationEnv)).toThrow(ConfigError);
+  expect(() => loadConfig(migrationEnv)).toThrow(/PERSONAL_KEY_PEPPER/);
+});
+
+test("no trusted proxies by default", () => {
+  expect(loadConfig(base).clientIpTrustedProxies).toEqual([]);
+});
+
+test("trusted proxies split on commas and spaces", () => {
+  expect(
+    loadConfig({
+      ...base,
+      CLIENT_IP_TRUSTED_PROXIES: "10.42.0.0/16, 192.0.2.7 2001:db8::/32",
+    }).clientIpTrustedProxies,
+  ).toEqual(["10.42.0.0/16", "192.0.2.7", "2001:db8::/32"]);
+});
+
+test("a trusted proxy that is an address or a range is accepted", () => {
+  for (const value of TRUSTED_PROXY_ENTRIES.accepted) {
+    expect(
+      loadConfig({ ...base, CLIENT_IP_TRUSTED_PROXIES: value })
+        .clientIpTrustedProxies,
+      value,
+    ).toEqual([value]);
+  }
+});
+
+test("a trusted proxy that is not an address or a range is refused", () => {
+  for (const value of TRUSTED_PROXY_ENTRIES.refused) {
+    const load = () =>
+      loadConfig({ ...base, CLIENT_IP_TRUSTED_PROXIES: value });
+    expect(load, value).toThrow(ConfigError);
+    expect(load, value).toThrow(/CLIENT_IP_TRUSTED_PROXIES/);
+  }
 });

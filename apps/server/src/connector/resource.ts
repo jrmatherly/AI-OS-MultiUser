@@ -1,7 +1,7 @@
-import type { Config } from "@aios/core";
+import type { MigrationConfig } from "@aios/core";
 
 /** The protected resource connector tokens are bound to. */
-export const MCP_RESOURCE = (config: Config): string =>
+export const MCP_RESOURCE = (config: MigrationConfig): string =>
   `${config.publicUrl}/mcp`;
 
 export const SCOPES: readonly string[] = [

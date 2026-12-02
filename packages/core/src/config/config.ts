@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { z } from "zod";
 import {
   type OAuthClientConfig,
@@ -22,6 +23,8 @@ export type Config = {
   personalKeyPepper: Buffer;
   personalIdleSeconds: number;
   clientIpHeader: string;
+  /** Proxies whose `X-Forwarded-For` entries are skipped, as addresses or CIDR ranges. */
+  clientIpTrustedProxies: string[];
   /** Hosts whose client metadata documents may identify a connector client. */
   oauthClientHosts: string[];
   /** Public clients registered from configuration, seeded at start-up. */
@@ -32,7 +35,10 @@ export type Config = {
   connectTimeoutMs?: number;
 };
 
-const schema = z.object({
+/** Everything a migration reads. The pepper is not in it. */
+export type MigrationConfig = Omit<Config, "personalKeyPepper">;
+
+const migrationSchema = z.object({
   PUBLIC_URL: z.string().refine(isSecureUrl),
   DATABASE_URL: z.string().optional(),
   AUTH_DATABASE_URL: z.string().optional(),
@@ -52,15 +58,51 @@ const schema = z.object({
   SMTP_FROM: z.string().optional(),
   BOOTSTRAP_ADMIN_EMAIL: z.string().optional(),
   BOOTSTRAP_ADMIN_PASSWORD: z.string().optional(),
+  PERSONAL_IDLE_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+  CLIENT_IP_HEADER: z.string().default("x-real-ip"),
+  // Checked here because Better Auth drops an entry it cannot parse with only
+  // a warning, which would turn a typo into trusting nothing.
+  CLIENT_IP_TRUSTED_PROXIES: z
+    .string()
+    .default("")
+    .transform((v) => v.split(/[\s,]+/).filter(Boolean))
+    .refine((list) => list.every(isAddressOrRange)),
+  AUTH_OAUTH_CLIENT_HOSTS: z.string().optional(),
+  AUTH_OAUTH_CLIENTS: z.string().optional(),
+});
+
+const schema = migrationSchema.extend({
   PERSONAL_KEY_PEPPER: z
     .base64()
     .transform((v) => Buffer.from(v, "base64"))
     .refine((b) => b.length === 32),
-  PERSONAL_IDLE_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
-  CLIENT_IP_HEADER: z.string().default("x-real-ip"),
-  AUTH_OAUTH_CLIENT_HOSTS: z.string().optional(),
-  AUTH_OAUTH_CLIENTS: z.string().optional(),
 });
+
+/** An IPv4 or IPv6 address, alone or with a `/<prefix>` above 0 and within the width Better Auth gives it. */
+function isAddressOrRange(entry: string): boolean {
+  const [address = "", prefix, ...rest] = entry.split("/");
+  const family = isIP(address);
+  // Better Auth refuses an address with a zone, such as fe80::1%eth0.
+  if (family === 0 || rest.length > 0 || address.includes("%")) return false;
+  if (prefix === undefined) return true;
+  const width = family === 4 || readsAsIPv4(address) ? 32 : 128;
+  // A /0 range trusts every hop, so the client's own first entry would be believed.
+  return /^\d+$/.test(prefix) && Number(prefix) > 0 && Number(prefix) <= width;
+}
+
+// Better Auth reads these IPv6 forms as their 4 IPv4 bytes (extractIPv4FromMapped
+// in @better-auth/core's utils/ip): an IPv4-mapped address, and any seven-part
+// address whose sixth part is ffff and whose last is dotted IPv4.
+function readsAsIPv4(address: string): boolean {
+  const parts = address.toLowerCase().split(":");
+  if (parts.length === 7 && parts[5] === "ffff" && isIP(parts[6] ?? "") === 4) {
+    return true;
+  }
+  // The URL parser writes any IPv6 address in its one compressed form.
+  return /^\[::ffff:[\da-f]{1,4}:[\da-f]{1,4}\]$/.test(
+    new URL(`http://[${address}]`).hostname,
+  );
+}
 
 // Under the compose healthcheck's 10 s, and long past a healthy connect.
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -81,16 +123,35 @@ function pair<T>(
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const v = parse(schema, env);
+  return { ...toConfig(v), personalKeyPepper: v.PERSONAL_KEY_PEPPER };
+}
+
+/** `loadConfig` without the pepper: neither it nor its file is read. */
+export function loadMigrationConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): MigrationConfig {
+  return toConfig(parse(migrationSchema, env));
+}
+
+// Reads only the variables `s` names, so a variable outside it is never touched.
+function parse<S extends typeof migrationSchema>(
+  s: S,
+  env: NodeJS.ProcessEnv,
+): z.output<S> {
   const raw = Object.fromEntries(
-    Object.keys(schema.shape).map((name) => [name, readEnv(name, env)]),
+    Object.keys(s.shape).map((name) => [name, readEnv(name, env)]),
   );
-  const result = schema.safeParse(raw);
+  const result = s.safeParse(raw);
   if (!result.success) {
     // Built from variable names only, so no value reaches the message.
     const names = new Set(result.error.issues.map((i) => String(i.path[0])));
     throw new ConfigError(`Missing or invalid: ${[...names].join(", ")}`);
   }
-  const v = result.data;
+  return result.data;
+}
+
+function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
   if (v.DATABASE_URL === undefined && v.PGLITE_DIR === undefined) {
     throw new ConfigError("Set DATABASE_URL or PGLITE_DIR");
   }
@@ -124,9 +185,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       v.BOOTSTRAP_ADMIN_PASSWORD,
       (email, password) => ({ email, password }),
     ),
-    personalKeyPepper: v.PERSONAL_KEY_PEPPER,
     personalIdleSeconds: v.PERSONAL_IDLE_SECONDS,
     clientIpHeader: v.CLIENT_IP_HEADER,
+    clientIpTrustedProxies: v.CLIENT_IP_TRUSTED_PROXIES,
     oauthClientHosts: parseClientHosts(v.AUTH_OAUTH_CLIENT_HOSTS),
     oauthClients: parseClients(v.AUTH_OAUTH_CLIENTS),
     desktopSignIn: v.AUTH_DESKTOP_SIGN_IN,

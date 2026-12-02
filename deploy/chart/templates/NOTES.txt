@@ -1,0 +1,22 @@
+The server is at {{ .Values.publicUrl }}, once an Ingress or a proxy sends it there.
+Its Service is {{ include "aios.name" . }} in namespace {{ .Release.Namespace }}, port 80.
+{{- if .Values.secrets.bootstrap }}
+
+The first administrator comes from the Secret {{ .Values.secrets.bootstrap }}. Sign in with that email and password.
+{{- else }}
+
+Finish setup at {{ .Values.publicUrl }}/setup with the one-time token the server logs when it starts:
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "aios.name" . }} -c app | grep 'one-time token'
+
+Until setup is done, each start logs a new token and voids the last. A token is valid for an hour,
+and anyone who can read this pod's log can use it. When it has expired, restart for a new one:
+
+  kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "aios.name" . }}
+{{- end }}
+
+An upgrade stops the site while the init container migrates, and it locks every personal space:
+each person unlocks theirs again. A rollback does not undo a migration, so going back across one
+is a restore from backup.
+
+More: deploy/KUBERNETES.md in the repository.

@@ -11,3 +11,4 @@ export {
 } from "./engines.js";
 export { TEST_ENV, testEnv } from "./env.js";
 export { catalogSuite, type RlsSeed, rlsSuite } from "./suites.js";
+export { TRUSTED_PROXY_ENTRIES } from "./trusted-proxies.js";

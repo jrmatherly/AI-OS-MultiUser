@@ -29,6 +29,7 @@ const config: Config = {
   personalKeyPepper: Buffer.alloc(32),
   personalIdleSeconds: 900,
   clientIpHeader: "x-real-ip",
+  clientIpTrustedProxies: [],
   oauthClientHosts: ["client.test"],
   oauthClients: [],
   desktopSignIn: true,

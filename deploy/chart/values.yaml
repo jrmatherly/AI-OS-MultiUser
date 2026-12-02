@@ -1,0 +1,68 @@
+# Required. The address people open: https, or http on localhost.
+publicUrl: ""
+
+image:
+  repository: ghcr.io/jrmatherly/ai-os-multiuser/server
+  # Default: the chart's appVersion.
+  tag: ""
+  # When set, used instead of the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Names of Secrets you created. The chart creates none.
+secrets:
+  # Required. Keys app_database_url, auth_database_url, auth_secrets.
+  app: ""
+  # Required. Key personal_key_pepper. Only the server mounts it.
+  pepper: ""
+  # Required. Key owner_database_url. Only the migration mounts it.
+  owner: ""
+  # Keys bootstrap_admin_email, bootstrap_admin_password.
+  bootstrap: ""
+  # Key auth_oidc_providers.
+  oidc: ""
+  # Key smtp_url. Set env.SMTP_FROM with it.
+  smtp: ""
+
+# Plain settings: AUTH_PASSWORD_LOGIN, AUTH_DESKTOP_SIGN_IN, AUTH_OAUTH_CLIENT_HOSTS,
+# AUTH_OAUTH_CLIENTS, PERSONAL_IDLE_SECONDS, SMTP_FROM.
+env: {}
+
+ingress:
+  enabled: true
+  # The cluster's default class when empty.
+  className: ""
+  annotations: {}
+  # An existing kubernetes.io/tls Secret. Empty leaves TLS to the controller.
+  tlsSecretName: ""
+
+# How the server finds the client's address.
+clientAddress:
+  header: x-forwarded-for
+  # Addresses or ranges of proxies in front of the ingress controller whose forwarded
+  # address the server may believe, such as a load balancer that appends the client's.
+  # Never a range that holds clients or pods: anyone inside it could pick their address.
+  trustedProxies: []
+
+networkPolicy:
+  enabled: true
+  # The ingress controller's namespace. Every pod in that namespace reaches the server.
+  ingressNamespace: ""
+  # Or NetworkPolicy peers, used in place of the namespace: an ipBlock for a controller
+  # on the host network or a load balancer that reaches pods directly.
+  # Each peer is admitted as written. An empty selector (namespaceSelector: {} or
+  # podSelector: {}), or an ipBlock that holds the pod range, admits every pod, and any
+  # of them can then claim HTTPS and any client address.
+  from: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

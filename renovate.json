@@ -1,0 +1,199 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits"
+  ],
+  "description": "Scope: what CI and the release build pull. Images and the Traefik chart are pinned name:tag@sha256 and the downloads by SHA-256; Renovate moves the digest with the tag. npm packages stay out, except pnpm itself.",
+  "enabledManagers": [
+    "dockerfile",
+    "docker-compose",
+    "github-actions",
+    "kubernetes",
+    "mise",
+    "npm",
+    "custom.regex"
+  ],
+  "timezone": "America/New_York",
+  "schedule": [
+    "before 7am on monday"
+  ],
+  "minimumReleaseAge": "7 days",
+  "prHourlyLimit": 3,
+  "prConcurrentLimit": 5,
+  "labels": [
+    "dependencies"
+  ],
+  "ignorePaths": [
+    "**/node_modules/**"
+  ],
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/^deploy/chart/ci/postgres\\.yaml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images and the Traefik chart named in install-test.sh, the Keycloak image ci.yml starts with docker run, and the example's imageName",
+      "managerFilePatterns": [
+        "/^deploy/chart/ci/install-test\\.sh$/",
+        "/^\\.github/workflows/ci\\.yml$/",
+        "/^deploy/examples/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?:oci://|\\s|=)(?<depName>(?:docker\\.io|ghcr\\.io|quay\\.io)/[a-z0-9._/-]+):(?<currentValue>[\\w][\\w.-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The Traefik image install-test.sh sets by digest; the version is the chart's versionOverride",
+      "managerFilePatterns": [
+        "/^deploy/chart/ci/install-test\\.sh$/"
+      ],
+      "matchStrings": [
+        "--set image\\.digest=(?<currentDigest>sha256:[a-f0-9]{64}) --set versionOverride=(?<currentValue>v[\\w.-]+)"
+      ],
+      "depNameTemplate": "docker.io/library/traefik",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Images the release workflow names by digest, with the tag in a comment",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/server-release\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?<depName>docker\\.io/[a-z0-9._/-]+)@(?<currentDigest>sha256:[a-f0-9]{64}) # (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The yannh/kubeconform release download in kubernetes.yml, checked by SHA-256. The datasource hashes the new release's asset",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/kubernetes\\.yml$/"
+      ],
+      "matchStrings": [
+        "https://github\\.com/yannh/kubeconform/releases/download/(?<currentValue>v[^/]+)/kubeconform-linux-amd64\\.tar\\.gz\\n\\s*echo \"(?<currentDigest>[a-f0-9]{64}) "
+      ],
+      "depNameTemplate": "yannh/kubeconform",
+      "datasourceTemplate": "github-release-attachments",
+      "autoReplaceStringTemplate": "https://github.com/yannh/kubeconform/releases/download/{{{newValue}}}/kubeconform-linux-amd64.tar.gz\n          echo \"{{{newDigest}}} "
+    },
+    {
+      "customType": "regex",
+      "description": "The cloudnative-pg/cloudnative-pg release download in kubernetes.yml, checked by SHA-256. The datasource hashes the new release's asset",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/kubernetes\\.yml$/"
+      ],
+      "matchStrings": [
+        "https://github\\.com/cloudnative-pg/cloudnative-pg/releases/download/(?<currentValue>v[^/]+)/cnpg-[\\d.]+\\.yaml\\n\\s*echo \"(?<currentDigest>[a-f0-9]{64}) "
+      ],
+      "depNameTemplate": "cloudnative-pg/cloudnative-pg",
+      "datasourceTemplate": "github-release-attachments",
+      "autoReplaceStringTemplate": "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/{{{newValue}}}/cnpg-{{{replace '^v' '' newValue}}}.yaml\n          echo \"{{{newDigest}}} "
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Renovate finds no conda package postgresql (dry run); the major follows postgres:18 by hand",
+      "matchManagers": [
+        "mise"
+      ],
+      "matchPackageNames": [
+        "conda:postgresql"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "npm is enabled only for pnpm itself (package.json packageManager), so it moves with mise.toml",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepTypes": [
+        "!packageManager"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "A rebuilt tag (Docker Hub rebuilds node:24-slim and postgres:18 often): one grouped PR a week",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "digest",
+        "pinDigest"
+      ],
+      "groupName": "container digests"
+    },
+    {
+      "description": "Majors wait for approval on the Dependency Dashboard: PostgreSQL 19, Node 26 and Traefik's next chart each need a plan",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "PostgreSQL 18 everywhere: the compose, CI and CloudNativePG images stay on 18 until a 19 upgrade is planned",
+      "matchPackageNames": [
+        "docker.io/library/postgres",
+        "postgres",
+        "ghcr.io/cloudnative-pg/postgresql"
+      ],
+      "allowedVersions": "<19"
+    },
+    {
+      "description": "The Traefik chart and the image it runs in CI",
+      "matchPackageNames": [
+        "ghcr.io/traefik/helm/traefik",
+        "docker.io/library/traefik"
+      ],
+      "groupName": "Traefik (CI)"
+    },
+    {
+      "description": "kubeconform and Helm: mise.toml and the workflows move together",
+      "matchPackageNames": [
+        "yannh/kubeconform",
+        "kubeconform",
+        "helm"
+      ],
+      "groupName": "chart tooling"
+    },
+    {
+      "description": "pnpm: mise.toml and packageManager move together",
+      "matchPackageNames": [
+        "pnpm"
+      ],
+      "groupName": "pnpm"
+    },
+    {
+      "description": "Workflow actions: one PR, each pinned to a commit with its tag in a comment",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "action"
+      ],
+      "groupName": "GitHub Actions",
+      "semanticCommitType": "ci"
+    },
+    {
+      "description": "binfmt tags are qemu-v<version>-<build>",
+      "matchPackageNames": [
+        "docker.io/tonistiigi/binfmt"
+      ],
+      "versioning": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-(?<build>\\d+))?$"
+    },
+    {
+      "description": "Runner images stay ubuntu-latest",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "enabled": false
+    }
+  ]
+}

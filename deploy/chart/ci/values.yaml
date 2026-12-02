@@ -1,0 +1,19 @@
+# Values for install-test.sh. The script sets image.repository and image.tag from AIOS_IMAGE.
+publicUrl: https://aios.example.com
+
+secrets:
+  app: aios-app
+  pepper: aios-pepper
+  owner: aios-owner
+
+ingress:
+  className: traefik
+
+networkPolicy:
+  ingressNamespace: traefik
+
+clientAddress:
+  # Traefik's default replaces X-Forwarded-For with the sender's address alone (the research
+  # record, Kubernetes plan Task 1, spike 4), so no proxy is trusted. Never the pod range:
+  # it holds the test's own client.
+  trustedProxies: []

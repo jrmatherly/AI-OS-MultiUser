@@ -30,6 +30,7 @@ describe("the PGlite session role", () => {
       personalKeyPepper: Buffer.alloc(32),
       personalIdleSeconds: 900,
       clientIpHeader: "x-real-ip",
+      clientIpTrustedProxies: [],
       oauthClientHosts: [],
       oauthClients: [],
       desktopSignIn: true,

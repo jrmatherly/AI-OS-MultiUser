@@ -1,0 +1,154 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "aios.name" . }}
+  labels:
+    {{- include "aios.labels" . | nindent 4 }}
+spec:
+  # Unlock keys live in one process: never two pods, not even during an upgrade.
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "aios.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aios.labels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # An export may run 120 seconds.
+      terminationGracePeriodSeconds: 130
+      securityContext:
+        fsGroup: 1000
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: migrate
+          image: {{ include "aios.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [node, dist/migrate-all.js]
+          securityContext:
+            {{- include "aios.securityContext" . | nindent 12 }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # The owner URL, and never the pepper.
+          env:
+            {{- include "aios.env.shared" . | nindent 12 }}
+            - name: MIGRATE_DATABASE_URL_FILE
+              value: /run/secrets/owner/owner_database_url
+          volumeMounts:
+            {{- include "aios.volumeMounts.shared" . | nindent 12 }}
+            - name: owner
+              mountPath: /run/secrets/owner
+              readOnly: true
+      containers:
+        - name: app
+          image: {{ include "aios.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # No core dumps: a dump would hold unlocked personal keys.
+          command: [sh, -c, "ulimit -c 0 && exec node dist/main.js"]
+          ports:
+            - name: http
+              containerPort: 8787
+          securityContext:
+            {{- include "aios.securityContext" . | nindent 12 }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # The server listens only after bootstrap and seeding.
+          startupProbe:
+            httpGet:
+              path: /startupz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
+          # Healthy while the database is down: a restart would lock every personal space.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # /readyz can hang on a stalled connection; this timeout turns a hang into not ready.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 6
+            failureThreshold: 2
+          # The pepper, and never the owner URL.
+          env:
+            {{- include "aios.env.shared" . | nindent 12 }}
+            - name: PERSONAL_KEY_PEPPER_FILE
+              value: /run/secrets/pepper/personal_key_pepper
+            - name: CLIENT_IP_HEADER
+              value: {{ .Values.clientAddress.header | quote }}
+            {{- with .Values.clientAddress.trustedProxies }}
+            - name: CLIENT_IP_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
+          volumeMounts:
+            {{- include "aios.volumeMounts.shared" . | nindent 12 }}
+            - name: pepper
+              mountPath: /run/secrets/pepper
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        {{- /* Only the keys each volume is for: one Secret named for several values must not put the owner URL in the app container or the pepper in the init container. defaultMode 288 is 0440: with fsGroup 1000, uid 1000 reads the files under the restricted standard. */}}
+        {{- $keys := dict
+          "app" (list "app_database_url" "auth_database_url" "auth_secrets")
+          "pepper" (list "personal_key_pepper")
+          "owner" (list "owner_database_url")
+          "bootstrap" (list "bootstrap_admin_email" "bootstrap_admin_password")
+          "oidc" (list "auth_oidc_providers")
+          "smtp" (list "smtp_url") }}
+        {{- range $name := list "app" "pepper" "owner" "bootstrap" "oidc" "smtp" }}
+        {{- $secret := index $.Values.secrets $name }}
+        {{- if has $name (list "app" "pepper" "owner") }}
+        {{- $secret = required (printf "secrets.%s is required: the name of a Secret you created" $name) $secret }}
+        {{- end }}
+        {{- if $secret }}
+        - name: {{ $name }}
+          secret:
+            secretName: {{ $secret | quote }}
+            defaultMode: 288
+            items:
+              {{- range index $keys $name }}
+              - key: {{ . }}
+                path: {{ . }}
+              {{- end }}
+        {{- end }}
+        {{- end }}
+        # The root is read-only; the server writes to /tmp, in memory as compose gives it.
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

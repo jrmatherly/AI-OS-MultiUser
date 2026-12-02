@@ -1,5 +1,5 @@
 import { Kysely, sql, type Transaction } from "kysely";
-import type { Config } from "../config/config.js";
+import type { MigrationConfig } from "../config/config.js";
 import { ConfigError } from "../config/env.js";
 import { type Db, EMBEDDED_ROLE, handlesOf, openDatabase } from "./connect.js";
 import * as schemas from "./migrations/0001_schemas.js";
@@ -34,7 +34,7 @@ export const latestMigration = migrations.reduce((_, m) => m)[0];
 const LOCK_KEY = 7_301_001;
 
 export async function migrate(
-  config: Config,
+  config: MigrationConfig,
   opts: { authMigrations?: (db: Db) => Promise<string[]> } = {},
 ): Promise<void> {
   const db = await openDatabase(config);

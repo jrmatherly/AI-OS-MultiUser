@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": { "type": "object" },
+    "publicUrl": { "type": "string" },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": { "type": "string" },
+        "tag": { "type": "string" },
+        "digest": { "type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "imagePullSecrets": { "type": "array", "items": { "type": "object" } },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app": { "type": "string" },
+        "pepper": { "type": "string" },
+        "owner": { "type": "string" },
+        "bootstrap": { "type": "string" },
+        "oidc": { "type": "string" },
+        "smtp": { "type": "string" }
+      }
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "AUTH_PASSWORD_LOGIN": { "type": ["string", "integer", "boolean"] },
+        "AUTH_DESKTOP_SIGN_IN": { "type": ["string", "integer", "boolean"] },
+        "AUTH_OAUTH_CLIENT_HOSTS": { "type": ["string", "integer", "boolean"] },
+        "AUTH_OAUTH_CLIENTS": { "type": ["string", "integer", "boolean"] },
+        "PERSONAL_IDLE_SECONDS": { "type": ["string", "integer", "boolean"] },
+        "SMTP_FROM": { "type": ["string", "integer", "boolean"] }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "tlsSecretName": { "type": "string" }
+      }
+    },
+    "clientAddress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "header": { "type": "string", "minLength": 1 },
+        "trustedProxies": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$"
+          }
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingressNamespace": { "type": "string" },
+        "from": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "resources": { "type": "object" },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "nodeSelector": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "tolerations": { "type": "array", "items": { "type": "object" } },
+    "affinity": { "type": "object" }
+  }
+}

@@ -1,0 +1,48 @@
+# The server's database on CloudNativePG 1.30, as deploy/initdb/roles.sh makes it: an example, one instance.
+# Written for 1.31 too, which revokes CONNECT on aios from PUBLIC before postInitApplicationSQL runs.
+# Before applying it, make three kubernetes.io/basic-auth Secrets, each with the keys username and password:
+#   aios-owner-password (username aios_owner), aios-auth-password (aios_auth), aios-app-password (aios_app).
+# deploy/KUBERNETES.md, section 2, says how, and what this was checked with.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: { name: aios-db }
+spec:
+  instances: 1
+  # Pinned: a later operator release may default to PostgreSQL 19.
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
+  storage: { size: 1Gi }
+  bootstrap:
+    initdb:
+      database: aios
+      owner: aios_owner
+      secret: { name: aios-owner-password }
+      # The Database resource of 1.30 has no field for a database's privileges.
+      # CONNECT is granted by name, so it holds when PUBLIC loses it. managed.roles then adds login and password.
+      postInitApplicationSQL:
+        - create role aios_auth nologin
+        - create role aios_app nologin
+        - grant connect on database aios to aios_auth, aios_app
+        - revoke temporary on database aios from public
+  managed:
+    roles:
+      - name: aios_owner
+        login: true
+        bypassrls: true
+        passwordSecret: { name: aios-owner-password }
+      - name: aios_auth
+        login: true
+        passwordSecret: { name: aios-auth-password }
+      - name: aios_app
+        login: true
+        passwordSecret: { name: aios-app-password }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata: { name: aios-db-aios }
+spec:
+  cluster: { name: aios-db }
+  name: aios
+  owner: aios_owner
+  # aios_owner may not create a schema owned by another role, so it is made here.
+  schemas:
+    - { name: auth, owner: aios_auth }

@@ -1,7 +1,7 @@
 import {
   type AuditSink,
-  type Config,
   inviteRef,
+  type MigrationConfig,
   type OidcProvider,
 } from "@aios/core";
 import { sso } from "@better-auth/sso";
@@ -29,7 +29,7 @@ export type SsoAuth = {
 };
 
 export type SsoDeps = {
-  config: Config;
+  config: MigrationConfig;
   audit: AuditSink;
   /** Called only during a sign-in, after the instance exists. */
   auth: () => SsoAuth;
@@ -47,7 +47,7 @@ type Invitation = {
 
 /** The sign-in buttons: no issuer, client or rule leaves the server. */
 export function publicProviders(
-  config: Config,
+  config: MigrationConfig,
 ): { id: string; label: string }[] {
   return config.oidcProviders.map(({ id, label }) => ({ id, label }));
 }

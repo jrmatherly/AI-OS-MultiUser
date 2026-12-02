@@ -12,7 +12,6 @@ x-app: &app
     DATABASE_URL_FILE: /run/secrets/app_database_url
     AUTH_DATABASE_URL_FILE: /run/secrets/auth_database_url
     BETTER_AUTH_SECRETS_FILE: /run/secrets/auth_secrets
-    PERSONAL_KEY_PEPPER_FILE: /run/secrets/personal_key_pepper
     # Connector clients, from ./.env. Compose passes an unset variable as an empty
     # string, and the app reads an empty one as unset: hosts default to claude.ai, clients to none.
     AUTH_OAUTH_CLIENT_HOSTS: ${AUTH_OAUTH_CLIENT_HOSTS:-}
@@ -22,7 +21,7 @@ x-app: &app
 
 services:
   db:
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     environment:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets:
@@ -56,19 +55,17 @@ services:
       <<: *app-env
       MIGRATE_DATABASE_URL_FILE: /run/secrets/owner_database_url
     secrets:
-      [
-        app_database_url,
-        auth_database_url,
-        owner_database_url,
-        auth_secrets,
-        personal_key_pepper,
-      ]
+      [app_database_url, auth_database_url, owner_database_url, auth_secrets]
     depends_on:
       db: { condition: service_healthy }
     restart: "no"
 
   app:
     <<: *app
+    environment:
+      <<: *app-env
+      # Only the server reads it: a migration never does.
+      PERSONAL_KEY_PEPPER_FILE: /run/secrets/personal_key_pepper
     secrets:
       [app_database_url, auth_database_url, auth_secrets, personal_key_pepper]
     ulimits: { core: 0 }
@@ -88,7 +85,7 @@ services:
     restart: unless-stopped
 
   proxy:
-    image: docker.io/library/caddy:2.11.9
+    image: docker.io/library/caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
     # up.sh sets AIOS_PUBLISH from PUBLIC_URL. The default only lets other compose commands read this file.
     ports: ["${AIOS_PUBLISH:-127.0.0.1:8443:8443}"]
     environment:

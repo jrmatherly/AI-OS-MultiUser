@@ -1,0 +1,8 @@
+apiVersion: v2
+name: aios
+description: The AIOS server, with its migration as an init container.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+sources:
+  - https://github.com/jrmatherly/AI-OS-MultiUser

@@ -1,5 +1,10 @@
 import { fileURLToPath } from "node:url";
-import { type Config, type Db, loadConfig, migrate } from "@aios/core";
+import {
+  type Db,
+  loadMigrationConfig,
+  type MigrationConfig,
+  migrate,
+} from "@aios/core";
 import { getMigrations } from "better-auth/db/migration";
 import { createAuth } from "./auth/auth.js";
 
@@ -38,7 +43,7 @@ const AUTH_INDEXES = [
 
 /** Better Auth's own migrations and our indexes, for `migrate` to run as aios_auth. */
 export function authMigrationsFor(
-  config: Config,
+  config: MigrationConfig,
 ): (db: Db) => Promise<string[]> {
   return async (db) => {
     const auth = createAuth({
@@ -53,11 +58,13 @@ export function authMigrationsFor(
   };
 }
 
-export function migrateAll(config: Config): Promise<void> {
+export function migrateAll(config: MigrationConfig): Promise<void> {
   return migrate(config, { authMigrations: authMigrationsFor(config) });
 }
 
 // `node dist/migrate-all.js`: the deployment's one-shot migration.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await migrateAll(loadConfig());
+  // As process 1, node ignores an unhandled SIGTERM. Each migration is a transaction, so stopping is safe.
+  process.once("SIGTERM", () => process.exit(143));
+  await migrateAll(loadMigrationConfig());
 }

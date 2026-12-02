@@ -20,18 +20,41 @@ on:
     branches: [main]
     paths: *paths
   workflow_dispatch:
-    inputs:
-      spikes:
-        description: Also run the six spikes from the plan's Task 1
-        type: boolean
-        default: false
 
 # Every action is pinned to a commit: a tag can be moved.
 permissions:
   contents: read
 
 jobs:
+  # Renders the chart and checks what it renders. No cluster.
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      # The checksum is the release's CHECKSUMS entry for this file.
+      - name: Install kubeconform
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf kubeconform-linux-amd64.tar.gz kubeconform
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: node deploy/chart/check.mjs
+
   install:
+    needs: render
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -46,10 +69,7 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.2
-      # The scratch chart from the research until Task 6 replaces it with deploy/chart.
-      - run: deploy/chart/ci/install-test.sh docs/superpowers/research/phase-4/scripts/kubernetes/aios
-        env:
-          AIOS_SPIKES: ${{ inputs.spikes && '1' || '' }}
+      - run: deploy/chart/ci/install-test.sh deploy/chart
       # The log is public: the last 50 lines of each container, never a Secret.
       - name: Print the cluster's state
         if: failure() || cancelled()
@@ -59,5 +79,182 @@ jobs:
             for c in $(kubectl --context kind-aios-ci -n aios get "$pod" -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do
               echo "--- $pod $c"
               kubectl --context kind-aios-ci -n aios logs "$pod" -c "$c" --tail=50 || true
+              # A restarted container's failed attempt: the line above shows only the latest.
+              kubectl --context kind-aios-ci -n aios logs "$pod" -c "$c" --previous --tail=50 2>/dev/null | sed 's/^/previous: /' || true
+            done
+          done
+
+  # The paths filter is per workflow, so this job asks git whether its own files changed.
+  changes:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      example: ${{ steps.diff.outputs.example }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A diff that cannot be computed counts as a change, so the job runs rather than skips.
+          files="$(git diff --name-only "$BASE" HEAD)" || { echo example=true >>"$GITHUB_OUTPUT"; exit 0; }
+          if grep -qE '^(deploy/examples/|\.github/workflows/kubernetes\.yml$)' <<<"$files"; then
+            echo example=true >>"$GITHUB_OUTPUT"
+          else
+            echo example=false >>"$GITHUB_OUTPUT"
+          fi
+
+  # deploy/examples/cloudnative-pg.yaml, then the same install test with the database it makes.
+  cloudnative-pg:
+    needs: [render, changes]
+    if: ${{ !cancelled() && needs.render.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.example == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f deploy/Containerfile -t aios:ci .
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: aios-ci
+      - run: kind load docker-image aios:ci --name aios-ci
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      # The checksum is the release asset's sha256 digest as GitHub lists it.
+      - name: Install CloudNativePG
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o cnpg.yaml https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml
+          echo "ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c  cnpg.yaml" | sha256sum -c -
+          k apply --server-side -f cnpg.yaml
+          k -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=180s
+      - name: Make the database
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          s="$RUNNER_TEMP/cnpg"
+          (umask 077 && mkdir "$s")
+          put() { echo "::add-mask::$2"; (umask 077 && printf '%s' "$2" >"$s/$1"); }
+          # The database in its own namespace, apart from the pepper in aios.
+          for ns in aios-db aios; do
+            k create namespace "$ns"
+            k label namespace "$ns" pod-security.kubernetes.io/enforce=restricted
+          done
+          for role in aios_owner aios_auth aios_app; do
+            put "$role" "$(openssl rand -hex 24)"
+            printf '%s' "$role" >"$s/$role.username"
+            k -n aios-db create secret generic "${role//_/-}-password" --type=kubernetes.io/basic-auth \
+              --from-file=username="$s/$role.username" --from-file=password="$s/$role"
+            k -n aios-db label secret "${role//_/-}-password" cnpg.io/reload=true
+          done
+          # The webhook the operator installs may not answer at once.
+          for attempt in 1 2 3 4 5 6; do
+            k -n aios-db apply -f deploy/examples/cloudnative-pg.yaml && break
+            [ "$attempt" = 6 ] && exit 1
+            sleep 10
+          done
+          k -n aios-db wait --for=condition=Ready cluster/aios-db --timeout=300s
+          # The guide's commands: Ready comes before the roles and the schema do.
+          k -n aios-db wait --for=jsonpath='{.status.applied}'=true database/aios-db-aios --timeout=120s
+          echo "reconciled roles: $(k -n aios-db get cluster aios-db -o jsonpath='{.status.managedRolesStatus.byStatus.reconciled}')"
+          url_for() { printf 'postgres://%s:%s@aios-db-rw.aios-db.svc:5432/aios' "$1" "$(cat "$s/$1")"; }
+          put owner_database_url "$(url_for aios_owner)"
+          put app_database_url "$(url_for aios_app)"
+          put auth_database_url "$(url_for aios_auth)"
+          put auth_secrets "1:$(openssl rand -base64 32)"
+          put personal_key_pepper "$(openssl rand -base64 32)"
+          k -n aios create secret generic aios-app --from-file=app_database_url="$s/app_database_url" \
+            --from-file=auth_database_url="$s/auth_database_url" --from-file=auth_secrets="$s/auth_secrets"
+          k -n aios create secret generic aios-pepper --from-file=personal_key_pepper="$s/personal_key_pepper"
+          k -n aios create secret generic aios-owner --from-file=owner_database_url="$s/owner_database_url"
+      # What roles.sh makes, before any migration runs, so the example alone is judged.
+      - name: The example holds what roles.sh makes
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          primary="$(k -n aios-db get pod -l cnpg.io/cluster=aios-db,cnpg.io/instanceRole=primary -o name)"
+          echo "AIOS_PSQL_POD=$primary" >>"$GITHUB_ENV"
+          echo "AIOS_PSQL_NAMESPACE=aios-db" >>"$GITHUB_ENV"
+          aios="('aios_owner', 'aios_auth', 'aios_app')"
+          # Per role: login, superuser, createrole, createdb, replication, bypassrls, inherit, connection limit, valid until.
+          # Then the owners of aios and auth and aios_app's TEMP; memberships to or from the three (one in aios_owner
+          # would pass on BYPASSRLS); and every other role that is not built in. CloudNativePG makes those three:
+          # postgres, the superuser it reconciles as; streaming_replica, for replicas; cnpg_metrics_exporter, for metrics.
+          # Last, which of aios_auth and aios_app hold CONNECT on aios by name: CloudNativePG 1.31 revokes it from PUBLIC.
+          want="$(printf '%s\n' \
+            'role|aios_app|t|f|f|f|f|f|t|-1|never' \
+            'role|aios_auth|t|f|f|f|f|f|t|-1|never' \
+            'role|aios_owner|t|f|f|f|f|t|t|-1|never' \
+            'owners|aios_owner|aios_auth|f' \
+            'memberships|0' \
+            'other roles|cnpg_metrics_exporter,postgres,streaming_replica' \
+            'connect|aios_app,aios_auth')"
+          state() {
+            k -n aios-db exec "$primary" -- psql -U postgres -d aios -tA \
+              -c "select 'role', rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls,
+                  rolinherit, rolconnlimit, coalesce(rolvaliduntil::text, 'never') from pg_roles where rolname in $aios order by rolname" \
+              -c "select 'owners', pg_get_userbyid(datdba), (select pg_get_userbyid(nspowner) from pg_namespace where nspname = 'auth'),
+                  has_database_privilege('aios_app', 'aios', 'TEMP') from pg_database where datname = 'aios'" \
+              -c "select 'memberships', count(*) from pg_auth_members
+                  where pg_get_userbyid(roleid) in $aios or pg_get_userbyid(member) in $aios" \
+              -c "select 'other roles', coalesce(string_agg(rolname, ',' order by rolname), 'none') from pg_roles
+                  where rolname !~ '^pg_' and rolname not in $aios" \
+              -c "select 'connect', coalesce(string_agg(r, ',' order by r), 'none') from (select pg_get_userbyid(a.grantee) r
+                  from pg_database d, aclexplode(d.datacl) a where d.datname = 'aios' and a.privilege_type = 'CONNECT') g
+                  where r in ('aios_auth', 'aios_app')"
+          }
+          for try in $(seq 1 60); do
+            [ "$(state)" = "$want" ] && { echo "ok: the example holds what roles.sh makes (try $try)"; state; exit 0; }
+            sleep 2
+          done
+          echo "FAILED: the example holds what roles.sh makes" >&2
+          state >&2 || true
+          k -n aios-db get database aios-db-aios -o jsonpath='{.status}' >&2 || true
+          k -n aios-db get cluster aios-db -o jsonpath='{.status.managedRolesStatus}' >&2 || true
+          exit 1
+      # The split is a claim the job checks, not only how it is set up.
+      - name: The server's namespace holds no database and the database's no pepper
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          err="$(k -n aios-db get secret aios-pepper 2>&1)" && { echo "FAILED: aios-db holds aios-pepper" >&2; exit 1; }
+          grep -q NotFound <<<"$err" || { echo "FAILED: could not look for aios-pepper in aios-db: $err" >&2; exit 1; }
+          clusters="$(k -n aios get clusters.postgresql.cnpg.io -o name)"
+          passwords="$(k -n aios get secrets -o name | grep -- '-password$' || true)"
+          [ -z "$clusters$passwords" ] || { echo "FAILED: aios holds $clusters $passwords" >&2; exit 1; }
+          echo "ok: aios-db holds no aios-pepper, and aios holds no Cluster and no password Secret"
+      - run: deploy/chart/ci/install-test.sh deploy/chart
+        env:
+          AIOS_SKIP_POSTGRES: 1
+      # What kubectl delete -f does to the database's volume, observed rather than assumed.
+      - name: Delete the example and list what is left
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          k -n aios-db get pvc,secrets
+          echo "kind's storage class reclaims with: $(k get storageclass standard -o jsonpath='{.reclaimPolicy}')"
+          k -n aios-db delete -f deploy/examples/cloudnative-pg.yaml --wait --timeout=120s
+          sleep 15
+          echo "after kubectl delete -f:"
+          k -n aios-db get cluster,pods,pvc,secrets
+          k get pv
+      # The log is public: the last 50 lines of each container, never a Secret.
+      - name: Print the cluster's state
+        if: failure() || cancelled()
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          k -n cnpg-system logs deployment/cnpg-controller-manager --tail=50 || true
+          for ns in aios-db aios; do
+            k -n "$ns" get pods,events,cluster,database || true
+            for pod in $(k -n "$ns" get pods -o name); do
+              for c in $(k -n "$ns" get "$pod" -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do
+                echo "--- $ns $pod $c"
+                k -n "$ns" logs "$pod" -c "$c" --tail=50 || true
+                # A restarted container's failed attempt: the line above shows only the latest.
+                k -n "$ns" logs "$pod" -c "$c" --previous --tail=50 2>/dev/null | sed 's/^/previous: /' || true
+              done
             done
           done
