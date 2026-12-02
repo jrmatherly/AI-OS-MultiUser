@@ -78,7 +78,7 @@ const schema = migrationSchema.extend({
     .refine((b) => b.length === 32),
 });
 
-/** An IPv4 or IPv6 address, alone or with a `/<prefix>` within the width Better Auth gives it. */
+/** An IPv4 or IPv6 address, alone or with a `/<prefix>` above 0 and within the width Better Auth gives it. */
 function isAddressOrRange(entry: string): boolean {
   const [address = "", prefix, ...rest] = entry.split("/");
   const family = isIP(address);
@@ -86,7 +86,8 @@ function isAddressOrRange(entry: string): boolean {
   if (family === 0 || rest.length > 0 || address.includes("%")) return false;
   if (prefix === undefined) return true;
   const width = family === 4 || readsAsIPv4(address) ? 32 : 128;
-  return /^\d+$/.test(prefix) && Number(prefix) <= width;
+  // A /0 range trusts every hop, so the client's own first entry would be believed.
+  return /^\d+$/.test(prefix) && Number(prefix) > 0 && Number(prefix) <= width;
 }
 
 // Better Auth reads these IPv6 forms as their 4 IPv4 bytes (extractIPv4FromMapped
