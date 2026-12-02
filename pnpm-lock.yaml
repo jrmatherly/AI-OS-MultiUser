@@ -183,6 +183,7 @@ settings:
 
 overrides:
   tar: 8.0.4
+  samlify: 2.15.1
 
 importers:
 
@@ -283,6 +284,9 @@ importers:
       jose:
         specifier: 6.2.18
         version: 6.2.18
+      samlify:
+        specifier: 2.15.1
+        version: 2.15.1
 
   apps/web:
     dependencies:

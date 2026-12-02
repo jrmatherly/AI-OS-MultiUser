@@ -165,6 +165,7 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `BETTER_AUTH_SECRETS`                               | none        | Signing secrets as `<version>:<secret>`, comma-separated, current first. To rotate, put a new entry with a higher version first and keep the old one after it.                           |
 | `AUTH_PASSWORD_LOGIN`                               | `true`      | `false` turns off email and password sign-in. Then at least one provider must be set.                                                                                                    |
 | `AUTH_OIDC_PROVIDERS`                               | none        | A JSON array of OpenID Connect providers. See the next section.                                                                                                                          |
+| `AUTH_SAML_PROVIDERS`                               | none        | A JSON array of SAML providers. See [`IDENTITY.md`](IDENTITY.md), "SAML".                                                                                                                |
 | `AUTH_DESKTOP_SIGN_IN`                              | `true`      | `false` turns off sign-in from the desktop app. See **Desktop app sign-in**.                                                                                                             |
 | `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                                                 |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                                            |
@@ -195,6 +196,8 @@ The desktop app signs in to this server through the person's browser. It opens `
 - Approvals and exchanges are each limited to 60 a minute from one client address. (Checked here: `apps/server/src/auth/attempt-limits.test.ts`.)
 
 ## Single sign-on
+
+SAML providers are set in `AUTH_SAML_PROVIDERS` and described in [`IDENTITY.md`](IDENTITY.md). They follow the same rules below, with these differences: a SAML provider must be trusted, and it never counts an address as verified.
 
 Nothing in this section was run against this stack. The decision rules and their codes are checked by `apps/server/src/auth/sso.test.ts`, against a mock provider. The one code with no test is `UNKNOWN_PROVIDER` (read in `sso-rules.ts`). The rest is read from the code and from Better Auth's source (inferred).
 
@@ -263,12 +266,12 @@ The file holds client secrets. Keep it in `deploy/secrets/` and pass it as `AUTH
 
 When someone signs in through a provider, the server checks these in order. The first that applies decides:
 
-1. An unknown provider gives `UNKNOWN_PROVIDER`.
+1. An unknown provider gives `UNKNOWN_PROVIDER`, and an address that is not one gives `EMAIL_MISSING`.
 2. The person is found by this provider's account for them, or else by email.
 3. A banned person gives `ACCOUNT_DISABLED`.
-4. A person who exists but has no account with this provider is linked only when all of these hold: the provider is trusted, the email's domain is in `domains`, the provider says the email is verified, and the person has a password account. Otherwise the answer is `ACCOUNT_EXISTS`.
+4. A person who exists but has no account with this provider is linked only when all of these hold: the provider is trusted, the email's domain is in `domains`, the provider vouches for the email (an OpenID Connect provider says it is verified; a SAML provider always vouches), and the person has a password account or no account at all. A person with no account at all who is an owner or an administrator is never linked this way. Otherwise the answer is `ACCOUNT_EXISTS`. (Checked by `apps/server/src/auth/saml.test.ts` for SAML and `sso.test.ts` for OpenID Connect.)
 5. Someone who is not yet a member, through an `invite` provider, with no pending invitation, gets `INVITATION_REQUIRED`.
-6. Someone who is not yet a member, through an `auto` provider, with an email outside `domains`, gets `DOMAIN_NOT_ALLOWED`.
+6. Someone who is not yet a member, with an email outside `domains`, gets `DOMAIN_NOT_ALLOWED`: always through an `auto` provider, and through an `invite` provider unless the provider says the email is verified. So a trusted provider cannot claim an invitation, an administrator's included, at an address it neither owns nor verified. (Checked by `sso.test.ts` and `saml.test.ts`.)
 7. Someone who is not yet a member, through an untrusted provider that did not verify the email, gets `EMAIL_NOT_VERIFIED`.
 8. Otherwise the person signs in, and joins if they were not a member.
 

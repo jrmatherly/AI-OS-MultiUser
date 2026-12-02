@@ -68,6 +68,10 @@ so a setting given to one container alone would fail the other.
 - name: AUTH_OIDC_PROVIDERS_FILE
   value: /run/secrets/oidc/auth_oidc_providers
 {{- end }}
+{{- if .Values.secrets.saml }}
+- name: AUTH_SAML_PROVIDERS_FILE
+  value: /run/secrets/saml/auth_saml_providers
+{{- end }}
 {{- if .Values.secrets.smtp }}
 - name: SMTP_URL_FILE
   value: /run/secrets/smtp/smtp_url
@@ -78,7 +82,7 @@ so a setting given to one container alone would fail the other.
 - name: app
   mountPath: /run/secrets/app
   readOnly: true
-{{- range list "bootstrap" "oidc" "smtp" }}
+{{- range list "bootstrap" "oidc" "saml" "smtp" }}
 {{- if index $.Values.secrets . }}
 - name: {{ . }}
   mountPath: /run/secrets/{{ . }}

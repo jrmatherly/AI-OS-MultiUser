@@ -25,6 +25,7 @@
         "owner": { "type": "string" },
         "bootstrap": { "type": "string" },
         "oidc": { "type": "string" },
+        "saml": { "type": "string" },
         "smtp": { "type": "string" }
       }
     },

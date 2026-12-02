@@ -1,11 +1,13 @@
 import {
   type AuditSink,
   inviteRef,
+  type JoinRule,
   type MigrationConfig,
-  type OidcProvider,
+  type SamlProvider,
 } from "@aios/core";
-import { sso } from "@better-auth/sso";
+import { type SAMLConfig, sso } from "@better-auth/sso";
 import type { BetterAuthPlugin, DBTransactionAdapter } from "better-auth";
+import { z } from "zod";
 
 type Adapter = Pick<DBTransactionAdapter, "findOne" | "findMany" | "update">;
 
@@ -49,7 +51,34 @@ type Invitation = {
 export function publicProviders(
   config: MigrationConfig,
 ): { id: string; label: string }[] {
-  return config.oidcProviders.map(({ id, label }) => ({ id, label }));
+  return [...config.oidcProviders, ...config.samlProviders].map(
+    ({ id, label }) => ({ id, label }),
+  );
+}
+
+/** Who we are to a SAML provider. */
+export const samlEntityId = (publicUrl: string, id: string): string =>
+  `${publicUrl}/saml/${id}`;
+
+/** Where a SAML provider posts its answer. */
+export const samlAcsUrl = (publicUrl: string, id: string): string =>
+  `${publicUrl}/api/auth/sso/saml2/sp/acs/${id}`;
+
+/** The plugin's settings for one SAML provider. Task 8 stores what this returns. */
+export function samlConfigOf(publicUrl: string, p: SamlProvider): SAMLConfig {
+  // Unset, so off: identity-provider-started sign-in, single logout, signed
+  // requests and encrypted assertions.
+  return {
+    issuer: samlEntityId(publicUrl, p.id),
+    entryPoint: p.ssoUrl,
+    cert: p.certificates,
+    idpMetadata: { entityID: p.entityId },
+    wantAssertionsSigned: true,
+    // Where a response with no usable RelayState ends, its error included.
+    callbackUrl: "/sign-in",
+    spMetadata: {},
+    mapping: { email: p.emailAttribute, name: p.nameAttribute },
+  };
 }
 
 const reject = (code: string) => ({ action: "reject" as const, code });
@@ -80,30 +109,40 @@ async function pendingInvitationFor(
 }
 
 const memberOf = (adapter: Adapter, userId: string) =>
-  adapter.findOne<{ id: string }>({
+  adapter.findOne<{ id: string; role: string }>({
     model: "member",
     where: [{ field: "userId", value: userId }],
   });
 
 export function buildSso(deps: SsoDeps): BetterAuthPlugin {
-  const byId = new Map<string, OidcProvider>(
-    deps.config.oidcProviders.map((p) => [p.id, p]),
+  const { oidcProviders, samlProviders, publicUrl } = deps.config;
+  const byId = new Map<string, JoinRule>(
+    [...oidcProviders, ...samlProviders].map((p) => [p.id, p]),
   );
 
   return sso({
     providersLimit: 0,
-    defaultSSO: deps.config.oidcProviders.map((p) => ({
-      providerId: p.id,
-      domain: p.domains.join(","),
-      oidcConfig: {
-        issuer: p.issuer,
-        discoveryEndpoint: `${p.issuer}/.well-known/openid-configuration`,
-        clientId: p.clientId,
-        clientSecret: p.clientSecret,
-        pkce: true,
-        scopes: ["openid", "email", "profile"],
-      },
-    })),
+    defaultSSO: [
+      ...oidcProviders.map((p) => ({
+        providerId: p.id,
+        domain: p.domains.join(","),
+        oidcConfig: {
+          issuer: p.issuer,
+          discoveryEndpoint: `${p.issuer}/.well-known/openid-configuration`,
+          clientId: p.clientId,
+          clientSecret: p.clientSecret,
+          pkce: true,
+          scopes: ["openid", "email", "profile"],
+        },
+      })),
+      ...samlProviders.map((p) => ({
+        providerId: p.id,
+        domain: p.domains.join(","),
+        samlConfig: samlConfigOf(publicUrl, p),
+      })),
+    ],
+    // Single logout stays off: enableSingleLogout is never set.
+    saml: { requireTimestamps: true, algorithms: { onDeprecated: "reject" } },
     organizationProvisioning: { disabled: true },
     provisionUserOnEveryLogin: true,
 
@@ -111,10 +150,10 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
     // that may be used here, since PGlite has one connection.
     resolveUser: async (input, { database }) => {
       const p = byId.get(input.providerId);
-      if (p === undefined || input.protocol !== "oidc") {
-        return reject("UNKNOWN_PROVIDER");
-      }
+      if (p === undefined) return reject("UNKNOWN_PROVIDER");
       const email = input.providerUser.email.toLowerCase();
+      // A SAML provider falls back to the NameID, which may be no address.
+      if (!z.email().safeParse(email).success) return reject("EMAIL_MISSING");
       // The person: whoever this provider subject already signs in as, else
       // whoever holds the email.
       const account = await database.findOne<{ userId: string }>({
@@ -140,37 +179,40 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       const inDomains = p.domains.some(
         (d) => d.toLowerCase() === domainOf(email),
       );
-      // The address may come from UserInfo, so the ID token's flag vouches
-      // only for the address the ID token itself names.
-      const idEmail = input.verifiedIdTokenClaims.email;
+      // SAML has no verified-email claim. For OpenID Connect the address may
+      // come from UserInfo, so the ID token's flag vouches only for the
+      // address the ID token itself names.
+      const claims =
+        input.protocol === "oidc" ? input.verifiedIdTokenClaims : {};
       const emailVerified =
-        verified(input.verifiedIdTokenClaims) &&
-        typeof idEmail === "string" &&
-        idEmail.toLowerCase() === email;
+        verified(claims) &&
+        typeof claims.email === "string" &&
+        claims.email.toLowerCase() === email;
+      // A trusted SAML provider vouches for every address on its domains.
+      const vouched = input.protocol === "saml" || emailVerified;
+      const member = user === null ? null : await memberOf(database, user.id);
       // An account this provider and subject did not make. Only a password
-      // account may be taken over, and only by a provider that owns the domain
-      // and vouches for the address: an account another provider made stays
-      // that provider's.
+      // account, or a person with no account at all, may be taken over, and
+      // only by a trusted provider that owns the domain and vouches for the
+      // address: an account another provider made stays that provider's. An
+      // owner or administrator with no account is never matched by address.
       const link = user !== null && account === null;
-      if (
-        link &&
-        !(
-          p.trusted &&
-          inDomains &&
-          emailVerified &&
-          (await database.findOne({
-            model: "account",
-            where: [
-              { field: "userId", value: user.id },
-              { field: "providerId", value: "credential" },
-            ],
-          })) !== null
-        )
-      ) {
-        return reject("ACCOUNT_EXISTS");
+      if (link) {
+        const accounts = await database.findMany<{ providerId: string }>({
+          model: "account",
+          where: [{ field: "userId", value: user.id }],
+        });
+        const claimable =
+          accounts.length === 0
+            ? !(member?.role.split(",") ?? []).some(
+                (r) => r === "owner" || r === "admin",
+              )
+            : accounts.some((a) => a.providerId === "credential");
+        if (!(p.trusted && inDomains && vouched && claimable)) {
+          return reject("ACCOUNT_EXISTS");
+        }
       }
 
-      const member = user === null ? null : await memberOf(database, user.id);
       if (member === null) {
         if (
           p.join === "invite" &&
@@ -178,8 +220,10 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
         ) {
           return reject("INVITATION_REQUIRED");
         }
-        // An invited address may be on any domain; an auto-join one may not.
-        if (p.join === "auto" && !inDomains)
+        // Claiming an invitation needs an address the provider owns or
+        // verified: trust alone would let it claim any invitation, admin
+        // included. An auto-join address must be on its domains.
+        if (p.join === "invite" ? !inDomains && !emailVerified : !inDomains)
           return reject("DOMAIN_NOT_ALLOWED");
         // Joining claims the address, so only a provider trusted with it, or
         // one that verified it, may.

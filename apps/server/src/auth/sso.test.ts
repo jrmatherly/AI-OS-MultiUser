@@ -1,4 +1,9 @@
-import { type Config, inviteRef, type OidcProvider } from "@aios/core";
+import {
+  type Config,
+  inviteRef,
+  type OidcProvider,
+  type SamlProvider,
+} from "@aios/core";
 import { forEachEngine } from "@aios/core/testing";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { authMigrationsFor } from "../migrate-all.js";
@@ -207,6 +212,30 @@ function ruleMatrix(get: () => Kit): void {
     });
     expect(location(r)).toBe(APP);
     expect(await orgRoleOf(kit, "trusted-invite@example.com")).toBe("editor");
+  });
+
+  it("a trusted provider cannot claim an invitation at an unverified address outside its domains", async () => {
+    const kit = get();
+    const { id } = await createInvite(kit.deps, kit.users.owner, {
+      email: "eve@elsewhere.test",
+      role: "admin",
+    });
+    const eve = {
+      sub: "invite-8",
+      email: "eve@elsewhere.test",
+      name: "Eve",
+      emailVerified: false,
+    };
+    const r = await login("trusted-invite", eve);
+    expect(location(r)).toMatch(/error=DOMAIN_NOT_ALLOWED/);
+    expect(await countUsersWithEmail(kit, "eve@elsewhere.test")).toBe(0);
+    expect(await invitationStatus(kit, id)).toBe("pending");
+    const verified = await login("trusted-invite", {
+      ...eve,
+      emailVerified: true,
+    });
+    expect(location(verified)).toBe(APP);
+    expect(await orgRoleOf(kit, "eve@elsewhere.test")).toBe("admin");
   });
 
   it("an auto-join provider refuses an address outside its domains and creates no account", async () => {
@@ -736,7 +765,7 @@ it("the mock provider spends a code once, checks the PKCE verifier, and decodes 
   }
 });
 
-it("two providers are offered", () => {
+it("providers of both kinds are offered", () => {
   const p = (id: string, label: string): OidcProvider => ({
     ...provider(
       { issuer: "https://idp.example.com", ...MOCK_CLIENT },
@@ -748,13 +777,28 @@ it("two providers are offered", () => {
     ),
     label,
   });
+  const saml = (id: string, label: string): SamlProvider => ({
+    id,
+    label,
+    domains: ["example.com"],
+    join: "auto",
+    defaultRole: "member",
+    trusted: true,
+    entityId: "https://idp.example.com/saml",
+    ssoUrl: "https://idp.example.com/saml/sso",
+    certificates: [],
+    emailAttribute: "email",
+    nameAttribute: "displayName",
+  });
   const config: Config = {
     ...schemaConfig,
     oidcProviders: [p("entra", "Microsoft"), p("kc", "Keycloak")],
+    samlProviders: [saml("okta", "Okta")],
   };
   expect(publicProviders(config)).toEqual([
     { id: "entra", label: "Microsoft" },
     { id: "kc", label: "Keycloak" },
+    { id: "okta", label: "Okta" },
   ]);
 });
 

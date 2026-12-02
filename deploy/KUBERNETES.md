@@ -229,13 +229,14 @@ Then, in this order:
 | ------------------- | --------------------------------------------------- | ------------------------------ | --------------------------------------------------------- |
 | `secrets.bootstrap` | `bootstrap_admin_email`, `bootstrap_admin_password` |                                | Section 5                                                 |
 | `secrets.oidc`      | `auth_oidc_providers`                               |                                | [`README.md`, "Single sign-on"](README.md#single-sign-on) |
+| `secrets.saml`      | `auth_saml_providers`                               |                                | [`IDENTITY.md`, "SAML"](IDENTITY.md#saml)                 |
 | `secrets.smtp`      | `smtp_url`                                          | `env.SMTP_FROM`, a plain value | [`README.md`, "Mail"](README.md#mail)                     |
 
 - The keys are read in `deploy/chart/values.yaml` and `deploy/chart/templates/deployment.yaml`.
-- An optional Secret reaches both containers, because the migration checks the same settings as the server (checked by `deploy/chart/check.mjs`: `an optional Secret reaches both containers`).
+- An optional Secret reaches both containers, because the migration checks the same settings as the server (checked by `deploy/chart/check.mjs`: `an optional Secret reaches both containers`, and `the SAML Secret reaches both containers`).
 - `smtp_url` without `env.SMTP_FROM`, or the reverse, stops both containers at start: the two are set together or not at all (read in `packages/core/src/config/config.ts`; not run on a cluster).
-- `env.AUTH_PASSWORD_LOGIN=false` needs `secrets.oidc`: with no sign-in method both containers stop at start (read in `packages/core/src/config/config.ts`; not run on a cluster).
-- None of the three was installed on a cluster. The render with all three was checked here.
+- `env.AUTH_PASSWORD_LOGIN=false` needs `secrets.oidc` or `secrets.saml`: with no sign-in method both containers stop at start (read in `packages/core/src/config/config.ts`; not run on a cluster).
+- None of the four was installed on a cluster. The render with all four was checked here.
 
 ## 4. Install
 

@@ -6,7 +6,12 @@ import {
   parseClients,
 } from "./clients.js";
 import { ConfigError, isSecureUrl, readEnv } from "./env.js";
-import { type OidcProvider, parseProviders } from "./providers.js";
+import {
+  type OidcProvider,
+  parseProviders,
+  parseSamlProviders,
+  type SamlProvider,
+} from "./providers.js";
 
 export type Config = {
   publicUrl: string;
@@ -18,6 +23,7 @@ export type Config = {
   authSecrets: string;
   passwordLogin: boolean;
   oidcProviders: OidcProvider[];
+  samlProviders: SamlProvider[];
   smtp?: { url: string; from: string };
   bootstrap?: { email: string; password: string };
   personalKeyPepper: Buffer;
@@ -50,6 +56,7 @@ const migrationSchema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   AUTH_OIDC_PROVIDERS: z.string().optional(),
+  AUTH_SAML_PROVIDERS: z.string().optional(),
   AUTH_DESKTOP_SIGN_IN: z
     .enum(["true", "false"])
     .default("true")
@@ -156,9 +163,23 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     throw new ConfigError("Set DATABASE_URL or PGLITE_DIR");
   }
   const oidcProviders = parseProviders(v.AUTH_OIDC_PROVIDERS);
-  if (!v.AUTH_PASSWORD_LOGIN && oidcProviders.length === 0) {
+  const samlProviders = parseSamlProviders(v.AUTH_SAML_PROVIDERS);
+  // The plugin finds a provider by id alone, so one would hide the other.
+  const shared = oidcProviders.find((o) =>
+    samlProviders.some((s) => s.id === o.id),
+  );
+  if (shared !== undefined) {
     throw new ConfigError(
-      "There is no sign-in method: AUTH_PASSWORD_LOGIN is false and AUTH_OIDC_PROVIDERS is empty",
+      `Provider id "${shared.id}" is in both AUTH_OIDC_PROVIDERS and AUTH_SAML_PROVIDERS`,
+    );
+  }
+  if (
+    !v.AUTH_PASSWORD_LOGIN &&
+    oidcProviders.length === 0 &&
+    samlProviders.length === 0
+  ) {
+    throw new ConfigError(
+      "There is no sign-in method: AUTH_PASSWORD_LOGIN is false, and AUTH_OIDC_PROVIDERS and AUTH_SAML_PROVIDERS are empty",
     );
   }
   return {
@@ -171,6 +192,7 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     authSecrets: v.BETTER_AUTH_SECRETS,
     passwordLogin: v.AUTH_PASSWORD_LOGIN,
     oidcProviders,
+    samlProviders,
     smtp: pair(
       "SMTP_URL",
       "SMTP_FROM",

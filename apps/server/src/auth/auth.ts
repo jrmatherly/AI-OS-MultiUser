@@ -235,7 +235,10 @@ function signInMethod(
   // A password change replaces the caller's session, which is recorded as a sign-in.
   if (path === "/change-password") return { method: "password change" };
   if (path === DESKTOP_EXCHANGE) return { method: "desktop" };
-  if (path?.startsWith("/sso/callback")) {
+  if (
+    path?.startsWith("/sso/callback") ||
+    path?.startsWith("/sso/saml2/sp/acs")
+  ) {
     const providerId = params?.providerId;
     return typeof providerId === "string"
       ? { method: "sso", providerId }
@@ -758,6 +761,24 @@ export function createAuth(deps: {
             status: 302,
             headers: {
               location: `${config.publicUrl}/sign-in?${new URLSearchParams(reason)}`,
+            },
+          });
+        }
+        // A SAML sign-in started without an error page of ours sends its
+        // refusal to Better Auth's bare error page.
+        if (ctx.path.startsWith("/sso/saml2/sp/acs")) {
+          const errorPage = URL.parse(
+            ctx.context.responseHeaders?.get("location") ?? "",
+          );
+          if (!errorPage?.href.startsWith(`${ctx.context.baseURL}/error?`)) {
+            return;
+          }
+          const error = errorPage.searchParams.get("error") ?? "saml_error";
+          ctx.context.responseHeaders?.delete("location");
+          return new Response(null, {
+            status: 302,
+            headers: {
+              location: `${config.publicUrl}/sign-in?${new URLSearchParams({ error })}`,
             },
           });
         }

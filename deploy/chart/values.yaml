@@ -23,6 +23,8 @@ secrets:
   bootstrap: ""
   # Key auth_oidc_providers.
   oidc: ""
+  # Key auth_saml_providers.
+  saml: ""
   # Key smtp_url. Set env.SMTP_FROM with it.
   smtp: ""
 

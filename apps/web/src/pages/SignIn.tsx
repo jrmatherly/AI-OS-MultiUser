@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { EXPIRED_CONNECTION } from "../copy";
@@ -11,8 +11,9 @@ type SignInOptions = {
   providers: { id: string; label: string }[];
 };
 
-// The codes apps/server/src/auth/sso-rules.ts refuses a sign-in with.
-// A Map, since the code comes from the address bar and could be "constructor".
+// The codes apps/server/src/auth/sso-rules.ts refuses a sign-in with, and the
+// SAML plugin's own. A Map, since the code comes from the address bar and
+// could be "constructor".
 const PROVIDER_ERRORS = new Map([
   [
     "EMAIL_NOT_VERIFIED",
@@ -33,6 +34,22 @@ const PROVIDER_ERRORS = new Map([
   [
     "ACCOUNT_DISABLED",
     "Your access to this organization has been removed. Ask an administrator.",
+  ],
+  [
+    "EMAIL_MISSING",
+    "Your identity provider did not send an email address. Ask an administrator.",
+  ],
+  [
+    "saml_error",
+    "Your identity provider's answer could not be checked. Its certificate may have changed. Ask an administrator.",
+  ],
+  [
+    "unsolicited_response",
+    "Start here: this server does not accept a sign-in started from your identity provider's own page.",
+  ],
+  [
+    "invalid_saml_response",
+    "That sign-in took too long or was used twice. Try again.",
   ],
 ]);
 
@@ -89,6 +106,20 @@ export function SignIn() {
   });
   const [busy, setBusy] = useState(false);
 
+  // The server checks an app's signed request, which lasts ten minutes, before
+  // anything else. Once it is refused this page becomes a plain sign-in.
+  const expired = useCallback(
+    (err: unknown): boolean => {
+      if (!(err instanceof ApiError) || err.code !== "invalid_signature") {
+        return false;
+      }
+      setError(EXPIRED_CONNECTION);
+      navigate("/sign-in", { replace: true });
+      return true;
+    },
+    [navigate],
+  );
+
   useEffect(() => {
     if (desktop === null) return;
     api<Me>("/api/me").then(
@@ -103,16 +134,25 @@ export function SignIn() {
     );
   }, []);
 
-  // The server checks an app's signed request, which lasts ten minutes, before
-  // anything else. Once it is refused this page becomes a plain sign-in.
-  function expired(err: unknown): boolean {
-    if (!(err instanceof ApiError) || err.code !== "invalid_signature") {
-      return false;
-    }
-    setError(EXPIRED_CONNECTION);
-    navigate("/sign-in", { replace: true });
-    return true;
-  }
+  // A SAML sign-in keeps no authorize request, so a provider sign-in comes
+  // back here with the app's query, and this page continues it.
+  useEffect(() => {
+    if (oauthQuery === undefined || desktop !== null) return;
+    api<Me>("/api/me").then(
+      async () => {
+        try {
+          const { url } = await post<{ url: string }>(
+            "/api/auth/oauth2/continue",
+            { postLogin: true, oauth_query: oauthQuery },
+          );
+          location.assign(url);
+        } catch (err) {
+          if (!expired(err)) setError(errorMessage(err));
+        }
+      },
+      () => {},
+    );
+  }, [oauthQuery, desktop, expired]);
 
   async function withPassword(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -148,7 +188,12 @@ export function SignIn() {
     try {
       const { url } = await post<{ url: string }>("/api/auth/sign-in/sso", {
         providerId,
-        callbackURL: desktop === null ? "/" : approvePage,
+        callbackURL:
+          desktop !== null
+            ? approvePage
+            : oauthQuery !== undefined
+              ? `/sign-in?${oauthQuery}`
+              : "/",
         errorCallbackURL: desktop === null ? "/sign-in" : `/sign-in?${desktop}`,
         oauth_query: oauthQuery,
       });

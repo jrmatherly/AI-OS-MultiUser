@@ -664,6 +664,19 @@ Not run for the plan: stored providers through the register, update and delete c
 | The owner's four decisions, D1 to D4, and what writing them in left for him | the plan, "Decided by the owner (2026-12-02)" and "For the owner"; the spec's "Owner decisions" table | Decided by the owner |
 | What the decisions rest on in `@better-auth/scim` and `@better-auth/passkey` 1.7.29 | the plan, "Checked for this plan", the row "Read for the owner's decisions" | Read in the unpacked packages. None run. The plan's Tasks 4 and 5 hold the spikes |
 
+### Identity plan, Task 1 (2026-12-02)
+
+Each ran through this repository's `createAuth`, on PGlite and PostgreSQL (`aios-test-pg`), with answers signed by `samlify` 2.15.1 in `apps/server/src/testing/mock-saml.ts`.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The spike: an app's authorize request does not survive a SAML sign-in. With `oauth_query` in the `/sign-in/sso` body, the ACS answers with a redirect to the `callbackURL` (`/`), not to `/consent?`. The plan's second outcome was applied: the sign-in page passes `callbackURL: "/sign-in?" + <query>` for a provider sign-in, and on arriving signed in with a signed query posts `/api/auth/oauth2/continue` with `{ postLogin: true, oauth_query }`, which answers 200 with a `url` to `/consent?` | `saml.test.ts`: `an app's authorize request continues after a SAML sign-in`, first in the plan's form (failed: location `/`), then in the applied form (passes) | Ran it. The page's half (`SignIn.tsx`) is not run in a browser |
+| `algorithms: { onDeprecated: "reject" }` does not refuse a SHA-1 signature. An answer whose `SignatureMethod` is `rsa-sha1` and `DigestMethod` is `sha1` signs in. The plugin's `validateSAMLAlgorithms` checks only `response.sigAlg`, and `samlify`'s POST flow sets it to `null`; `verifySAMLAssertionSignature` passes no algorithm allow-list | `saml.test.ts`: `a SHA-1 signature is refused`, which fails; the algorithms printed from the signed XML; read in `@better-auth/sso` 1.7.29 `dist/index.mjs` (`validateSignatureAlgorithm`, `processSAMLResponse`) and `samlify` 2.15.1 `build/src/flow.js` | Ran it. Not resolved: the test is marked `it.fails` until a decision |
+| Our AuthnRequest's `NameIDPolicy` and our metadata's `NameIDFormat` are `urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress`, because `samlConfigOf` sets no `identifierFormat` | a one-off test that printed both | Ran it. Whether a provider then sends a persistent NameID is not run (Task 2's Keycloak can show it) |
+| With the sign-in page's `errorCallbackURL: "/sign-in"`, every refusal the tests make already lands on `/sign-in?error=`, `saml_error` included. A sign-in started with no `errorCallbackURL` sends a bad signature to `<PUBLIC_URL>/api/auth/error?error=saml_error` and a rule's refusal to `<PUBLIC_URL>/api/auth/error?error=<CODE>`; the after-hook's ACS branch moves both to `/sign-in` | a one-off test, then `saml.test.ts`: `a refusal of a sign-in started without an error page ends at the sign-in page` | Ran it |
+| A response started in another browser is accepted: the ACS checks no cookie, and the tests post with none. The after-hook can replace the ACS's location. `samlify` refuses a forged second assertion (`a forged assertion beside the signed one is refused`) | `saml.test.ts` | Ran it. The plan's three "Not verified" expectations hold |
+| Every SAML sign-in prints `Construct identity  provider - missing endpoint of SingleLogoutService` to standard error, from `samlify`'s `IdentityProvider` when the plugin builds one with no logout service | seen in test runs; read in `samlify` 2.15.1 `build/src/metadata-idp.js:136` | Ran it |
+
 ## Database
 
 | Finding | Status |

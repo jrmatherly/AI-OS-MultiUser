@@ -1,0 +1,117 @@
+# Connecting an identity provider
+
+This page is for whoever deploys the server and connects it to their organization's identity provider. OpenID Connect providers are in [`README.md`](README.md#single-sign-on). This page covers SAML.
+
+Each statement says how it is known:
+
+- **checked by** a named test: a test in this repository that fails when the statement stops being true. `saml.test.ts` is `apps/server/src/auth/saml.test.ts`. It signs answers with `samlify` 2.15.1 as a mock provider and runs on PGlite and PostgreSQL. No real provider is involved.
+- **read in** a file: read in the code, not run.
+- **not run**: nobody has checked it.
+
+## SAML
+
+Nothing here was run against a real identity provider. Keycloak, Entra ID, Okta and Google Workspace are not run.
+
+### The setting
+
+`AUTH_SAML_PROVIDERS` (or `AUTH_SAML_PROVIDERS_FILE`) is a JSON array with one object per provider. On Kubernetes, set `secrets.saml` to a Secret with the key `auth_saml_providers` ([`KUBERNETES.md`](KUBERNETES.md), "Optional Secrets").
+
+| Field            | Required | Meaning                                                                                                                    |
+| ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | yes      | Letters, digits, `-` and `_`. It is part of the three addresses below, so changing it is a new provider.                   |
+| `label`          | no       | The button text. Defaults to `id`.                                                                                         |
+| `domains`        | yes      | Email domains this provider is for. At least one.                                                                          |
+| `join`           | yes      | `auto`: anyone in `domains` may join. `invite`: only people with a pending invitation at an address in `domains` may join. |
+| `defaultRole`    | no       | `member` (default) or `editor`, for people who join through `auto`.                                                        |
+| `trusted`        | yes      | Must be `true`. See "What `trusted` means".                                                                                |
+| `entityId`       | yes      | The provider's entity ID, from its metadata.                                                                               |
+| `ssoUrl`         | yes      | The provider's sign-in address for the HTTP-Redirect binding. `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`.   |
+| `certificate`    | yes      | The provider's signing certificate as PEM text, or a list of them. See "Changing the provider's certificate".              |
+| `emailAttribute` | no       | The attribute that holds the email address. Defaults to `email`.                                                           |
+| `nameAttribute`  | no       | The attribute that holds the display name. Defaults to `displayName`.                                                      |
+
+The server refuses to start when an entry breaks one of these rules, and the message names the entry and the field, never its value: an `id` with another character, `trusted` that is not `true`, an `http` sign-in address off `localhost`, an empty `entityId`, or a certificate Node cannot read (checked by `packages/core/src/config/providers.test.ts`). Two entries with one `id` are refused (read in `packages/core/src/config/providers.ts`). An `id` in both `AUTH_OIDC_PROVIDERS` and `AUTH_SAML_PROVIDERS` is refused, and a SAML provider alone counts as a sign-in method when `AUTH_PASSWORD_LOGIN` is `false` (checked by `packages/core/src/config/config.test.ts`).
+
+One provider:
+
+```json
+[
+  {
+    "id": "okta",
+    "label": "Okta",
+    "domains": ["example.com"],
+    "join": "auto",
+    "trusted": true,
+    "entityId": "http://www.okta.com/exampleid",
+    "ssoUrl": "https://idp.example.com/app/aios/sso/saml",
+    "certificate": "-----BEGIN CERTIFICATE-----\nMIIC...\n-----END CERTIFICATE-----",
+    "emailAttribute": "email"
+  }
+]
+```
+
+In JSON, each line break of the PEM text is written `\n`.
+
+### What to give the provider
+
+With `PUBLIC_URL` `https://aios.example.com` and `id` `okta`:
+
+| The provider asks for                         | Give it                                                                   |
+| --------------------------------------------- | ------------------------------------------------------------------------- |
+| Entity ID, audience or identifier             | `https://aios.example.com/saml/okta`                                      |
+| Assertion consumer service (ACS) or reply URL | `https://aios.example.com/api/auth/sso/saml2/sp/acs/okta`                 |
+| Metadata URL, if it reads one                 | `https://aios.example.com/api/auth/sso/saml2/sp/metadata?providerId=okta` |
+
+The metadata names the entity ID and asks for signed assertions (checked by `saml.test.ts`: `our metadata names us and asks for signed assertions`). The ACS address is the one in that metadata (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, `createSP`).
+
+Ask the provider for:
+
+- **A persistent NameID.** The server keys the person's account on the NameID (checked by `saml.test.ts`: `an auto-join SAML provider signs a new person in as a member`). With an email address as the NameID, a person whose address changes arrives as a stranger. **But our sign-in request and our metadata both name the `emailAddress` format** (seen in a one-off run while writing this page on 2026-12-02: the `NameIDPolicy` of the request and the `NameIDFormat` of the metadata; read in `@better-auth/sso` 1.7.29, `createSP`, which names a format only when `identifierFormat` is set, and the server does not set it). A provider may follow that and send the address. Whether a given provider sends a persistent NameID anyway is not run.
+- **The email address as an attribute,** named as `emailAttribute` says. Without it the server uses the NameID, and a NameID that is not an address is refused with `EMAIL_MISSING` (checked by `saml.test.ts`: `a NameID that is not an address, with no email attribute, is refused`, and `the email comes from the configured attribute`).
+- **A signed assertion,** with SHA-256. See below.
+
+### What is fixed
+
+None of these is a setting:
+
+- The assertion must be signed. A response signed on the `Response` only is refused, and so is an unsigned one (checked by `saml.test.ts`: `a response signed on the Response only is refused`, `an unsigned response is refused`).
+- A signature by a key whose certificate is not listed is refused, and so is an answer changed after signing (checked by `saml.test.ts`: `a response signed by another key ends at the sign-in page`, `a NameID changed after signing is refused`).
+- **SHA-1 is not refused today.** The plan was to refuse it, and the server sets the plugin's `algorithms.onDeprecated` to `reject`. The plugin checks that setting only against the `SigAlg` of a redirect binding, and an answer here comes by POST, so a SHA-1 signature is accepted (checked by `saml.test.ts`: `a SHA-1 signature is refused` is marked as failing; read in `@better-auth/sso` 1.7.29, `validateSAMLAlgorithms`, and `samlify` 2.15.1, `flow.js`, which sets no `sigAlg` for POST).
+- The assertion must carry `NotBefore` or `NotOnOrAfter`, and the clocks may differ by 5 minutes (checked by `saml.test.ts`: `an assertion with no Conditions times is refused`, and `an assertion that expired 15 minutes ago is refused, and one that expired 3 minutes ago is accepted`).
+- A sign-in must start here. A click on the app's tile at the provider ends at our sign-in page with `unsolicited_response` (checked by `saml.test.ts`: `a response nobody asked for is refused`).
+- An answer is used once (checked by `saml.test.ts`: `the same response twice is refused the second time`, `the same signed assertion sent twice is refused the second time`). An answer made for one provider is refused at another's address (checked by `saml.test.ts`).
+- An answer with a second, unsigned assertion beside the signed one is refused, and an XML comment inside the NameID does not shorten it (checked by `saml.test.ts`: `a forged assertion beside the signed one is refused`, `an XML comment inside the NameID does not shorten it`). Both rest on `samlify` and the plugin, which is why `samlify` is held at 2.15.1 in `pnpm-workspace.yaml`.
+- Single logout is off. A logout request to `/api/auth/sso/saml2/sp/slo/<id>` answers 400 and ends no session (checked by `saml.test.ts`: `single logout ends no session`).
+- Our sign-in requests are not signed, and assertions are not encrypted (read in `apps/server/src/auth/sso-rules.ts`, `samlConfigOf`: neither is set, and the plugin's default for each is off).
+
+### What `trusted` means
+
+A SAML provider can sign in as anyone with an address in its `domains`. SAML has no claim that says an address was verified, so the server takes the provider's word for every address in its domains. That is why `trusted` must be `true`: mark it so only for a provider that controls every address in its domains.
+
+When someone signs in, the rules in [`README.md`](README.md#single-sign-on), "Single sign-on", decide, with the provider counted as vouching for the address:
+
+- A person who already has a password account, or no account at all, with an address in the provider's domains, is linked to the provider (checked by `saml.test.ts`: `a password account on the provider's domain is linked`, `a person with no account at all is linked`). An owner or an administrator with no account at all is not (checked by `saml.test.ts`: `an administrator with no account at all is not linked by address`).
+- An account another provider made is not linked: `ACCOUNT_EXISTS` (checked by `saml.test.ts`).
+- A provider with `join` `invite` admits an invited person only when the invitation's address is in its domains. Otherwise `DOMAIN_NOT_ALLOWED`, and the invitation stays pending (checked by `saml.test.ts`: `an invite-only SAML provider refuses an invited address outside its domains`).
+
+### Changing the provider's certificate
+
+List both certificates, old and new, in `certificate`, and restart. Answers signed by either are accepted (checked by `saml.test.ts`: `a second certificate is accepted`). When the provider has switched, remove the old one and restart.
+
+### What the person sees
+
+A refused sign-in ends at `/sign-in` with a code, and the page says what it means (codes read in `apps/web/src/pages/SignIn.tsx`; the redirects checked by `saml.test.ts`):
+
+| Code                                                                              | Meaning                                                       |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `EMAIL_MISSING`                                                                   | The provider sent no email address.                           |
+| `saml_error`                                                                      | The answer could not be checked: often a changed certificate. |
+| `unsolicited_response`                                                            | The sign-in started at the provider, not here.                |
+| `invalid_saml_response`                                                           | The answer took too long or was used twice.                   |
+| `INVITATION_REQUIRED`, `DOMAIN_NOT_ALLOWED`, `ACCOUNT_EXISTS`, `ACCOUNT_DISABLED` | As in [`README.md`](README.md#single-sign-on).                |
+
+A sign-in started without our sign-in page's error address also ends at `/sign-in` (checked by `saml.test.ts`: `a refusal of a sign-in started without an error page ends at the sign-in page`).
+
+An app that asked to connect (the connector's approval) continues after a SAML sign-in: the sign-in returns to `/sign-in` with the app's request, and the page continues it to the consent page (the server side checked by `saml.test.ts`: `an app's authorize request continues after a SAML sign-in`; the page's part is not run).
+
+Every SAML sign-in logs one line from `samlify`, `Construct identity provider - missing endpoint of SingleLogoutService`, on the server's standard error (read in `samlify` 2.15.1, `metadata-idp.js`; seen on standard error in this repository's SAML test runs). It means single logout is off, as intended.

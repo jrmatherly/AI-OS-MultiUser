@@ -117,8 +117,9 @@ spec:
           "owner" (list "owner_database_url")
           "bootstrap" (list "bootstrap_admin_email" "bootstrap_admin_password")
           "oidc" (list "auth_oidc_providers")
+          "saml" (list "auth_saml_providers")
           "smtp" (list "smtp_url") }}
-        {{- range $name := list "app" "pepper" "owner" "bootstrap" "oidc" "smtp" }}
+        {{- range $name := list "app" "pepper" "owner" "bootstrap" "oidc" "saml" "smtp" }}
         {{- $secret := index $.Values.secrets $name }}
         {{- if has $name (list "app" "pepper" "owner") }}
         {{- $secret = required (printf "secrets.%s is required: the name of a Secret you created" $name) $secret }}

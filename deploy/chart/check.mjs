@@ -36,6 +36,7 @@ const everySecret = [
   ...minimal,
   "secrets.bootstrap=aios-bootstrap",
   "secrets.oidc=aios-oidc",
+  "secrets.saml=aios-saml",
   "secrets.smtp=aios-smtp",
   "env.SMTP_FROM=aios@aios.example.com",
 ];
@@ -126,6 +127,7 @@ const everyKey = [
   "bootstrap_admin_email",
   "bootstrap_admin_password",
   "auth_oidc_providers",
+  "auth_saml_providers",
   "smtp_url",
 ];
 
@@ -164,6 +166,26 @@ const checks = {
         rendered(sets),
       );
       assert.equal(r.status, 0, r.out + r.err);
+    }
+  },
+
+  "the SAML Secret reaches both containers"() {
+    const { migrate, app, volumes } = containers([
+      ...minimal,
+      "secrets.saml=aios-saml",
+    ]);
+    for (const c of [migrate, app]) {
+      assert.equal(
+        envValue(c, "AUTH_SAML_PROVIDERS_FILE"),
+        "/run/secrets/saml/auth_saml_providers",
+        c.name,
+      );
+      assert.ok(mountNames(c).includes("saml"), `${c.name} mounts saml`);
+      assert.deepEqual(
+        secretFiles(c, volumes).filter((k) => k === "auth_saml_providers"),
+        ["auth_saml_providers"],
+        c.name,
+      );
     }
   },
 
@@ -346,7 +368,7 @@ const checks = {
   "Secret files are read-only 0440 under /run/secrets"() {
     const { migrate, app, volumes } = containers(everySecret);
     const secretVolumes = volumes.filter((v) => v.secret);
-    assert.equal(secretVolumes.length, 6, "six Secret volumes");
+    assert.equal(secretVolumes.length, 7, "seven Secret volumes");
     for (const v of secretVolumes) {
       assert.equal(v.secret.defaultMode, 0o440, v.name);
     }

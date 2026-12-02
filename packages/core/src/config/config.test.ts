@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { TEST_CERTIFICATE } from "../testing/saml-certificate.js";
 import { TRUSTED_PROXY_ENTRIES } from "../testing/trusted-proxies.js";
 import { loadConfig, loadMigrationConfig } from "./config.js";
 import { ConfigError } from "./env.js";
@@ -41,6 +42,49 @@ test("no sign-in method is an error", () => {
   expect(() => loadConfig({ ...base, AUTH_PASSWORD_LOGIN: "false" })).toThrow(
     /no sign-in method/,
   );
+});
+
+const SAML_PROVIDERS = JSON.stringify([
+  {
+    id: "okta",
+    domains: ["example.com"],
+    join: "auto",
+    trusted: true,
+    entityId: "https://idp.example.com/entity",
+    ssoUrl: "https://idp.example.com/sso",
+    certificate: TEST_CERTIFICATE,
+  },
+]);
+
+test("an id in both provider lists is refused", () => {
+  const oidc = JSON.stringify([
+    {
+      id: "okta",
+      issuer: "https://idp.example.com",
+      clientId: "app",
+      clientSecret: "s3cret",
+      domains: ["example.com"],
+      join: "auto",
+    },
+  ]);
+  expect(() =>
+    loadConfig({
+      ...base,
+      AUTH_OIDC_PROVIDERS: oidc,
+      AUTH_SAML_PROVIDERS: SAML_PROVIDERS,
+    }),
+  ).toThrow(
+    'Provider id "okta" is in both AUTH_OIDC_PROVIDERS and AUTH_SAML_PROVIDERS',
+  );
+});
+
+test("a SAML provider alone is a sign-in method", () => {
+  const config = loadConfig({
+    ...base,
+    AUTH_PASSWORD_LOGIN: "false",
+    AUTH_SAML_PROVIDERS: SAML_PROVIDERS,
+  });
+  expect(config.samlProviders.map((p) => p.id)).toEqual(["okta"]);
 });
 
 test("an error message names the variable and never its value", () => {
