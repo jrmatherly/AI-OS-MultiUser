@@ -598,3 +598,76 @@ The owner was shown six choices with a recommendation each and answered: "i defe
 ## Review (2026-12-01)
 
 Two reviewers read the first draft, one for Kubernetes and security and one for whether it could be built against the code. Each finding was checked against the code, a run or the installed packages before it was folded in, or is marked "from review, not run" where it could not be. What changed is listed in the research record under "Kubernetes plan: review".
+
+## Revision after building (2026-12-02)
+
+Tasks 1 to 9 and Step 1 of Task 10 are built. The text above is the plan as written and is not changed. Each line here is one place the build departs from it, with the reason and where the evidence is. Run ids are GitHub Actions runs of this repository. "The research record" is `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, under "Kubernetes plan, Task <n>".
+
+How it landed:
+
+- **Two pull requests, not one branch.** Task 1 landed alone as pull request 28, at the owner's word, so the workflow was on `main` before the chart was built (merge `c94c6ee`, read in `git log`). Tasks 2 to 10 are together on branch `phase-4-kubernetes-build`, pull request 29, also at his word. "Conventions for every task" names one branch, `phase-4-kubernetes`.
+- **More than one commit per task.** A cluster check counts only when a run shows it fail, so each break and its put-back is a pushed commit, and each review's fixes are a commit of their own (read in `git log c94c6ee..`). "Conventions for every task" says one commit per task.
+
+Task 1:
+
+- **Spike 2 held the pod on the migration's lock, not on a wrong database host.** The 5-second connect timeout would end the init container long before the grace period. The research record, Task 1, row 2b, run 46810363212.
+- **The spikes left the install script.** After Task 1's review they ran only when the workflow was started by hand with `spikes` on (`AIOS_SPIKES=1`). Task 6 removed them, as the plan's "replaced in Task 6" allows. `AIOS_SPIKES` and the `spikes` input are gone: neither word is in `deploy/chart/ci/install-test.sh` or `.github/workflows/kubernetes.yml` (searched here). Their answers stay in the research record, Task 1.
+
+Task 2:
+
+- **The compose file was rendered with `docker compose`, not `podman compose`.** No Podman machine is started for this plan. From the build's ledger, not checked again here.
+
+Task 3:
+
+- **The trusted-proxy check refuses two more forms.** An address with a zone, such as `fe80::1%eth0`, and an IPv4-mapped address with a prefix above 32, such as `::ffff:10.0.0.0/104`. Each passed the check the plan describes, and Better Auth drops each with only a warning, which is the failure the check exists to prevent. Read in `isAddressOrRange` in `packages/core/src/config/config.ts`. Commit `d63f3e4`.
+- **A test the plan does not list** holds the server's check to Better Auth's: `Better Auth takes every trusted proxy the config accepts` in `apps/server/src/auth/client-address.test.ts`. It goes through the real auth object, because Better Auth's own check is not exported to the server.
+
+Task 4:
+
+- **Each Secret volume mounts only its own keys, with `items`.** This replaces "Each Secret is mounted whole" in Task 4. One Secret named for `secrets.app`, `secrets.pepper` and `secrets.owner` at once would have put the owner URL in the app container and the pepper in the init container, against two lines of "Global Constraints". Read in `deploy/chart/templates/deployment.yaml`. Commit `6862fa9`. Call 3 still holds as written. What follows from the change: a key an operator adds to a Secret beyond the ones call 3 names is not mounted.
+- **The `SIGTERM` handlers were added.** Task 4's conditional applied, because Task 1's spike 2 measured 30.7 s for a pod held in migration. `apps/server/src/main.ts` exits on `SIGTERM` and `SIGINT` until it listens, and `apps/server/src/migrate-all.ts` exits 143 (read in both files). No unit test covers them. The cluster check below is the proof.
+- **The chart has no `kubeVersion`,** as Task 4 says (read in `deploy/chart/Chart.yaml`). Task 8's "Kubernetes 1.33 or newer (inferred: the chart's `kubeVersion`)" cited a field that does not exist, and was dropped. The guide says v1.37.0 was checked in CI and that any older version was not run.
+- **`podAnnotations` and `nodeSelector` values must be strings.** Task 4 lists both among the free-form maps. Their keys stay free. Kubernetes takes only strings there, so another type now fails at render and not at install. Read in `deploy/chart/values.schema.json`.
+
+Task 5:
+
+- **A `publicUrl` with no host is refused,** with `publicUrl has no host`. The review found that such a URL rendered an Ingress with an empty host, which matches every name (from the build's ledger). The refusal is read in `deploy/chart/templates/_helpers.tpl`, and the check `a publicUrl with no host is refused` in `deploy/chart/check.mjs`. Commit `ecdc5e3`.
+
+Task 6:
+
+- **One check was added:** `a pod deleted while migrating goes within 30 seconds`, as Task 4's conditional asks. The pod went in 0.8 s with a grace period of 130 s (read in the log of run 46888956114). Not run: the check with the handler removed.
+- **The log has eighteen `ok:` lines, not the plan's sixteen checks.** The two more are the fixture's `the database roles exist` and the check above. `deploy/KUBERNETES.md` section 11 lists them.
+- **Each check runs in its own subshell under one wrapper,** so a check that dies prints `FAILED: <name>` and the rest still run. The plan has each failure exit 1. The uninstall check runs only when every check before it passed, so a failed release stays for the failure step. The research record, Task 6, runs 46888956114 and 46889809478.
+
+Task 7:
+
+- **A third trigger: `pull_request`** on `.github/workflows/server-release.yml`, `deploy/Containerfile` and `deploy/release-check.sh`. Task 7 says "A tag, never a pull request" and tests with a `workflow_dispatch` run on the branch. A workflow can be started by hand only once its file is on `main`, so that test could not run before the merge. A pull request run publishes nothing.
+- **Two jobs after `check`, not one `release` job.** `dry-run` runs on a pull request or by hand, with `contents: read` and `packages: read`. `release` runs only on a pushed `server-v*` tag and alone holds the write scopes and the publishing steps. A pull request run then never holds a token that could publish. Read in the workflow. Run 46905096729: `check` and `dry-run` passed, `release` skipped (read with `gh run view`).
+- **An image already in the registry is used only if its attestation verifies** for this tag and this workflow. Otherwise `release` stops. The plan pushes "only what is absent" and takes what is present on trust. The chart is not attested, so a chart already there is still taken on trust. Not run: it needs a tag and a published image.
+- **The chart-absence check uses `docker manifest inspect`, not `helm show chart`.** For a chart that is absent Helm prints `not found`, which is not the `manifest unknown` the plan requires before counting something as absent. The research record, Task 7, run locally against public paths.
+- **Spike 2 runs `node dist/main.js`, not `node -e "import('./dist/main.js')"`.** `main()` runs only when `main.js` is node's own script (read in `apps/server/src/main.ts`), so the import printed no error. Runs 46895167593 (the import, failed) and 46895667352 (passing).
+- **A file the plan does not list:** `deploy/release-check.sh` holds the tag and changelog check, so it can be run locally as Task 7's third test asks.
+- **`ARG BUILDPLATFORM` is declared** in `deploy/Containerfile`, as spike 1 allows. Inferred from containers/common's documentation. Not run under Podman.
+
+Task 8:
+
+- **Section 1 states the version CI ran,** not a floor. See Task 4 above.
+- **The restore steps never route through the block that makes a pepper.** The review of the first draft found that its restore steps led through the block that makes a new pepper (from the build's ledger), and a new pepper loses every restored personal space. The pepper block is now separate, marked once ever and guarded by `noclobber`, and Restore is its own steps that take the pepper from the offline copy. Read in `deploy/KUBERNETES.md` sections 3 and 8. Commit `4069d33`. The restore itself was not run on a cluster.
+
+Task 9:
+
+- **The job is chosen by a `changes` job, not by a path filter.** `cloudnative-pg` runs when started by hand, or when `changes` finds `deploy/examples/` or the workflow in the diff. A job cannot carry a path filter of its own, and the workflow's filter also decides `render` and `install`. The rule is the plan's. Read in `.github/workflows/kubernetes.yml`. Run 46919133586.
+- **The job has its own database check before any migration:** step `The example holds what roles.sh makes`. Migration 0001 itself revokes `TEMPORARY` from `PUBLIC` (read in `packages/core/src/db/migrations/0001_schemas.ts`), so the install test's `aios_app holds exactly its grants` would pass on an example that left the revoke out. With the example's revoke removed, the new step failed: run 46917954353.
+- **The last round of this task has no run.** Commits `34a5445` and `694dc1a` widen that check, make `changes` answer yes when its diff fails, and add a wait on the `Database` resource. GitHub Actions was in an outage on 2026-12-02 and neither commit has a workflow run. The newest run is 46919133586, on `5573396`, where `changes`, `render`, `install` and `cloudnative-pg` passed.
+
+Task 10:
+
+- **Only Step 1 is done.** Steps 2 to 4 wait for the review of pull request 29, the owner's merge and his word for the tag. No tag `server-v0.1.0` exists (`git ls-remote --tags origin 'server-v*'` printed nothing).
+
+Where the sections that are not edited now differ from the code:
+
+- **"Global Constraints", "Never touch a cluster that is not the test's own":** "Cluster commands run only inside the `kubernetes` workflow". `server-release.yml` also creates a kind cluster named `aios-ci` and runs `install-test.sh` on it, in `dry-run` and in `release`, as Task 7 asks. The rule's intent holds: the script still refuses any context but `kind-aios-ci`.
+- **"Calls made in this plan":** no call contradicts the code. Call 3 reads differently since Task 4's change, as said above.
+- **"Not verified when this plan was written":** Task 1 answered the cluster lines. Two stay open and need the first tag: whether a package pushed with `GITHUB_TOKEN` starts private, and `gh attestation verify` with no GitHub sign-in.
+
+What is still open after the build is in the spec, under "Open and unverified", "From the Kubernetes plan's build".

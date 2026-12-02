@@ -616,3 +616,7 @@ Job `render` runs `deploy/chart/check.mjs`, which renders the chart with no clus
 - `kubectl port-forward` against the network policy, and an ephemeral container.
 - A managed PostgreSQL, and TLS to the database. CloudNativePG with more than one instance, with a backup target, restored, in a namespace of its own, or with a password changed through its Secret.
 - A real upgrade between two released versions: CI upgrades a release to itself with a changed annotation.
+- The check `a pod deleted while migrating goes within 30 seconds` with the `SIGTERM` handler removed. It passes with the handler, and it has not been shown to fail without it.
+- The published image on the base CI tested. `deploy/Containerfile` names `node:24-slim` by tag and not by digest (read there), so a later build can pick up a newer base than the one the install test saw.
+
+What is still open for the product, beyond this list, is in the design, `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, under "Open and unverified".

@@ -14,9 +14,11 @@ This phase is several independent pieces. The full plan may split it.
 
 ## What will be built
 
-**Kubernetes**
+**Kubernetes** (built 2026-12-02, plan: `docs/superpowers/plans/2026-12-02-phase-4-kubernetes.md`)
 - A Helm chart for the server, with probes, secrets, an ingress and a migration job.
 - Guidance for the database, backups and the personal-space pepper as a cluster secret.
+- As built: the chart is `deploy/chart/` and the guidance is `deploy/KUBERNETES.md`. The migration is an init container, not a job, so the old pod is gone before a schema changes. The chart creates no Secret: the operator makes them and names them. What building changed is in the plan's "Revision after building".
+- Not done: publishing. `.github/workflows/server-release.yml` is built and has never published. No tag `server-v0.1.0` exists, and the first release waits for the owner's tag.
 
 **Identity**
 - SAML single sign-on, through the same Better Auth plugin that provides OpenID Connect in phase 1.
@@ -55,7 +57,7 @@ This phase is several independent pieces. The full plan may split it.
 
 ## Done when
 
-- A Helm install passes its probes.
+- A Helm install passes its probes. **Met (2026-12-02)** by job `install` of workflow `kubernetes`, on a throwaway kind cluster: run 46919133586, on commit `5573396`, in which `changes`, `render`, `install` and `cloudnative-pg` all passed and the `install` log ends `every check passed` (read with `gh run view`). The two commits after it have no run yet, because of a GitHub Actions outage that day. What was not run is in the spec's "Open and unverified".
 - A user deactivated in the identity provider loses access and their unlocked key within one request.
 - The server never receives a vault key, shown by inspecting every request the desktop app sends.
 - An escrow recovery cannot happen without two custodians, and the affected user can see that it happened.

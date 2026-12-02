@@ -271,6 +271,7 @@ A container image, a compose file for a single host, and a Helm chart. Liveness,
 
 - **Secrets.** Mounted files are preferred. Environment variables are accepted, including for bootstrap, with the start-up warning described under sign-in.
 - **TLS.** The compose file includes a reverse proxy that terminates TLS, because unlock and browser cryptography need a secure origin. Localhost is the only exception.
+- **Kubernetes (built 2026-12-02).** The chart is `deploy/chart/`, named `aios`, and the guide is `deploy/KUBERNETES.md`. One Deployment with one replica and the `Recreate` strategy, a Service, an Ingress and a NetworkPolicy. Migrations run in an init container, which alone mounts the owner credential and never mounts the pepper. The chart creates no Secret and no database: it takes the names of Secrets the operator made, and mounts from each only the keys that container reads (read in `deploy/chart/templates/deployment.yaml`). `deploy/examples/cloudnative-pg.yaml` is one way to make the database. `.github/workflows/server-release.yml` publishes the image and the chart on a tag `server-v<version>`. It is built and its dry run has passed (run 46905096729). It has never published: the first tag is the owner's to give, so the guide marks every pull from `ghcr.io` "not run from the public registry".
 
 ### Assistant
 
@@ -306,7 +307,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 ## Phases
 
-Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/completed/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/completed/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phase 3 has one: `../plans/completed/2026-12-01-phase-3-desktop-app.md`. It was built, released as the desktop app 0.1.2, and passed its acceptance run on 2026-12-01, with the gaps listed in the same place. Phase 4 is planned as four plans, in the order Kubernetes, identity, recovery, vault. The first is written and not yet built: `../plans/2026-12-02-phase-4-kubernetes.md`. Phases 4 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. The plans of finished phases, and the skeletons they replaced, are in `../plans/completed/`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
+Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/completed/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/completed/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phase 3 has one: `../plans/completed/2026-12-01-phase-3-desktop-app.md`. It was built, released as the desktop app 0.1.2, and passed its acceptance run on 2026-12-01, with the gaps listed in the same place. Phase 4 is planned as four plans, in the order Kubernetes, identity, recovery, vault. The first, `../plans/2026-12-02-phase-4-kubernetes.md`, was built on 2026-12-02: the chart, the install test, the release workflow and the guide. The proof of "a Helm install passes its probes" is job `install` of workflow `kubernetes` (`.github/workflows/kubernetes.yml`), which installs the chart on a throwaway kind cluster and runs the named checks of `deploy/chart/ci/install-test.sh`. The newest run that exists is 46919133586, on commit `5573396`, in which `changes`, `render`, `install` and `cloudnative-pg` all passed (read with `gh run view`). The two commits after it changed that workflow's database-example job and documents, and have no run yet because of a GitHub Actions outage that day. Nothing is published: no tag `server-v0.1.0` exists, and the first release waits for the owner's tag. What building changed is in the plan's "Revision after building", and what is still open is under "Open and unverified". The other three plans are not written. Phases 4 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. The plans of finished phases, and the skeletons they replaced, are in `../plans/completed/`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
 
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
@@ -435,6 +436,40 @@ Run on the signed and notarized 0.1.2. The suites ran on the build Mac at `11d21
 Not run: single sign-on from the app with a real identity provider, by the owner's decision, since it needs Keycloak behind its own `https` name that the server's container trusts; a server test runs the path against a stand-in. Also not run: any install on Windows by a person, a public certificate, and power loss.
 
 Since that run, the desktop app 0.1.3 (published 2026-12-01) carries what four of the lines above found: the start page with "Start new" and "Restore from a backup", the sentence for text that is not a backup key, a line in the app's log for each connector request, and a notice on the sign-in page when the server ends a session the app held. The notice reads "Your session on this server ended. It may have expired, or an administrator may have ended it. Sign in again." (read here: `SESSION_ENDED` in `apps/desktop/src/connect/client.ts`), so a removed member is told the session ended, not that they were removed. How 0.1.3 was released and seen to update is in `deploy/DESKTOP.md`.
+
+From the Kubernetes plan's build (2026-12-02):
+
+What ran is job `install` of workflow `kubernetes`, on kind with Kubernetes v1.37.0, behind Traefik, with `postgres:18`. In run 46919133586 its log holds the eighteen `ok:` lines that `deploy/KUBERNETES.md` section 11 names, then `every check passed` (read in that run's log). Each line below is open, with what would settle it.
+
+Not run, as that section lists:
+
+- Any pull from the public registry, a push to and a pull from an operator's own registry, and `imagePullSecrets`. Settled by the first release and one install from it.
+- Any cluster but kind, any managed Kubernetes, any Kubernetes version but v1.37.0, and Helm 3. Settled by the install test on each.
+- Any controller but Traefik, Traefik with other values than CI's, and any entry point but its plain-HTTP one. Settled by the forged-address and plain-HTTP checks behind each.
+- A client from outside the cluster, through a node port, a load balancer or a Service with an `externalTrafficPolicy`. Every client in CI was a pod. Settled by the forged-address check from outside a cluster.
+- A real TLS certificate, a TLS entry point, cert-manager and a redirect from HTTP. Settled by an install under a real name.
+- The Gateway API. The guide's `HTTPRoute` is inferred from Kubernetes' page. Settled by applying it.
+- A load balancer in front of the controller, and a controller on the host network. Settled by the network-policy check with `networkPolicy.from`.
+- A network that does not enforce NetworkPolicy. Settled by an install with `networkPolicy.enabled=false` on one.
+- Argo CD and Flux. `check.mjs` shows two renders are identical, and no tool has rendered the chart.
+- Finishing setup on a cluster, by token or from `secrets.bootstrap`, and single sign-on and mail on a cluster. Settled by a person finishing one install.
+- A backup and a restore on a cluster, Velero and an etcd snapshot. The guide's restore steps are inferred from the compose stack's. Settled by one restore on a cluster.
+- `kubectl port-forward` against the network policy, and an ephemeral container. Settled by trying each on kind.
+- A managed PostgreSQL and TLS to the database. CloudNativePG with more than one instance, with a backup target, restored, or with a password changed through its Secret. Settled by the install test against each.
+- A real upgrade between two released versions. CI upgrades a release to itself with a changed annotation. Settled by the second release.
+
+Found while building, and open:
+
+- The server starts and reports ready on a wrong pepper. It checks only that the pepper is 32 bytes (read in `packages/core/src/config/config.ts`). A person who sets up a personal space under a wrong pepper gets a key the right one will not open (read in `packages/core/src/keys/user-keys.ts`, not run). A start-up check needs something stored that is derived from the pepper. That is a design question for the recovery plan.
+- `node:24-slim` in `deploy/Containerfile` is named by tag and not pinned by digest (read there), so the base the cluster test saw and the base a later build pushes can differ. Parked for the owner: a pinned digest needs something that keeps it current, and the same file builds the compose image.
+- kubeconform fetches its schemas on every `render` run. `deploy/chart/check.mjs` passes no schema location and keeps no cache (read there), and kubeconform's default location is on GitHub (from its documentation, not re-read). Settled by a cache or a vendored copy, if `render` ever fails on a fetch.
+- Four things need the first tag: whether a package pushed with `GITHUB_TOKEN` starts private, whether `gh attestation verify` works with no GitHub sign-in, what the registry answers a write-scoped token for a package that is absent, and the attestation check on an image already published. Settled by the first release run and the three registry checks after it.
+- The CloudNativePG example ran with the `Cluster` in the same namespace as the pepper. The guide recommends a namespace of its own for it, and that layout was not run. Settled by the `cloudnative-pg` job with two namespaces.
+- The `linux/arm64` image was started under emulation (run 46905096729) and never ran on a cluster. Settled by the install test on an arm64 node.
+- A pod held in migration is deleted in under a second, with a 30-second limit on the check (run 46888956114). The check has not been run with the `SIGTERM` handler removed, so it is not shown to fail without it. Settled by one pushed break. Task 1 measured 30.7 s before the handler existed (run 46810363212).
+- On commit `5573396` the same install check failed once in another workflow. In `dry-run` of Server release run 46919133335, `helm install --wait` exited 0 in 15 s and the pod was Ready, and the check failed because the `migrate` init container had restarted once (read in that run's log). Job `install` of run 46919133586 passed on the same commit. The cause is not found: the failure step prints only the last attempt's log, which was empty. Settled by a run that repeats it and prints `kubectl logs --previous` for `migrate`.
+- The last two commits of the build, `34a5445` and `694dc1a`, have had no workflow run, because of the GitHub Actions outage on 2026-12-02. They widen the example's database check and change when its job runs. Settled by the first run at the branch head.
+- `CI` run 46919133257 on `5573396` failed in `actions/setup-node` with "Could not get pnpm cache folder path", before any test ran, during the same outage. Settled by a re-run.
 
 ## Left to the builder
 

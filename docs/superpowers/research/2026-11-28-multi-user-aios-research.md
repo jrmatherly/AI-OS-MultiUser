@@ -593,6 +593,24 @@ For the two breaks the render checks also refuse, the break commit dropped `inst
 | Write access to a `Cluster` gives superuser-level control and control of its pods (CNPG security.md at v1.30.2, "Trusted Cluster Resource Writers"). The operator's ClusterRole `cnpg-manager`, bound cluster-wide to `cnpg-system/cnpg-manager`, has `get list watch` and more on `secrets` and `create` on `pods/exec` (`cnpg-1.30.2.yaml`) | | Read |
 | Fix round, not seen in a run: the database check also compares `rolinherit`, `rolconnlimit`, `rolvaliduntil`, memberships to or from the three roles, and the roles beyond them (`postgres`, `streaming_replica`, `cnpg_metrics_exporter` expected); the job waits on the `Database`'s `applied` and prints the reconciled roles; it prints kind's reclaim policy; `changes` answers `example=true` when the diff fails; `cloudnative-pg` uses `!cancelled()` | pending: GitHub Actions outage on 2026-12-02, run to be added | Not run |
 
+### Kubernetes plan, Task 10, step 1 (2026-12-02)
+
+The record: the spec's "Phases", "Deployment" and "Open and unverified", the phase skeleton, the plan's "Revision after building" and two lines of the guide's section 11. No code changed. Each row was read or run at this step, on branch head `694dc1a` plus the record's own edits.
+
+| Finding | Source | Status |
+|---|---|---|
+| The newest run of workflow `kubernetes` is on commit `5573396`: `changes`, `render`, `install` and `cloudnative-pg` all succeeded. Job `install` printed the eighteen `ok:` lines the guide's section 11 names, then `every check passed`, on `kindest/node:v1.37.0`. Job `cloudnative-pg` printed `ok: the example holds what roles.sh makes`, the same checks and `every check passed` | 46919133586, `gh run view` and its log | Ran it |
+| No workflow has run on `34a5445` or `694dc1a`: `gh run list` on the branch shows nothing after `5573396` | `gh run list --branch phase-4-kubernetes-build` | Read |
+| On `5573396` the same install check failed once in another workflow. In job `dry-run` of Server release, `helm install --wait took 15s`, then `FAILED: helm install --wait exits 0 and the pod is Ready` with `Ready: True` and `restarts (migrate, app): 10`, which is the two counts 1 and 0 printed together (read in `install-test.sh`): one restart of `migrate`. `kubectl get pods` in the failure step listed the pod `1/1 Running`, and the events show two container starts a second apart and one failed startup probe. The failure step printed nothing for `migrate`: it reads the last attempt's log, not the failed one's. The cause is not found. The build's ledger put this failure down to the GitHub Actions outage. The log shows a container restart inside the cluster, which an outage of the service does not explain | 46919133335, `gh run view --log-failed` | Ran it. Not explained |
+| On `5573396`, `CI` job `check` failed in `actions/setup-node` with `Could not get pnpm cache folder path`, before any test ran. Job `browser` passed | 46919133257 | Ran it. Not run again |
+| The dry run of the release workflow passed earlier: `check` and `dry-run` succeeded, `release` skipped | 46905096729, on `5f0a088` | Ran it |
+| No tag `server-v0.1.0` exists, here or on the remote | `git tag -l`, `git ls-remote --tags origin 'server-v*'` | Ran it |
+| The server checks only the pepper's length at start: `PERSONAL_KEY_PEPPER` must be base64 of 32 bytes. Setting up a personal space wraps the new key under whatever pepper the server holds | `packages/core/src/config/config.ts`, `packages/core/src/keys/user-keys.ts` | Read. A wrong pepper on a running server: not run |
+| `deploy/chart/check.mjs` runs kubeconform with `-strict -summary -kubernetes-version 1.35.0` and no schema location, so each run fetches the schemas from kubeconform's default location | `check.mjs`; the default location is from kubeconform's documentation, not re-read | Read |
+| Locally, with the record's edits: `KUBECONFIG=/dev/null node deploy/chart/check.mjs` printed `chart ok`; `pnpm lint` checked 297 files with no fix; `pnpm turbo run typecheck` 8 of 8; `@aios/core` 461 passed and 1 skipped; `@aios/server` 1108 passed and 15 skipped, with `TEST_PG_URL` set | local | Ran it |
+
+Not run at this step: the web and desktop suites and the browser tests; anything on a cluster; any workflow, since GitHub Actions was in an outage.
+
 ## Database
 
 | Finding | Status |
