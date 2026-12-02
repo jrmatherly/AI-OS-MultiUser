@@ -29,7 +29,7 @@ The plan's author checked these. Each is "read" (in the file named) or "ran it".
 | A SAML certificate may be one PEM text or a list, for rotation. A changed certificate is a "trust anchor" change, which an update allows while accounts are linked. A changed entity ID is refused with 409 while any account is linked. Deleting a stored provider deletes every `account` row made through it | read `sso/dist/index-CndkJEsk.d.mts:90-96`, `sso:2376-2427`, `sso:2462-2492`. Not run |
 | The plugin's provider endpoints are `/sso/register`, `/sso/providers`, `/sso/get-provider`, `/sso/update-provider`, `/sso/delete-provider`, `/sso/request-domain-verification` and `/sso/verify-domain`. Register takes the extra columns declared in `schema.ssoProvider.additionalFields`. The mutation guard is told the provider, never the caller | read `sso:1929`, `sso:2215-2559`, `sso:3157`, `sso:3334`, `index-CndkJEsk.d.mts:294-317` |
 | `disabledPaths` closes a path only on an exact match, so a path with a parameter cannot be closed that way | read `better-auth/dist/api/index.mjs:169-171` |
-| A rule in `rateLimit.customRules` may hold `*`. The tight default (3 per window) covers paths that start `/sign-in`, `/sign-up`, `/change-password`, `/change-email`. No passkey path, no SCIM path and no SAML answer path (`/sso/saml2/sp/acs/<id>`) starts so. A SAML sign-in starts at `/sign-in/sso`, which already has its ceiling | read `better-auth/dist/api/rate-limiter/index.mjs:249-268`, `:308-314` |
+| A rule in `rateLimit.customRules` may hold `*`. The tight default (3 per window) covers paths that start `/sign-in`, `/sign-up`, `/change-password`, `/change-email`. No passkey path, no SCIM path and no SAML answer path (`/sso/saml2/sp/acs/<id>`) starts so. A SAML sign-in starts at `/sign-in/sso`, which already has its ceiling. A `*` stops at a `/`: `"/scim/v2/*"` matches `/scim/v2/Users` and not `/scim/v2/Users/<id>`, and `"/scim/v2/**"` matches both | read `better-auth/dist/api/rate-limiter/index.mjs:249-268`, `:308-314`; for the review, ran `wildcardMatch` of `dist/utils/wildcard.mjs` on those four cases |
 | A refused SAML response that fails its signature goes to `<PUBLIC_URL>/api/auth/error?error=saml_error`. A replay and an identity-provider-started response go to the callback URL with `?error=` | read `p4-saml.out`, steps b, c, d, h |
 | A SCIM request carries our `AsyncLocalStorage` store into `identity.reconcileUser`. When `auth.handler` returns, the transaction has committed: a query on the database's own handle answers | ran `p4-plan-deprovision.mjs`, steps 1 and 3 |
 | Inside `reconcileUser`, a `member` row made with the supplied `database` commits with the create. A deactivation's ban and row deletes commit together. The same deactivation sent twice calls `reconcileUser` once. DELETE calls it with `active` false and no sources. A create with a known `externalId` finds the same user again | the same script, steps 1, 3, 7, 8 |
@@ -37,27 +37,29 @@ The plan's author checked these. Each is "read" (in the file named) or "ran it".
 | With `identity.resolveUser` returning a link, a pushed person who already exists is linked and keeps their role. Without a link the create answers 409 `uniqueness` | the same script, step 9 |
 | Every SCIM write to a managed user calls `internalAdapter.updateUser` with the email and name, so `databaseHooks.user.update.after` fires after the commit whether or not the email changed. The plugin deletes the user's sessions after our callback when no source is active, and `session.delete.after` fires for each | the same script, steps 3 and 5; read `scim:4353-4389`, `scim:6933-6951` |
 | A static SCIM token needs no expiry, must hold no whitespace and must be unique. A managed credential must have an expiry. With no connection the plugin wants `authentication.verifyBearerToken` | read `scim:7507-7541`, `scim/dist/index.d.mts:8-30,97-118,413-423` |
-| The statements Better Auth compiles for the single sign-on plugin's extra columns, the seven SCIM tables and the `passkey` table all pass `EXPECTED` in `migrate-all.ts`, on an empty database and on one that holds a user. A second run compiles nothing | ran `p4-plan-migrations.mjs` |
+| The statements Better Auth compiles for four extra `ssoProvider` columns, the seven SCIM tables and the `passkey` table have shapes that pass `EXPECTED` in `migrate-all.ts`, on PGlite, empty and holding a user. A second run compiles nothing. The script declares `label`, `joinRule`, `defaultRole` and a boolean `trusted`. Task 8 builds the first three only, so its statement list differs by that one column. This is not an upgrade test. Its baseline omits several of this server's plugins, and it applies the statements with Better Auth's `runMigrations`, not with core `migrate` as `aios_auth` through `createAuth`. Task 3's upgrade test is the upgrade test | ran `p4-plan-migrations.mjs` when the plan was written. Not run again for the review. Its limits are read in the script, lines 8, 27-29 and 35-42 |
 | Passkey registration needs a session that is "fresh", which is 24 hours by default. Sign-in makes a session with `internalAdapter.createSession`. `authenticatorSelection.userVerification: "required"` is enforced at both verifications. A set `origin` is the only accepted origin | read `passkey:38`, `:170-172`, `:407-410`, `:444`, `:577`, `:594`; `better-auth/dist/context/create-context.mjs:150`, `dist/api/routes/session.mjs:334-346`. The fresh age is also read at `routes/account.mjs:277` (`/unlink-account`) and `routes/update-user.mjs:345` (`/delete-user`) |
 | The plugin that issues connector tokens stores an authorize request from any request whose body holds `oauth_query`, and adds its callback context only on `/sign-in/social` and `/sign-in/sso` | read `@better-auth/oauth-provider/dist/authorize-BNRNu0Vn.mjs:7619-7640` |
 | In connect mode the desktop app opens `<server>/sign-in?<query>` in the system browser. Its probe of `/api/sign-in-options` needs only a `providers` array | read `apps/desktop/src/connect/client.ts:222`, `connect/address.ts:28-51` |
-| `removeMember` needs a signed-in caller. `deleteGrants` takes any adapter. A member gate reads the `member` row on every request, and only `requireFreshSession` reads the session from the database | read `apps/server/src/auth/membership.ts:61-110`, `connector/grants.ts:27-43`, `http/session.ts:57-92` |
+| `removeMember` needs a signed-in caller. `deleteGrants` takes any adapter. A member gate reads the `member` row on every request. The session is read from the database in three cases: by `requireFreshSession` always, by `requireMember` when the `member` row is missing (`session.ts:72`), and by `sessionGate` when `mustChangePassword` is set (`session.ts:41-44`). Task 5's "`GET /api/me` with her old cookie is 401" rests on line 72 | read `apps/server/src/auth/membership.ts:61-110`, `connector/grants.ts:27-43`, `http/session.ts:38-92` |
 | Audit types are a list in code with no database constraint. The web UI labels each in `LABELS` | read `packages/core/src/audit/audit.ts:5-28`, `db/migrations/0004_audit_log.ts`, `apps/web/src/pages/Audit.tsx:10-33` |
 | A test can migrate a database with some plugins filtered out, add a user, then run `migrateAll` | read `apps/server/src/connector/provider.test.ts:26-96` |
+| Read for the review of 2026-12-02, in this repository: `ConfigError` carries no field (`packages/core/src/config/env.ts:3-5`). `Caller` is not exported (`apps/server/src/auth/membership.ts:13`). `provisionUser` finds a provider in the OpenID Connect map only (`sso-rules.ts:89-91`, `:196`). The invite branch of `resolveUser` tests no domain (`sso-rules.ts:175-187`), and `INVITE_ROLES` includes `admin` (`invites.ts:22`). `acceptInviteWithPassword` reads nothing about the inviter (`invites.ts:144-205`). An administrator's reset refuses a person with no credential account (`membership.ts:126`). `Audit.tsx` shows only the data keys in `FIELDS` and labels `count` "files" (`Audit.tsx:36-49`). No audit row holds an address, and the only hash is `inviteRef` (`packages/core/src/audit/audit.ts:52-57`). Dependency overrides are in `pnpm-workspace.yaml:12` | read each |
+| Read for the review, in the plugins: `registerSSOProviderBodySchema` needs a top-level `issuer` that is a URL (`sso:1921`). `samlConfigSchema` has no `issuer` (`sso:1894-1917`). The stored `samlConfig.issuer` is `body.issuer` (`sso:3487`), and an update writes `body.issuer` when it is sent (`sso:2378`). `/sso/saml2/sp/slo/:providerId` answers 400 `SINGLE_LOGOUT_NOT_ENABLED` unless `saml.enableSingleLogout` is set (`sso:4294-4303`). The ACS skips the state cookie check (`sso:2664`). The assertion-id replay key is taken only when the root element is `Response` (`sso:2802-2810`). With `profile: "manage"` a SCIM write sets the user's email to whatever the directory sent and clears `emailVerified` (`scim:6933-6951`, called from the PATCH path at `scim:7327`). A password reset creates a credential account when the person has none (`better-auth/dist/utils/password.mjs:31-46`). An invitation is cancelled with status `canceled` and holds `inviterId` (`better-auth/dist/plugins/organization/adapter.mjs:568-578`) | read each. None run |
 | CI starts Keycloak 26.8.2 with `apps/web/e2e/keycloak/aios-realm.json` for job `browser`, and the browser tests' server is `http://localhost:8787` | read `.github/workflows/ci.yml:87-114`, the realm file |
 
 Not checked, and so a spike in the task named: anything through `createAuth`, its hooks, its rate limits or PostgreSQL (Tasks 1, 3, 5, 6), Keycloak as a SAML provider (Task 2), stored providers (Task 8), a browser's own WebAuthn (Task 7).
 
 ## Calls made in this plan
 
-The spec and the owner's decisions do not settle these. Each is open to the owner's correction. Each ends with what it costs if it is wrong. Numbers in brackets are the recommendations of `identity.md`, "What the plan must decide".
+The spec and the owner's decisions do not settle these, except calls 15 and 33, which propose exceptions to a settled decision and say so. Each is open to the owner's correction. Each ends with what it costs if it is wrong. Numbers in brackets are the recommendations of `identity.md`, "What the plan must decide". Calls 32 to 35, and every sentence marked "(review)", came from the review of 2026-12-02. Calls 5, 11, 14, 15, 16 and 26 wait on the four open decisions in "For the owner".
 
 **SAML**
 
-1. **SAML comes from the installed single sign-on plugin and its `samlify`.** No new runtime package. Cost: its SAML handling is ours to follow at every upgrade.
+1. **SAML comes from the installed single sign-on plugin and its `samlify`.** No new runtime package. `samlify` is held at `2.15.1` by an entry under `overrides` in `pnpm-workspace.yaml`, so the copy the plugin resolves is the copy the tests sign with (review). Cost: its SAML handling is ours to follow at every upgrade, and the override must move with the plugin.
 2. **A deploy-time SAML provider is three values, not a metadata file:** the provider's entity ID, its sign-in URL and its certificate, in `AUTH_SAML_PROVIDERS` beside `AUTH_OIDC_PROVIDERS` [1, in part]. The plugin checks nothing at start ("Checked for this plan"), and Node's own X.509 parser can check a certificate with no XML parser of ours. Cost: an administrator copies three values where another product takes one file.
 3. **A SAML provider must say `"trusted": true`,** or the server refuses to start [3]. SAML has no verified-email claim, so nothing else could vouch for an address. Cost: an organization cannot use a SAML provider it does not trust with its domains.
-4. **Fixed for every SAML provider:** the assertion must be signed, SHA-1 is refused, timestamps are required, the clock may differ by 5 minutes, a sign-in started at the identity provider is refused, single logout is off, our requests are unsigned and assertions are not encrypted [2]. Cost: a provider that can only do one of the refused things cannot be used, and a click on the provider's own tile ends at our sign-in page with an explanation.
+4. **Fixed for every SAML provider:** the assertion must be signed, SHA-1 is refused, timestamps are required, the clock may differ by 5 minutes, a sign-in started at the identity provider is refused, single logout is off, our requests are unsigned and assertions are not encrypted [2]. Task 1 has one test per setting that fails when the setting is removed (review). Cost: a provider that can only do one of the refused things cannot be used, and a click on the provider's own tile ends at our sign-in page with an explanation.
 5. **One join rule for both protocols.** The existing checks stay. For SAML the address is never "verified", so `trusted` is the voucher. One new case: a person with no account of any kind (made by the directory, or left so by a removed provider) may be linked by a trusted provider that owns the address's domain, as a password account already may. Cost: if such a provider is hostile, it reaches one more kind of account. It already reaches password accounts.
 6. **We are `<PUBLIC_URL>/saml/<id>` to the provider,** and the NameID is the account key [4]. The guide asks for a persistent NameID and the email as an attribute. Cost: with an email NameID a renamed person arrives as a stranger.
 7. **A refused SAML response ends at `/sign-in` with its code,** by the technique the `/oauth2/authorize` branch already uses [18]. Cost: none known.
@@ -66,12 +68,12 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 
 8. **The SCIM token is a deploy-time secret, `AUTH_SCIM_TOKENS`,** made by whoever deploys (`openssl rand -hex 32`), kept as a mounted file, never written to the database and never shown by the server [11]. Up to five may be listed, so rotation is: add the new one, switch the directory, remove the old one. Removing one and restarting revokes it. The plugin's stored tokens are left out because each must expire, and an expired token silently stops deactivations. Cost: an owner cannot make a token in the UI, and every rotation is a restart, which locks every personal space.
 9. **One directory, paired with one deploy-time provider by `AUTH_SCIM_PROVIDER`.** That provider must be trusted. Its `defaultRole` is the role a pushed person gets. Cost: a deployment with two directories provisions from one.
-10. **The token may read and write users and read groups. It may not write groups** [10]. Cost: a directory with group provisioning on logs a 403 per group.
-11. **A pushed person who already exists is taken over when their address is in the paired provider's domains.** They keep their role, and the directory then manages their name, email and lifecycle. Outside those domains the push answers 409. The research did not decide this. Without it SCIM would manage only people who join after it is switched on. Cost: whoever holds the token can deactivate any member on those domains, the owner included. They hold a deploy secret already.
-12. **Deactivation runs inside the plugin's transaction:** the ban, the grants, the team rows and the member row, with the plugin's own session delete. Keys are dropped in the callback and again after the commit. Audit rows are written after the commit [5, 6]. Cost: if the audit write fails, the directory is answered 500 though the person is already out, as `removeMember` does today.
-13. **`removeMember` is not rewritten.** The directory's path gets its own function, `endAccess`, and a test holds the two outcomes alike. Cost: two paths to keep alike, where one shared core would be one.
+10. **The token may read and write users and read groups. It may not write groups.** This departs from [10], which recommends the two user scopes only, so that every group call answers 403. `scim.groups.read` is added because a directory may list groups while it tests the connection, and an empty list is a quieter answer than 403. That reason is a guess: which directories do so was not run (Task 10 lists Entra's "Test Connection"). Cost: a directory with group provisioning on logs a 403 per group. If the guess is wrong, the scope gives a token holder nothing, because no group is ever stored (inferred: no token may write one).
+11. **A pushed person who already exists is taken over when their address is in the paired provider's domains.** They keep their role, and the directory then manages their name, email and lifecycle. Outside those domains the push answers 409. The research did not decide this. Without it SCIM would manage only people who join after it is switched on. Cost, corrected in the review: whoever holds the token can do more than deactivate. With `profile: "manage"` the plugin writes whatever email the directory sends ("Checked for this plan"). So a token holder can move the owner's email to an address they hold at the paired provider and sign in as the owner, or have a password reset mailed there, and a reset creates a password account for a person who had none. The token is a way in as any member on those domains, the owner included, not only a way to lock them out. What to do about it is decision O1 in "For the owner".
+12. **Deactivation runs inside the plugin's transaction:** the ban, the grants, the team rows and the member row, with the plugin's own session delete. Keys are dropped in the callback and again after the commit. Audit rows are written after the commit [5, 6]. Cost: if the audit write fails, the directory is answered 500 though the person is already out, as `removeMember` does today. And that `directory.removed` row is then never written: when the directory retries, the plugin does not call `reconcileUser` again for the same state (`p4-plan-deprovision.out`, "3. the same deactivation again": `"events": []`). The server's log line of the failure is the only record (review).
+13. **`removeMember` is not rewritten.** The directory's path gets its own function, `endAccess`, and a test holds the two outcomes alike. Both also cancel the pending invitations the person made, which `removeMember` does not do today (review, Task 5). Cost: two paths to keep alike, where one shared core would be one.
 14. **Reactivation lifts only a ban the directory set.** The person returns with the default role and no teams [7]. Cost: a short suspension in the directory costs the person their role and teams.
-15. **The only owner is deactivated like anyone, and gets `owner` back when the directory reactivates them.** Refusing would leave a dismissed owner signed in. Deactivating with no way back would leave the organization without an owner for good, because nobody else can make one (the test `an administrator cannot raise a member to owner, and an editor or member cannot change any role` in `membership.test.ts`). Cost: until the reactivation, nobody can change providers or act on administrators. **The owner may want to make this call himself:** see "For the owner".
+15. **The only owner is deactivated like anyone, and gets `owner` back when the directory reactivates them.** Refusing would leave a dismissed owner signed in. Deactivating with no way back would leave the organization without an owner for good, because nobody else can make one (the test `an administrator cannot raise a member to owner, and an editor or member cannot change any role` in `membership.test.ts`). The count of owners is taken after a lock on the organization row, so two owners deactivated at once cannot each see the other still there (review, Task 5). Giving `owner` back is a proposed exception to the settled SCIM decision, which says the default role. Cost: until the reactivation, nobody can change providers or act on administrators. **This call is the owner's:** see O1 in "For the owner".
 16. **Any SCIM write to a person locks their personal space** [9]. The plugin rewrites the email on every write and never says whether it changed. Cost: one extra unlock after a directory update.
 17. **SCIM requests are limited to 1000 per 10 seconds per address and path** [12]. Better Auth's default of 100 stopped the research's run. Cost: none known.
 18. **Both plugins are always registered,** so every database has the same tables, standalone included. A switch decides whether the paths answer. Cost: unused tables.
@@ -81,7 +83,7 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 19. **An owner adds SAML providers only.** OpenID Connect providers stay in the deployment, where the client secret is a mounted file. A stored one would keep its secret as plain text in the database and in every backup [15]. Cost: an organization with an OpenID Connect provider and no access to its deployment cannot add it.
 20. **A deploy-time provider wins, and the server refuses to start when a stored provider has the same id** [13]. Cost: a naming clash takes the site down until one is renamed.
 21. **The plugin's seven provider paths are closed over HTTP.** Our own owner-only routes call the plugin [14]. `providersLimit` is 0 for anyone but an owner, as a second layer. A third, the mutation guard, is added only if its spike passes. Cost: none known.
-22. **Removing a stored provider signs out everyone who signed in through it, except the owner who removed it, and ends their connections.** Cost: one click signs many people out. The page says so first.
+22. **Removing a stored provider signs out everyone who signed in through it, and ends their connections and their passkeys.** The owner who removes it keeps the one session the request came in on, and nothing else of theirs is touched but their other sessions. The sessions, grants and passkeys go first and the provider last, so a failure part way leaves a provider that can be removed again, never live sessions whose owners can no longer be found (review). Cost: one click signs many people out and costs them their passkeys. The page says so first. A removal that fails part way has already signed people out.
 
 **Passkeys**
 
@@ -98,13 +100,20 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 30. **The guide is `deploy/IDENTITY.md`,** beside `KUBERNETES.md`. `deploy/README.md` gets the table rows and a pointer.
 31. **The chart gets two optional Secrets,** `secrets.saml` (key `auth_saml_providers`) and `secrets.scim` (key `auth_scim_tokens`), and two `env` names, `AUTH_SCIM_PROVIDER` and `AUTH_PASSKEYS`.
 
+**From the review of 2026-12-02**
+
+32. **A provider may claim an invitation only for an address in its domains, or one it verified.** Today the invite branch tests no domain, and a trusted provider needs no verified address, so a trusted provider can claim any pending invitation at any address, with its role, which may be `admin`. That holds today for a trusted OpenID Connect provider, and would hold for every SAML provider. Task 1 closes it for both. It narrows the spec's sentence that a provider's users "still need an invitation": the invitation must also be at an address the provider owns or verified. Task 10 updates the spec. Cost: a person invited at an outside address cannot accept through a SAML provider. They accept with a password or through another provider.
+33. **A person an administrator removed stays out when the directory pushes them.** The push answers 201 and makes no `member` row (Task 4). This narrows the settled SCIM decision, "a person the directory pushes becomes a member at once", for that one case. The reason is that an administrator's removal is a deliberate act and the directory's push is a sync. Cost: the directory shows the person as provisioned though they cannot sign in, until an administrator restores them by hand, and no route restores them today (searched `apps/server/src` for `banned: false`: none, and `/admin/unban-user` is among the closed paths in `auth.ts`). It is in "For the owner" as a proposed exception.
+34. **A pushed person is matched to their sign-in by email.** [8] recommends a key both sides send: the NameID for SAML, the `oid` claim for Entra's OpenID Connect. This plan matches by email and then asks the plugin whether that person's directory row is active, because the `externalId` a directory sends is often neither of those (Entra fills it from `mailNickname` by default, as the research records). One guard: a person who already has an `account` from the paired provider under another NameID keeps `ACCOUNT_EXISTS` (Task 4). Cost: whoever controls an address at the paired provider signs in as the pushed person with that address. That is what `trusted` already grants on the provider's domains. With O1 it is how a token holder becomes the owner.
+35. **The audit log names what the directory and an owner changed, and holds no address.** `directory.linked` when an existing person is linked. `directory.changed` with the names of the changed fields. `provider.changed` with the changed field names and the SHA-256 fingerprints of the certificates. No audit row holds an address today ("Checked for this plan"), so none is added, hashed or plain: a hash of an address can be guessed. A fingerprint is public and is not the certificate. A refused SCIM token is one log line, never an audit row and never the token. Cost: the log says an email changed and not to what. The directory's own log has the addresses.
+
 ## Global Constraints
 
 - **Settled, not to be reopened:** Better Auth. Only an owner may add or change an identity provider. A person the directory pushes becomes a member at once, with the default role, whatever the provider's join rule says. Purge stays by hand, at an administrator's choice. A passphrase is the dependable unlock, and a passkey here is for sign-in only. Standalone has no sign-in screen. One organization, one replica. Sign-in is configurable at deploy time through `NAME` or `NAME_FILE`.
 - **A valid session alone never releases a key.** Nothing in this plan unlocks a personal space.
 - **The key is dropped** "on session revocation, ban, removal from the organization, and any password or email change" (spec). A directory's deactivation and a directory's email change are both on that list.
 - **Deprovisioning** "revokes sessions, OAuth grants" and disables the account. The person's "personal ciphertext is kept until an administrator explicitly purges it" (spec).
-- **Versions.** `@better-auth/scim` and `@better-auth/passkey` exactly `1.7.29`. `samlify` exactly `2.15.1`. `@simplewebauthn/browser` and `@levischuck/tiny-cbor` at the versions `pnpm-lock.yaml` resolves for the passkey package (13.3.0 and 0.2.13 in the scratch install).
+- **Versions.** `@better-auth/scim` and `@better-auth/passkey` exactly `1.7.29`. `samlify` exactly `2.15.1`, held by `overrides` in `pnpm-workspace.yaml`. `@simplewebauthn/browser` and `@levischuck/tiny-cbor` at the versions `pnpm-lock.yaml` resolves for the passkey package (13.3.0 and 0.2.13 in the scratch install).
 - **This plan adds no table of our own.** Every new table is Better Auth's, in schema `auth`, made by `authMigrationsFor` and checked by `EXPECTED`. So no row-level security policy and no grant of `aios_app` changes, and `catalogSuite` is untouched. A test per plugin shows `aios_app` cannot read the new tables.
 - **Nothing secret in a log, an audit row or an error message:** no SCIM token, no SAML response, no certificate, no passkey challenge or key.
 - **Never on the owner's Mac for this plan:** a container other than the test database `aios-test-pg`, `sudo`, opening `deploy/secrets/` or `deploy/.env`, touching the volumes `aios_*`.
@@ -143,14 +152,16 @@ Pull request 3, passkeys:             6 → 7
 Pull request 4, providers in the UI:  8 → 9 → 10
 ```
 
-They land in that order, each after the one before has merged. Each is useful by itself and carries its own settings and guide section. Pull request 2 needs Task 1's join rule. Pull request 3 touches nothing of 1 or 2 except one test of a deprovisioned person's passkey, so it can be built at any time and lands third. Pull request 4 needs Task 1's parser, and its page reads the settings of Tasks 3 and 6. Tasks 3 and 4 must never land without Task 5: a directory that can create people and cannot remove them is worse than none.
+They land in that order, each after the one before has merged. Each is useful by itself and carries its own settings and guide section. Pull request 2 needs Task 1's join rule. Pull request 3 is built after pull request 2 has merged: its test of a deprovisioned person's passkey needs `config.scim` (Task 6, Step 1). Pull request 4 needs Task 1's parser, and its page reads the settings of Tasks 3 and 6. Tasks 3 and 4 must never land without Task 5: a directory that can create people and cannot remove them is worse than none.
 
 ## File Structure
 
 ```
 packages/core/src/config/providers.ts     JoinRule, SamlProvider, parseSamlProvider(s)
 packages/core/src/config/config.ts        samlProviders, scim, passkeys
-packages/core/src/audit/audit.ts          seven new audit types
+packages/core/src/config/env.ts           ConfigError gains `fields`
+packages/core/src/audit/audit.ts          nine new audit types
+pnpm-workspace.yaml                       the samlify override
 apps/server/src/auth/sso-rules.ts         one join rule; the directory's people; stored providers
 apps/server/src/auth/scim.ts              the SCIM plugin's options and the route in front of it
 apps/server/src/auth/membership.ts        endAccess
@@ -164,8 +175,12 @@ apps/server/src/testing/soft-authenticator.ts   a passkey in software for tests
 apps/web/src/pages/SignIn.tsx             new codes, the passkey button
 apps/web/src/pages/Passkeys.tsx           a person's own passkeys
 apps/web/src/pages/Identity.tsx           the owner's page
-apps/web/e2e/keycloak/aios-realm.json     two SAML clients and two users
-apps/web/e2e/saml.spec.ts  passkey.spec.ts  identity.spec.ts
+apps/web/src/pages/Members.tsx            "Managed by the directory"
+apps/web/src/pages/Audit.tsx              labels and the data keys shown
+apps/server/src/http/routes/admin.ts      `directory` on each listed person
+apps/web/e2e/keycloak/aios-realm.json     two SAML clients and their users
+apps/web/e2e/keycloak/descriptor.ts       keycloakSaml, for Tasks 2 and 9
+apps/web/e2e/saml.spec.ts  directory.spec.ts  passkey.spec.ts  identity.spec.ts
 deploy/IDENTITY.md                        SAML, SCIM, passkeys, providers in the UI
 deploy/chart/                             secrets.saml, secrets.scim, two env names
 ```
@@ -176,7 +191,7 @@ deploy/chart/                             secrets.saml, secrets.scim, two env na
 
 **Files:**
 - Create: `apps/server/src/testing/mock-saml.ts`, `apps/server/src/auth/saml.test.ts`, `deploy/IDENTITY.md`
-- Modify: `packages/core/src/config/providers.ts`, `providers.test.ts`, `config.ts`, `config.test.ts`, `packages/core/src/index.ts`, `apps/server/src/auth/sso-rules.ts`, `apps/server/src/auth/auth.ts`, `apps/server/src/auth/sso.test.ts` (one test, below), `apps/server/package.json` and `pnpm-lock.yaml` (dev dependency `samlify` `2.15.1`), `apps/web/src/pages/SignIn.tsx`, `deploy/README.md`, `deploy/KUBERNETES.md`, `deploy/chart/values.yaml`, `values.schema.json`, `templates/_helpers.tpl`, `templates/deployment.yaml`, `check.mjs`, and every file that builds a `Config` literal, each of which gains `samlProviders: []` (`apps/server/src/testing/kit.ts`, `packages/core/src/testing/engines.ts`; the typecheck names any other)
+- Modify: `packages/core/src/config/env.ts`, `providers.ts`, `providers.test.ts`, `config.ts`, `config.test.ts`, `packages/core/src/index.ts`, `pnpm-workspace.yaml` (`samlify: 2.15.1` under `overrides`), `apps/server/src/auth/sso-rules.ts`, `apps/server/src/auth/auth.ts`, `apps/server/src/auth/sso.test.ts` (one test, below), `apps/server/package.json` and `pnpm-lock.yaml` (dev dependency `samlify` `2.15.1`), `apps/web/src/pages/SignIn.tsx`, `deploy/README.md`, `deploy/KUBERNETES.md`, `deploy/chart/values.yaml`, `values.schema.json`, `templates/_helpers.tpl`, `templates/deployment.yaml`, `check.mjs`, and every file that builds a `Config` literal, each of which gains `samlProviders: []` (`apps/server/src/testing/kit.ts`, `packages/core/src/testing/engines.ts`; the typecheck names any other)
 
 **Interfaces:**
 - Consumes: `OidcProvider`, `parseProviders`, `isSecureUrl`, `ConfigError`; `buildSso`, `publicProviders`, `SsoDeps` in `sso-rules.ts`; `signInMethod` and the `/oauth2/authorize` branch of the after-hook in `auth.ts`; `startMockIdp` in `testing/mock-idp.ts` as the model for a test provider.
@@ -185,11 +200,12 @@ deploy/chart/                             secrets.saml, secrets.scim, two env na
   export type JoinRule = { id: string; label: string; domains: string[]; join: "auto" | "invite"; defaultRole: "member" | "editor"; trusted: boolean };
   export type OidcProvider = JoinRule & { issuer: string; clientId: string; clientSecret: string }; // unchanged in shape
   export type SamlProvider = JoinRule & { trusted: true; entityId: string; ssoUrl: string; certificates: string[]; emailAttribute: string; nameAttribute: string };
-  /** One provider, as the deployment or an owner gives it. Throws ConfigError naming fields only. */
+  /** One provider, as the deployment or an owner gives it. Throws a ConfigError whose `fields` names each failing field, such as ["certificate"]. */
   export function parseSamlProvider(input: unknown, at?: string): SamlProvider;
   export function parseSamlProviders(json: string | undefined): SamlProvider[];
   ```
   `Config.samlProviders: SamlProvider[]`, also in `MigrationConfig`.
+- Produces, in `env.ts`: `export class ConfigError extends Error { constructor(message: string, readonly fields: string[] = []) }`. Today it is a bare `Error` (read, `env.ts:3-5`), so every existing `new ConfigError(message)` still compiles. Task 8 reads `fields[0]`.
 - Produces, in `sso-rules.ts`:
   ```ts
   export const samlEntityId = (publicUrl: string, id: string): string; // `${publicUrl}/saml/${id}`
@@ -203,15 +219,17 @@ deploy/chart/                             secrets.saml, secrets.scim, two env na
   export function startMockSaml(): MockSaml; // two key pairs made with `openssl req -x509` into a temporary folder
   /** Starts at /sign-in/sso as the page does (`errorCallbackURL: "/sign-in"`) and posts the provider's answer to our ACS. Returns the ACS response. */
   export function runSamlLogin(kit: Kit, saml: MockSaml, providerId: string, user: { nameId: string; attributes?: Record<string, string> },
-    opts?: { signedBy?: "other"; mutate?(xml: string): string; unsolicited?: boolean; replay?: boolean; expiredAgoMs?: number; callbackURL?: string; oauthQuery?: string }): Promise<Response>;
+    opts?: { signedBy?: "other"; sign?: "assertion" | "response-only"; algorithm?: "sha256" | "sha1"; omitConditionTimes?: boolean; mutate?(xml: string): string; unsolicited?: boolean; replay?: boolean; expiredAgoMs?: number; callbackURL?: string; oauthQuery?: string }): Promise<Response>;
+  // `sign` defaults to "assertion" and `algorithm` to "sha256". `mutate` runs on the XML after it is signed. `replay` sends the same signed answer a second time.
   ```
 - Setting `AUTH_SAML_PROVIDERS`: a JSON array. Each entry: `id`, `label` (default: the id), `domains`, `join`, `defaultRole` (default `member`), `trusted` (must be `true`), `entityId`, `ssoUrl`, `certificate` (one PEM text or an array of them), `emailAttribute` (default `email`), `nameAttribute` (default `displayName`).
 
 Decisions:
 - `parseSamlProvider` refuses: an `id` outside `/^[A-Za-z0-9_-]+$/`; `trusted` that is not `true`; an `ssoUrl` that fails `isSecureUrl`; an empty `entityId`; any certificate that `new X509Certificate(pem)` (`node:crypto`) cannot read. The message is `Invalid AUTH_SAML_PROVIDERS[<i>][<field>]`, built from paths only, as `parseProviders` does. Duplicate ids are refused. An id in both lists throws `Provider id "<id>" is in both AUTH_OIDC_PROVIDERS and AUTH_SAML_PROVIDERS`.
 - The "no sign-in method" check counts SAML providers.
-- `buildSso` gives the plugin both lists in `defaultSSO`, and `saml: { requireTimestamps: true, algorithms: { onDeprecated: "reject" } }`. `samlConfigOf` returns `issuer: samlEntityId(...)`, `entryPoint: p.ssoUrl`, `cert: p.certificates`, `idpMetadata: { entityID: p.entityId }`, `wantAssertionsSigned: true`, `callbackUrl: "/sign-in"`, `spMetadata: {}` and `mapping: { email: p.emailAttribute, name: p.nameAttribute }`. Nothing else is set, so identity-provider-started sign-in and single logout keep their off defaults.
-- `resolveUser` looks the provider up in one map of `JoinRule` built from both lists. For `protocol: "saml"`, `emailVerified` is false. An address that `z.email()` refuses gives `EMAIL_MISSING`, for both protocols. The link test becomes: the provider is trusted, the address is in its domains, the address is vouched for (SAML: always; OpenID Connect: verified, as today), and the person has a password account or no `account` row at all. Every other line of the rule is unchanged.
+- `buildSso` gives the plugin both lists in `defaultSSO`, and `saml: { requireTimestamps: true, algorithms: { onDeprecated: "reject" } }`. `samlConfigOf` returns `issuer: samlEntityId(...)`, `entryPoint: p.ssoUrl`, `cert: p.certificates`, `idpMetadata: { entityID: p.entityId }`, `wantAssertionsSigned: true`, `callbackUrl: "/sign-in"`, `spMetadata: {}` and `mapping: { email: p.emailAttribute, name: p.nameAttribute }`. Nothing else is set, so identity-provider-started sign-in and single logout keep their off defaults. Single logout's path, `/sso/saml2/sp/slo/<id>`, has a parameter, so `disabledPaths` cannot close it. It is closed by never setting `saml.enableSingleLogout`: the plugin then answers 400 `SINGLE_LOGOUT_NOT_ENABLED` (read, `sso:4294-4303`; the test below runs it).
+- `resolveUser` looks the provider up in one map of `JoinRule` built from both lists. For `protocol: "saml"`, `emailVerified` is false. An address that `z.email()` refuses gives `EMAIL_MISSING`, for both protocols. The link test becomes: the provider is trusted, the address is in its domains, the address is vouched for (SAML: always; OpenID Connect: verified, as today), and the person has a password account or no `account` row at all. One more line changes, for both protocols (call 32): in the branch for a person who is not yet a member, a provider whose `join` is `invite` is refused with `DOMAIN_NOT_ALLOWED` unless the address is in its domains or `emailVerified` is true. Every other line of the rule is unchanged.
+- `provisionUser` reads the same map of `JoinRule`. Today it reads the OpenID Connect map (read, `sso-rules.ts:196`), so a SAML auto-join sign-in would get a session and no `member` row.
 - `signInMethod`: a path that starts `/sso/saml2/sp/acs` gives `{ method: "sso", providerId }`, as `/sso/callback` does.
 - `publicProviders` lists the OpenID Connect providers, then the SAML ones.
 - The after-hook gains one branch for a path that starts `/sso/saml2/sp/acs`: a redirect to `<baseURL>/error?error=<code>` becomes a 302 to `<PUBLIC_URL>/sign-in?error=<code>`, with the same three lines the `/oauth2/authorize` branch uses to replace a `location`. The research did not run `errorCallbackURL`. If it already sends every refusal to `/sign-in`, the branch stays for a response that arrives with no usable RelayState.
@@ -226,7 +244,8 @@ Tests:
 - `saml.test.ts`, with one auto-join and one invite provider on `example.com`:
   - `an auto-join SAML provider signs a new person in as a member`: 302 to `/`, a session cookie, `orgRoleOf` `"member"`, an `account` row with `providerId` the provider's id and `accountId` the NameID, and a `sign-in` audit row with `data` `{ method: "sso", providerId }`.
   - `an invite-only SAML provider refuses an uninvited person and creates no account`: `location` ends `error=INVITATION_REQUIRED`, `countUsersWithEmail` 0.
-  - `an invited person joins with the invited role`.
+  - `an invited person joins with the invited role`: invited at an `example.com` address.
+  - `an invite-only SAML provider refuses an invited address outside its domains`: an invitation with role `admin` for `eve@elsewhere.test`, and a response with that address: `error=DOMAIN_NOT_ALLOWED`, `countUsersWithEmail` 0, the invitation still `pending`.
   - `an auto-join SAML provider refuses an address outside its domains`: `DOMAIN_NOT_ALLOWED`.
   - `a password account on the provider's domain is linked`: one user, two accounts.
   - `an account another provider made is not linked`: `ACCOUNT_EXISTS`.
@@ -240,16 +259,20 @@ Tests:
   - `the same response twice is refused the second time`: `error=invalid_saml_response`, one session only.
   - `a response nobody asked for is refused`: no session, and `location` is our sign-in page with `error=unsolicited_response`.
   - `a response made for one provider is refused at another's address`.
+  - Call 4's settings, each with no session and `location` our sign-in page: `a response signed on the Response only is refused` (`sign: "response-only"`). `a SHA-1 signature is refused` (`algorithm: "sha1"`). `an assertion with no Conditions times is refused` (`omitConditionTimes: true`). `a forged assertion beside the signed one is refused` (`mutate` adds a second, unsigned `Assertion` for `owner@example.com` before the signed one).
+  - `an XML comment inside the NameID does not shorten it`: signed with NameID `dora@example.com.elsewhere.test` and no email attribute, then `mutate` puts `<!---->` before `.elsewhere.test`. No session is made for `dora@example.com`, and no `account` row has `accountId` `dora@example.com`.
+  - `the same signed assertion sent twice is refused the second time`: `replay: true` on a sign-in whose root element is `Response`: the second answer makes no session. This is the assertion-id record. The test above it may pass on the request-id record alone ("Not verified").
+  - `single logout ends no session`: with dora signed in, `POST /api/auth/sso/saml2/sp/slo/<id>` answers 400, and her cookie still answers 200 at `/api/me`.
   - `an assertion that expired 15 minutes ago is refused, and one that expired 3 minutes ago is accepted`: `expiredAgoMs` sets the test provider's clock back (`vi.setSystemTime`, around the signing only) so the assertion's `NotOnOrAfter` is that far past. The first gets no session. The second signs in, inside the 5 minutes of call 4.
   - `an app's authorize request continues after a SAML sign-in`: as the spike settled.
   - `our metadata names us and asks for signed assertions`: GET the metadata address answers 200 with `entityID="http://localhost:8787/saml/<id>"` and `WantAssertionsSigned="true"`.
-- `sso.test.ts`: `two providers are offered` becomes `providers of both kinds are offered`: `publicProviders` gives the OpenID Connect ids, then the SAML ids.
+- `sso.test.ts`: `two providers are offered` becomes `providers of both kinds are offered`: `publicProviders` gives the OpenID Connect ids, then the SAML ids. New: `a trusted provider cannot claim an invitation at an unverified address outside its domains`: the trusted invite-only mock provider, an invitation for `eve@elsewhere.test`, `email_verified` false: `DOMAIN_NOT_ALLOWED`. With `email_verified` true the same person joins with the invited role.
 - `check.mjs`: `the SAML Secret reaches both containers`: with `secrets.saml=aios-saml`, both have `AUTH_SAML_PROVIDERS_FILE=/run/secrets/saml/auth_saml_providers` and mount `saml`.
 
 - [ ] **Step 1:** `git switch -c phase-4-identity-saml main`. Add `samlify`. Write `mock-saml.ts` and the tests. Run `@aios/core`, then `@aios/server`. Expected: fail, `parseSamlProviders` is not exported.
 - [ ] **Step 2:** Implement the configuration and the rule. Run both packages on both engines.
 - [ ] **Step 3:** Run the spike, apply its outcome, record it.
-- [ ] **Step 4:** Remove one behaviour at a time (the `EMAIL_MISSING` check, `wantAssertionsSigned`, the no-account link, the ACS branch of the after-hook) and see the matching test fail. Put each back.
+- [ ] **Step 4:** Remove one behaviour at a time (the `EMAIL_MISSING` check, `wantAssertionsSigned`, `requireTimestamps`, `onDeprecated: "reject"`, the no-account link, the domain test of the invite branch, the map in `provisionUser`, the ACS branch of the after-hook, and `enableSingleLogout: true` set once) and see the matching test fail. The forged-assertion and comment tests pin `samlify` and have nothing of ours to remove. Put each back.
 - [ ] **Step 5:** The chart, the guide and the README. `KUBECONFIG=/dev/null node deploy/chart/check.mjs` prints `chart ok`. Whole suite, typecheck, lint. Commit: "Sign in through SAML providers set at deploy time".
 
 ### Task 2: SAML through Keycloak in the browser tests
@@ -296,7 +319,7 @@ Tests (`saml.spec.ts`):
     ```ts
     export const SCIM_CONNECTION = "directory"; // never change it: every provisioned row is scoped by it
     /** What one SCIM request leaves for after its commit. */
-    export type ScimStore = { events: Parameters<AuditSink>[0][]; users: Set<string> };
+    export type ScimStore = { events: Parameters<AuditSink>[0][]; users: Set<string>; linked: Set<string>; before: Map<string, { email: string; name: string }> };
     /** The current SCIM request's store, or undefined outside one. */
     export function scimStore(): ScimStore | undefined;
     export function buildScim(deps: SsoDeps & { keyBus: KeyBus }): BetterAuthPlugin;
@@ -308,8 +331,8 @@ Decisions:
 - A token is at least 32 characters with no whitespace, and no two are equal. `AUTH_SCIM_PROVIDER` must name a provider in either deploy-time list whose `trusted` is true. Any failure throws `ConfigError("Missing or invalid: AUTH_SCIM_TOKENS")` or the same for `AUTH_SCIM_PROVIDER`: a name, never a value.
 - The plugin is always in `createAuth`'s list (call 18). With `config.scim`: one connection, `SCIM_CONNECTION`, with credentials `t1`, `t2`, ... in order, each `scopes: ["scim.users.read", "scim.users.write", "scim.groups.read"]`. Without it: `connections: []` and `authentication: { verifyBearerToken: () => null }`.
 - `app.ts` mounts `app.all("/api/auth/scim/v2/*", ...)` before `/api/auth/*`. Without `config.scim` it answers 404 `NOT_FOUND` and never calls Better Auth, so the discovery paths are closed too. With it, it calls `scimHandler`.
-- `scimHandler` uses one module-level `AsyncLocalStorage<ScimStore>`. After `auth.handler` returns it calls `keyBus.dropUser` for every id in `users`, whatever the status. When `response.ok`, it awaits `audit` for each event in order. An audit failure is thrown, not swallowed (call 12).
-- `rateLimit.customRules` gains `"/scim/v2/*": { window: 10, max: 1000 }`.
+- `scimHandler` uses one module-level `AsyncLocalStorage<ScimStore>`. After `auth.handler` returns it calls `keyBus.dropUser` for every id in `users`, whatever the status. When `response.ok`, it awaits `audit` for each event in order. An audit failure is thrown, not swallowed (call 12). On a 401 it logs `scim: a request was refused for its token`, and nothing of the request (call 35).
+- `rateLimit.customRules` gains `"/scim/v2/**": { window: 10, max: 1000 }`. Two stars: one star stops at a `/` and would leave `/scim/v2/Users/<id>` on the default of 100 ("Checked for this plan", ran it).
 - This task wires no `identity` callbacks. Tasks 4 and 5 add them. Pull request 2 lands all three or none.
 - `compose.yaml` passes `AUTH_SCIM_PROVIDER: ${AUTH_SCIM_PROVIDER:-}`, as it passes `AUTH_DESKTOP_SIGN_IN`. The token is a secret file, added as the README's three steps say, to `migrate` and to `app`: the migration applies the same configuration rules (read in `config.ts`, `loadMigrationConfig`), so a provider id without its tokens stops it. The chart: `secrets.scim` with key `auth_scim_tokens`, passed as `AUTH_SCIM_TOKENS_FILE` to both containers, and `AUTH_SCIM_PROVIDER` among the `env` names. `deploy/KUBERNETES.md` gets the Secret's row and the new name in its list of accepted `env` names.
 - `deploy/IDENTITY.md`, "SCIM", first part: the address `<PUBLIC_URL>/api/auth/scim/v2`; making a token with `openssl rand -hex 32`; rotation and revocation as call 8, and that each is a restart which locks every personal space; that the token never reaches the database (read in this task's code).
@@ -324,46 +347,53 @@ Tests:
   - `the token cannot write groups and can list them`: `POST /Groups` 403, `GET /Groups` 200.
   - `discovery answers without a token`: `/ServiceProviderConfig` 200.
   - `150 creates in a row from one address are not rate limited`: no status is 429.
+  - `150 reads of one person from one address are not rate limited`: 150 `GET /Users/<id>`: no status is 429.
   - `no token reaches the log`: `kit.log.text()` holds neither token.
+  - `a refused token is logged without the token`: after the wrong-token request the log holds `refused for its token` and not the wrong token.
   - `with SCIM off every SCIM path answers 404`: a kit with no `config.scim`: `GET /Users`, `POST /Users` and `GET /ServiceProviderConfig` each 404.
 - `scim.test.ts`, with `forEachEngine` as `provider.test.ts` does: `the auth migrations run on a database that already holds phase 3 data`: migrate with plugin `scim` filtered out, create a user, `migrateAll`: resolves, the seven tables `scimConnectionBinding`, `scimIdentityTombstone`, `scimSubject`, `scimUser`, `scimProjectionGrant`, `scimGroup`, `scimGroupMember` exist, the user is still there. `aios_app cannot read SCIM rows`: `select * from auth."scimUser"` through `withUser` rejects with `permission denied`.
 - `check.mjs`: `the SCIM Secret reaches both containers`; `AUTH_SCIM_PROVIDER is an accepted env name`.
 
 - [ ] **Step 1:** `git switch -c phase-4-identity-scim main`. Add the package. Write the tests. Run. Expected: fail, `Config` has no `scim`.
 - [ ] **Step 2:** Implement. Run both packages on both engines. If `a create through the app makes a user` fails because something before the plugin reads the bearer token (the session gate calls `getSession` with every header), stop and report what answered.
-- [ ] **Step 3:** Remove the rate rule once and see the 150-create test fail. Remove the 404 branch once and see the discovery path answer. Put each back.
+- [ ] **Step 3:** Remove the rate rule once and see both 150-request tests fail. Write it with one star once and see only the per-person test fail. Remove the 404 branch once and see the discovery path answer. Put each back.
 - [ ] **Step 4:** Compose (`docker compose --env-file /dev/null -f deploy/compose.yaml config` with `PUBLIC_URL=https://localhost:8443` renders), chart, guide. Whole suite, typecheck, lint. Commit: "Add the SCIM endpoint behind deploy-time tokens".
 
 ### Task 4: A pushed person is a member, and can sign in
 
 **Files:**
-- Modify: `apps/server/src/auth/scim.ts`, `scim.test.ts`, `apps/server/src/auth/sso-rules.ts`, `packages/core/src/audit/audit.ts`, `apps/web/src/pages/Audit.tsx`, `deploy/IDENTITY.md`
+- Create: `apps/web/e2e/directory.spec.ts`
+- Modify: `apps/server/src/auth/scim.ts`, `scim.test.ts`, `apps/server/src/auth/sso-rules.ts`, `apps/server/src/http/routes/admin.ts`, `packages/core/src/audit/audit.ts`, `apps/web/src/pages/Audit.tsx`, `apps/web/src/pages/Members.tsx`, `apps/web/e2e/global-setup.ts`, `deploy/IDENTITY.md`
 
 **Interfaces:**
 - Consumes: `buildScim`, `scimStore`, `SCIM_CONNECTION` (Task 3); `Config.scim`; the one map of `JoinRule` and the link test in `resolveUser` (Task 1); `runSamlLogin` (Task 1) and `runSsoLogin` (`testing/mock-idp.ts`); `acquireActiveSCIMUserLink(reference: { connectionId: string; externalId: string }, context: { database }): Promise<{ scimUserId: string; userId: string } | null>` from `@better-auth/scim`.
 - Produces:
-  - Audit type `directory.added`, with `subjectId` the user and `data` `{ role, by: "directory" }`. Label in `Audit.tsx`: "Added by the directory".
+  - Audit types `directory.added` and `directory.linked`, each with `subjectId` the user and `data` `{ role, by: "directory" }`. Labels in `Audit.tsx`, `LABELS`: "Added by the directory", "Linked to the directory". `FIELDS` gains `["by", "by"]`: without it the page shows the role and not who acted (read, `Audit.tsx:36-49`).
+  - `GET /api/admin/members`: each member and each removed person gains `directory: boolean`, true when the person has a `scimUser` row for `SCIM_CONNECTION`.
   - `export const DIRECTORY_BAN = "Deactivated by the identity provider"` and `DIRECTORY_BAN_LAST_OWNER = "Deactivated by the identity provider while the only owner"`, in `scim.ts`. Task 5 sets them. This task only reads them.
 
 Decisions:
-- `identity.resolveUser`: take `resource.primaryEmail`, lower-cased. If a user holds it and its domain is in the paired provider's `domains`, return `{ action: "link", userId, profile: "manage" }`. Otherwise `{ action: "create" }`, which the plugin answers with 409 when the address is taken.
-- `identity.reconcileUser`, when `state.active`: read the `user` and `member` rows with the supplied `database`, and use no other adapter. If the user is banned for a reason that is neither of the two constants, do nothing: an administrator's removal stands. If there is no `member` row, create one with `database.create` (`organizationId` of the one organization, `role` the paired provider's `defaultRole`, `createdAt` now) and push a `directory.added` event to `scimStore()`. The inactive branch is Task 5's.
-- `resolveUser` in `sso-rules.ts`, only for the provider that `config.scim.providerId` names, after the person and the ban check: read the person's `scimUser` row for `SCIM_CONNECTION` with `database`. With no row, nothing changes: someone the directory has not pushed yet follows the join rule. With a row, call `acquireActiveSCIMUserLink` with the row's `externalId`. Unless it returns this same user, reject `ACCOUNT_DISABLED`. When it does, the link is allowed whatever the domain or the accounts the person has. The plugin's function also serializes the sign-in against a concurrent deactivation (its own description, read in `scim/dist/index.d.mts:377-386`; not run under load).
-- `deploy/IDENTITY.md`, "SCIM", second part: a pushed person is a member at once with the paired provider's default role, whatever its join rule says (owner decision); who is linked and who gets 409; that the directory must send an `externalId`; that the directory can take over and deactivate any member on the provider's domains.
+- `identity.resolveUser`: take `resource.primaryEmail`, lower-cased. If a user holds it and its domain is in the paired provider's `domains`, add the id to `scimStore().linked` and return `{ action: "link", userId, profile: "manage" }`. Otherwise `{ action: "create" }`, which the plugin answers with 409 when the address is taken.
+- `identity.reconcileUser`, when `state.active`: read the `user` and `member` rows with the supplied `database`, and use no other adapter. If the user is banned for a reason that is neither of the two constants, do nothing: an administrator's removal stands. If there is no `member` row, create one with `database.create` (`organizationId` of the one organization, `role` the paired provider's `defaultRole`, `createdAt` now) and push a `directory.added` event to `scimStore()`. If there is a `member` row and the id is in `scimStore().linked`, push `directory.linked` with the role they hold. If `scimStore()` is undefined, throw: a callback outside our route must fail closed, not write unaudited. The administrator's-removal line is call 33, a proposed exception. The inactive branch is Task 5's.
+- `resolveUser` in `sso-rules.ts`, only for the provider that `config.scim.providerId` names, after the person and the ban check: read the person's `scimUser` row for `SCIM_CONNECTION` with `database`. With no row, nothing changes: someone the directory has not pushed yet follows the join rule. With a row, call `acquireActiveSCIMUserLink` with the row's `externalId`. Unless it returns this same user, reject `ACCOUNT_DISABLED`. When it does, the link is allowed whatever the domain or the accounts the person has, with one guard (call 34): a person who already has an `account` row from this provider under another `accountId` is refused `ACCOUNT_EXISTS`. The plugin's function also serializes the sign-in against a concurrent deactivation (its own description, read in `scim/dist/index.d.mts:377-386`; not run under load).
+- `deploy/IDENTITY.md`, "SCIM", second part: a pushed person is a member at once with the paired provider's default role, whatever its join rule says (owner decision); who is linked and who gets 409; that the directory must send an `externalId`; that the directory can take over any member on the provider's domains, and what call 11's cost says a token holder can then do; what "Managed by the directory" on the Members page means: the directory has pushed this person, so it sets their name and email and can end their access.
+- `Members.tsx` shows "Managed by the directory" beside each person whose `directory` is true. `global-setup.ts`, when `E2E_OIDC_ISSUER` is set, adds `AUTH_SCIM_PROVIDER: "kc-saml"` and `AUTH_SCIM_TOKENS` with one fixed 64-character test value that the spec file exports. This label holds under either answer to O3. If O3 is answered "refuse", `saml.spec.ts` must push `dora` and `erin` in its setup, which follows from that answer and is not built here.
 
 Tests (`scim.test.ts`, paired provider `idp` with `defaultRole: "editor"`, `join: "invite"`, domains `["example.com"]`):
 - `a pushed person is a member at once with the default role, whatever the join rule`: `POST /Users` for `dora@example.com` answers 201; `orgRoleOf` is `"editor"`; she is in `GET /api/admin/members`; one `directory.added` row with `data` `{ role: "editor", by: "directory" }`.
 - `a pushed person signs in through the paired SAML provider`: `runSamlLogin` with a NameID that is not her `externalId`: 302 to `/`, a session, `countUsersWithEmail` 1, one `account` row.
 - `a pushed person signs in through a paired OpenID Connect provider`: the same with `runSsoLogin` and an unverified email, in a second kit whose paired provider is the mock OpenID Connect one, trusted.
 - `someone the directory has not pushed follows the join rule`: `INVITATION_REQUIRED`.
-- `an existing member on the provider's domains is linked and keeps their role`: push the kit's `admin` (on `example.com`): 201, `countUsersWithEmail` 1, role still `admin`, no `directory.added` row.
+- `an existing member on the provider's domains is linked and keeps their role`: push the kit's `admin` (on `example.com`): 201, `countUsersWithEmail` 1, role still `admin`, no `directory.added` row, one `directory.linked` row with `data` `{ role: "admin", by: "directory" }`. `GET /api/admin/members` gives `directory: true` for them, and `false` for a member nobody pushed.
 - `an existing person outside the domains is not linked`: 409 with `scimType` `uniqueness`.
 - `a member an administrator removed stays removed when the directory pushes them`: after `removeMember`, a push answers 201, the user is still banned and has no `member` row.
 - `the directory's name for a linked person replaces ours`: after the link, `user.name` is the pushed `displayName`.
+- `a pushed person who has this provider's account under another NameID is not linked`: dora signs in once with NameID `n1`, then with NameID `n2`: `ACCOUNT_EXISTS`, one `account` row.
+- `directory.spec.ts`, skipped without `E2E_OIDC_ISSUER`, CI only: `a pushed person is marked as managed by the directory`: the test posts `gina@saml.example.com` to `/api/auth/scim/v2/Users` with the test token, the administrator opens Members, gina's row shows "Managed by the directory" and the administrator's own row does not.
 
 - [ ] **Step 1:** Write the tests. Run. Expected: fail, the pushed person has no `member` row.
 - [ ] **Step 2:** Implement. Run on both engines.
-- [ ] **Step 3:** Remove the domain test in `identity.resolveUser` once and see `an existing person outside the domains is not linked` fail. Remove the `acquireActiveSCIMUserLink` call once and see the paired sign-in tests fail. Put each back.
+- [ ] **Step 3:** Remove the domain test in `identity.resolveUser` once and see `an existing person outside the domains is not linked` fail. Remove the `acquireActiveSCIMUserLink` call once and see the paired sign-in tests fail. Remove the other-NameID guard once and see its test fail. Put each back. The browser test counts when a CI run shows it, with the run id recorded.
 - [ ] **Step 4:** Guide. Whole suite, typecheck, lint. Commit: "Make a pushed person a member and let them sign in".
 
 ### Task 5: Deprovisioning
@@ -384,33 +414,38 @@ The centre of this plan, and the skeleton's line: a user deactivated in the iden
    */
   export async function endAccess(adapter: DBTransactionAdapter, userId: string, banReason: string): Promise<{ role: string | null; connections: number }>;
   ```
-  Audit type `directory.removed`, `subjectId` the user, `data` `{ role, connections, by: "directory" }` and `lastOwner: true` when it was the only owner. Label: "Removed by the directory".
+  Audit type `directory.removed`, `subjectId` the user, `data` `{ role, connections, by: "directory" }` and `lastOwner: true` when it was the only owner. Label: "Removed by the directory". Audit type `directory.changed`, `subjectId` the user, `data` `{ fields, by: "directory" }`, where `fields` is `"email"`, `"name"` or `"email,name"`. Label: "Changed by the directory". `FIELDS` in `Audit.tsx` gains `["connections", "apps"]`, `["lastOwner", "only owner"]` and `["fields", "changed"]`.
 
 Decisions:
-- `endAccess`, in this order: update the `user` row (`banned: true`, `banReason`, `banExpires: null`), `deleteGrants(adapter, [{ field: "userId", value: userId }])`, delete the `teamMember` rows, delete the `member` row. It returns the role the row held and the count `deleteGrants` gave. It reads and writes through `adapter` alone.
-- `identity.reconcileUser`, when `state.active` is false: if the user is already banned, return. Otherwise find whether they are the only owner (the `member` rows whose role holds `owner`, as `removeMember` counts them). Call `endAccess` with `DIRECTORY_BAN_LAST_OWNER` or `DIRECTORY_BAN`. Add the user to `scimStore().users`, push the `directory.removed` event, and call `keyBus.dropUser(userId)` last. The plugin then deletes the sessions in the same transaction, and each delete drops that session's key after the commit through the existing `session.delete.after` hook.
+- `endAccess`, in this order: update the `user` row (`banned: true`, `banReason`, `banExpires: null`), `deleteGrants(adapter, [{ field: "userId", value: userId }])`, delete the `teamMember` rows, set every `invitation` row whose `inviterId` is the person and whose status is `pending` to `canceled`, delete the `member` row. It returns the role the row held and the count `deleteGrants` gave. It reads and writes through `adapter` alone.
+- `removeMember` gains the same invitation line. Today a removed administrator's pending invitations stay usable, because accepting one reads nothing about the inviter ("Checked for this plan").
+- `identity.reconcileUser` throws when `scimStore()` is undefined, in both branches, before it writes anything. The plugin's transaction then rolls back.
+- `identity.reconcileUser`, when `state.active` is false: if the user is already banned, return. Otherwise lock the organization row, then find whether they are the only owner (the `member` rows whose role holds `owner`, as `removeMember` counts them). The lock is an update of the `organization` row through `database` that sets `name` to the value it has. On PostgreSQL a second deactivation then waits for the first to commit and counts after it (inferred from PostgreSQL's row locks under read committed; not run, and the parallel test below settles it). Without it, two owners deactivated at once each count two, and neither is marked. Call `endAccess` with `DIRECTORY_BAN_LAST_OWNER` or `DIRECTORY_BAN`. Add the user to `scimStore().users`, push the `directory.removed` event, and call `keyBus.dropUser(userId)` last. The plugin then deletes the sessions in the same transaction, and each delete drops that session's key after the commit through the existing `session.delete.after` hook.
 - When it was the only owner, the event carries `lastOwner: true`, and `scimHandler` logs after the commit: `scim: the directory deactivated the only owner. The organization has no owner until the directory reactivates that person.`
 - Reactivation, in the active branch from Task 4: a ban whose reason is one of the two constants is lifted (`banned: false`, `banReason: null`). The new `member` row's role is `owner` when the reason was `DIRECTORY_BAN_LAST_OWNER`, else the default role. Teams are not restored.
 - `auth.ts`, `databaseHooks.user.update.after`: `scimStore()?.users.add(user.id)`. So any SCIM write to a person drops their keys after the commit (call 16). Outside a SCIM request it does nothing.
+- `directory.changed` (call 35): the active branch of `reconcileUser` puts the `user` row's email and name, read with `database`, into `scimStore().before`, once per person. After the commit, `scimHandler` reads each such person again. When the request made no `directory.added`, `directory.linked` or `directory.removed` event for them and the email or name differs, it pushes `directory.changed` with the changed names. **Spike first:** whether the row `reconcileUser` reads is the row before the plugin's write. Not read and not run. If it is already the new row, `fields` is left out and the row is written for every such SCIM write. Record which.
 - **Spike first:** the first test below is the research's unrun spike, the removal through `createAuth` with the connector's tables on both engines. If on PostgreSQL the ban or the deletes are not rolled back with the plugin's transaction, stop and report: the design rests on one transaction.
 - `deploy/IDENTITY.md`, "SCIM", third part, each line naming its test: what one deactivation ends; that Entra sends `active` false for an unassigned, deleted or blocked user (inferred from Microsoft's page, as the research records); reactivation and what it does not restore; the only owner; that a directory update locks the person's space; that the person's personal notes stay until an administrator purges them by hand, in Members, under "Removed".
 
 Tests (`deprovision.test.ts`; `alice` is a `newMember` with a password whom a push has linked, an `editor` in team `red`, signed in, unlocked, with one app connected through `connect` of `testing/oauth.ts`):
-- `one request ends everything`: `PATCH /Users/<id>` with Entra's body `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Replace","path":"active","value":"False"}]}` answers 200. Then, with nothing in between: `GET /api/me` with her old cookie is 401; `kit.deps.unlock.has` for her session is false and `kit.keyBus.droppedUsers` holds her id; her refresh token at `/api/auth/oauth2/token` is refused with `invalid_grant`; a call to `/mcp` with her unexpired access token is refused, as `a removed member's unexpired token stops on the next call` in `connector/mount.test.ts` asserts for a removal; the user is banned with `banReason` `DIRECTORY_BAN`; she has no `member` and no `teamMember` row; a password sign-in answers `BANNED_USER`; one `directory.removed` row with `data` `{ role: "editor", connections: 1, by: "directory" }`; she is under `removed` in `GET /api/admin/members`; her `app.user_keys` row and her personal notes' rows are still there.
+- `one request ends everything`: `PATCH /Users/<id>` with Entra's body `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Replace","path":"active","value":"False"}]}` answers 200. Then, with nothing in between: `GET /api/me` with her old cookie is 401; `kit.deps.unlock.has` for her session is false and `kit.keyBus.droppedUsers` holds her id; her refresh token at `/api/auth/oauth2/token` is refused with `invalid_grant`; a call to `/mcp` with her unexpired access token is refused, as `a removed member's unexpired token stops on the next call` in `connector/mount.test.ts` asserts for a removal; the user is banned with `banReason` `DIRECTORY_BAN`; she has no `member` and no `teamMember` row; a password sign-in answers `BANNED_USER`; one `directory.removed` row with `data` `{ role: "editor", connections: 1, by: "directory" }`; she is under `removed` in `GET /api/admin/members`; a pending `invitation` row made with the adapter, whose `inviterId` is hers, has status `canceled`; her `app.user_keys` row and her personal notes' rows are still there.
 - `Okta's body does the same`: `{"op":"replace","value":{"active":false}}`.
 - `a PUT with active false does the same`. `a DELETE does the same`: 204.
-- `a deactivation that fails changes nothing`: with `kit.keyBus.dropUser` made to throw once, the PATCH answers 500; she is not banned, is still a member of team `red`, her cookie still works, her refresh token still works, `scimUser.active` is true, and there is no `directory.removed` row. The same PATCH again answers 200 and ends everything.
+- `a deactivation that fails changes nothing`: with `kit.keyBus.dropUser` made to throw once, the PATCH answers 500; she is not banned, is still a member of team `red`, her cookie still works, her refresh token still works, `scimUser.active` is true, and there is no `directory.removed` row. The same PATCH again answers 200 and ends everything. Do not assert `unlock.has` is true after the failed request: `scimHandler` drops the keys of every touched person whatever the status (Task 3), so her unlocked key is gone though nothing else changed. Assert it is false.
 - `the same deactivation twice writes one audit row`.
-- `a removed member and a deprovisioned one are left alike`: for one of each, the tuple (banned, sessions, member rows, team rows, live refresh tokens, key held) is equal.
+- `a removed member and a deprovisioned one are left alike`: for one of each, the tuple (banned, sessions, member rows, team rows, live refresh tokens, pending invitations they made, key held) is equal.
 - `reactivation brings the person back with the default role and no teams`: `active` true: not banned, role the default, `teamIdsOf` empty, her old cookie still 401, one `directory.added` row.
 - `reactivation does not undo an administrator's removal`: banned by `removeMember`, then `active` true: still banned, no `member` row.
 - `the only owner loses access and comes back as owner`: the kit's one owner, linked by a push, is deactivated: 200, banned with `DIRECTORY_BAN_LAST_OWNER`, no `member` row, the audit row has `lastOwner: true`, the log holds `The organization has no owner`. Reactivated: `orgRoleOf` is `"owner"`.
 - `one of two owners comes back with the default role`.
-- `a directory email change locks the person's space`: unlocked, then a PATCH replacing `emails`: `user.email` is the new address, `unlock.has` is false, her cookie still works.
+- `two owners deactivated at once leave one marked as the last`: PostgreSQL only. Two owners, both linked, two PATCHes sent together with `Promise.all`: both answer 200, exactly one `banReason` is `DIRECTORY_BAN_LAST_OWNER`, and reactivating that person gives `orgRoleOf` `"owner"`.
+- `a callback outside a SCIM request is refused`: `POST /api/auth/scim/v2/Users` with a valid token, sent to `kit.deps.auth.handler` directly and not through `scimHandler`, answers 500, and `countUsersWithEmail` is 0.
+- `a directory email change locks the person's space`: unlocked, then a PATCH replacing `emails`: `user.email` is the new address, `unlock.has` is false, her cookie still works, and there is one `directory.changed` row with `data` `{ fields: "email", by: "directory" }` (or as the spike settled) whose JSON holds neither address. `a write that changes nothing writes no directory.changed row`: the same PUT twice: one row at most.
 
 - [ ] **Step 1:** Write `one request ends everything` and `a deactivation that fails changes nothing`. Run on both engines. Expected: fail, she is still a member. Implement `endAccess` and the inactive branch until both pass on both engines. Record the spike.
 - [ ] **Step 2:** Write the rest of the tests and the reactivation and owner branches. Run.
-- [ ] **Step 3:** Remove one behaviour at a time and see its test fail: `deleteGrants` in `endAccess`, the `keyBus.dropUser` call, the `user.update.after` line, the owner constant on reactivation. Put each back.
+- [ ] **Step 3:** Remove one behaviour at a time and see its test fail: `deleteGrants` in `endAccess`, the invitation line in `endAccess` and in `removeMember`, the `keyBus.dropUser` call, the `user.update.after` line, the owner constant on reactivation, the organization lock (on PostgreSQL), the throw for a missing store. Put each back.
 - [ ] **Step 4:** Guide. Whole suite, typecheck, lint. Commit: "End a person's access in the one request that deactivates them". Open pull request 2.
 
 ### Task 6: Passkey sign-in on the server
@@ -432,14 +467,14 @@ Tests (`deprovision.test.ts`; `alice` is a `newMember` with a password whom a pu
     ```
   - `softAuthenticator(rpId: string): { register(challenge: string, origin: string): object; assert(challenge: string, origin: string, opts?: { userVerified?: boolean }): object }` in `testing/soft-authenticator.ts`.
   - `GET /api/sign-in-options` gains `passkey: boolean`.
-  - Audit types `passkey.added` (actor the person) and `passkey.removed` (`data` `{ by: "self" | "password" | "reset", count }`). Labels: "Added a passkey", "Removed a passkey".
+  - Audit types `passkey.added` (actor the person) and `passkey.removed` (`data` `{ by: "self" | "password" | "reset", passkeys: number }`). Labels: "Added a passkey", "Removed a passkey". The key is `passkeys`, not `count`, because `Audit.tsx` labels `count` "files" (read, `Audit.tsx:47`). `FIELDS` gains `["passkeys", "passkeys"]`. `["by", "by"]` is there from Task 4.
 
 Decisions:
 - The plugin is always in the list (call 18). With `config.passkeys` false, `disabledPaths` gains all of `PASSKEY_PATHS`.
 - `passkeyOptions` returns `rpName: "AIOS"`, `origin: new URL(config.publicUrl).origin`, `authenticatorSelection: { residentKey: "required", userVerification: "required" }`. No `rpID`, so it is `PUBLIC_URL`'s host. No attestation.
 - `session.freshAge: 600` (call 25).
 - `signInMethod`: `/passkey/verify-authentication` gives `{ method: "passkey" }`.
-- The after-hook audits `passkey.added` on a successful `/passkey/verify-registration` and `passkey.removed` with `{ by: "self", count: 1 }` on a successful `/passkey/delete-passkey`.
+- The after-hook audits `passkey.added` on a successful `/passkey/verify-registration` and `passkey.removed` with `{ by: "self", passkeys: 1 }` on a successful `/passkey/delete-passkey`.
 - `removePasskeys` is called beside every `endConnections(..., "password", ...)` and `(..., "reset", ...)` call: in `onPasswordReset`, in the `/change-password` branch, and in `adminResetPassword`. Removal and deprovisioning do not delete passkeys: the ban already refuses them, and a reactivated person keeps theirs.
 - No `rateLimit.customRules` entry and no `WRONG_PASSWORD` entry (call 27). Add one comment line at `WRONG_PASSWORD` saying the passkey paths check no password.
 - A person held for a password change who signs in with a passkey gets a session and is still held by `sessionGate`, which is unchanged.
@@ -457,8 +492,8 @@ Tests (`passkeys.test.ts`, kit with `config.passkeys: true`; `RP` is `localhost`
 - `a banned person's passkey is refused`: after `removeMember`, `BANNED_USER`.
 - `a deprovisioned person's passkey is refused, and works again after reactivation`: with `config.scim` set, a SCIM deactivation then `BANNED_USER`, and after `active` true a session.
 - `a held person who signs in with a passkey is still held`: with `mustChangePassword` set on the row, the sign-in is 200 and `GET /api/notes` is 403 `PASSWORD_CHANGE_REQUIRED`.
-- `changing the password removes the passkeys`, `a reset by mail removes them`, `an administrator's reset removes them`: afterwards no `passkey` row for the person and one `passkey.removed` row with `data` `{ by: "password", count: 1 }` (or `"reset"`).
-- `a person removes their own passkey and cannot remove another's`: 200 and a `passkey.removed` row with `data` `{ by: "self", count: 1 }`; the other's id is refused and its row stays.
+- `changing the password removes the passkeys`, `a reset by mail removes them`, `an administrator's reset removes them`: afterwards no `passkey` row for the person and one `passkey.removed` row with `data` `{ by: "password", passkeys: 1 }` (or `"reset"`).
+- `a person removes their own passkey and cannot remove another's`: 200 and a `passkey.removed` row with `data` `{ by: "self", passkeys: 1 }`; the other's id is refused and its row stays.
 - `a passkey sign-in continues an app's authorize request`: as the spike settled.
 - `the auth migrations run on a database that already holds phase 3 data` (plugin `passkey` filtered out first; the table `passkey` appears, the user stays) and `aios_app cannot read passkeys`.
 - `attempt-limits.test.ts`: `four passkey sign-in starts in 10 seconds from one address are not rate limited`.
@@ -507,16 +542,16 @@ Tests:
 
 **Files:**
 - Create: `apps/server/src/auth/providers.ts`, `apps/server/src/auth/providers.test.ts`, `apps/server/src/http/routes/providers.ts`
-- Modify: `apps/server/src/auth/sso-rules.ts`, `apps/server/src/auth/sso.test.ts` (its call of `publicProviders`), `apps/server/src/auth/auth.ts`, `apps/server/src/http/session.ts`, `apps/server/src/http/app.ts`, `apps/server/src/http/routes/setup.ts`, `apps/server/src/main.ts`, `apps/server/src/connector/grants.ts` (`by` gains `"provider"`), `packages/core/src/audit/audit.ts`, `apps/web/src/pages/Audit.tsx`, `deploy/IDENTITY.md`
+- Modify: `apps/server/src/auth/sso-rules.ts`, `apps/server/src/auth/sso.test.ts` (its call of `publicProviders`), `apps/server/src/auth/auth.ts`, `apps/server/src/http/session.ts`, `apps/server/src/http/app.ts`, `apps/server/src/http/routes/setup.ts`, `apps/server/src/main.ts`, `apps/server/src/connector/grants.ts` (`by` gains `"provider"`), `apps/server/src/auth/passkeys.ts` (`removePasskeys`'s `by` gains `"provider"`, and so does `passkey.removed`'s), `apps/server/src/auth/membership.ts` (export the type `Caller`, which is module-private today: read, `membership.ts:13`), `packages/core/src/audit/audit.ts`, `apps/web/src/pages/Audit.tsx`, `deploy/IDENTITY.md`
 
 **Interfaces:**
-- Consumes: `parseSamlProvider`, `SamlProvider`, `JoinRule` (Task 1); `samlConfigOf`, `samlEntityId`, `samlAcsUrl`, `publicProviders`, the one map of `JoinRule` (Task 1); `Caller` as `membership.ts` has it; `requireFreshSession`, `requireAdmin`; `endConnections`; `runSamlLogin` and `MockSaml`; the plugin's `auth.api.registerSSOProvider`, `updateSSOProvider`, `deleteSSOProvider`.
+- Consumes: `parseSamlProvider`, `SamlProvider`, `JoinRule` (Task 1); `samlConfigOf`, `samlEntityId`, `samlAcsUrl`, `publicProviders`, the one map of `JoinRule` (Task 1); `type Caller = { actor: Actor; headers: Headers }`, exported from `membership.ts` by this task; `ConfigError.fields` (Task 1); `removePasskeys` (Task 6); `requireFreshSession`, `requireAdmin`; `endConnections`; `runSamlLogin` and `MockSaml`; the plugin's `auth.api.registerSSOProvider`, `updateSSOProvider`, `deleteSSOProvider`.
 - Produces:
   - `export const requireOwner: MiddlewareHandler<AppEnv>` in `session.ts`: after a member gate, anyone but an owner is answered 404, as `requireAdmin` answers.
   - In `providers.ts`:
     ```ts
     export type ProviderView = { id: string; label: string; kind: "oidc" | "saml"; source: "deployment" | "stored"; domains: string[];
-      join: "auto" | "invite"; defaultRole: "member" | "editor"; entityId?: string; ssoUrl?: string; certificateExpires?: string[];
+      join: "auto" | "invite"; defaultRole: "member" | "editor"; invalid?: true; entityId?: string; ssoUrl?: string; certificateExpires?: string[];
       ours?: { entityId: string; acsUrl: string; metadataUrl: string } };
     export class ProviderError extends Error { constructor(readonly code: "INVALID" | "ID_TAKEN" | "NOT_FOUND" | "IN_USE", readonly field?: string) }
     export function listProviders(deps: ServerDeps): Promise<ProviderView[]>;
@@ -528,43 +563,44 @@ Tests:
     ```
   - Routes, all behind `requireFreshSession` and `requireOwner`: `GET /api/admin/providers` (also returns `scim: { on: boolean; address: string; providerId?: string }` and `passkeys: boolean`, never a token), `POST /api/admin/providers`, `PUT /api/admin/providers/:id`, `DELETE /api/admin/providers/:id`.
   - `publicProviders(deps): Promise<{ id: string; label: string }[]>`, now reading stored providers too.
-  - Audit types `provider.added`, `provider.changed`, `provider.removed`, actor the owner, `data` `{ id }`, and for a removal `accounts: <how many people had signed in through it>`. Labels: "Added an identity provider", "Changed an identity provider", "Removed an identity provider".
+  - Audit types `provider.added`, `provider.changed`, `provider.removed`, actor the owner, `data` `{ providerId }`. A change adds `fields`, the changed input field names joined with `,`, and when a certificate changed `fingerprints`, the SHA-256 fingerprints (`X509Certificate.fingerprint256`) of the certificates now accepted, joined with `,`. A removal adds `accounts: <how many people had signed in through it>`. Labels: "Added an identity provider", "Changed an identity provider", "Removed an identity provider". `FIELDS` in `Audit.tsx` gains `["fingerprints", "certificates"]` and `["accounts", "people"]`. `providerId` and `fields` are shown already.
 
 Decisions:
-- A stored provider is SAML (call 19). Its input is one `AUTH_SAML_PROVIDERS` entry and passes `parseSamlProvider`, so an owner's input meets every check a deployment's does. A `ConfigError` becomes `ProviderError("INVALID", field)`.
-- The row: `providerId` the id, `domain` the domains joined with `,`, `organizationId` the one organization, `samlConfig` what `samlConfigOf` returns, and three columns declared in `schema.ssoProvider.additionalFields`: `label`, `joinRule`, `defaultRole`, each a string, not required. A stored provider is always trusted, so there is no column for it. A row whose `joinRule` is missing is read as `invite`.
+- A stored provider is SAML (call 19). Its input is one `AUTH_SAML_PROVIDERS` entry and passes `parseSamlProvider`, so an owner's input meets every check a deployment's does. A `ConfigError` becomes `ProviderError("INVALID", error.fields[0])`. `addProvider` calls `registerSSOProvider` with `issuer: samlEntityId(publicUrl, id)` at the top level of the body and `samlConfig: samlConfigOf(...)`. The body schema needs that top-level `issuer` and drops one inside `samlConfig` ("Checked for this plan"). `changeProvider` never sends `issuer`: the plugin treats a changed one as a change of identity.
+- The row: `providerId` the id, `domain` the domains joined with `,`, `organizationId` the one organization, `samlConfig` what `samlConfigOf` returns, and three columns declared in `schema.ssoProvider.additionalFields`: `label`, `joinRule`, `defaultRole`, each a string, not required. A stored provider is always trusted, so there is no column for it (the planning script declared a fourth, `trusted`, which is not built). Both rule columns are checked on every read: a row whose `joinRule` is not `auto` or `invite`, or whose `defaultRole` is not `member` or `editor`, is no provider. A sign-in through it is `UNKNOWN_PROVIDER`, `publicProviders` leaves it out, and `listProviders` gives it `invalid: true`, with `join` `invite` and `defaultRole` `member`, so the owner can see and remove it. A missing value is refused the same way. A row is written to by anyone with the database, and `owner` in that column must not become a role.
 - `providersLimit` becomes a function: 20 when the user's `member` row holds `owner`, else 0.
 - `disabledPaths` gains the seven provider paths of "Checked for this plan".
 - `resolveUser`, `provisionUser` and `publicProviders` find a rule in the deploy-time map first, then in the `ssoProvider` row. Inside `resolveUser` the row is read with the supplied `database`.
 - `main.ts` calls `assertNoShadowedProviders` after `buildDeps`. The message is `Provider id "<id>" is set by the deployment and is also stored. Rename the deployment's.`
 - `certificateExpires` is each certificate's `validTo`, read with `X509Certificate`. `ours` is set for every SAML provider.
 - `changeProvider` may change the label, the domains, the join rule, the default role, the attributes, the sign-in URL and the certificates. The plugin refuses a changed entity ID while anyone is linked: that answer becomes `ProviderError("IN_USE")`, HTTP 409.
-- `removeProvider`: read the user ids that have an `account` through it. Delete the provider through the plugin, which deletes those accounts. Then, for each of those users but the caller, `internalAdapter.deleteUserSessions` and `endConnections(deps, userId, "provider", caller.actor.userId)`. Audit last. After Task 1's rule, a person left with no account is linked again by a later trusted provider on their domain.
+- `removeProvider`, in this order (call 22): read the user ids that have an `account` through it. For each of those users but the caller: `internalAdapter.deleteUserSessions`, `endConnections(deps, userId, "provider", caller.actor.userId)` and `removePasskeys(deps, userId, "provider", caller.actor.userId)`. For the caller: delete every session of theirs but `caller.actor.sessionId`. Then delete the provider through the plugin, which deletes those accounts. Audit last. A failure before the last step leaves the provider and its accounts in place, so the removal can be run again. After Task 1's rule, a person left with no account is linked again by a later trusted provider on their domain.
 - **Spike first,** recorded before any other step. Three questions on a bare instance and then through `createAuth`:
   1. Do the three extra columns go in through `registerSSOProvider`'s body and come back on the row? Read at `sso:3334` that they are parsed. If they do not arrive, write them with one `adapter.update` straight after the register, and keep the "missing means invite" rule above.
   2. Does a store of our own `AsyncLocalStorage`, set around the `updateSSOProvider` and `deleteSSOProvider` calls, reach `guardProviderMutation`, and does a throw there answer 409 `SSO_PROVIDER_MUTATION_REJECTED` with the row unchanged? If yes, add the guard: it throws unless the store says an owner's route is calling. If no, add no guard, and the tests below on the closed paths are the only second layer.
   3. With one account linked, does an update that replaces only the certificate succeed, and one that changes the entity ID answer 409? Read at `sso:2376-2427`. If the certificate change is refused too, `changeProvider` refuses certificates with `IN_USE`, and the guide says a certificate is rotated by adding a second provider. Report it: Review Focus 4 then holds for deploy-time providers only.
-- `deploy/IDENTITY.md`, "Providers in the UI": only an owner; SAML only and why; that a stored provider is in the database and its backups, and holds no secret; that a deploy-time provider wins and a clash stops the server; what a removal does.
+- `deploy/IDENTITY.md`, "Providers in the UI": only an owner; SAML only and why; that a stored provider is in the database and its backups, and holds no secret; that a deploy-time provider wins and a clash stops the server; what a removal does, passkeys included; that a certificate past its date is marked "expired" on the page and is not refused by our check (read in Task 1's parser; whether `samlify` refuses one was not run).
 
 Tests (`providers.test.ts`):
-- `an owner adds a SAML provider and people sign in through it`: 201; `GET /api/sign-in-options` lists it; `runSamlLogin` through it gives a member with the stored default role; one `provider.added` row whose `data` holds the id and no certificate.
+- `an owner adds a SAML provider and people sign in through it`: 201; `GET /api/sign-in-options` lists it; `runSamlLogin` through it gives a member with the stored default role; one `provider.added` row whose `data` is `{ providerId }` and holds no certificate. The stored row's `issuer` and its `samlConfig.issuer` are both `samlEntityId(publicUrl, id)`.
 - `an administrator, an editor and a member are told the routes are not there`: each of the four routes answers 404 for each role.
 - `the plugin's own provider paths are closed`: each of the seven answers 404 with an owner's cookie.
 - `an administrator cannot register through the plugin even server-side`: `auth.api.registerSSOProvider` with an admin's headers rejects with 403.
 - `a stored provider's rule is the one it was saved with`: saved with `join: "invite"`, an uninvited person gets `INVITATION_REQUIRED`.
 - `a deploy-time id cannot be stored`: 409 `ID_TAKEN`.
 - `a bad certificate is refused with its field`: 400, `field` `certificate`.
-- `the certificate can be replaced while people are linked`: after one sign-in, a `PUT` with `otherCertificate`: 200, and a response signed by the other key signs the same person in.
+- `the certificate can be replaced while people are linked`: after one sign-in, a `PUT` with `otherCertificate`: 200, a response signed by the other key signs the same person in, and the `provider.changed` row has `fields` `"certificate"` and `fingerprints` equal to that certificate's `fingerprint256`.
+- `a stored rule the server did not write is refused`: with the row's `defaultRole` set to `owner` through the adapter, a sign-in through it is `UNKNOWN_PROVIDER`, no `member` row is made, and the sign-in options leave it out. The same with `joinRule` set to `anyone`.
 - `the entity ID cannot change while people are linked`: 409 `IN_USE`.
-- `removing a provider signs its people out and keeps the owner in`: two people signed in through it, one of them the owner who removes it: the other's cookie is 401 and their refresh token is refused, the owner's cookie still works, the `provider.removed` row has `accounts: 2`, and the sign-in options no longer list it.
+- `removing a provider signs its people out and keeps the owner in`: two people signed in through it, one of them the owner who removes it: the other's cookie is 401, their refresh token is refused and they have no `passkey` row; the owner's cookie still works and a second session of the owner's answers 401; the `provider.removed` row has `accounts: 2`; the sign-in options no longer list it. `a removal that fails leaves the provider`: with `deleteSSOProvider` made to throw once, the route answers 500, the `ssoProvider` row and both `account` rows are still there, and a second `DELETE` answers 200.
 - `a person whose provider was removed signs in through its replacement`: a new stored provider on the same domain links them: `countUsersWithEmail` 1.
 - `the server refuses to start with a stored id the deployment also sets`: `assertNoShadowedProviders` rejects with the message above.
-- `the auth migrations add the provider columns to a database that holds data`: migrate first with an auth whose single sign-on plugin declares no extra columns, add a user, then `migrateAll`: resolves, `auth."ssoProvider"` has `label`, `joinRule` and `defaultRole`, the user is still there.
+- `the auth migrations add the provider columns to a database that holds data`: migrate first with an auth whose single sign-on plugin declares no extra columns, add a user, then `migrateAll`. The first auth is built as `phase1Auth` is in `connector/provider.test.ts:26-40`, with a `map` in place of the `filter`: `plugins: options.plugins.map((p) => (p.id === "sso" ? sso({ providersLimit: 0 }) : p))`, a bare `sso` from `@better-auth/sso` with no `schema` option. Filtering the plugin out is not the recipe: it removes the whole `ssoProvider` table, and the test would then pass on a table being created, not on columns being added to one that exists. Expected: resolves, `auth."ssoProvider"` has `label`, `joinRule` and `defaultRole`, the user is still there.
 
 - [ ] **Step 1:** `git switch -c phase-4-identity-providers main`. Run the spike. Record its three answers and apply the decision each leads to.
 - [ ] **Step 2:** Write the tests. Run. Expected: fail, the routes answer 404 for an owner too.
 - [ ] **Step 3:** Implement. Run on both engines.
-- [ ] **Step 4:** Remove one at a time and see the test fail: `requireOwner`, the seven `disabledPaths` lines, the owner test in `providersLimit`, the session deletes in `removeProvider`. Put each back.
+- [ ] **Step 4:** Remove one at a time and see the test fail: `requireOwner`, the seven `disabledPaths` lines, the owner test in `providersLimit`, the session deletes and the `removePasskeys` call in `removeProvider`, the check of the two rule columns. Put each back.
 - [ ] **Step 5:** Guide. Whole suite, typecheck, lint. Commit: "Let an owner store SAML providers".
 
 ### Task 9: The identity page
@@ -581,7 +617,7 @@ Decisions:
 - The page has three parts. "Sign-in methods": whether passwords and passkeys are on, each "set by the deployment". "Provisioning": whether SCIM is on, its address and its paired provider, never a token. "Identity providers": every provider, deploy-time ones marked "set by the deployment" with no controls, stored ones with Change and Remove.
 - The add form has the fields of one `AUTH_SAML_PROVIDERS` entry, with the certificate as a text area, and a required checkbox whose label is: "Whoever controls this provider can sign in as anyone with an address in these domains." Once saved, the page shows the three values to give the provider: our entity ID, our ACS address and our metadata address.
 - A provider's certificate dates are shown, and one already past is marked "expired".
-- Remove asks first, saying how it differs from other removals: "Everyone who signed in through this provider is signed out, and their connected apps are disconnected. You stay signed in."
+- Remove asks first, saying how it differs from other removals: "Everyone who signed in through this provider is signed out, their connected apps are disconnected and their passkeys are removed. You stay signed in here, and are signed out everywhere else."
 - A refusal shows the server's field: `certificate` reads "That is not a certificate. Paste the PEM text, from BEGIN CERTIFICATE to END CERTIFICATE."
 - Anyone but an owner who opens `/identity` sees the not-found page, as Members does for a member.
 
@@ -605,7 +641,7 @@ Tests (`identity.spec.ts`, skipped without `E2E_OIDC_ISSUER`):
 - Consumes: every task's spike results, run ids and the names of the tests the guide cites.
 
 Decisions:
-- The spec's "Phases" paragraph says the identity plan was built and names `one request ends everything` in `apps/server/src/auth/deprovision.test.ts` as the proof of the skeleton's line. "### Sign-in and membership" says what a deployment and an owner can each configure, and that a directory's deactivation runs the same revocation as a removal. "Open and unverified" gains the list below.
+- The spec's "Phases" paragraph says the identity plan was built and names `one request ends everything` in `apps/server/src/auth/deprovision.test.ts` as the proof of the skeleton's line. "### Sign-in and membership" says what a deployment and an owner can each configure, and that a directory's deactivation runs the same revocation as a removal. The sentence that a provider's users "still need an invitation" gains call 32's condition: the invited address is in the provider's domains or verified by it. The SCIM row of "Owner decisions" is changed only as the owner answers O1 and call 33. "Open and unverified" gains the list below.
 - The skeleton's Identity block is marked built, with this plan's path, and its done-when line is marked met, naming the test and the CI run.
 - `deploy/IDENTITY.md` ends with "What was run, and what was not". Run: the server tests by name, Keycloak 26.8 in CI for SAML sign-in, Chromium's virtual authenticator for passkeys. Not run, each with the steps to run it by hand:
   - **Entra.** A test tenant, a non-gallery application and a public `https` address for the server. SAML sign-in; SCIM with "provision on demand"; block the user and note what arrives and when; whether "Test Connection" passes with a token that cannot write groups. This is the owner's to run or to ask for.
@@ -630,7 +666,7 @@ Decisions:
 - **Domain verification by DNS.** One organization per deployment, and an owner we already trust.
 - **Passkey unlock of the personal space.** The spec keeps the passphrase. Nothing here derives a key from a passkey.
 - **Passkeys in the desktop window and in standalone.** See call 28.
-- **An administrator removing another person's passkeys.** A password reset already removes them, and removal bans.
+- **An administrator removing another person's passkeys.** Removal bans, and a password reset removes them, but only for a person who has a password: an administrator's reset refuses a person with no credential account (read, `apps/server/src/auth/membership.ts:126`). So for a person who signs in only through a provider, nobody but that person can remove a passkey short of removing them. Whether anyone else may is decision O4 in "For the owner".
 - **Restoring teams, or any role but the only owner's, on reactivation.** See calls 14 and 15.
 - **Ending a live assistant sandbox, an Automation key or schedules on deactivation.** Phases 5 and 6. `endAccess` is where they go.
 - **A retention period for a deprovisioned person's notes.** The owner decided purge stays by hand.
@@ -650,18 +686,91 @@ Decisions:
 - That a host change orphans passkeys. It is the WebAuthn rule.
 - That the upgrade of a PostgreSQL database that holds data adds the new tables. The statements passed `EXPECTED` on PGlite. Tasks 3, 6 and 8 each run the upgrade test on both engines.
 
+From the review of 2026-12-02, each unconfirmed and not run:
+
+- That an update of the `organization` row makes a second deactivation wait, so two owners deactivated at once leave one marked. Task 5, `two owners deactivated at once leave one marked as the last`, on PostgreSQL.
+- That a cross-site form cannot sign a browser in as someone else. The ACS skips the state cookie check (read, `sso:2664`), so what stops it is the request record alone. Task 1, `a response nobody asked for is refused`. If a response whose request was started in another browser is accepted, stop and report.
+- That the assertion-id replay record works. It is written only when the verified content's root is `Response` (read, `sso:2802-2810`). Task 1, `the same signed assertion sent twice is refused the second time`.
+- That `samlify` 2.15.1 refuses a forged second assertion and does not cut a NameID at a comment. Task 1's two tests.
+- Whether `reconcileUser` reads a person's row before the plugin writes it. Task 5's spike for `directory.changed`.
+- Whether `samlify` refuses a certificate past its date. No task runs it. The guide says so.
+- Why a directory would need `scim.groups.read` (call 10). Task 10's Entra run.
+
 ## Decided by the owner
 
-Two decisions of 2026-12-01, in the spec's "Owner decisions" table, bind this plan directly, and it builds both as written: only an owner may add or change an identity provider, and a person the directory pushes becomes a member at once with the default role. Three more bind what happens after a deactivation: purge stays by hand, custodians may never recover the space of someone who has left (the recovery plan's to build), and standalone has no sign-in screen.
+Two decisions of 2026-12-01, in the spec's "Owner decisions" table, bind this plan directly: only an owner may add or change an identity provider, and a person the directory pushes becomes a member at once with the default role. The plan builds the first as written. It builds the second with two proposed exceptions, calls 15 and 33, both in "For the owner". Three more bind what happens after a deactivation: purge stays by hand, custodians may never recover the space of someone who has left (the recovery plan's to build), and standalone has no sign-in screen.
 
 ## For the owner
 
-One call is his more than the plan's, because no decision, no research recommendation and no line of code settles it.
+Four decisions are open. Research on each is running. Until he answers, the plan's text for each stands as written, and a task that depends on one says so. A fifth item is an exception the plan proposes.
 
-**The directory deactivates the organization's only owner** (call 15).
+**O1. How the directory treats existing owners and administrators** (calls 5, 11, 15, 16). Open, 2026-12-02.
 
-- **Deactivate, and give `owner` back at reactivation.** The plan's choice. Costs: until the directory reactivates that person, nobody can change providers or act on administrators.
-- **Refuse, answering the directory with an error.** Costs: a dismissed owner stays signed in until someone with database access steps in. This fails the skeleton's line for that one person.
-- **Deactivate with nothing kept.** Costs: on return the person is a plain member, and the organization has no owner for good, since no one else can make one.
+- (a) Lifecycle only. The directory never changes an existing person's email or name, and an owner or admin is never linked to a SAML identity by email alone.
+- (b) The directory never touches owners or admins.
+- (c) The plan as written.
 
-Recommendation: the first.
+What bears on it: with `profile: "manage"` the plugin writes whatever email the directory sends, so a token holder can move the owner's email to an address they hold at the paired provider and sign in as the owner, or reset a password to it (call 11's cost, and "Checked for this plan").
+
+The earlier item on the only owner (call 15) is part of this decision. The SCIM row of the spec's Owner decisions table says: "A person the directory pushes becomes a member at once, with the default role, whatever the provider's join rule says". Read literally, a reactivated owner gets the default role. So giving `owner` back is a proposed exception to a settled decision, not a gap that no decision covers. Its three options, if the directory may deactivate the only owner at all:
+
+- Deactivate, and give `owner` back at reactivation. The plan's text. Costs: until the directory reactivates that person, nobody can change providers or act on administrators.
+- Refuse, answering the directory with an error. Costs: a dismissed owner stays signed in until someone with database access steps in. This fails the skeleton's line for that one person.
+- Deactivate with nothing kept, as the settled row reads. Costs: on return the person is a plain member, and the organization has no owner for good, since no one else can make one.
+
+**O2. What comes back when a deleted or deactivated person's address is pushed again** (call 14; Task 5, reactivation; Task 6, "a reactivated person keeps theirs"). Open, 2026-12-02.
+
+- (a) Strip the password, the passkeys and the provider accounts on a directory delete, and on a re-link of a person the directory banned.
+- (b) Strip on delete only.
+- (c) Keep everything.
+
+**O3. With SCIM on, whether the paired provider admits people the directory has not pushed** (Task 4, the `resolveUser` decision). Open, 2026-12-02.
+
+- (a) Refuse.
+- (b) Admit by the join rule, and label who is managed.
+
+The Members page's "Managed by the directory" is built under either answer (Task 4).
+
+**O4. Who may remove another person's passkeys** (call 26; "Left out, on purpose"). Open, 2026-12-02.
+
+- (a) Administrators, under the `reservedForOwner` rule, audited.
+- (b) Owners only.
+- (c) Nobody but the person.
+
+**A proposed exception, not one of O1 to O4** (call 33). A person an administrator removed stays out when the directory pushes them. That narrows the same settled SCIM row. The plan proposes this exception. Say if it is wrong: the other reading is that the push lifts the administrator's ban and the person is a member again with the default role.
+
+## Review (2026-12-02)
+
+Two reviewers read the plan at `66cc7db`, a fact-checker and a security reviewer. Neither wrote it. Each finding was checked against the file and line it cites before it was folded in, and "Checked for this plan" has the two rows of what was read. Nothing was run but Better Auth's `wildcardMatch`. All 24 findings held (F1 to F15, S3 to S5, S7 to S12). The four decisions the review raised for the owner are O1 to O4 above, and where a finding touched one, only the part that holds under every option was applied.
+
+Fact-check:
+
+- F1. One star does not match `/scim/v2/Users/<id>`. The rate rule is `"/scim/v2/**"`, with a per-person test (Task 3).
+- F2. The register body needs a top-level `issuer`. Task 8 sends it, and `changeProvider` never does.
+- F3. `ConfigError` carried no field. It gains `fields` in Task 1, and Task 8 reads it.
+- F4. Keeping an administrator's removal against a push narrows a settled decision. Now call 33 and a line in "For the owner".
+- F5. `provisionUser` read the OpenID Connect map only. Task 1 makes it read the one map.
+- F6. The row on who reads the session from the database was wrong. Corrected, with the line Task 5 rests on.
+- F7. Pull request 3 cannot be built at any time. "Landing Order" says it follows pull request 2.
+- F8. `Caller` is module-private. Task 8 exports it and lists the file.
+- F9. `Audit.tsx` shows only the keys in `FIELDS`. Tasks 4, 5, 6 and 8 each name the keys they add. `passkey.removed` uses `passkeys`, not `count`, and `provider.*` uses `providerId`, not `id`.
+- F10. The migrations script proves less than the row said, and declares a fourth column. The row says what it proves. Not run again.
+- F11. Call 10 departs from [10]. It says so, and that its reason is a guess.
+- F12. A failed deactivation still drops the key, and a failed audit write is never retried. Said beside the test, and in call 12's cost.
+- F13. `reconcileUser` throws with no store. In Tasks 4 and 5, with a test.
+- F14. Task 8's migration test had no recipe. It names one, and says why filtering is not it.
+- F15. "File Structure" omitted `descriptor.ts`. Added, with the other files this review brought in.
+
+Security:
+
+- S3. A trusted provider could claim any pending invitation. Call 32, Task 1, a test for each protocol.
+- S4. Call 4's settings had no tests that fail when one is removed. Task 1 has six more, and says how single logout is closed.
+- S5. A provider's removal deleted the provider first and kept all the caller's sessions. Reordered, passkeys added, call 22 and its test updated.
+- S7. Pending invitations outlived their inviter. `endAccess` and `removeMember` both cancel them (Task 5, call 13).
+- S8. The part that holds under both answers to O3: the Members page marks who the directory manages (Task 4, with a browser test and a guide line). The rest is O3.
+- S9. Audit rows `directory.linked` and `directory.changed`, field names and fingerprints on `provider.changed`, a log line for a refused token (call 35). No address is hashed, because no audit row holds one today. The new types are nine, not seven.
+- S10. Two owners deactivated at once. A lock on the organization row and a PostgreSQL test (Task 5). Unconfirmed, in "Not verified".
+- S11. Stored rule columns are checked on read (Task 8). `samlify` is held by an override (call 1, Task 1). The guide says an expired certificate is only marked. The state cookie and the assertion-id record are in "Not verified", each with its test.
+- S12. Matching a pushed person by email was never listed as a call. Call 34, with the other-NameID guard and its test (Task 4).
+
+Applied in part, because the rest is the owner's: O1 (call 11's cost is corrected, and the only-owner item says it is an exception), O4 (the "Left out" sentence is corrected). O2 and O3 changed no text.
