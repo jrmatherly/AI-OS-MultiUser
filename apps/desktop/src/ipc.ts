@@ -73,7 +73,15 @@ export type ShellState =
     }
   | { view: "backup-key"; key: string; then: "backup" | "folder" }
   | { view: "connect-address"; error?: string }
-  | { view: "signed-out"; server: string; waiting: boolean; error?: string };
+  | {
+      view: "signed-out";
+      server: string;
+      waiting: boolean;
+      /** A sign-in that did not work: the button then reads "Try again". */
+      error?: string;
+      /** Why the app is signed out when nothing was tried, such as a session the server ended. */
+      notice?: string;
+    };
 
 /** What a restore answers the shell. */
 export type RestoreResult =

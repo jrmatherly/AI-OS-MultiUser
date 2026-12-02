@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { expect, it } from "vitest";
 import { TEST_ENV } from "./testing/env.js";
 
@@ -60,4 +61,9 @@ it("test variables are read through testEnv, which refuses to skip in CI", () =>
       ),
     );
   expect(direct).toEqual([]);
+});
+
+it("a test's temp folder is inside the one the run removes", () => {
+  // vitest.tmp.ts: without it the desktop tests left about 1 GB a day in the system's temp folder.
+  expect(basename(tmpdir())).toMatch(/^at-/);
 });

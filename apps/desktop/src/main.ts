@@ -41,6 +41,7 @@ import {
   linkShape,
   openWhenReady,
   registerLinkScheme,
+  SESSION_ENDED,
   saveSession,
   sealed,
   signedOutState,
@@ -576,10 +577,14 @@ function main() {
     await shell.openExternal(url);
   }
 
-  function showSignedOut(error?: string) {
+  function showSignedOut(error?: string, notice?: string) {
     if (server === undefined || connect === undefined) return;
     const state = signedOutState(server, connect);
-    show(error === undefined ? state : { ...state, error });
+    show({
+      ...state,
+      ...(error !== undefined && { error }),
+      ...(notice !== undefined && { notice }),
+    });
   }
 
   /** Connects to `origin`, with the session saved for it if there is one. */
@@ -626,13 +631,14 @@ function main() {
     // Another server was chosen while the lock was on its way.
     if (c !== connect) return;
     if (now === "ready") await openProduct();
-    else if (now === "signed-out") signedOut();
+    else if (now === "signed-out") signedOut(SESSION_ENDED);
     else showSignedOut(LOCK_UNCONFIRMED);
   }
 
-  function signedOut() {
+  /** `reason` only when the server ended a session the app held: the person's own sign-out needs none. */
+  function signedOut(reason?: string) {
     connect?.forget();
-    showSignedOut();
+    showSignedOut(undefined, reason);
     dropProduct();
   }
 
@@ -1197,7 +1203,9 @@ function main() {
           await signInLocal(upstream, jar, secrets.password);
       },
       () => {
-        if (mode() === "connect") signedOut();
+        if (mode() !== "connect") return;
+        // A 401 with no session held is the answer after the person's own sign-out.
+        signedOut(connect?.access() === "ready" ? SESSION_ENDED : undefined);
       },
     );
 

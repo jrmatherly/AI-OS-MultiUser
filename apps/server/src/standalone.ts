@@ -210,14 +210,25 @@ export async function startStandalone(
         ).internalAdapter.findUserByEmail(opts.account.email);
         if (found === null) throw new Error("standalone: no local account");
         calls ??= mcpCalls(started);
+        const answer = connectorFetch(
+          started,
+          calls,
+          found.user.id,
+          port,
+          connectorToken,
+        );
         const server = createAdaptorServer({
-          fetch: connectorFetch(
-            started,
-            calls,
-            found.user.id,
-            port,
-            connectorToken,
-          ),
+          // One line a request, refusals too, as the server logs its own /mcp. Any other path is not written out: the caller chose it.
+          fetch: async (req) => {
+            const start = performance.now();
+            const res = await answer(req);
+            const path =
+              new URL(req.url).pathname === "/mcp" ? "/mcp" : "another path";
+            started.log(
+              `connector port: ${req.method} ${path} ${res.status} ${Math.round(performance.now() - start)}ms`,
+            );
+            return res;
+          },
         });
         await new Promise<void>((resolve, reject) => {
           const failed = (e: NodeJS.ErrnoException) =>

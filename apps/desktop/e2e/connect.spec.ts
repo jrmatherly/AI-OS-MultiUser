@@ -27,6 +27,9 @@ import { type SeedInfo, seed } from "../../web/e2e/seed.js";
 import { h1, launch, setUpPersonal, unlock, windowAt } from "./app.js";
 import { startServer } from "./server.js";
 
+const SESSION_ENDED =
+  "Your session on this server ended. It may have expired, or an administrator may have ended it. Sign in again.";
+
 test.describe.configure({ mode: "serial" });
 
 let dir: string;
@@ -359,6 +362,9 @@ test("signing out in the app shows the signed-out view", async () => {
     ),
   ).toBe(401);
   expect(JSON.parse(readFileSync(connectFile(), "utf8"))).toEqual({});
+  // Their own sign-out, and a 401 after it, give no reason.
+  await expect(h1(shell, "Sign in")).toBeVisible();
+  await expect(shell.getByRole("alert")).toHaveCount(0);
 });
 
 test("a link with a stale state does nothing", async () => {
@@ -407,6 +413,7 @@ test("a member removed on the server is signed out on the next request", async (
   await page.getByRole("link", { name: "Organization" }).click();
   const shell = await windowAt(app, "app://shell");
   await expect(h1(shell, "Sign in")).toBeVisible({ timeout: 30_000 });
+  await expect(shell.getByRole("alert")).toHaveText(SESSION_ENDED);
 });
 
 test("a changed server address signs the app out", async () => {
