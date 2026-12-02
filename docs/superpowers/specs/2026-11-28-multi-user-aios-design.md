@@ -84,6 +84,17 @@ Each is verified at the source named, unless marked.
 | macOS signing (2026-12-01) | Signed and notarized from the first build, with the owner's existing Apple Developer account |
 | Standalone backup (2026-12-01) | A backup carries the pepper, encrypted under a random backup key shown once with the recovery codes |
 | Standalone sign-in (2026-12-01) | No sign-in screen. The app creates the account at first run, keeps a generated password in the operating system's secure storage and signs in itself. The person types only the passphrase |
+| Identity providers in the UI (phase 4, 2026-12-01) | Only an owner may add or change an identity provider. Whoever adds a trusted provider for a domain can sign in as anyone in it |
+| SCIM and membership (phase 4, 2026-12-01) | A person the directory pushes becomes a member at once, with the default role, whatever the provider's join rule says |
+| Server image (phase 4, 2026-12-01) | Published publicly on the repository's GitHub Container Registry, beside the desktop releases |
+| Escrow and departed members (phase 4, 2026-12-01) | Custodians may never recover the space of someone who has left |
+| Escrow turned on later (phase 4, 2026-12-01) | A person who wrote notes before escrow was turned on may refuse it, and may export first |
+| Custodians (phase 4, 2026-12-01) | An administrator may not be a custodian |
+| Purge (phase 4, 2026-12-01) | Stays by hand, at an administrator's choice. No automatic retention period |
+| Vault key and the server (phase 4, 2026-12-01) | No wrap of the vault key is stored on the server, under a passphrase or anything else |
+| Vault notes in a browser (phase 4, 2026-12-01) | The web UI shows that they exist and says they open in the desktop app. It never opens them |
+| Vault recovery (phase 4, 2026-12-01) | A recovery key the person keeps, required before the first vault note. Escrow never covers the vault |
+| Turning the vault off (phase 4, 2026-12-01) | A per-deployment switch, on by default |
 
 ## Calls made in this design
 
@@ -180,7 +191,7 @@ Sign-in is flexible so that organizations of different kinds can adopt the produ
 - **Single sign-on.** Any OpenID Connect identity provider, and several at once. Nothing is specific to one vendor. Each provider has a setting for how its users join: everyone who signs in through it joins with a default role, or they still need an invitation.
 - **Email and password.** For organizations with no identity provider. Joining is by invitation. An administrator creates an invitation and gets a link to copy and send.
 - **Mail.** SMTP, optional. When configured, invitations, password resets and email verification are sent by mail. Without it, invitation links are copied by hand and a fresh install still works.
-- **Configured at deploy time.** Sign-in methods, identity providers and SMTP are all set through environment variables or mounted secrets, so a deployment comes up fully configured with no manual steps in the UI. In phase 1 these settings come from the deployment only. Letting an administrator add or change identity providers in the UI arrives in phase 4.
+- **Configured at deploy time.** Sign-in methods, identity providers and SMTP are all set through environment variables or mounted secrets, so a deployment comes up fully configured with no manual steps in the UI. In phase 1 these settings come from the deployment only. Letting an owner add or change identity providers in the UI arrives in phase 4.
 - **Account linking.** A person who has both a password account and a single sign-on account with the same email is one user only when the provider is marked trusted and the email is verified. Otherwise the accounts stay separate.
 - **Bootstrap.** The first administrator comes from a one-time token printed at first start, or from environment variables or mounted secrets. There is no "first to sign up becomes admin", which caused a security bug in a comparable product.
   - Completion is a persistent flag set atomically under a lock. It never reopens, even if every user is later deleted or the database is restored empty of users.

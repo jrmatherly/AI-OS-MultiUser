@@ -1,0 +1,87 @@
+---
+# Source: aios/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata: {name: aios}
+spec:
+  selector: {app: aios}
+  ports: [{name: http, port: 80, targetPort: http}]
+
+---
+# Source: aios/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: aios}
+spec:
+  replicas: 1
+  # Unlock keys live in one process: never two pods, not even during an upgrade.
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: aios}}
+  template:
+    metadata: {labels: {app: aios}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {fsGroup: 1000}
+      initContainers:
+        - name: migrate
+          image: localhost/aios:latest
+          command: [node, dist/migrate-all.js]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          env:
+            - {name: PUBLIC_URL, value: "https://aios.example.test"}
+            - {name: DATABASE_URL_FILE, value: /run/secrets/aios/app_database_url}
+            - {name: AUTH_DATABASE_URL_FILE, value: /run/secrets/aios/auth_database_url}
+            - {name: BETTER_AUTH_SECRETS_FILE, value: /run/secrets/aios/auth_secrets}
+            - {name: PERSONAL_KEY_PEPPER_FILE, value: /run/secrets/aios/personal_key_pepper}
+            - {name: MIGRATE_DATABASE_URL_FILE, value: /run/secrets/owner/owner_database_url}
+          volumeMounts:
+            - {name: app-secrets, mountPath: /run/secrets/aios, readOnly: true}
+            - {name: owner-secret, mountPath: /run/secrets/owner, readOnly: true}
+      containers:
+        - name: app
+          image: localhost/aios:latest
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          ports: [{name: http, containerPort: 8787}]
+          env:
+            - {name: PUBLIC_URL, value: "https://aios.example.test"}
+            - {name: DATABASE_URL_FILE, value: /run/secrets/aios/app_database_url}
+            - {name: AUTH_DATABASE_URL_FILE, value: /run/secrets/aios/auth_database_url}
+            - {name: BETTER_AUTH_SECRETS_FILE, value: /run/secrets/aios/auth_secrets}
+            - {name: PERSONAL_KEY_PEPPER_FILE, value: /run/secrets/aios/personal_key_pepper}
+          startupProbe: {httpGet: {path: /startupz, port: http}, periodSeconds: 2, failureThreshold: 60}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 3}
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5, timeoutSeconds: 6}
+          volumeMounts:
+            - {name: app-secrets, mountPath: /run/secrets/aios, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: app-secrets
+          secret: {secretName: aios-app, defaultMode: 0440}
+        - name: owner-secret
+          secret: {secretName: aios-owner, defaultMode: 0440}
+        - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}
+
+---
+# Source: aios/templates/service.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: aios}
+spec:
+  tls: [{hosts: [aios.example.test], secretName: aios-tls}]
+  rules:
+    - host: aios.example.test
+      http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: aios, port: {name: http}}}}]

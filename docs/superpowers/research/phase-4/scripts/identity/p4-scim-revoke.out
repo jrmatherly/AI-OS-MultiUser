@@ -1,0 +1,68 @@
+
+## before
+ {
+ "banned": false,
+ "sessions": 1,
+ "member": 1,
+ "teams": 1,
+ "scimActive": true
+}
+
+## deactivate, our code throws at the end
+ {
+ "status": 500,
+ "notes": [
+  "ambient adapter is the transaction: true"
+ ]
+}
+
+## after the failed request (all rolled back?)
+ {
+ "banned": false,
+ "sessions": 1,
+ "member": 1,
+ "teams": 1,
+ "scimActive": true
+}
+
+## deactivate, our code succeeds
+ {
+ "status": 200,
+ "ms": 8,
+ "notes": [
+  "ambient adapter is the transaction: true",
+  "session.delete.after"
+ ]
+}
+
+## after one request
+ {
+ "banned": true,
+ "sessions": 0,
+ "member": 0,
+ "teams": 0,
+ "scimActive": false
+}
+
+## reactivate
+ {
+ "status": 200
+}
+
+## after reactivation
+ {
+ "banned": true,
+ "sessions": 0,
+ "member": 0,
+ "teams": 0,
+ "scimActive": true
+}
+
+## deactivate with a query on the database's own handle inside the callback
+ {
+ "result": 200,
+ "notes": [
+  "ambient adapter is the transaction: true",
+  "query on the database's own handle inside the transaction: no answer in 3 s"
+ ]
+}

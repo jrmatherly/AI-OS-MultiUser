@@ -1,0 +1,11 @@
+BEFORE configureWebAuthn {
+ "origin": "app://aios",
+ "secure": true,
+ "hasPKC": "function",
+ "uvpa": false,
+ "createNoRpId": "SecurityError: Public-key credentials are only available to HTTPS origins with valid certificates, HTTP origins that fall under 'localhost', or pages served from an extension. See https://chromium.googlesource.com/chromium/src/+/main/content/browser/webauth/origins.md for details",
+ "createRpIdHost": "SecurityError: Public-key credentials are only available to HTTPS origins with valid certificates, HTTP origins that fall under 'localhost', or pages served from an extension. See https://chromium.googlesource.com/chromium/src/+/main/content/browser/webauth/origins.md for details",
+ "createRpIdPublic": "SecurityError: Public-key credentials are only available to HTTPS origins with valid certificates, HTTP origins that fall under 'localhost', or pages served from an extension. See https://chromium.googlesource.com/chromium/src/+/main/content/browser/webauth/origins.md for details",
+ "getPublic": "SecurityError: Public-key credentials are only available to HTTPS origins with valid certificates, HTTP origins that fall under 'localhost', or pages served from an extension. See https://chromium.googlesource.com/chromium/src/+/main/content/browser/webauth/origins.md for details"
+}
+configureWebAuthn is function

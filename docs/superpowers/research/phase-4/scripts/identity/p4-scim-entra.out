@@ -1,0 +1,83 @@
+
+## create user, Entra body
+ {
+ "status": 201,
+ "type": "application/scim+json",
+ "id": "t05PThqEsksXziUoiHEaJ8n47nUPDwok"
+}
+
+## query externalId eq (Entra's match)
+ {
+ "total": 1,
+ "none": {
+  "schemas": [
+   "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+  ],
+  "totalResults": 0,
+  "startIndex": 1,
+  "itemsPerPage": 0,
+  "Resources": []
+ }
+}
+
+## create group, Entra legacy schema marker, default options
+ {
+ "status": 400,
+ "detail": "[body.schemas] schemas must contain only the core SCIM Group schema"
+}
+
+## same, with compatibility.microsoftEntra.acceptLegacyGroupSchema
+ {
+ "status": 201,
+ "id": "PTrVRd5r8ffZzgb9WUdeBvFtehHwMAZo"
+}
+
+## add member, Entra shape
+ {
+ "status": 200,
+ "body": [
+  "schemas",
+  "id",
+  "externalId",
+  "displayName",
+  "meta",
+  "members"
+ ]
+}
+
+## remove member, Entra shape without the feature flag
+ {
+ "status": 200
+}
+
+## group query, excludedAttributes=members
+ {
+ "r": [
+  [
+   "schemas",
+   "id",
+   "externalId",
+   "displayName",
+   "meta"
+  ]
+ ]
+}
+
+## multi-op PATCH, Entra shape
+ {
+ "status": 200,
+ "displayName": "Jo Young"
+}
+
+## user email after the directory changed it
+ [
+ {
+  "email": "jo@contoso.example",
+  "emailVerified": false
+ }
+]
+
+## first 429 from one address with Better Auth's default limit (100 per 10 s)
+ {
+ "requestNumber": 101
+}

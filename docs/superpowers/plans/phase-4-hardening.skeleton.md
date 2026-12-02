@@ -3,7 +3,7 @@
 **Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Sign-in and membership", "Personal-space encryption" and "Deployment".
-**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Better Auth" and "Encrypting the personal space".
+**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Better Auth" and "Encrypting the personal space". The research for this phase, done on 2026-12-01, is under "Phase 4 research" in the same file and in `docs/superpowers/research/phase-4/`. It answers the list under "To research before planning" and leaves choices for the owner.
 **Depends on:** Phase 1. The vault also needs phase 3, because its guarantee holds only in the signed desktop app.
 
 ## Goal
@@ -21,7 +21,7 @@ This phase is several independent pieces. The full plan may split it.
 **Identity**
 - SAML single sign-on, through the same Better Auth plugin that provides OpenID Connect in phase 1.
 - SCIM, so an identity provider creates and deactivates users automatically.
-- Administrators adding and editing identity providers in the UI. Phase 1 takes them from the deployment only.
+- An owner adding and editing identity providers in the UI. Phase 1 takes them from the deployment only.
 - Passkey sign-in.
 
 **Recovery**
@@ -40,6 +40,9 @@ This phase is several independent pieces. The full plan may split it.
 - The tier column already exists from phase 1.
 - SCIM deactivation deletes sessions only, so our code revokes membership, OAuth grants and the personal-space key as well.
 - Passkey unlock of the personal space is offered only where it is proven to work. The passphrase stays the dependable method.
+- The eleven owner decisions of 2026-12-01, marked "phase 4" in the spec's "Owner decisions" table: who may change identity providers, SCIM and membership, the public server image, four on escrow and purge, and four on the vault.
+- One server replica. The spec lists several replicas as later and not committed.
+- The phase is planned as four plans, in this order: Kubernetes, identity, recovery, vault.
 
 ## Known from research
 

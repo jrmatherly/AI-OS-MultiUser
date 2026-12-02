@@ -1,0 +1,1 @@
+{"name":"p4-recovery-scratch","private":true,"type":"module","dependencies":{"@noble/curves":"2.4.0","shamir-secret-sharing":"0.0.4"}}
