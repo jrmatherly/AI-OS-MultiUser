@@ -34,7 +34,7 @@ spec:
       {{- end }}
       initContainers:
         - name: migrate
-          image: {{ include "aios.image" . }}
+          image: {{ include "aios.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: [node, dist/migrate-all.js]
           securityContext:
@@ -55,7 +55,7 @@ spec:
               readOnly: true
       containers:
         - name: app
-          image: {{ include "aios.image" . }}
+          image: {{ include "aios.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           # No core dumps: a dump would hold unlocked personal keys.
           command: [sh, -c, "ulimit -c 0 && exec node dist/main.js"]
@@ -104,19 +104,29 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
-        {{- range list "app" "pepper" "owner" }}
-        - name: {{ . }}
-          secret:
-            secretName: {{ required (printf "secrets.%s is required: the name of a Secret you created" .) (index $.Values.secrets .) | quote }}
-            # 0440 with fsGroup 1000: uid 1000 reads the files under the restricted standard.
-            defaultMode: 288
+        {{- /* Only the keys each volume is for: one Secret named for several values must not put the owner URL in the app container or the pepper in the init container. defaultMode 288 is 0440: with fsGroup 1000, uid 1000 reads the files under the restricted standard. */}}
+        {{- $keys := dict
+          "app" (list "app_database_url" "auth_database_url" "auth_secrets")
+          "pepper" (list "personal_key_pepper")
+          "owner" (list "owner_database_url")
+          "bootstrap" (list "bootstrap_admin_email" "bootstrap_admin_password")
+          "oidc" (list "auth_oidc_providers")
+          "smtp" (list "smtp_url") }}
+        {{- range $name := list "app" "pepper" "owner" "bootstrap" "oidc" "smtp" }}
+        {{- $secret := index $.Values.secrets $name }}
+        {{- if has $name (list "app" "pepper" "owner") }}
+        {{- $secret = required (printf "secrets.%s is required: the name of a Secret you created" $name) $secret }}
         {{- end }}
-        {{- range $name := list "bootstrap" "oidc" "smtp" }}
-        {{- with index $.Values.secrets $name }}
+        {{- if $secret }}
         - name: {{ $name }}
           secret:
-            secretName: {{ . | quote }}
+            secretName: {{ $secret | quote }}
             defaultMode: 288
+            items:
+              {{- range index $keys $name }}
+              - key: {{ . }}
+                path: {{ . }}
+              {{- end }}
         {{- end }}
         {{- end }}
         # The root is read-only; the server writes to /tmp, in memory as compose gives it.

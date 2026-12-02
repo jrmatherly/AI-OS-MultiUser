@@ -11,7 +11,7 @@
       "properties": {
         "repository": { "type": "string" },
         "tag": { "type": "string" },
-        "digest": { "type": "string" },
+        "digest": { "type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$" },
         "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
       }
     },
@@ -41,8 +41,14 @@
       }
     },
     "resources": { "type": "object" },
-    "podAnnotations": { "type": "object" },
-    "nodeSelector": { "type": "object" },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "nodeSelector": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
     "tolerations": { "type": "array", "items": { "type": "object" } },
     "affinity": { "type": "object" }
   }

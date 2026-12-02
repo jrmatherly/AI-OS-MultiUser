@@ -72,12 +72,35 @@ function containers(sets) {
   const [app] = spec.containers.filter((c) => c.name === "app");
   assert.ok(migrate, "an init container named migrate");
   assert.ok(app, "a container named app");
-  return { migrate, app };
+  return { migrate, app, volumes: spec.volumes };
 }
 
 const envNames = (c) => (c.env ?? []).map((e) => e.name);
 const envValue = (c, name) => c.env.find((e) => e.name === name)?.value;
 const mountNames = (c) => (c.volumeMounts ?? []).map((m) => m.name);
+
+// Every key the chart reads from any Secret. A Secret volume with no items list
+// makes every key its Secret holds a file, so it counts as all of these.
+const everyKey = [
+  "app_database_url",
+  "auth_database_url",
+  "auth_secrets",
+  "personal_key_pepper",
+  "owner_database_url",
+  "bootstrap_admin_email",
+  "bootstrap_admin_password",
+  "auth_oidc_providers",
+  "smtp_url",
+];
+
+/** The Secret keys that are files inside container c. */
+function secretFiles(c, volumes) {
+  return mountNames(c).flatMap((name) => {
+    const secret = volumes.find((v) => v.name === name)?.secret;
+    if (!secret) return [];
+    return secret.items ? secret.items.map((i) => i.key) : everyKey;
+  });
+}
 
 // The error must name the cause: a chart that fails for any other reason fails the check.
 const failed = (sets, message) => {
@@ -235,21 +258,89 @@ const checks = {
   },
 
   "the app container cannot migrate"() {
-    const { app } = containers(everySecret);
+    const { app, volumes } = containers(everySecret);
     assert.deepEqual(
       envNames(app).filter((n) => n.startsWith("MIGRATE_")),
       [],
     );
     assert.ok(!mountNames(app).includes("owner"), "app mounts owner");
+    assert.ok(
+      !secretFiles(app, volumes).includes("owner_database_url"),
+      "owner_database_url is a file in app",
+    );
+    assert.ok(mountNames(app).includes("pepper"), "app mounts pepper");
   },
 
   "the init container cannot open a personal space"() {
-    const { migrate } = containers(everySecret);
+    const { migrate, volumes } = containers(everySecret);
     assert.deepEqual(
       envNames(migrate).filter((n) => n.startsWith("PERSONAL_KEY_PEPPER")),
       [],
     );
     assert.ok(!mountNames(migrate).includes("pepper"), "migrate mounts pepper");
+    assert.ok(
+      !secretFiles(migrate, volumes).includes("personal_key_pepper"),
+      "personal_key_pepper is a file in migrate",
+    );
+    assert.ok(mountNames(migrate).includes("owner"), "migrate mounts owner");
+  },
+
+  "one Secret for everything still keeps the owner URL and the pepper apart"() {
+    const { migrate, app, volumes } = containers([
+      "publicUrl=https://aios.example.com",
+      ...["app", "pepper", "owner", "oidc"].map((s) => `secrets.${s}=aios`),
+    ]);
+    assert.ok(
+      !secretFiles(app, volumes).includes("owner_database_url"),
+      "owner_database_url is a file in app",
+    );
+    assert.ok(
+      !secretFiles(migrate, volumes).includes("personal_key_pepper"),
+      "personal_key_pepper is a file in migrate",
+    );
+  },
+
+  "Secret files are read-only 0440 under /run/secrets"() {
+    const { migrate, app, volumes } = containers(everySecret);
+    const secretVolumes = volumes.filter((v) => v.secret);
+    assert.equal(secretVolumes.length, 6, "six Secret volumes");
+    for (const v of secretVolumes) {
+      assert.equal(v.secret.defaultMode, 0o440, v.name);
+    }
+    for (const c of [migrate, app]) {
+      for (const m of c.volumeMounts) {
+        if (secretVolumes.some((v) => v.name === m.name)) {
+          assert.equal(m.readOnly, true, `${c.name} ${m.name}`);
+        }
+      }
+      for (const e of c.env.filter((e) => e.name.endsWith("_FILE"))) {
+        assert.ok(e.value.startsWith("/run/secrets/"), `${c.name} ${e.name}`);
+      }
+    }
+  },
+
+  "the app runs with core dumps off, the init container migrates"() {
+    const { migrate, app } = containers(minimal);
+    assert.deepEqual(app.command, [
+      "sh",
+      "-c",
+      "ulimit -c 0 && exec node dist/main.js",
+    ]);
+    assert.deepEqual(migrate.command, ["node", "dist/migrate-all.js"]);
+  },
+
+  "a mistyped key is refused"() {
+    failed([...minimal, "secrets.extra=x"], "extra");
+    failed([...minimal, "image.extra=x"], "extra");
+  },
+
+  "a map value that is not a string is refused"() {
+    failed([...minimal, "podAnnotations.a=1"], "podAnnotations");
+    failed([...minimal, "nodeSelector.gpu=true"], "nodeSelector");
+  },
+
+  "a malformed digest is refused"() {
+    failed([...minimal, "image.digest=sha256:abc"], "digest");
   },
 
   "secrets arrive as files"() {

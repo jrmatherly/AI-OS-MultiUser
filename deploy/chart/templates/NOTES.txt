@@ -5,11 +5,14 @@ Its Service is {{ include "aios.name" . }} in namespace {{ .Release.Namespace }}
 The first administrator comes from the Secret {{ .Values.secrets.bootstrap }}. Sign in with that email and password.
 {{- else }}
 
-Finish setup at {{ .Values.publicUrl }}/setup with the one-time token the server logs on its first start:
+Finish setup at {{ .Values.publicUrl }}/setup with the one-time token the server logs when it starts:
 
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "aios.name" . }} -c app | grep 'one-time token'
 
-The token is valid for an hour, and anyone who can read this pod's log can use it.
+Until setup is done, each start logs a new token and voids the last. A token is valid for an hour,
+and anyone who can read this pod's log can use it. When it has expired, restart for a new one:
+
+  kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "aios.name" . }}
 {{- end }}
 
 An upgrade stops the site while the init container migrates, and it locks every personal space:
