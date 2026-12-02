@@ -98,7 +98,9 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if git diff --name-only "$BASE" HEAD | grep -qE '^(deploy/examples/|\.github/workflows/kubernetes\.yml$)'; then
+          # A diff that cannot be computed counts as a change, so the job runs rather than skips.
+          files="$(git diff --name-only "$BASE" HEAD)" || { echo example=true >>"$GITHUB_OUTPUT"; exit 0; }
+          if grep -qE '^(deploy/examples/|\.github/workflows/kubernetes\.yml$)' <<<"$files"; then
             echo example=true >>"$GITHUB_OUTPUT"
           else
             echo example=false >>"$GITHUB_OUTPUT"
@@ -107,7 +109,7 @@ jobs:
   # deploy/examples/cloudnative-pg.yaml, then the same install test with the database it makes.
   cloudnative-pg:
     needs: [render, changes]
-    if: always() && needs.render.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.example == 'true')
+    if: ${{ !cancelled() && needs.render.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.example == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -153,6 +155,9 @@ jobs:
             sleep 10
           done
           k -n aios wait --for=condition=Ready cluster/aios-db --timeout=300s
+          # The guide's commands: Ready comes before the roles and the schema do.
+          k -n aios wait --for=jsonpath='{.status.applied}'=true database/aios-db-aios --timeout=120s
+          echo "reconciled roles: $(k -n aios get cluster aios-db -o jsonpath='{.status.managedRolesStatus.byStatus.reconciled}')"
           url_for() { printf 'postgres://%s:%s@aios-db-rw.aios.svc:5432/aios' "$1" "$(cat "$s/$1")"; }
           put owner_database_url "$(url_for aios_owner)"
           put app_database_url "$(url_for aios_app)"
@@ -169,17 +174,31 @@ jobs:
           k() { kubectl --context kind-aios-ci "$@"; }
           primary="$(k -n aios get pod -l cnpg.io/cluster=aios-db,cnpg.io/instanceRole=primary -o name)"
           echo "AIOS_PSQL_POD=$primary" >>"$GITHUB_ENV"
-          # Per role: login, superuser, createrole, createdb, replication, bypassrls. Then the owners of aios and auth, and aios_app's TEMP.
-          want="$(printf '%s\n' 'aios_app|t|f|f|f|f|f' 'aios_auth|t|f|f|f|f|f' 'aios_owner|t|f|f|f|f|t' 'aios_owner|aios_auth|f')"
+          aios="('aios_owner', 'aios_auth', 'aios_app')"
+          # Per role: login, superuser, createrole, createdb, replication, bypassrls, inherit, connection limit, valid until.
+          # Then the owners of aios and auth and aios_app's TEMP; memberships to or from the three (one in aios_owner
+          # would pass on BYPASSRLS); and every other role that is not built in. CloudNativePG makes those three:
+          # postgres, the superuser it reconciles as; streaming_replica, for replicas; cnpg_metrics_exporter, for metrics.
+          want="$(printf '%s\n' \
+            'role|aios_app|t|f|f|f|f|f|t|-1|never' \
+            'role|aios_auth|t|f|f|f|f|f|t|-1|never' \
+            'role|aios_owner|t|f|f|f|f|t|t|-1|never' \
+            'owners|aios_owner|aios_auth|f' \
+            'memberships|0' \
+            'other roles|cnpg_metrics_exporter,postgres,streaming_replica')"
           state() {
             k -n aios exec "$primary" -- psql -U postgres -d aios -tA \
-              -c "select rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
-                  from pg_roles where rolname in ('aios_owner', 'aios_auth', 'aios_app') order by rolname" \
-              -c "select pg_get_userbyid(datdba), (select pg_get_userbyid(nspowner) from pg_namespace where nspname = 'auth'),
-                  has_database_privilege('aios_app', 'aios', 'TEMP') from pg_database where datname = 'aios'"
+              -c "select 'role', rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls,
+                  rolinherit, rolconnlimit, coalesce(rolvaliduntil::text, 'never') from pg_roles where rolname in $aios order by rolname" \
+              -c "select 'owners', pg_get_userbyid(datdba), (select pg_get_userbyid(nspowner) from pg_namespace where nspname = 'auth'),
+                  has_database_privilege('aios_app', 'aios', 'TEMP') from pg_database where datname = 'aios'" \
+              -c "select 'memberships', count(*) from pg_auth_members
+                  where pg_get_userbyid(roleid) in $aios or pg_get_userbyid(member) in $aios" \
+              -c "select 'other roles', coalesce(string_agg(rolname, ',' order by rolname), 'none') from pg_roles
+                  where rolname !~ '^pg_' and rolname not in $aios"
           }
-          for _ in $(seq 1 60); do
-            [ "$(state)" = "$want" ] && { echo "ok: the example holds what roles.sh makes"; exit 0; }
+          for try in $(seq 1 60); do
+            [ "$(state)" = "$want" ] && { echo "ok: the example holds what roles.sh makes (try $try)"; state; exit 0; }
             sleep 2
           done
           echo "FAILED: the example holds what roles.sh makes" >&2
@@ -194,7 +213,8 @@ jobs:
       - name: Delete the example and list what is left
         run: |
           k() { kubectl --context kind-aios-ci "$@"; }
-          k -n aios get pvc
+          k -n aios get pvc,secrets
+          echo "kind's storage class reclaims with: $(k get storageclass standard -o jsonpath='{.reclaimPolicy}')"
           k -n aios delete -f deploy/examples/cloudnative-pg.yaml --wait --timeout=120s
           sleep 15
           echo "after kubectl delete -f:"
