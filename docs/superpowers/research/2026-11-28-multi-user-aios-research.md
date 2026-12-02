@@ -655,6 +655,15 @@ The plan is `../plans/2026-12-02-phase-4-identity.md`. Its table "Checked for th
 
 Not run for the plan: stored providers through the register, update and delete calls, the mutation guard, Keycloak as a SAML provider, a browser's WebAuthn, and anything with two requests at once. Each is a spike in the task that needs it.
 
+### Identity plan: review and decisions (2026-12-02)
+
+| What | Where | Status |
+|---|---|---|
+| Two reviewers read the plan, and all 24 of their findings were folded in | the plan, "Review (2026-12-02)" | Each finding was checked against the file and line it cites. Nothing was run but `wildcardMatch` |
+| What standards and other products do about the four decisions the review raised | `phase-4/identity.md`, "Four decisions, researched (2026-12-02)" | Reported: fetched on 2026-12-02 by the researcher, not fetched again |
+| The owner's four decisions, D1 to D4, and what writing them in left for him | the plan, "Decided by the owner (2026-12-02)" and "For the owner"; the spec's "Owner decisions" table | Decided by the owner |
+| What the decisions rest on in `@better-auth/scim` and `@better-auth/passkey` 1.7.29 | the plan, "Checked for this plan", the row "Read for the owner's decisions" | Read in the unpacked packages. None run. The plan's Tasks 4 and 5 hold the spikes |
+
 ## Database
 
 | Finding | Status |

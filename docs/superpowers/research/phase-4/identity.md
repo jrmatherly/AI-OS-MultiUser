@@ -198,3 +198,63 @@ Each has a recommendation. None reopens an owner decision.
 - WebAuthn in Electron on Windows, and `app.configureWebAuthn`.
 - How the Better Auth documentation site describes SAML options. The package source was read in its place. The SCIM page was read and agrees with the source.
 - Live assistant sandboxes, which removal must also end in a later phase.
+
+## Four decisions, researched (2026-12-02)
+
+The review of the identity plan raised four decisions for the owner. A researcher looked for what standards and comparable products do. Every source below was fetched on 2026-12-02 by that researcher. This section records them as given, each with its address. None was fetched again when the section was written, so each is "Reported". The owner's choices are in `../../plans/2026-12-02-phase-4-identity.md`, "Decided by the owner (2026-12-02)".
+
+### D1. How the directory treats existing owners and administrators
+
+| Finding | Source, fetched 2026-12-02 |
+|---|---|
+| RFC 7643 section 3.1: `externalId` "MUST be a stable, non-reassignable identifier" | https://www.rfc-editor.org/rfc/rfc7643.html |
+| RFC 7644 section 3.5.1: for an immutable attribute the "input value(s) MUST match, or HTTP status code 400 SHOULD be returned". Read-only values "SHALL be ignored" | https://www.rfc-editor.org/rfc/rfc7644.html |
+| Microsoft: "Never use claims like `email`, `preferred_username` or `unique_name` to store or determine whether the user in an access token should have access to data" | https://learn.microsoft.com/en-us/entra/identity-platform/claims-validation |
+| Microsoft, emergency access: "Create two or more emergency access accounts. These accounts should be cloud-only accounts ... that aren't federated or synchronized" | https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access |
+| Slack: an admin's SCIM token "cannot take action on Owners" | https://docs.slack.dev/admins/scim-api/ |
+| Slack: "No one can deactivate the Workspace Primary Owner" | https://slack.com/help/articles/204475027 |
+| LaunchDarkly: "You cannot deactivate an owner." and "Any attempt to update an existing owner's email address using SCIM is silently ignored." | https://launchdarkly.com/docs/home/account/scim-troubleshooting |
+| GitHub managed users: the setup user is "the only user account in the enterprise that is not SCIM-provisioned" | https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/understanding-iam-for-enterprises/getting-started-with-enterprise-managed-users |
+| Google Workspace: super admins "bypass SSO" | https://knowledge.workspace.google.com/admin/apps/super-administrator-sso |
+| Entra: "If a user that was previously in scope for provisioning is removed from scope, including being unassigned, the service disables the user" | https://learn.microsoft.com/en-us/entra/identity/app-provisioning/how-provisioning-works |
+
+### D2. What comes back when a deactivated person's address is pushed again
+
+| Finding | Source, fetched 2026-12-02 |
+|---|---|
+| NIST SP 800-63B-4 section 4.5: "CSPs SHALL promptly invalidate authenticators when a subscriber account ceases to exist". Section 4.3: "The CSP SHALL suspend, invalidate, or destroy compromised authenticators" | https://pages.nist.gov/800-63-4/sp800-63b/events/ |
+| Okta: "Okta doesn't send a request to delete the user resource" | https://developer.okta.com/docs/concepts/scim/ |
+| Entra sends `active` false for a user who is unassigned, out of scope, disabled or soft-deleted, and DELETE only at hard delete, "30 days after they're soft-deleted" | https://learn.microsoft.com/en-us/entra/identity/app-provisioning/how-provisioning-works |
+| GitHub: a soft deprovision is reversible. A hard one deletes tokens and keys | https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/provisioning-user-accounts-with-scim/deprovisioning-and-reinstating-users |
+| Slack: a re-pushed address fails until "the existing user email address must be updated manually in Slack to free up the email" | https://docs.slack.dev/admins/scim-api/ |
+
+### D3. Whether the paired provider admits people the directory has not pushed
+
+| Finding | Source, fetched 2026-12-02 |
+|---|---|
+| Docker: "Disable JIT if you want SCIM to be the source of truth for provisioning." | https://docs.docker.com/security/provisioning/just-in-time/ |
+| Clerk, July 2026: a switch per connection. A blocked sign-in fails with `saml_jit_provisioning_disabled` | https://clerk.com/changelog/2026-07-07-disable-jit-provisioning |
+| WorkOS: just-in-time provisioning is on by default and can be turned off | https://workos.com/docs/user-management/jit-provisioning |
+| GitLab: "When you enable SCIM, this does not automatically remove existing users who do not have a SAML identity." | https://docs.gitlab.com/user/group/saml_sso/scim_setup/ |
+| Entra: "automatically synchronizes user and group objects on a forty-minute interval" | https://learn.microsoft.com/entra/identity/app-provisioning/configure-automatic-user-provisioning-portal |
+
+### D4. Who may remove another person's passkeys
+
+| Finding | Source, fetched 2026-12-02 |
+|---|---|
+| NIST SP 800-63B-4 section 4.6: "The CSP SHOULD notify the subscriber when an authenticator is invalidated" | https://pages.nist.gov/800-63-4/sp800-63b/events/ |
+| Entra roles: an Authentication Administrator may "Set or reset any authentication method ... for nonadministrators and some roles". A Privileged Authentication Administrator may do so "for any user, including Global Administrators" | https://learn.microsoft.com/entra/identity/role-based-access-control/permissions-reference |
+| Google Workspace: "You can add or remove a user's security keys and remove their passkeys." and "Admin log events adds an entry each time you revoke a passkey." | https://knowledge.workspace.google.com/admin/security/manage-a-users-security-settings |
+| Chrome: deleting a passkey on the server "leaves the passkey in the passkey provider untouched" | https://developer.chrome.com/docs/identity/webauthn-signal-api |
+
+### Versions
+
+| Finding | Source, fetched 2026-12-02 |
+|---|---|
+| Better Auth 1.7.29 was the latest stable release on 2026-12-02 | https://github.com/better-auth/better-auth/releases |
+| Better Auth's security release of November 2026 was fixed in 1.7.16 | https://vercel.com/kb/bulletin/better-auth-november-2026-security-release |
+
+### Not found
+
+- Any official 1Password, Bitwarden or Okta text on how a directory treats owners, or on an administrator resetting another person's sign-in factors.
+- Any CISA or NIST text on break-glass accounts.

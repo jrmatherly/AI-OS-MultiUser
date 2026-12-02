@@ -100,6 +100,10 @@ Each is verified at the source named, unless marked.
 | Server image architectures (phase 4, 2026-12-01) | `linux/amd64` and `linux/arm64` |
 | Proof of a Helm install (phase 4, 2026-12-01) | A CI job on a throwaway kind cluster. No cluster on the owner's Mac and no install on his home cluster. Traefik is the ingress controller the test uses |
 | Network policy in the chart (phase 4, 2026-12-01) | On by default. It admits the app's port only from the ingress controller, which the operator must name |
+| The directory and existing people (phase 4, 2026-12-02) | Lifecycle only. The directory can deactivate and reactivate anyone, but never changes an existing person's email or name, and owners and administrators are linked by the directory's stable id, never by email. Deactivating the last active owner is refused |
+| Returning after a directory deactivation (phase 4, 2026-12-02) | Any directory deactivation or delete removes the person's password, passkeys and provider accounts. A push with a different directory id for a deactivated account's address is refused until an administrator purges or releases the old account |
+| SCIM and the paired provider (phase 4, 2026-12-02) | With SCIM on, a sign-in through the paired provider needs a directory record. Others see a page saying the directory has not sent them yet. People who sign in another way are labelled as not managed |
+| Removing another person's passkeys (phase 4, 2026-12-02) | An administrator may remove a member's or an editor's, and only an owner an owner's or an administrator's. Each removal is in the audit log, and the person is told in the app and by mail where mail is set up |
 
 ## Calls made in this design
 
