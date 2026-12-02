@@ -382,7 +382,7 @@ forEachEngine(
         );
         return postSamlResponse(kit, "auto", answer, relayState);
       });
-      expect(location(r)).toMatch(/^(http:\/\/localhost:8787)?\/sign-in\?/);
+      atSignIn(r, "saml_error");
       expect(await countUsersWithEmail(kit, "swap@example.com")).toBe(0);
     });
 
@@ -394,7 +394,7 @@ forEachEngine(
           { sign: "response-only" },
         ),
       );
-      expect(location(r)).toMatch(/^(http:\/\/localhost:8787)?\/sign-in\?/);
+      atSignIn(r, "invalid_saml_response");
     });
 
     it("a SHA-1 signature is refused", async () => {
@@ -461,7 +461,7 @@ forEachEngine(
           { omitConditionTimes: true },
         ),
       );
-      expect(location(r)).toMatch(/^(http:\/\/localhost:8787)?\/sign-in\?/);
+      atSignIn(r, "saml_error");
     });
 
     it("a forged assertion beside the signed one is refused", async () => {
@@ -484,7 +484,7 @@ forEachEngine(
           },
         ),
       );
-      expect(location(r)).toMatch(/^(http:\/\/localhost:8787)?\/sign-in\?/);
+      atSignIn(r, "saml_multiple_assertions");
     });
 
     it("an XML comment inside the NameID does not shorten it", async () => {
@@ -502,6 +502,7 @@ forEachEngine(
         },
       );
       expect(sessionCookie(r)).toBeUndefined();
+      atSignIn(r, "DOMAIN_NOT_ALLOWED");
       expect(await sessionCount(kit)).toBe(sessions);
       expect(await findUser(kit, "dora@example.com")).toBeNull();
       expect(
@@ -635,6 +636,23 @@ forEachEngine(
       expect(await (await spMetadata(kit, "auto")).text()).not.toContain(
         "NameIDFormat",
       );
+    });
+
+    it("a GET to our ACS reaches the plugin and makes no session", async () => {
+      const kit = get();
+      const before = await sessionCount(kit);
+      const r = await kit.deps.auth.handler(
+        new Request(
+          `${kit.deps.config.publicUrl}/api/auth/sso/saml2/sp/acs/auto`,
+        ),
+      );
+      expect(r.status).toBe(302);
+      // The plugin's own answer to a GET with no session, not our check's.
+      expect(location(r)).toBe(
+        "http://localhost:8787/error?error=invalid_request",
+      );
+      expect(sessionCookie(r)).toBeUndefined();
+      expect(await sessionCount(kit)).toBe(before);
     });
 
     it("our metadata names us and asks for signed assertions", async () => {

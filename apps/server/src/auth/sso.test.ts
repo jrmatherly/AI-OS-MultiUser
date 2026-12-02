@@ -29,6 +29,7 @@ import {
   s256,
   startMockIdp,
 } from "../testing/mock-idp.js";
+import { authorize, testClient } from "../testing/oauth.js";
 import { completeWithToken, prepareBootstrap } from "./bootstrap.js";
 import { createInvite } from "./invites.js";
 import { removeMember } from "./membership.js";
@@ -700,6 +701,29 @@ withIdp(
       expect(location(await a.callback())).toBe(APP);
       // Refused on its spent state, before the code goes back to the provider.
       expect(await refused(kit, a.callback)).toMatch(/error=state_mismatch$/);
+    });
+
+    // The sign-in page now returns a provider sign-in to /sign-in with the
+    // app's query. OpenID Connect still continues to consent on its own.
+    it("an app's authorize request continues after an OpenID Connect sign-in", async () => {
+      const kit = get();
+      const authorized = await authorize(kit, testClient(kit), null, [
+        "notes:org:read",
+      ]);
+      const oauthQuery = new URL(location(authorized), "http://x").search.slice(
+        1,
+      );
+      const a = await authorizeSso(
+        kit,
+        "auto",
+        someone(),
+        undefined,
+        `/sign-in?${oauthQuery}`,
+        oauthQuery,
+      );
+      expect(location(await a.callback())).toMatch(
+        /^(http:\/\/localhost:8787)?\/consent\?/,
+      );
     });
 
     it("a provider's access_denied ends at the sign-in page and creates nothing", async () => {

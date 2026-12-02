@@ -258,6 +258,9 @@ export function postSamlResponse(
       headers: {
         "content-type": "application/x-www-form-urlencoded",
         [config.clientIpHeader]: randomIp(),
+        // A browser's form post is a navigation, which some hooks look at.
+        "sec-fetch-mode": "navigate",
+        accept: "text/html",
       },
       body: new URLSearchParams({
         SAMLResponse: samlResponse,

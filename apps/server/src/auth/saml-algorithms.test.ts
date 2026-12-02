@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { samlAlgorithmsAllowed } from "./saml-algorithms.js";
+import {
+  samlAlgorithmsAllowed,
+  samlResponseAllowed,
+} from "./saml-algorithms.js";
 
 const RSA_SHA256 = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const SHA256 = "http://www.w3.org/2001/04/xmlenc#sha256";
@@ -56,10 +59,13 @@ it("a missing Algorithm is refused", () => {
   );
 });
 
-it("a signature outside the signature namespace does not count", () => {
+it("a SHA-1 method in another namespace beside a SHA-256 one is refused", () => {
   expect(
     samlAlgorithmsAllowed(
-      `<Response><SignatureMethod Algorithm="${RSA_SHA256}"/></Response>`,
+      response(
+        signature(RSA_SHA256, SHA256),
+        `<x:SignatureMethod xmlns:x="urn:example:other" Algorithm="${RSA_SHA1}"/>`,
+      ),
     ),
   ).toBe(false);
 });
@@ -69,4 +75,23 @@ it("a response that is not XML is refused", () => {
   expect(
     samlAlgorithmsAllowed(`${response(signature(RSA_SHA256, SHA256))}<`),
   ).toBe(false);
+});
+
+const encoded = (xml: string) => Buffer.from(xml).toString("base64");
+
+it("a posted answer is decoded, and one that is not text is refused", () => {
+  const good = response(signature(RSA_SHA256, SHA256));
+  expect(samlResponseAllowed(encoded(good))).toBe(true);
+  expect(samlResponseAllowed(undefined)).toBe(false);
+  expect(samlResponseAllowed(["x"])).toBe(false);
+});
+
+it("an answer over the plugin's 262144 bytes is refused before it is parsed", () => {
+  const good = response(signature(RSA_SHA256, SHA256));
+  const padded = (n: number) => {
+    const b64 = encoded(good);
+    return b64 + " ".repeat(n - b64.length);
+  };
+  expect(samlResponseAllowed(padded(262_144))).toBe(true);
+  expect(samlResponseAllowed(padded(262_145))).toBe(false);
 });

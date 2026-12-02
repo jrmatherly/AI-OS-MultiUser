@@ -5,6 +5,7 @@ import { EXPIRED_CONNECTION } from "../copy";
 import { parseUrl } from "./consent-details";
 import { desktopQuery } from "./DesktopApprove";
 import type { Me } from "./Shell";
+import { continuesAuthorize, providerCallbackURL } from "./sign-in-flow";
 
 type SignInOptions = {
   password: boolean;
@@ -134,10 +135,9 @@ export function SignIn() {
     );
   }, []);
 
-  // A SAML sign-in keeps no authorize request, so a provider sign-in comes
-  // back here with the app's query, and this page continues it.
+  // A SAML sign-in keeps no authorize request, so this page continues it.
   useEffect(() => {
-    if (oauthQuery === undefined || desktop !== null) return;
+    if (!continuesAuthorize(desktop, oauthQuery)) return;
     api<Me>("/api/me").then(
       async () => {
         try {
@@ -188,12 +188,7 @@ export function SignIn() {
     try {
       const { url } = await post<{ url: string }>("/api/auth/sign-in/sso", {
         providerId,
-        callbackURL:
-          desktop !== null
-            ? approvePage
-            : oauthQuery !== undefined
-              ? `/sign-in?${oauthQuery}`
-              : "/",
+        callbackURL: providerCallbackURL(desktop, oauthQuery),
         errorCallbackURL: desktop === null ? "/sign-in" : `/sign-in?${desktop}`,
         oauth_query: oauthQuery,
       });

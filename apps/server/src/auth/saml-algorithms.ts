@@ -1,6 +1,7 @@
 import { DOMParser } from "@xmldom/xmldom";
 
-const DSIG = "http://www.w3.org/2000/09/xmldsig#";
+/** The plugin's own limit on a posted answer, in bytes of base64. */
+const MAX_RESPONSE = 262_144;
 
 const SIGNATURE_METHODS = new Set([
   "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
@@ -20,7 +21,8 @@ const DIGEST_METHODS = new Set([
 /**
  * Whether every signature in a SAML response uses SHA-256 or stronger, and
  * there is at least one. Reads the document as the plugin does, through a
- * DOM, so a character reference cannot hide an algorithm from the check.
+ * DOM, so a character reference cannot hide an algorithm from the check. An
+ * element counts in any namespace, as xml-crypto finds them by local name.
  */
 export function samlAlgorithmsAllowed(xml: string): boolean {
   try {
@@ -30,7 +32,7 @@ export function samlAlgorithmsAllowed(xml: string): boolean {
       },
     }).parseFromString(xml, "text/xml");
     const all = (name: string) =>
-      Array.from(doc.getElementsByTagNameNS(DSIG, name));
+      Array.from(doc.getElementsByTagNameNS("*", name));
     const signatures = all("SignatureMethod");
     return (
       signatures.length > 0 &&
@@ -44,4 +46,15 @@ export function samlAlgorithmsAllowed(xml: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** The posted `SAMLResponse`, checked before it is decoded and parsed. */
+export function samlResponseAllowed(answer: unknown): boolean {
+  return (
+    typeof answer === "string" &&
+    answer.length <= MAX_RESPONSE &&
+    samlAlgorithmsAllowed(
+      Buffer.from(answer.replace(/\s+/g, ""), "base64").toString(),
+    )
+  );
 }

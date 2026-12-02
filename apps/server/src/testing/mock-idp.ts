@@ -302,6 +302,8 @@ export async function authorizeSso(
   user: MockUser,
   fault?: Fault,
   callbackURL = `${kit.deps.config.publicUrl}/`,
+  /** An app's signed authorize query, as the sign-in page sends it. */
+  oauthQuery?: string,
 ): Promise<{ url: URL; callback(): Promise<Response> }> {
   const { auth, config } = kit.deps;
   // Its own address, so sign-in's rate limit does not carry across tests.
@@ -320,6 +322,7 @@ export async function authorizeSso(
         // As the sign-in page sends it.
         errorCallbackURL: `${config.publicUrl}/sign-in`,
         additionalParams: { mock_user: mockUserParam(user, fault) },
+        ...(oauthQuery !== undefined && { oauth_query: oauthQuery }),
       }),
     }),
   );
@@ -337,7 +340,13 @@ export async function authorizeSso(
     callback: () =>
       auth.handler(
         new Request(callback, {
-          headers: { cookie: cookiesOf(start), [config.clientIpHeader]: ip },
+          // The browser follows the provider's redirect as a navigation.
+          headers: {
+            cookie: cookiesOf(start),
+            [config.clientIpHeader]: ip,
+            "sec-fetch-mode": "navigate",
+            accept: "text/html",
+          },
         }),
       ),
   };

@@ -90,6 +90,8 @@ export function samlConfigOf(publicUrl: string, p: SamlProvider): SAMLConfig {
     entryPoint: p.ssoUrl,
     cert: p.certificates,
     idpMetadata: { entityID: p.entityId },
+    // Our metadata's WantAssertionsSigned decides; the plugin refuses a
+    // config that disagrees with it.
     wantAssertionsSigned: true,
     // Where a response with no usable RelayState ends, its error included.
     callbackUrl: "/sign-in",

@@ -46,7 +46,7 @@ import {
   type Rule,
 } from "./attempt-limits.js";
 import type { Mailer } from "./mail.js";
-import { samlAlgorithmsAllowed } from "./saml-algorithms.js";
+import { samlResponseAllowed } from "./saml-algorithms.js";
 import { buildSso, type SsoAuth } from "./sso-rules.js";
 
 export type AuditSink = (event: {
@@ -551,17 +551,17 @@ export function createAuth(deps: {
         }
         // The plugin checks algorithms only against a redirect binding's
         // SigAlg, so a SHA-1 answer by POST would pass. Delete when it passes
-        // samlify's allowedSignatureAlgorithms.
-        if (ctx.path.startsWith("/sso/saml2/sp/acs")) {
-          const answer = ctx.body?.SAMLResponse;
-          if (
-            typeof answer !== "string" ||
-            !samlAlgorithmsAllowed(
-              Buffer.from(answer.replace(/\s+/g, ""), "base64").toString(),
-            )
-          ) {
-            throw ctx.redirect(`${config.publicUrl}/sign-in?error=saml_error`);
-          }
+        // samlify's allowedSignatureAlgorithms. A GET carries no answer: the
+        // plugin only redirects it.
+        if (
+          ctx.path.startsWith("/sso/saml2/sp/acs") &&
+          !(
+            ctx.request?.method === "GET" &&
+            ctx.body?.SAMLResponse === undefined
+          ) &&
+          !samlResponseAllowed(ctx.body?.SAMLResponse)
+        ) {
+          throw ctx.redirect(`${config.publicUrl}/sign-in?error=saml_error`);
         }
         for (const field of REDIRECT_FIELDS) {
           for (const value of [ctx.body?.[field], ctx.query?.[field]]) {
