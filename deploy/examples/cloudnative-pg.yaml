@@ -1,4 +1,5 @@
 # The server's database on CloudNativePG 1.30, as deploy/initdb/roles.sh makes it: an example, one instance.
+# Written for 1.31 too, which revokes CONNECT on aios from PUBLIC before postInitApplicationSQL runs.
 # Before applying it, make three kubernetes.io/basic-auth Secrets, each with the keys username and password:
 #   aios-owner-password (username aios_owner), aios-auth-password (aios_auth), aios-app-password (aios_app).
 # deploy/KUBERNETES.md, section 2, says how, and what this was checked with.
@@ -15,8 +16,12 @@ spec:
       database: aios
       owner: aios_owner
       secret: { name: aios-owner-password }
-      # The Database resource has no field for a database's privileges.
+      # The Database resource of 1.30 has no field for a database's privileges.
+      # CONNECT is granted by name, so it holds when PUBLIC loses it. managed.roles then adds login and password.
       postInitApplicationSQL:
+        - create role aios_auth nologin
+        - create role aios_app nologin
+        - grant connect on database aios to aios_auth, aios_app
         - revoke temporary on database aios from public
   managed:
     roles:

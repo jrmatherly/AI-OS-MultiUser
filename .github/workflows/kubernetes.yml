@@ -185,13 +185,15 @@ jobs:
           # Then the owners of aios and auth and aios_app's TEMP; memberships to or from the three (one in aios_owner
           # would pass on BYPASSRLS); and every other role that is not built in. CloudNativePG makes those three:
           # postgres, the superuser it reconciles as; streaming_replica, for replicas; cnpg_metrics_exporter, for metrics.
+          # Last, which of aios_auth and aios_app hold CONNECT on aios by name: CloudNativePG 1.31 revokes it from PUBLIC.
           want="$(printf '%s\n' \
             'role|aios_app|t|f|f|f|f|f|t|-1|never' \
             'role|aios_auth|t|f|f|f|f|f|t|-1|never' \
             'role|aios_owner|t|f|f|f|f|t|t|-1|never' \
             'owners|aios_owner|aios_auth|f' \
             'memberships|0' \
-            'other roles|cnpg_metrics_exporter,postgres,streaming_replica')"
+            'other roles|cnpg_metrics_exporter,postgres,streaming_replica' \
+            'connect|aios_app,aios_auth')"
           state() {
             k -n aios-db exec "$primary" -- psql -U postgres -d aios -tA \
               -c "select 'role', rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls,
@@ -201,7 +203,10 @@ jobs:
               -c "select 'memberships', count(*) from pg_auth_members
                   where pg_get_userbyid(roleid) in $aios or pg_get_userbyid(member) in $aios" \
               -c "select 'other roles', coalesce(string_agg(rolname, ',' order by rolname), 'none') from pg_roles
-                  where rolname !~ '^pg_' and rolname not in $aios"
+                  where rolname !~ '^pg_' and rolname not in $aios" \
+              -c "select 'connect', coalesce(string_agg(r, ',' order by r), 'none') from (select pg_get_userbyid(a.grantee) r
+                  from pg_database d, aclexplode(d.datacl) a where d.datname = 'aios' and a.privilege_type = 'CONNECT') g
+                  where r in ('aios_auth', 'aios_app')"
           }
           for try in $(seq 1 60); do
             [ "$(state)" = "$want" ] && { echo "ok: the example holds what roles.sh makes (try $try)"; state; exit 0; }

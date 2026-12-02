@@ -12,6 +12,8 @@ create role aios_app login nosuperuser nocreaterole nocreatedb noreplication nob
 create database aios owner aios_owner;
 -- Migration 0001 revokes this too, but a restored dump does not carry a database's privileges.
 revoke temporary on database aios from public;
+-- As in deploy/examples/cloudnative-pg.yaml, where CloudNativePG 1.31 revokes CONNECT from PUBLIC.
+grant connect on database aios to aios_auth, aios_app;
 \connect aios
 -- aios_owner may not create a schema owned by another role. The healthcheck in compose.yaml waits for this last step.
 create schema auth authorization aios_auth;

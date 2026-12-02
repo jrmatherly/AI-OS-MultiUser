@@ -34,7 +34,7 @@ The pod runs in a namespace that enforces the `restricted` Pod Security Standard
 
 The chart creates no database. You bring PostgreSQL 18 and make three roles, the database `aios` and the schema `auth` in it before the first install.
 
-**Your own PostgreSQL 18.** A superuser runs lines 9 to 17 of `deploy/initdb/roles.sh`, with your passwords. The block "Database passwords and URLs" in section 3 makes the three password files.
+**Your own PostgreSQL 18.** A superuser runs lines 9 to 19 of `deploy/initdb/roles.sh`, with your passwords. The block "Database passwords and URLs" in section 3 makes the three password files.
 
 **Turn statement logging off first** (`log_statement`, `log_min_duration_statement`), and keep it off. A logged `create role` holds the password: it "might also be logged in the client's command history or the server log" (inferred from PostgreSQL 18's `CREATE ROLE` page). Later, search terms reach the database as query parameters. See the last rule of [`README.md`, "If you put your own proxy in front"](README.md#if-you-put-your-own-proxy-in-front).
 
@@ -46,13 +46,14 @@ From the folder that holds the password files, and from a checkout of this repos
     '\set owner_pw `cat aios_owner_password`' \
     '\set auth_pw `cat aios_auth_password`' \
     '\set app_pw `cat aios_app_password`'
-  sed -n '9,17p' <checkout>/deploy/initdb/roles.sh
+  sed -n '9,19p' <checkout>/deploy/initdb/roles.sh
 } > roles.sql
 psql -v ON_ERROR_STOP=1 -h <host> -U <superuser> -d postgres -f roles.sql
 ```
 
-- The first command was checked here: `roles.sql` holds the three `\set` lines and the nine lines of the script. The `psql` command was not run. The script itself, with the same statements, runs in CI against `postgres:18` (checked in CI: `the database roles exist`).
+- The first command was checked here: `roles.sql` holds the three `\set` lines and the eleven lines of the script. The `psql` command was not run. The script itself, with the same statements, runs in CI against `postgres:18` (checked in CI: `the database roles exist`).
 - `psql` reads each password from its file, so none is on a command line (read in `deploy/initdb/roles.sh`).
+- `aios_auth` and `aios_app` get `CONNECT` on `aios` by name. While `PUBLIC` holds `CONNECT`, as on a new PostgreSQL database, this changes nothing. It keeps the script and the CloudNativePG example one description of the database (see "CloudNativePG 1.31" below).
 - The file's `\connect aios` opens a second connection, which may ask for the superuser's password again. Not run.
 - The statements are written for a new server. On one that already has these roles or the database `aios`: not run.
 - Why a superuser:
@@ -106,12 +107,20 @@ kubectl -n aios-db get cluster aios-db -o jsonpath='{.status.managedRolesStatus.
   - the three roles log in, inherit, have no connection limit and no expiry, and none is superuser or has `CREATEROLE`, `CREATEDB` or `REPLICATION`; only `aios_owner` has `BYPASSRLS`;
   - none is a member of another role, and no role is a member of them. A member of `aios_owner` would bypass row-level security;
   - `aios` is owned by `aios_owner`, `auth` by `aios_auth`, and `aios_app` has no `TEMP` on `aios`;
-  - the only other roles that are not built in are the three CloudNativePG makes: `postgres`, `streaming_replica` and `cnpg_metrics_exporter`.
-- The roles, the database and the schema are declared (`managed.roles`, a `Database` resource with `schemas`). The revoke of `TEMPORARY` is in `postInitApplicationSQL`, because the `Database` resource has no field for a database's privileges (inferred from the `DatabaseSpec` table of CloudNativePG 1.30's API reference). Those statements run once, as the superuser, when the cluster is created (inferred from CloudNativePG 1.30's "Bootstrap" page). A cluster made another way, from a backup for example, does not run them: not run.
+  - the only other roles that are not built in are the three CloudNativePG makes: `postgres`, `streaming_replica` and `cnpg_metrics_exporter`;
+  - `aios_auth` and `aios_app` hold `CONNECT` on `aios` by a grant to them, not only through `PUBLIC`.
+- The roles, the database and the schema are declared (`managed.roles`, a `Database` resource with `schemas`). The grant of `CONNECT` and the revoke of `TEMPORARY` are in `postInitApplicationSQL`, because the `Database` resource of 1.30.2 has no field for a database's privileges (read in the `Database` CRD of `cnpg-1.30.2.yaml`: its `spec` and its `schemas` have none). Those statements run once, as the superuser, when the cluster is created (inferred from CloudNativePG 1.30's "Bootstrap" page). A cluster made another way, from a backup for example, does not run them: not run.
 - **A role's password lives in its Secret.** The label `cnpg.io/reload=true` makes the operator apply a changed password at once, and the operator brings `managed.roles` back to their specification from time to time (inferred from CloudNativePG 1.30's "PostgreSQL Role management" page). The server reads its URLs only at start (section 9). So to change a password: change it in its basic-auth Secret, rewrite that role's URL in `aios-app` or `aios-owner`, and restart the pod straight after. Between the two, new connections fail. Not run.
 - `imageName` is pinned. Operator 1.30.2 defaults to PostgreSQL 18.7, and the 1.30 release branch to 19.0 (read in CloudNativePG's `pkg/versions/versions.go`, recorded in `docs/superpowers/research/phase-4/kubernetes.md`). `deploy/chart/check.mjs` checks the pin: `the example pins PostgreSQL 18`.
 - The database pod ran under the `restricted` Pod Security Standard (ran it: run 46916711741, in namespace `aios`, which the job labelled, and the cluster became `Ready`). The job labels `aios-db` the same way. Not run.
 - One instance only. A production cluster wants more instances and a backup target. This plan tests neither.
+- **CloudNativePG 1.31.** Release 1.31.0-rc1, of November 25, 2026, revokes `CONNECT` from `PUBLIC` on the application database of a cluster bootstrapped with `initdb`, and on every database a `Database` resource creates. It says: "Any other role, such as a managed role, must own the database or be granted `CONNECT`" (read in `docs/src/release_notes/v1.31.md` at `v1.31.0-rc1`). `aios_owner` owns `aios`. `aios_auth` and `aios_app` own nothing, so the example grants them `CONNECT` by name. Not run on 1.31.
+  - The grant survives the revoke. The operator creates the application database, revokes `CONNECT` from `PUBLIC` on it, and only then runs `postInitApplicationSQL` (read in `pkg/management/postgres/initdb.go` at `v1.31.0-rc1`, `ConfigureNewInstance`). The `Database` resource finds `aios` already there and only updates it: the revoke is for a database it creates (read in `internal/management/controller/database_controller.go` at the same tag, `reconcilePostgresDatabase`).
+  - The grant needs the roles to exist, so `postInitApplicationSQL` makes `aios_auth` and `aios_app` without login. `managed.roles` then finds each and alters it to its specification, login and password included (read in `internal/management/controller/roles/roles.go` at `v1.30.2`, `evaluateNextRoleActions`). It does the same to `aios_owner` today, which the operator makes with only `LOGIN` (read in `pkg/management/postgres/initdb.go` at `v1.30.2`).
+  - Checked here, on PostgreSQL 18.7 with CloudNativePG's order of statements replayed by hand: with the grant, the three roles connect and the job's check prints its expected lines for the roles, the owners, the memberships and `CONNECT`, on the order of 1.30.2 and of 1.31.0-rc1. With 1.31.0-rc1's revoke and without the grant, `aios_auth` and `aios_app` are refused and the check prints `connect|none`. On CloudNativePG 1.30.2: pending: GitHub Actions outage on 2026-12-02, run to be added.
+  - The example stays valid on 1.30.2. 1.31's own form, `.spec.permissions` on the `Database`, is not in 1.30.2's CRD (read in `cnpg-1.30.2.yaml`), and `kubectl apply` refuses a field the CRD does not have (inferred from its `--validate` default, `strict`).
+  - A known difference: on 1.30.2 `PUBLIC` keeps `CONNECT` on `aios`, `postgres` and `template1`. 1.30.2 revokes none of it (read in its `initdb.go`), and the example does not revoke it either. On 1.31 the operator grants `CONNECT` back to its own roles, `cnpg_metrics_exporter` and, on `postgres`, `streaming_replica` (read in the 1.31.0-rc1 release notes). 1.30.2 does not, so a revoke here could cut them off. Not run.
+  - An existing cluster keeps its privileges: "Existing databases are never changed, so an operator upgrade does not change any privilege" (read in the same release notes). Its `postInitApplicationSQL` and a compose database's `roles.sh` ran once, before this grant was in them. To make such a database the same as a new one, before or after moving to 1.31, run as the superuser in `aios`: `grant connect on database aios to aios_auth, aios_app;`. Not run.
 - **Kubernetes version.** CloudNativePG 1.30 supports Kubernetes 1.34 to 1.36, and lists 1.37 as "Tested, but not supported" (inferred from its `supported_releases.md` at `v1.30.2`). The chart is checked only on v1.37.0 (section 1). So on a supported Kubernetes the chart is not run, and where the chart is run the operator is not supported.
 
 ## 3. The three Secrets
