@@ -15,9 +15,6 @@ spec:
       database: aios
       owner: aios_owner
       secret: { name: aios-owner-password }
-      # The Database resource has no field for a database's privileges.
-      postInitApplicationSQL:
-        - revoke temporary on database aios from public
   managed:
     roles:
       - name: aios_owner
