@@ -609,6 +609,20 @@ const checks = {
     assert.equal(c.version, server.version);
     assert.equal(c.appVersion, server.version);
   },
+
+  "the example pins PostgreSQL 18"() {
+    const example = readFileSync(
+      join(root, "deploy/examples/cloudnative-pg.yaml"),
+      "utf8",
+    );
+    const cluster = parseAllDocuments(example)
+      .map((d) => d.toJS())
+      .find((d) => d.kind === "Cluster");
+    assert.ok(
+      cluster.spec.imageName.includes(":18"),
+      `imageName is ${cluster.spec.imageName}`,
+    );
+  },
 };
 
 let failures = 0;
