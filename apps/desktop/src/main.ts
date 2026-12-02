@@ -70,7 +70,7 @@ import {
   writeSecrets,
 } from "./secrets.js";
 import { loadSettings, saveSettings } from "./settings.js";
-import { honoursCheckOnly, releaseSignature } from "./signature.js";
+import { checkFault, honoursCheckOnly, releaseSignature } from "./signature.js";
 import {
   type BackupContents,
   BackupError,
@@ -121,10 +121,7 @@ let signatureFault = "";
 const signature = () =>
   releaseSignature(process.platform, process.execPath, (...args) => {
     const r = spawnSync(...args);
-    signatureFault =
-      r.error === undefined
-        ? `exit ${r.status}`
-        : ((r.error as NodeJS.ErrnoException).code ?? r.error.name);
+    signatureFault = checkFault(r);
     return r;
   });
 

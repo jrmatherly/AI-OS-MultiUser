@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { honoursCheckOnly, type Run, releaseSignature } from "./signature.js";
+import {
+  checkFault,
+  honoursCheckOnly,
+  type Run,
+  releaseSignature,
+} from "./signature.js";
 
 const ran =
   (r: ReturnType<Run>): Run =>
@@ -121,4 +126,27 @@ test("--check-only is honoured only by a build known to be unsigned", () => {
   expect(honoursCheckOnly("unsigned")).toBe(true);
   expect(honoursCheckOnly("signed")).toBe(false);
   expect(honoursCheckOnly("unknown")).toBe(false);
+});
+
+test("the log's reason names the error, or the exit status and what the tool said", () => {
+  expect(
+    checkFault({
+      status: null,
+      error: Object.assign(new Error("spawnSync ETIMEDOUT"), {
+        code: "ETIMEDOUT",
+      }),
+    }),
+  ).toBe("ETIMEDOUT");
+  expect(checkFault({ status: null, error: new TypeError("x") })).toBe(
+    "TypeError",
+  );
+  expect(checkFault({ status: 0, stdout: "HashMismatch\r\n" })).toBe(
+    'exit 0, "HashMismatch"',
+  );
+  expect(checkFault({ status: 1, stdout: "", stderr: "" })).toBe(
+    "exit 1, no output",
+  );
+  expect(checkFault({ status: 0, stdout: "x".repeat(500) })).toHaveLength(
+    'exit 0, ""'.length + 200,
+  );
 });
