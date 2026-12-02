@@ -54,7 +54,7 @@ test("a tool that cannot start is unknown, not a throw", () => {
   expect(releaseSignature("win32", "C:\\A.exe", failedToStart)).toBe("unknown");
 });
 
-test("each check runs its tool by full path, with a 5 s timeout", () => {
+test("each check runs its tool by full path, with a timeout", () => {
   const calls: Parameters<Run>[] = [];
   const record: Run = (...args) => {
     calls.push(args);
@@ -68,7 +68,9 @@ test("each check runs its tool by full path, with a 5 s timeout", () => {
     "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
   ]);
-  for (const [, , options] of calls) expect(options.timeout).toBe(5000);
+  expect(calls.map(([, , options]) => options.timeout)).toEqual([
+    5000, 20_000, 20_000,
+  ]);
 });
 
 test("a check that timed out is unknown", () => {
