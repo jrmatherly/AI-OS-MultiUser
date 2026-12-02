@@ -419,7 +419,7 @@ Read on macOS in the installed `app-builder-lib` 26.18.0 and `electron-updater` 
 
 Not run: an update from a feed whose build another developer signed, or nobody, which must be refused (the plan's tamper check; no local feed was arranged). Not run: anything in connect mode with the signed build, and any install on Windows by a person. Not run and no longer needed: a build under the old bundle id reading `secrets.bin`. The id changed before any build left this Mac, so no tester holds data made under the old one.
 
-### Task 13 results: the acceptance run so far (2026-12-01)
+### Task 13 results: the acceptance run (2026-12-01)
 
 On the signed 0.1.2 in a clean macOS 27.2.1 virtual machine, by the owner. The spec's "From phase 3's acceptance run" has the whole list.
 
@@ -432,7 +432,13 @@ On the signed 0.1.2 in a clean macOS 27.2.1 virtual machine, by the owner. The s
 | With data and keys both gone and `settings.json` left, 0.1.2 starts a new first run and shows no restore offer | the owner, and `planStart` | Ran it. Changed in the build after 0.1.2 |
 | A file copied from a UTM shared folder is not quarantined; a download in the guest's browser is | `xattr` on the installed app | Ran it for the download. The first half is from another project's notes |
 
-Not run: Steps 6 to 8b of the plan (connect mode, the browser sign-in, member removal, single sign-on, moving notes to a server).
+| Safari hands the `aios:` link to the signed app after the approval page, and the app signs in | the app's log (`a link arrived`, `sign-in link: signed-in`); the server's audit log (`desktop.approved`, sign-in by `desktop`) | Ran it |
+| A browser that is already signed in still shows the approval page | a second sign-in after "Sign out" in the app; a second `desktop.approved` row | Ran it |
+| Removing a member ends the app's session at its next request | `member.removed`, then `shell: signed-out` 17 seconds later | Ran it |
+| Caddy issues its own certificate for an `.internal` name, and the stack then listens on every interface | `tls.obtain` with issuer `local`; the stack reached from a virtual machine with the root certificate trusted | Ran it |
+| A member cannot import into the organization scope; the personal scope moves from standalone to a server | the import pages; the audit log's two `import` rows | Ran it |
+
+Not run: single sign-on from the app through Keycloak (the plan's Step 8), by the owner's decision.
 
 ## Database
 

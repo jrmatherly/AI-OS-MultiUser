@@ -68,7 +68,13 @@ The app signs in to an organization's server through your own browser and shows 
 - **Compressed answers.** `net.request` hands over a gzip body decoded and keeps `content-encoding` and `content-length`; when `content-encoding` is present the app drops both, so the page reads the body once and sees no false header. An uncompressed answer keeps its `content-length` (both checked here with a local server).
 - **Cookies from other servers.** The address check runs on a session of its own, and only one runs at a time. The jar takes a redirect's cookie only from the current server's origin (checked here).
 - **What the log says about a link.** Each `aios:` link the system hands the app is logged as `a link arrived:` with the link's start and the kind of part that follows, never its value: `aios:/auth/callback#token… (212 characters)` (unit test). The line is written in both modes. Checked here on the signed 0.1.1 on 2026-12-01: `open "aios:/auth/callback#token=x"` logged `a link arrived: aios:/auth/callback#token… (7 characters)`, so macOS hands the link to the app as it was written, with one slash and the `#` part intact. Version 0.1.0 does not write the line.
-- **Not run:** the real `aios:` link from a browser, a packaged build in connect mode, an `https` server, single sign-on through the app, a computer without secure storage, Windows. `--check-only` never enters connect mode (read here).
+- **With the signed build and a real server** (acceptance run, against a compose stack on another machine at an `https` address with Caddy's own certificate trusted by the system):
+  - After "Switch mode" and the server's address, Safari showed the sign-in and then "Sign in to the AIOS app" with the account's address and the warning. After "Approve", Safari asked whether the page may open AIOS, and the app opened signed in. The app's log has `a link arrived: aios:/auth/callback#token… (116 characters)` and `sign-in link: signed-in`; the server's audit log has `desktop.approved` and a sign-in by method `desktop`.
+  - No process of the app listened on TCP in connect mode, with the connector switch left on from standalone.
+  - A member with a personal space found it locked after a quit and reopen, and again after a second sign-in.
+  - After "Sign out" in the app, a second sign-in with the browser still signed in showed the approval page again, and nothing was given to the app until it was approved.
+  - When an administrator removed the member, the app's next request, 17 seconds later, ended its session: the notes window closed and the sign-in page came back. The app gives no reason: a message flashes in the notes window as it closes, and the sign-in page says nothing about the removal.
+- **Not run:** single sign-on through the app with a real identity provider (a server test runs it against a stand-in), a public certificate, a computer without secure storage, Windows. `--check-only` never enters connect mode (read here).
 
 ## 2. Install on macOS
 
@@ -246,6 +252,8 @@ How the organization's server treats the desktop app. The full text is in `deplo
 
 ## 9. Moving to an organization's server
 
-There is no migration tool. Export each scope in standalone and import it on the server: each scope's current notes as a Markdown zip; personal notes are decrypted with the key entered again and encrypted again on import. Limits are 5,000 notes and 50 MiB per scope (read here: `packages/core/src/transfer/export.ts`; not run between standalone and a server).
+There is no migration tool. Export each scope in standalone and import it on the server: each scope's current notes as a Markdown zip; personal notes are decrypted with the key entered again and encrypted again on import. Limits are 5,000 notes and 50 MiB per scope (read here: `packages/core/src/transfer/export.ts`).
+
+Run once (acceptance run): a personal note exported from standalone was imported into a member's personal space on a server, from the app in connect mode, and is stored encrypted there. The organization note needed an administrator: a member's import page for the organization says "You may read this space but not import into it.", because only owners, administrators and editors write organization notes. So a person who moves to a server brings their personal notes themselves and hands the organization's zip to someone who may import it.
 
 Revisions, deleted notes and the audit log do not move. Neither do note ids, authors or timestamps (read here).

@@ -290,7 +290,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 ## Phases
 
-Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phases 3 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
+Each phase gets its own implementation plan, written when its turn comes. Phase 1 has one: `../plans/2026-11-28-phase-1-knowledge-core.md`. Phase 2 has one: `../plans/2026-11-30-phase-2-connector.md`. Phase 1 was built and passed its acceptance run on 2026-11-30, with the gaps listed under "Open and unverified". Phase 3 has one: `../plans/2026-12-01-phase-3-desktop-app.md`. It was built, released as the desktop app 0.1.2, and passed its acceptance run on 2026-12-01, with the gaps listed in the same place. Phases 3 to 6 and the unscheduled items each have a skeleton in `../plans/`, named `*.skeleton.md`. A skeleton records what the phase builds, what is decided and what still needs research. It is not a plan.
 
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
@@ -398,7 +398,7 @@ Not run yet:
 - Step 6, in part. Codex 0.172.0 in a container signed in on 2026-11-30 with `chatgpt.com` added to `AUTH_OAUTH_CLIENT_HOSTS`: its client id was `https://chatgpt.com/oauth/codex/client.json`, the consent page named it "Codex", and it reported a successful login. It called no tool, since a Codex session needs an OpenAI sign-in. VS Code and Cursor were not run. Their set-up in `CONNECTOR.md` is from the vendors' pages only, and both appear to need a pre-registered client.
 - Any hosted client, a public certificate, and a second replica.
 
-From phase 3's acceptance run (2026-12-01, not finished):
+From phase 3's acceptance run (2026-12-01):
 
 Run on the signed and notarized 0.1.2. The suites ran on the build Mac at `11d2122`, which differs from the 0.1.2 tag by documents only. The app steps were done by the owner in a clean macOS 27.2.1 virtual machine on Apple Silicon, with the DMG downloaded from the public release in the guest's browser, and each result read from a file the guest wrote, from his screenshots or from what he reported seeing.
 
@@ -412,7 +412,11 @@ Run on the signed and notarized 0.1.2. The suites ran on the build Mac at `11d21
 - A second account on the same computer could not connect to the socket or list its folder or the app's folder. It ran through `sudo -u`, not from its own login.
 - Windows: the `desktop.yml` run for the 0.1.2 commit passed its test and package jobs on `windows-latest` (220 unit tests, 68 browser tests, an unsigned installer whose window loaded with no TCP listener). No person has installed the app on Windows.
 
-Not run yet: connect mode with the signed build against a real server, the sign-in through the system browser and its approval page, removing a member while the app is signed in, single sign-on from the app, and moving notes from standalone to a server. Power loss is still untested.
+- Connect mode passed, with the app in the virtual machine and a compose stack on the build Mac at an `https` address under an `.internal` name, for which Caddy issues its own certificate. The root certificate was trusted in the guest only. The sign-in went through Safari to the approval page and back to the app over the real `aios:` link. The app opened no TCP port. The personal space was locked after a relaunch and after a second sign-in. A second sign-in with the browser still signed in showed the approval page again.
+- Removing the member ended the app's session at its next request, 17 seconds later. The app gives the person no reason: the sign-in page that comes back says nothing about the removal.
+- Moving to a server: a personal note exported from standalone was imported by the member into their personal space, where it is stored encrypted. The organization note was refused to the member, who may not write organization notes, and was imported by an administrator.
+
+Not run: single sign-on from the app with a real identity provider, by the owner's decision, since it needs Keycloak behind its own `https` name that the server's container trusts; a server test runs the path against a stand-in. Also not run: any install on Windows by a person, a public certificate, and power loss.
 
 ## Left to the builder
 
