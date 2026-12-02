@@ -62,13 +62,22 @@ psql -v ON_ERROR_STOP=1 -h <host> -U <superuser> -d postgres -f roles.sql
 - A managed PostgreSQL service whose administrator is not a superuser: not run.
 - A TLS connection to the database (for example `sslmode` in the URL): not run.
 
-**On CloudNativePG 1.30.2.** `deploy/examples/cloudnative-pg.yaml` makes the same database with the CloudNativePG operator: a `Cluster` with one instance of PostgreSQL 18.7, the three roles, the database `aios` and the schema `auth`. Job `cloudnative-pg` of workflow `kubernetes` installs the operator on kind, applies the example and runs every check of `install-test.sh` against it (ran it: run 46916711741, on commit `57db19c`, which printed `every check passed`).
+**On CloudNativePG 1.30.2.** `deploy/examples/cloudnative-pg.yaml` makes the same database with the CloudNativePG operator: a `Cluster` with one instance of PostgreSQL 18.7, the three roles, the database `aios` and the schema `auth`. Job `cloudnative-pg` of workflow `kubernetes` installs the operator on kind, applies the example and runs every check of `install-test.sh` against it (ran it: run 46916711741, on commit `57db19c`, which printed `every check passed`). With this round's wider database check: pending: GitHub Actions outage on 2026-12-02, run to be added.
 
-**Deleting the example deletes the database.** `kubectl delete -f` on the example removed the `Cluster` and its volume claim, and on kind's default storage class the volume went too (ran it: run 46916711741, step "Delete the example and list what is left"). CloudNativePG's own documentation does not say what deleting a `Cluster` does: its FAQ entry on whether the data directory is wiped reads "TODO" (read in `docs/src/faq.md` on the `release-1.30` branch). A storage class that retains volumes: not run.
+**Deleting the example can delete the database.** `kubectl delete -f` on the example removed the `Cluster` and its volume claim. On kind's default storage class the volume went too, and the Secrets you made stayed (ran it: run 46916711741, step "Delete the example and list what is left"). The reclaim policy `Delete` is inferred from the volume being gone 15 seconds later; the job now prints it: pending: GitHub Actions outage on 2026-12-02, run to be added. Whether a volume and its data outlive their claim depends on the storage class's reclaim policy: `Retain` keeps the volume, `Delete` removes it (inferred from Kubernetes' "Persistent Volumes" page). A storage class that retains volumes: not run. CloudNativePG's own documentation does not say what deleting a `Cluster` does: its FAQ entry on whether the data directory is wiped reads "TODO" (read in `docs/src/faq.md` at `v1.30.2`).
 
-With the operator installed, and from the folder that holds the three password files of section 3:
+**With CloudNativePG, the database and the pepper can end up in one hand.** The pepper exists so that whoever holds the database does not also hold it (section 3, "Who can read it").
+
+- Anyone who may write the `Cluster` resource controls the database as its superuser. CloudNativePG's Security page says a Cluster writer "gains superuser-level influence", for example by setting `superuser: true` in `managed.roles`, and that granting write access to a `Cluster` "is equivalent to granting them control over the resulting Pods" (inferred from CloudNativePG 1.30's Security page, "Trusted Cluster Resource Writers"). A pod can mount any Secret in its namespace (inferred from Kubernetes' "Secrets" page), so in the namespace of `aios-pepper` that is the pepper too.
+- The operator's own service account, `cnpg-manager` in `cnpg-system`, may `get`, `list` and `watch` Secrets and create `pods/exec` in every namespace: its ClusterRole `cnpg-manager` is bound cluster-wide (read in `cnpg-1.30.2.yaml`). Whoever controls the operator holds both.
+- Grant write access to `clusters.postgresql.cnpg.io` in this namespace, and control of `cnpg-system`, as you would grant the pepper.
+- To keep a Cluster writer away from the pepper, run the `Cluster` in a namespace of its own and name its read-write Service in full in the URLs: `aios-db-rw.<that namespace>.svc`. Not run: CI runs the database and the server both in `aios`. The operator's account still reads both namespaces.
+
+With the operator installed, and from the folder that holds the three password files of section 3. The namespace is made here, with the label section 1 relies on, so section 3 skips its own `kubectl create namespace aios`:
 
 ```sh
+kubectl create namespace aios
+kubectl label namespace aios pod-security.kubernetes.io/enforce=restricted
 for role in aios_owner aios_auth aios_app; do
   printf '%s' "$role" > "$role.username"
   kubectl -n aios create secret generic "${role//_/-}-password" --type=kubernetes.io/basic-auth \
@@ -77,17 +86,24 @@ for role in aios_owner aios_auth aios_app; do
 done
 kubectl -n aios apply -f <checkout>/deploy/examples/cloudnative-pg.yaml
 kubectl -n aios wait --for=condition=Ready cluster/aios-db --timeout=300s
+kubectl -n aios wait --for=jsonpath='{.status.applied}'=true database/aios-db-aios --timeout=120s
+kubectl -n aios get cluster aios-db -o jsonpath='{.status.managedRolesStatus.byStatus.reconciled}'
 ```
 
 - The job runs these commands with other file names, in bash (read in `.github/workflows/kubernetes.yml`). It installs the operator with `kubectl apply --server-side -f` on the release's `cnpg-1.30.2.yaml`, after checking its SHA-256.
-- The database's host for the URLs in section 3 is `aios-db-rw.aios.svc` (checked in CI: the job's URLs use it and every check passed).
-- Before any migration, the example alone holds what `roles.sh` makes: the three roles with login, none superuser, none with `CREATEROLE`, `CREATEDB` or `REPLICATION`, only `aios_owner` with `BYPASSRLS`; `aios` owned by `aios_owner`; `auth` owned by `aios_auth`; no `TEMP` for `aios_app` (checked in CI: the job's step "The example holds what roles.sh makes"). It held all of it about 22 seconds after the cluster reported `Ready`, so the job waits for it.
+- `Ready` comes before the roles and the schema. Install the chart only when the `Database` is applied and the last command lists `aios_owner`, `aios_auth` and `aios_app` (the job runs these waits and prints the list: pending: GitHub Actions outage on 2026-12-02, run to be added; run 46916711741 needed about 22 seconds after `Ready`). Without them, migration 0001 cannot make the schema `auth`, because `aios_owner` may not create a schema for another role (read in `deploy/initdb/roles.sh`).
+- The database's host for the URLs in section 3 is `aios-db-rw.aios.svc` (ran it: run 46916711741, the job's URLs use it and every check passed).
+- Before any migration, the example alone holds what `roles.sh` makes (ran it: run 46916711741, step "The example holds what roles.sh makes", for the attributes, owners and `TEMP`; the rest: pending: GitHub Actions outage on 2026-12-02, run to be added):
+  - the three roles log in, inherit, have no connection limit and no expiry, and none is superuser or has `CREATEROLE`, `CREATEDB` or `REPLICATION`; only `aios_owner` has `BYPASSRLS`;
+  - none is a member of another role, and no role is a member of them. A member of `aios_owner` would bypass row-level security;
+  - `aios` is owned by `aios_owner`, `auth` by `aios_auth`, and `aios_app` has no `TEMP` on `aios`;
+  - the only other roles that are not built in are the three CloudNativePG makes: `postgres`, `streaming_replica` and `cnpg_metrics_exporter`.
 - The roles, the database and the schema are declared (`managed.roles`, a `Database` resource with `schemas`). The revoke of `TEMPORARY` is in `postInitApplicationSQL`, because the `Database` resource has no field for a database's privileges (inferred from the `DatabaseSpec` table of CloudNativePG 1.30's API reference). Those statements run once, as the superuser, when the cluster is created (inferred from CloudNativePG 1.30's "Bootstrap" page). A cluster made another way, from a backup for example, does not run them: not run.
+- **A role's password lives in its Secret.** The label `cnpg.io/reload=true` makes the operator apply a changed password at once, and the operator brings `managed.roles` back to their specification from time to time (inferred from CloudNativePG 1.30's "PostgreSQL Role management" page). The server reads its URLs only at start (section 9). So to change a password: change it in its basic-auth Secret, rewrite that role's URL in `aios-app` or `aios-owner`, and restart the pod straight after. Between the two, new connections fail. Not run.
 - `imageName` is pinned. Operator 1.30.2 defaults to PostgreSQL 18.7, and the 1.30 release branch to 19.0 (read in CloudNativePG's `pkg/versions/versions.go`, recorded in `docs/superpowers/research/phase-4/kubernetes.md`). `deploy/chart/check.mjs` checks the pin: `the example pins PostgreSQL 18`.
-- The database pod ran in the namespace `aios`, which enforces the `restricted` Pod Security Standard (checked in CI: the job labels it, and the cluster became `Ready`).
+- The database pod ran in the namespace `aios`, which enforces the `restricted` Pod Security Standard (ran it: run 46916711741, the job labels it and the cluster became `Ready`).
 - One instance only. A production cluster wants more instances and a backup target. This plan tests neither.
-- CloudNativePG 1.30 supports Kubernetes 1.34 to 1.36 (inferred from its `supported_releases.md`). CI ran it on kind's v1.37.0, outside that list.
-- A role password changed in its Secret: not run.
+- **Kubernetes version.** CloudNativePG 1.30 supports Kubernetes 1.34 to 1.36, and lists 1.37 as "Tested, but not supported" (inferred from its `supported_releases.md` at `v1.30.2`). The chart is checked only on v1.37.0 (section 1). So on a supported Kubernetes the chart is not run, and where the chart is run the operator is not supported.
 
 ## 3. The three Secrets
 
@@ -125,7 +141,7 @@ printf 'postgres://aios_app:%s@%s/aios' "$(cat aios_app_password)" "$db" > app_d
 
 - Use hex passwords, as above, or percent-encode them. The characters `@ : / # ?` in a password break a hand-written URL (inferred from RFC 3986; CI uses hex for this reason, read in `deploy/chart/ci/install-test.sh`).
 - The files are mode `0600` (checked here). Run section 2 now, from this folder, to make the roles.
-- These files can be made again. A lost role password costs no data: set a new one in PostgreSQL and rewrite the URL (see the table of [`README.md`, "Backups"](README.md#backups)).
+- These files can be made again. A lost role password costs no data: set a new one in PostgreSQL and rewrite the URL (see the table of [`README.md`, "Backups"](README.md#backups)). On CloudNativePG, set it in its Secret instead: see section 2.
 
 **The pepper and the auth secrets, once ever.** Run this block once, for the first install only. **Never run it again, a restore included.** A restore takes both from your offline copy (section 8).
 
@@ -141,6 +157,8 @@ printf '1:%s' "$(openssl rand -base64 32)" > auth_secrets
 - `auth_secrets` is `<version>:<secret>`. See `BETTER_AUTH_SECRETS` in [`README.md`, "Configuration"](README.md#configuration) for rotation.
 
 ### Create the Secrets
+
+If you made the database with CloudNativePG in section 2, the namespace exists: leave out the first line.
 
 ```sh
 kubectl create namespace aios
@@ -179,6 +197,7 @@ Then, in this order:
 - **Who can read it.**
   - Anyone with `get`, `list` or `watch` on Secrets in the namespace reads the pepper and the owner URL: "`list` and `watch` access also effectively allow for users to reveal the Secret contents" (inferred from Kubernetes' "Role Based Access Control Good Practices" page). So does anyone who may create a pod in the namespace, a Deployment included (inferred from Kubernetes' "Secrets" page).
   - Anyone holding an etcd snapshot reads them too, unless the cluster encrypts Secrets at rest: by default they are "stored unencrypted" in etcd (inferred from the same page). An etcd snapshot kept beside a database backup is the case the pepper exists to prevent.
+  - On CloudNativePG, anyone who may write its `Cluster` in this namespace, and the operator's own account (section 2).
 - **`exec` is control of the server.** Anyone who can `exec` into the pod, or add an ephemeral container to it, controls the server and can read the keys of the spaces that are unlocked (from review; see "Who can read what" in [`README.md`, "Limits"](README.md#limits)). Grant these in this namespace as you would grant the database's superuser:
   - `pods/exec` (the subresource is named in Kubernetes' "Using RBAC Authorization" page).
   - `pods/ephemeralcontainers`, with `patch` or `update`. It is not in the default `admin` and `edit` roles (inferred from Kubernetes' "Ephemeral Containers" page).
@@ -595,5 +614,5 @@ Job `render` runs `deploy/chart/check.mjs`, which renders the chart with no clus
 - Finishing setup on a cluster, by token or from `secrets.bootstrap`. Single sign-on and mail on a cluster.
 - A backup and a restore on a cluster, Velero, and an etcd snapshot. A server started on a cluster with a wrong pepper.
 - `kubectl port-forward` against the network policy, and an ephemeral container.
-- A managed PostgreSQL, and TLS to the database. CloudNativePG with more than one instance, with a backup target, or restored.
+- A managed PostgreSQL, and TLS to the database. CloudNativePG with more than one instance, with a backup target, restored, in a namespace of its own, or with a password changed through its Secret.
 - A real upgrade between two released versions: CI upgrades a release to itself with a changed annotation.

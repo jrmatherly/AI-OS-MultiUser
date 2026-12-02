@@ -576,7 +576,7 @@ For the two breaks the render checks also refuse, the break commit dropped `inst
 
 ### Kubernetes plan, Task 9 (2026-12-02)
 
-`deploy/examples/cloudnative-pg.yaml` on CloudNativePG 1.30.2 (its release manifest, SHA-256 `ea4cc355…bc68c` as GitHub lists the asset), PostgreSQL `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`, kind's `kindest/node:v1.37.0`, Helm v4.3.2. Job `cloudnative-pg` of workflow `kubernetes`, in namespace `aios` labelled `restricted`. Two runs of the job's budget of eight.
+`deploy/examples/cloudnative-pg.yaml` on CloudNativePG 1.30.2 (its release manifest, SHA-256 `ea4cc355…bc68c` as GitHub lists the asset), PostgreSQL `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`, kind's `kindest/node:v1.37.0`, Helm v4.3.2. Job `cloudnative-pg` of workflow `kubernetes`, in namespace `aios` labelled `restricted`. Three runs of the job's budget of eight in the first round (46916711741, 46917954353, 46919133586). The review's fix round (commits 34a5445 and the next) had none: pending: GitHub Actions outage on 2026-12-02, run to be added.
 
 | Finding | Run | Status |
 |---|---|---|
@@ -585,9 +585,13 @@ For the two breaks the render checks also refuse, the break commit dropped `inst
 | Before any migration, the example holds what `roles.sh` makes: roles login, not superuser, no `CREATEROLE`/`CREATEDB`/`REPLICATION`, `BYPASSRLS` on `aios_owner` only; `aios` owned by `aios_owner`, `auth` by `aios_auth`; `aios_app` has no `TEMP`. It held about 22 s after `kubectl wait --for=condition=Ready cluster/aios-db` returned, so the step polls | 46916711741 | Ran it |
 | Break: the `postInitApplicationSQL` revoke removed. The step failed with the last line `aios_owner\|aios_auth\|t` (aios_app has `TEMP`), every other line as wanted | 46917954353 | Ran it |
 | `install-test.sh` with `AIOS_SKIP_POSTGRES=1` and `AIOS_PSQL_POD=pod/aios-db-1` passed unchanged: seventeen `ok:` lines and `every check passed`. Its `psql -U postgres -d aios` works in the CloudNativePG pod as is: the operator sets `PGHOST` to the socket directory (`pkg/specs/pods.go` at v1.30.2) and local connections use `peer`. The fixture path (`install`) passed in the same run | 46916711741 | Ran it |
-| `kubectl delete -f` on the example: the `Cluster` and `Database` went, then `get cluster,pods,pvc` listed none in `aios`, and `kubectl get pv` printed `No resources found`. The three password Secrets stayed. CNPG's own docs do not say this: release-1.30 `faq.md`'s entry "Does CloudNativePG wipe the data directory of PostgreSQL when a cluster is deleted?" is `TODO` | 46916711741 | Ran it |
+| `kubectl delete -f` on the example: the `Cluster` and `Database` went, then `get cluster,pods,pvc` listed none in `aios`, and `kubectl get pv` printed `No resources found`. The six Secrets the job made (three passwords, three for the chart) stayed. CNPG's own docs do not say this: release-1.30 `faq.md`'s entry "Does CloudNativePG wipe the data directory of PostgreSQL when a cluster is deleted?" is `TODO` | 46916711741 | Ran it |
 | CloudNativePG 1.30's pods ran under the `restricted` Pod Security Standard with the operator's defaults | 46916711741 | Ran it |
-| CNPG 1.30 lists Kubernetes 1.34 to 1.36; kind ran v1.37.0 | 46916711741 | Ran it |
+| CNPG 1.30.x supports Kubernetes 1.34, 1.35 and 1.36, and lists 1.37, 1.33, 1.32 and 1.31 as "Tested, but not supported" | `supported_releases.md` at v1.30.2 | Read |
+| kind ran `kindest/node:v1.37.0` for the CNPG job | 46916711741 | Ran it |
+| The head run of the first round: `ok: the example holds what roles.sh makes`, `every check passed`, the delete step's `get pv` printed `No resources found`; `install` passed | 46919133586 | Ran it |
+| Write access to a `Cluster` gives superuser-level control and control of its pods (CNPG security.md at v1.30.2, "Trusted Cluster Resource Writers"). The operator's ClusterRole `cnpg-manager`, bound cluster-wide to `cnpg-system/cnpg-manager`, has `get list watch` and more on `secrets` and `create` on `pods/exec` (`cnpg-1.30.2.yaml`) | | Read |
+| Fix round, not seen in a run: the database check also compares `rolinherit`, `rolconnlimit`, `rolvaliduntil`, memberships to or from the three roles, and the roles beyond them (`postgres`, `streaming_replica`, `cnpg_metrics_exporter` expected); the job waits on the `Database`'s `applied` and prints the reconciled roles; it prints kind's reclaim policy; `changes` answers `example=true` when the diff fails; `cloudnative-pg` uses `!cancelled()` | pending: GitHub Actions outage on 2026-12-02, run to be added | Not run |
 
 ## Database
 
