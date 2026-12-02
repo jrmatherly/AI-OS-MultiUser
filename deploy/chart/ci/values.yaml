@@ -13,6 +13,7 @@ networkPolicy:
   ingressNamespace: traefik
 
 clientAddress:
+  header: x-client-address
   # Traefik's default replaces X-Forwarded-For with the sender's address alone (the research
   # record, Kubernetes plan Task 1, spike 4), so no proxy is trusted. Never the pod range:
   # it holds the test's own client.
