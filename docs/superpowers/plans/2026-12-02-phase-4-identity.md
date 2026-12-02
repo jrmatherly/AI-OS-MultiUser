@@ -161,6 +161,8 @@ Pull request 3, passkeys:             6 → 7
 Pull request 4, providers in the UI:  8 → 9 → 10
 ```
 
+**Changed by the owner, 2026-12-02: one pull request.** He approved the plan and every item of "For the owner" as written, and asked for as few pull requests as possible, to save CI runs. All ten tasks are built in this order on one branch, `phase-4-identity`, and land as one pull request. Each task's own branch and "open pull request" step is void, and a push is made only when a check that runs in CI alone needs it. The four groups below are kept as the build order.
+
 They land in that order, each after the one before has merged. Each is useful by itself and carries its own settings and guide section. Pull request 2 needs Task 1's join rule. Pull request 3 is built after pull request 2 has merged: its test of a deprovisioned person's passkey needs `config.scim` (Task 6, Step 1). Pull request 4 needs Task 1's parser, and its page reads the settings of Tasks 3 and 6. Tasks 3 and 4 must never land without Task 5: a directory that can create people and cannot remove them is worse than none.
 
 ## File Structure
@@ -735,7 +737,7 @@ Decisions:
 
 From the review of 2026-12-02, each unconfirmed and not run:
 
-- That an update of the `organization` row makes a second deactivation wait, so two owners deactivated at once leave one marked. Task 5, `two owners deactivated at once leave one marked as the last`, on PostgreSQL.
+- That an update of the `organization` row makes a second deactivation wait, so two owners deactivated at once leave one marked. Task 5, `two owners deactivated at once leave one owner`, on PostgreSQL.
 - That a cross-site form cannot sign a browser in as someone else. The ACS skips the state cookie check (read, `sso:2664`), so what stops it is the request record alone. Task 1, `a response nobody asked for is refused`. If a response whose request was started in another browser is accepted, stop and report.
 - That the assertion-id replay record works. It is written only when the verified content's root is `Response` (read, `sso:2802-2810`). Task 1, `the same signed assertion sent twice is refused the second time`.
 - That `samlify` 2.15.1 refuses a forged second assertion and does not cut a NameID at a comment. Task 1's two tests.
