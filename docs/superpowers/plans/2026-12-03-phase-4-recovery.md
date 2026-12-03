@@ -4,7 +4,7 @@
 
 **Goal:** An organization can turn on escrow at deploy time: a member who lost both passphrase and recovery codes gets back into their personal space when two named custodians act together, every such recovery is recorded and shown to that member, and every person is told the recovery mode before they write anything.
 
-**Architecture:** The mode, the threshold and the custodians are deploy-time settings. A custodian makes a key pair in the web UI from a code only they hold, and the key counts only when the settings name that person's id with that key's fingerprint. A member's browser splits their data key with Shamir's scheme and seals one share to each custodian's key. The server stores each sealed share under the pepper, in a table the application role cannot read. The application role writes no escrow table: every write is a database function, and a share leaves only through the one that writes the release record in the same statement. A recovery rebuilds one person's key, in that person's browser, and nowhere else.
+**Architecture:** The mode, the threshold and the custodians are deploy-time settings. A custodian makes a key pair in the web UI from a code only they hold. The key is used only while the settings name that person's id with that key's fingerprint, which the server compares on every use. A member's browser splits their data key with Shamir's scheme and seals one share to each custodian's key. The server stores each sealed share under the pepper, in a table the application role cannot read. The application role writes no escrow table: every write is a database function, and a share leaves only through the one that writes the release record in the same statement. A recovery rebuilds one person's key, in that person's browser, and nowhere else.
 
 **Tech Stack:** TypeScript as phases 1 to 3. WebCrypto in the browser for X25519, HKDF-SHA-256 and AES-256-GCM. `shamir-secret-sharing` 0.0.4 in `apps/web`, the one new runtime package. PostgreSQL and PGlite, one new migration.
 
@@ -18,7 +18,7 @@
 
 ## Checked for this plan (2026-12-03)
 
-Read at commit `e156ab8` (the code of `main` at `4ff678e`). A delegate read each file named, the author read the migrations again, and the review's fact-checker read every row again. One script was run, marked "ran it".
+Read at commit `e156ab8` (the code of `main` at `4ff678e`). A delegate read each file named, the author read the migrations again, and two fact-checkers read every row again. Two scripts were run, marked "ran it".
 
 | Fact | Where |
 |---|---|
@@ -40,7 +40,15 @@ Read at commit `e156ab8` (the code of `main` at `4ff678e`). A delegate read each
 | Standalone builds its own environment and never passes `process.env`. Its engine check throws a `ConfigError` at `standalone.ts:136-140` | `apps/desktop/src/standalone/first-run.ts:96-108` |
 | Recovery codes use Crockford base32, `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, a module constant that is not exported. The code generator is inline in `newRecoveryCodes` | `apps/web/src/crypto/keys.ts:75-76`, `:117-123` |
 | In WebCrypto, 32 derived bytes import as a PKCS#8 X25519 private key. Reading the public half from its JWK needs an extractable import, and a second, non-extractable import of the same bytes derives bits. A share sealed as in call 2 is 93 bytes, and 121 under the pepper | ran it, Node 24, the fact-checker's script; `wrap.mjs:39-43` imports twice |
-| The web app uses no IndexedDB. The web browser tests serve the built app and run Chromium only, files in alphabetical order with one worker. The desktop tests are a separate Playwright project that opens the built bundle at `app://aios`. Members for browser tests are made by `apps/web/e2e/seed.ts`, and `global-setup.ts` starts one server per project with its own environment, as `bootstrap` has | `apps/web/playwright.config.ts:7-25`, `apps/desktop/e2e/app.ts`, `global-setup.ts:236-248` |
+| The web app uses no IndexedDB. The web browser tests serve the built app and run Chromium only, with one worker. Projects are split by tag: `main` runs every spec not tagged `@bootstrap`. `global-setup.ts` seeds each database before any server starts, so user ids are known first, then starts three servers (main, mail-fails, bootstrap) that belong to the set-up process. A worker reaches them only through a control route that restarts `main` with its fixed environment. Ports 8787 to 8790 are taken. A spec's people come from `seed.ts` (owner, admin, alice, bob, carol, mallory) or a fixture that makes one per test | `apps/web/playwright.config.ts:7-25`, `global-setup.ts:173-176`, `:234-317`, `fixtures.ts:86-93`, `seed.ts:12` |
+| No web Vitest test renders a page: they call functions. There is no `@testing-library` package. axe runs only in Playwright specs, through `@axe-core/playwright` | `apps/web/package.json`, `apps/web/src/pages/*.test.ts` |
+| The desktop tests are a separate Playwright project. `launch(userData)`, `chooseStandalone` and `windowAt(app, "app://aios")` open the built bundle, and a second `launch` on the same folder reopens it | `apps/desktop/e2e/app.ts:26-82` |
+| A policy that must also admit the system context says `app.current_user_id() is null`. `withSystem` runs as `aios_app` with no user, and `app.is_member()` is false there | `0003_bootstrap_state.ts:24`, `0007_attempt_counts.ts:7`, `packages/core/src/db/tx.ts:26-43`, `0002_notes.ts:8-13` |
+| `auth."user"` has `role`, `banned` and `createdAt` in the server's database. The core tests' stub of it has `id` and `email` only, and on PGlite a `language sql` function that names a missing column fails when it is created | `end-access.ts:62`, `bootstrap.ts:245`, `packages/core/src/testing/engines.ts:231-238`; ran it, PGlite 0.6.1 |
+| A plpgsql definer function that returns a row of an `app` table, and one that returns `jsonb`, both work on PGlite 0.6.1 | ran it |
+| After an administrator's reset the person's every `/api` route answers 403 `PASSWORD_CHANGE_REQUIRED` until they change the password | `http/session.ts:38-44` |
+| `ServerDeps` holds `unlock`, the store of unlocked keys, and `scimHandler`'s store lists only the users a request removed | `apps/server/src/deps.ts:12`, `scim.ts:180` |
+| Set-up sends no data key to the server. Rotation updates the `user_keys` row in place, so nothing that references it is deleted | `apps/web/src/personal.ts:223-241`, `routes/personal.ts:280-293`, `packages/core/src/keys/user-keys.ts:294-298` |
 | Electron is 45.5.0 and its macOS build carries Chromium 156, above the 133 that X25519 needs. The `app` scheme is registered standard and secure | `strings` on the framework binary; `apps/desktop/src/main.ts:177-185` |
 | No product `package.json` names `shamir-secret-sharing`, `@noble/*` or `@hpke/*` | read each, and `pnpm-lock.yaml` |
 | The Automation folder is not built. Only the tier value exists | `0002_notes.ts:39` |
@@ -63,17 +71,17 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 
 **The record**
 
-7. **The application role reads the escrow tables and writes none of them** (review). Every write is a security-definer function. The role holds no privilege at all on `app.escrow_shares`. One function, `app.escrow_release`, returns a share, and it inserts the row of `app.escrow_releases` in the same statement. The route appends the `escrow.released` audit row in that transaction. The audit row is not written by the function, because the chain's hash is computed in TypeScript and a second implementation in SQL would have to match it byte for byte. Cost: eleven functions. A server bug could release a share with a release row and no audit row. No code path can release one with neither, and none can reopen a request, move its expiry or change a release's time.
+7. **The application role reads the escrow tables and writes none of them** (review). Every write is a security-definer function. The role holds no privilege at all on `app.escrow_shares`. One function, `app.escrow_release`, returns a share, and it inserts the row of `app.escrow_releases` in the same statement. The route appends the `escrow.released` audit row in that transaction. The audit row is not written by the function, because the chain's hash is computed in TypeScript and a second implementation in SQL would have to match it byte for byte. Cost: thirteen functions. A server bug could release a share with a release row and no audit row. No code path can release one with neither, and none can reopen a request, move its expiry or change a release's time.
 8. **The affected person reads the record from the request and release rows, not from the audit log** (departs from [7]). Row-level security lets a person read the requests about themselves and the releases under them. The audit read policy is not changed. Cost: a person sees their escrow history on one page and nothing else from the audit log, as today.
-9. **Three ways a person is told:** a notice in the app, the "Recovery" section of their personal settings, and mail to their address when a request is opened and when a share is released, where mail is set up [7]. **The notice is dismissed only from an unlocked session, and comes back with every later release** (review). Whoever holds only the person's session cannot silence it. Cost: a person who lost their passphrase sees the notice until they are back in. Without mail, the notice is the only thing that reaches a person who does not open their settings.
+9. **Three ways a person is told:** a notice in the app, the "Recovery" section of their personal settings, and mail to their address when a request is opened and when a share is released, where mail is set up [7]. **The notice is dismissed only from an unlocked session, and a notice about a released share cannot be dismissed at all: it stays for 30 days after the last release** (review). Whoever completes a recovery holds the key, so an unlocked session proves nothing about who is looking. A request that had a release never drops off the person's list. Cost: a person who was properly recovered sees the notice for a month. Without mail, the notice is the only thing that reaches a person who does not open their settings.
 10. **Nine audit types:** `escrow.custodian-enrolled`, `escrow.custodian-removed`, `escrow.joined`, `escrow.refused`, `escrow.requested`, `escrow.released`, `escrow.completed`, `escrow.cancelled`, `escrow.ended`. No row is written when a request expires, because nothing runs on a timer.
 
 **The setting, and who is a custodian**
 
-11. **Three deploy-time settings** [8, 9]: `RECOVERY_MODE` (`codes` or `escrow`, default `codes`), `RECOVERY_THRESHOLD` (2 to 10, default 2) and `RECOVERY_CUSTODIANS`. **Each custodian is named by user id and by the fingerprint of their key: `<userId>:<fingerprint>`** (review). A person makes a custodian key on their own page, which shows their user id and the key's fingerprint, and gives both to whoever deploys, by voice or in person. A stored key counts only while the settings hold its fingerprint. The review found why an address is not enough: an administrator may reset any custodian's password, sign in as them and enrol a key of the administrator's own, and an address can be made to resolve to a new account. With the key pinned, a session alone never makes a custodian, and a key swapped in the database is not used. Cost: naming or replacing a custodian is a step for whoever deploys and a restart, which locks every personal space. Whoever deploys is trusted with it, and already holds the pepper and the database.
-12. **No stored "last mode" and no stored list version.** The list a person agreed to is a hash of the threshold and the current custodians' ids and keys, kept on that person's row. Start-up makes the database match the settings: it marks which stored keys the settings pin, deletes the shares sealed to any other, and with `RECOVERY_MODE=codes` deletes every share. Safe to run twice.
-13. **Escrow is active only when at least `threshold` custodians are current.** Before that the pages say escrow is on and not yet active, and set-up makes codes only.
-14. **A custodian is current while their key is pinned and they are a member who is neither owner nor administrator.** The release function tests all of it at the moment of release, and so does the list everyone sees. Making a key is refused to an owner or administrator. Cost: the rule holds per instant. A custodian raised to administrator stops being one at once, and resumes with the same key if lowered again. An administrator can make a custodian ineligible by raising them, which can stop recoveries until an owner lowers them.
+11. **Three deploy-time settings** [8, 9]: `RECOVERY_MODE` (`codes` or `escrow`, default `codes`), `RECOVERY_THRESHOLD` (2 to 10, default 2) and `RECOVERY_CUSTODIANS`. **Each custodian is named by user id and by the fingerprint of their key: `<userId>:<fingerprint>`** (review). A person makes a custodian key on their own page, which shows their user id and the key's fingerprint, and gives both to whoever deploys, by voice or in person. A key is used only while the settings hold its fingerprint, and the server compares the two on every view, join, set-up, rotation and release, not only at start (review). **A new key is held as pending and changes nothing until the settings name it** (review): the custodian's key in use, and every share sealed to it, stay as they are. The review found why an address is not enough: an administrator may reset any custodian's password, sign in as them and enrol a key of the administrator's own, and an address can be made to resolve to a new account. With the key pinned, a session alone never makes a custodian and never unmakes one, and a key swapped in the database is not used. Cost: naming or replacing a custodian is a step for whoever deploys and a restart, which locks every personal space. Whoever deploys is trusted with it, and already holds the pepper and the database.
+12. **No stored "last mode" and no stored list version.** The list a person agreed to is a hash of the threshold and the current custodians' ids and keys, kept on that person's row. Start-up makes the database match the settings: it puts a pending key into use when the settings name it, marks which keys in use the settings pin, deletes the shares of a custodian the settings no longer name at all, and with `RECOVERY_MODE=codes` deletes every share. Safe to run twice. **A mistake in the settings deletes nothing** (review): a custodian who is still named with a fingerprint that matches no key is unpinned and keeps their shares, and a start with `RECOVERY_MODE` unset while shares exist is refused, so a lost variable cannot end escrow.
+13. **Escrow is active for a person only when at least `threshold` custodians other than that person are current.** Before that the pages say escrow is on and not yet active, and set-up makes codes only. With exactly `threshold` custodians it is active for everyone but the custodians themselves (call 6).
+14. **A custodian is current while their key is pinned and they are a member who is neither owner nor administrator.** The release function tests all of it at the moment of release, and so does the list everyone sees. Making a key is refused to an owner or administrator. Cost: the rule holds per instant. A custodian raised to administrator stops being one at once, and resumes with the same key if lowered again. An administrator can make a custodian ineligible by raising them, which can stop recoveries until an owner lowers them. Any session of a custodian, an administrator's after a reset included, can ask for a release: it gets a sealed share it cannot open, and leaves a release row, an audit row and a mail.
 15. **Recovery codes stay in escrow mode** [10]. Set-up is unchanged but for one more step.
 
 **Who may refuse**
@@ -85,17 +93,17 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 
 18. **The recipient's one-time key is a non-extractable X25519 key in the browser's IndexedDB,** with a 16-character fingerprint that the member reads to the custodians and that each custodian's browser computes from the key it is about to seal to [11]. If Task 1's spike finds that the desktop window does not keep IndexedDB, the key is instead derived from a request code shown once, by the function that derives a custodian's. Cost: a person who clears their browser's storage opens a new request.
 19. **A request lives 7 days. A person has one open request at a time and may open three in 24 hours. A custodian's answer is stored on the request until it closes, so a lost response is fetched again. Any successful unlock closes the open request:** as `completed` when as many answers were stored as the person's split needs, otherwise as `cancelled` [12]. A custodian is shown only the requests of people they hold a share of.
-20. **A share that was released is replaced** (review). A custodian who answered has seen one share in the clear. When a request with any release closes, the person's row is marked so that the same unlock, or the next, makes a fresh split. Cost: one more prompt after a recovery or a cancelled request.
+20. **A share that was released is replaced** (review). A custodian who answered has seen one share in the clear. The first release under a request marks the person's row, so their next unlock makes a fresh split, whichever request it was and however it ended. A completed recovery goes further (call 22). Cost: one more prompt after a request that a custodian answered.
 21. **The custodian is shown the latest account events, whatever their age** [13]: an administrator's password reset, a passkey removal, a directory link, add or removal, when the account was made, and when the notes were last opened with the passphrase. An administrator who resets a password to pose as a member is the attack a custodian is there to stop. A function returns those dates only to a custodian who holds a share of that person. Cost: a custodian learns those dates for people who ask.
-22. **After a recovery the person chooses a new passphrase, is given new recovery codes and gets a fresh split,** through the routes that exist.
+22. **A recovery ends in a key rotation** (review). By then `threshold` custodians have each seen a share of the old key in the clear, and a fresh split of the same key would not take that back. The person chooses a new passphrase, and the existing rotation makes a new data key, re-seals the notes, and makes new recovery codes and new shares. Cost: one re-encryption of the space per recovery.
 
 **Leaving, rotating, turning it off**
 
 23. **A person who has left cannot be recovered through the app, by two means.** *Decided by the owner, 2026-12-01.* The release function refuses unless the subject is a member at that moment. And both ways of leaving delete the person's shares and cancel their request after they commit, with a sweep at start-up for a deletion that failed. Cost: the deletion does not reach backups. A directory deactivation and reactivation ends escrow for that person until they unlock again, and for one who had already lost passphrase and codes, for good.
-24. **A key rotation replaces the shares in the rotation's own transaction,** or deletes them when the request carries none. A stale share would rebuild a key that opens nothing.
+24. **A key rotation replaces the shares in the rotation's own transaction.** A stale share would rebuild a key that opens nothing. A person who joined cannot rotate without new shares while escrow is active for them, which would be a withdrawal by another name. When it is not active for them, the rotation deletes their shares. A person who holds no shares rotates as today, and a rotation never joins them.
 25. **Turning escrow off deletes every share at the next start,** writes one `escrow.ended` row with the count, and shows each person who had joined a notice that says what deletion does not reach and offers a rotation [15].
 26. **Standalone refuses `RECOVERY_MODE=escrow` at start** [17].
-27. **Administrators see counts only** [18]: members, joined under the current list, joined under an older list, refused. Cost: in a small organization a count can identify a person.
+27. **Administrators see counts only** [18]: members, joined under the current list, joined under an older list, refused. The counts come from a database function, and an administrator can read no other person's escrow row. Cost: in a small organization a count can identify a person.
 
 **The whole**
 
@@ -124,6 +132,7 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 - **Test lists.** Each test is a name and the exact result it asserts. Server and core tests run on both engines unless the task says otherwise.
 - **A task's implementer sees only that task.** Its Interfaces block names everything it may use.
 - **Spikes** are recorded in `docs/superpowers/research/2026-11-28-multi-user-aios-research.md` under `### Recovery plan, Task <n>` with "Ran it". A spike's outcome that the task does not name is a stop: report before going on.
+- **People in tests.** Names such as ann, cal, dee, eli and fay are people the test makes: `newMember(kit, "member")` in server tests, fresh for each test that opens a request, since a person may open three a day. After an administrator's reset, the test changes the password before any other call as that person.
 - **Copy.** Sentences in quotation marks in a task are the exact text.
 - **Fingerprints, everywhere.** `fingerprintOf(bytes, chars)` is SHA-256 of the bytes, read as a big-endian bit string, 5 bits per character from the left, in the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. A key fingerprint is 26 characters with no separator. A request fingerprint is 16 characters shown as `XXXX-XXXX-XXXX-XXXX`. The fixed vector both sides test: the 32 bytes `00 01 ... 1f`, whose expected strings Task 1 computes once and Task 2 copies.
 
@@ -131,8 +140,8 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 
 Failure modes the spec implies and a person would hit. Each has a test in the task named.
 
-1. **An administrator resets a custodian's password and signs in as them.** They can make a new key. It is not pinned, so it is offered to nobody and releases nothing, and the real custodian's key no longer counts until whoever deploys names a key again. Tasks 2 and 3.
-2. **A custodian loses their code.** They make a new key and give its fingerprint to whoever deploys. Until the restart they are not a custodian, and people stay recoverable through the others when enough remain. Tasks 3 and 5.
+1. **An administrator resets a custodian's password and signs in as them.** They can make a new key. It is held as pending: the real custodian's key stays in use, nobody's shares change, and the old code still answers requests. Tasks 2 and 3.
+2. **A custodian loses their code.** They make a new key and give its fingerprint to whoever deploys. Until the restart their old key stays named, and nobody can use it. People stay recoverable through the others when enough remain. Tasks 3 and 5.
 3. **A person rotates their key after joining.** Their shares follow the new key. A recovery after the rotation opens the space. Tasks 3 and 6.
 4. **A person leaves while their recovery request is open.** No further share is released, the request is cancelled and their shares are gone. Tasks 2 and 3.
 5. **Someone with a reset password asks the custodians.** The custodian sees the reset on the request, the real person is mailed, and the notice cannot be dismissed from that session. A person whose only way in was the password is locked out by the reset and cannot cancel it themselves: the mail and the custodians' call are what stop it. Task 4.
@@ -154,7 +163,7 @@ apps/web/src/crypto/keys.ts               exports ALPHABET and newCode
 apps/web/src/crypto/escrow.ts             split, combine, seal, open, custodian key, fingerprints
 apps/web/src/crypto/request-key.ts        the recipient's one-time key in IndexedDB
 packages/core/src/config/config.ts        recovery: mode, threshold, custodians
-packages/core/src/db/migrations/0009_escrow.ts   five tables, eleven functions
+packages/core/src/db/migrations/0009_escrow.ts   five tables, thirteen functions
 packages/core/src/db/migrate.ts           `until`, for the upgrade test
 packages/core/src/testing/suites.ts       rlsSuite skips a table the role cannot read
 packages/core/src/keys/escrow.ts          the only callers of those functions; fingerprintOf
@@ -211,6 +220,7 @@ deploy/chart/, deploy/compose.yaml        three env names
   export function newRequestKey(requestId: string): Promise<Bytes>;
   export function requestKey(requestId: string): Promise<CryptoKey | null>; // null when this browser does not hold it
   export function forgetRequestKey(requestId: string): Promise<void>;
+  export const REQUEST_KEY_DB: string; // the IndexedDB database's name, for a test that deletes it
   ```
 
 Decisions:
@@ -218,7 +228,7 @@ Decisions:
 - `custodianKey` wraps the derived 32 bytes as a PKCS#8 X25519 private key and imports it twice, as `wrap.mjs:39-43` does: once extractable, to read `x` from its JWK, and once non-extractable for the `privateKey` it returns. A JWK export of a non-extractable key throws `InvalidAccessError` (ran it).
 - `splitKey` refuses a `dek` that is not 32 bytes, a threshold under 2 and fewer shares than the threshold.
 - `combineShares` does not know a wrong result from a right one: a share from another split gives 32 wrong bytes and no error (ran, `shamir.mjs`). The caller checks the result against the server's verifier, as every unlock does.
-- **Spike first,** two specs that run plain WebCrypto and IndexedDB code through `page.evaluate`, with `flow.mjs`'s steps written inline, since neither harness can import a source module into a page: `apps/web/e2e/escrow-crypto.spec.ts` in Chromium, and `apps/desktop/e2e/escrow-crypto.spec.ts` at `app://aios`. Each derives an X25519 key from bytes, seals and opens 33 bytes, then stores a non-extractable key in IndexedDB, reloads, and opens something sealed to it. Expected: all pass in both. If X25519 fails in either, stop and report. If only the IndexedDB step fails in the desktop window, `newRequestKey` returns a request code as well, `requestKey` takes it, and the key is derived by `custodianKey`'s method with info `aios request v1` (call 18). Record which. Both specs stay as tests.
+- **Spike first,** two specs that run plain WebCrypto and IndexedDB code through `page.evaluate`, with `flow.mjs`'s steps written inline, since neither harness can import a source module into a page: `apps/web/e2e/escrow-crypto.spec.ts` in Chromium, and `apps/desktop/e2e/escrow-crypto.spec.ts` at `app://aios`. Each derives an X25519 key from bytes, seals and opens 33 bytes, then stores a non-extractable key in IndexedDB, reloads, and opens something sealed to it. The desktop spec then quits the app, calls `launch` again on the same folder and opens it once more, because a request lasts 7 days. Expected: all pass in both. If X25519 fails in either, stop and report. If only the IndexedDB step fails in the desktop window, `newRequestKey` returns a request code as well, `requestKey` takes it, and the key is derived by `custodianKey`'s method with info `aios request v1` (call 18). Record which. Both specs stay as tests.
 - **Spike second:** the Shamir library first-hand. Record `split`'s and `combine`'s signatures, the share length for a 32-byte secret, and what `combine` does with one share. Then find the Cure53 and Zellic reports that its README names, and record the commit each covered beside the 0.0.4 tarball's. If neither is found, record that, and Task 7's guide says the library's audits are its authors' statement only. A missing report does not stop the task. A share that is not 33 bytes does: `SEALED_SHARE_BYTES` and Task 2's length check rest on it.
 
 Tests (`escrow.test.ts`, Node's WebCrypto, no database):
@@ -243,11 +253,11 @@ Tests (`escrow.test.ts`, Node's WebCrypto, no database):
 
 **Files:**
 - Create: `packages/core/src/db/migrations/0009_escrow.ts`, `packages/core/src/keys/escrow.ts`, `escrow.test.ts`
-- Modify: `packages/core/src/db/migrate.ts`, `packages/core/src/db/schema.ts` (if the tables are typed), `packages/core/src/testing/suites.ts`, `packages/core/src/config/config.ts`, `config.test.ts`, `packages/core/src/audit/audit.ts`, `packages/core/src/index.ts`, `packages/core/src/db/catalog.test.ts`, `apps/server/src/auth/auth.test.ts` (the second catalog list), `apps/server/src/standalone.ts`, `standalone.test.ts`, and every file that builds a `Config` literal (`apps/server/src/testing/kit.ts:91`, `packages/core/src/testing/engines.ts:15`; the typecheck names any other)
+- Modify: `packages/core/src/db/migrate.ts`, `packages/core/src/db/schema.ts` (if the tables are typed), `packages/core/src/testing/suites.ts`, `packages/core/src/config/config.ts`, `config.test.ts`, `packages/core/src/audit/audit.ts`, `packages/core/src/index.ts`, `packages/core/src/db/catalog.test.ts`, `apps/server/src/auth/auth.test.ts` (the second catalog list), `apps/server/src/standalone.ts`, `standalone.test.ts`, and every file that builds a `Config` literal (`apps/server/src/testing/kit.ts:91`, `packages/core/src/testing/engines.ts:15`; the typecheck names any other). In the same `engines.ts`, `stubAuthTables` (`:231-238`) gains `role text`, `banned boolean` and `"createdAt" timestamptz default now()` on `auth."user"`: the server's real table has them and the new functions read them
 
 **Interfaces:**
 - Consumes: `withUser`, `withSystem`, `Tx`, `pepperWrap`, `pepperUnwrap`, `ConfigError`, the `AUTH_PASSKEYS` pattern in `config.ts`, `0006_purge_personal.ts` as the model for a definer function, and the personal lock `pg_advisory_xact_lock(7301016, hashtext(<userId>))`.
-- Produces, in `Config`: `recovery: { mode: "codes" | "escrow"; threshold: number; custodians: { userId: string; fingerprint: string }[] }`. Settings `RECOVERY_MODE`, `RECOVERY_THRESHOLD`, `RECOVERY_CUSTODIANS` (entries `<userId>:<fingerprint>`, separated by commas or spaces).
+- Produces, in `Config`: `recovery: { mode: "codes" | "escrow"; modeSet: boolean; threshold: number; custodians: { userId: string; fingerprint: string }[] }`, where `modeSet` is false when `RECOVERY_MODE` was absent. Settings `RECOVERY_MODE`, `RECOVERY_THRESHOLD`, `RECOVERY_CUSTODIANS` (entries `<userId>:<fingerprint>`, separated by commas or spaces).
 - Produces, in `migrate.ts`: `migrate(config, opts)` gains `opts.until?: string`, which applies migrations up to and including that name.
 - Produces, in `audit.ts`: the nine types of call 10.
 - Produces, in `keys/escrow.ts`, exported from `@aios/core`:
@@ -256,62 +266,66 @@ Tests (`escrow.test.ts`, Node's WebCrypto, no database):
   export class EscrowRequestClosedError extends Error {} // errcode AIO04: not open, expired, or the subject is no longer a member
   export class EscrowTooManyRequestsError extends Error {} // errcode AIO05
   export function fingerprintOf(bytes: Buffer, chars: number): string; // "Conventions"
-  export type Custodian = { userId: string; publicKey: Buffer; enrolledAt: Date; pinned: boolean };
+  export type Custodian = { userId: string; publicKey: Buffer | null; pendingKey: Buffer | null; enrolledAt: Date; pinned: boolean }; // publicKey is the key in use
   export type EscrowMember = { decision: "accepted" | "refused" | "ended"; listHash: string | null; threshold: number | null; shares: number; decidedAt: Date; endedAt: Date | null; endedSeenAt: Date | null };
   export type EscrowRequest = { id: string; userId: string; recipientKey: Buffer; openedAt: Date; expiresAt: Date; status: "open" | "completed" | "cancelled"; closedAt: Date | null; seenAt: Date | null };
   export type EscrowRelease = { requestId: string; custodianId: string; releasedAt: Date; resealed: Buffer | null };
 
-  export function listCustodians(trx: Tx): Promise<Custodian[]>;
-  /** Stores or replaces the caller's key, unpinned, and deletes the shares sealed to the old one. */
+  export function listCustodians(trx: Tx): Promise<Custodian[]>; // every row in the system context; for a person, the pinned rows and their own
+  /** Stores the caller's new key as pending. Nothing in use changes. At most three a day, or EscrowTooManyRequestsError. */
   export function enrolCustodian(trx: Tx, userId: string, publicKey: Buffer): Promise<void>;
   export function escrowMember(trx: Tx, userId: string): Promise<EscrowMember | null>;
   /** Replaces every share of the caller, and records "accepted" with this hash and threshold. */
   export function setShares(trx: Tx, pepper: Buffer, userId: string, input: { listHash: string; threshold: number; shares: { custodianId: string; sealed: Buffer }[] }): Promise<void>;
   /** "refused": the caller, who must hold no shares. "stale": the caller; deletes their shares, nulls the hash, keeps the decision. "left": the system context, for a person who is not a member; deletes shares and row and cancels their open request. */
   export function clearShares(trx: Tx, userId: string, how: "refused" | "stale" | "left"): Promise<void>;
-  /** System context. Idempotent. `pinned` are the ids whose stored key the settings name. */
-  export function sweepEscrow(trx: Tx, input: { mode: "codes" | "escrow"; pinned: string[] }): Promise<{ unpinned: string[]; sharesEnded: number }>;
+  /** System context. Idempotent. `named`: every id in the settings. `promote`: ids whose pending key the settings name. `pinned`: ids whose key in use, after the promotions, the settings name. */
+  export function sweepEscrow(trx: Tx, input: { mode: "codes" | "escrow"; named: string[]; promote: string[]; pinned: string[] }): Promise<{ removed: string[]; promoted: string[]; sharesEnded: number }>;
+  /** How many of the caller's shares are sealed to a custodian who is current now. */
+  export function usableShares(trx: Tx, userId: string): Promise<number>;
   export function openRequest(trx: Tx, userId: string, id: string, recipientKey: Buffer): Promise<EscrowRequest>;
-  export function myRequests(trx: Tx, userId: string): Promise<(EscrowRequest & { releases: EscrowRelease[] })[]>; // newest first, at most 20
+  export function myRequests(trx: Tx, userId: string): Promise<(EscrowRequest & { releases: EscrowRelease[] })[]>; // newest first: every request that had a release, and the newest 20 of the rest
   export function openRequestsFor(trx: Tx, custodianId: string): Promise<(EscrowRequest & { released: boolean })[]>;
   /** Returns the browser-sealed share with the pepper layer removed. `first` is false when this custodian had already released under this request. */
-  export function releaseShare(trx: Tx, pepper: Buffer, requestId: string, custodianId: string): Promise<{ sealed: Buffer; subjectId: string; first: boolean }>;
+  export function releaseShare(trx: Tx, pepper: Buffer, requestId: string, custodianId: string): Promise<{ sealed: Buffer; subjectId: string; recipientKey: Buffer; first: boolean }>;
   /** False when the caller has no release row under an open request. */
   export function storeResealed(trx: Tx, requestId: string, custodianId: string, resealed: Buffer): Promise<boolean>;
   export function requestContext(trx: Tx, requestId: string): Promise<{ type: string; at: Date }[]>;
   export function closeRequest(trx: Tx, userId: string): Promise<"completed" | "cancelled" | null>;
   export function markSeen(trx: Tx, userId: string): Promise<void>;
-  /** True while a request about the person has no `seen_at`, or a release newer than it, or an ended escrow is unseen. */
+  /** True while a release about the person is under 30 days old, or a request about them has no `seen_at`, or an escrow ended after they last saw that it had. */
   export function hasEscrowNotice(trx: Tx, userId: string): Promise<boolean>;
-  export function escrowCounts(trx: Tx): Promise<{ accepted: { listHash: string | null; count: number }[]; refused: number }>; // owner or admin; counts rows with shares above 0
+  export function escrowCounts(trx: Tx, listHash: string | null): Promise<{ members: number; current: number; older: number; refused: number }>; // owner or admin, else EscrowNotAllowedError
   ```
 
 Decisions:
-- `config.ts`: with `RECOVERY_MODE=escrow`, each of these throws a `ConfigError` that names the variable only: fewer custodians than the threshold, more than 10, a user id named twice, an entry without one `:`, a fingerprint that is not 26 characters of the alphabet. With `codes`, the other two settings are read and ignored.
+- `config.ts`: with `RECOVERY_MODE=escrow`, each of these throws a `ConfigError` that names the variable only: fewer custodians than the threshold, more than 10, a user id named twice, an entry without one `:`, a fingerprint that is not 26 characters of the alphabet. With `codes`, the other two settings are checked for shape and otherwise ignored.
 - `standalone.ts`: after the engine check, `config.recovery.mode !== "codes"` throws `ConfigError("Standalone has no custodians: RECOVERY_MODE must be codes")`.
 - `suites.ts`: the `appTables` query of `rlsSuite` gains `and has_table_privilege('aios_app', c.oid, 'SELECT')`, with one comment line: a table the role cannot read is covered by `the application role cannot read a share`.
 - The migration, as `aios_owner`. Every table has forced row-level security. **`aios_app` is granted SELECT on four tables and nothing on `escrow_shares`.** `me` is `(select app.current_user_id())`.
 
   | Table | Columns | Read policy |
   |---|---|---|
-  | `escrow_custodians` | `user_id text primary key`, `public_key bytea` (32 bytes), `enrolled_at timestamptz default now()`, `pinned boolean default false` | any member |
-  | `escrow_members` | `user_id text primary key references app.user_keys on delete cascade`, `decision text` (`accepted`, `refused`, `ended`), `list_hash text`, `threshold int`, `shares int default 0`, `decided_at`, `ended_at`, `ended_seen_at` | own row, or an owner or admin |
+  | `escrow_custodians` | `user_id text primary key`, `public_key bytea` (32 bytes, the key in use, null until one is promoted), `pending_key bytea` (32 bytes or null), `enrolled_at timestamptz default now()`, `enrol_times timestamptz[] default '{}'`, `pinned boolean default false` | a member reads the pinned rows and their own row; the system context (`app.current_user_id() is null`) reads all |
+  | `escrow_members` | `user_id text primary key references app.user_keys on delete cascade`, `decision text` (`accepted`, `refused`, `ended`), `list_hash text`, `threshold int`, `shares int default 0`, `decided_at`, `ended_at`, `ended_seen_at` | own row only |
   | `escrow_shares` | `user_id text references app.user_keys on delete cascade`, `custodian_id text references app.escrow_custodians on delete cascade`, `sealed bytea`, primary key both | one policy `using (false)` |
   | `escrow_requests` | `id uuid primary key`, `user_id text references app.user_keys on delete cascade`, `recipient_key bytea` (32 bytes), `opened_at timestamptz default now()`, `expires_at`, `status text` (`open`, `completed`, `cancelled`), `closed_at`, `seen_at`; a unique index on `user_id` where `status = 'open'` | own rows |
   | `escrow_releases` | `request_id uuid references app.escrow_requests on delete cascade`, `custodian_id text`, `released_at timestamptz default now()`, `resealed bytea`, primary key both | the custodian's own rows, or rows whose request is the reader's |
 
-- Eleven functions, each `security definer set search_path = ''`, execute revoked from `public` and granted to `aios_app`. "Current custodian" below means: a row in `escrow_custodians` with `pinned`, an `auth.member` row, roles holding neither `owner` nor `admin`, and an `auth."user"` row whose `role` is not `admin` and that is not banned. Every function that changes a person's shares or releases one takes that person's personal lock first.
-  - `app.escrow_enrol(p_key bytea) returns void`: the caller must be a member who is neither owner nor admin (`AIO03`). Upserts their row with the key and `pinned` false, and deletes every share whose `custodian_id` is theirs, lowering each owner's `shares` count.
-  - `app.escrow_set_shares(p_list_hash text, p_threshold int, p_custodians text[], p_sealed bytea[]) returns void`: the caller must have a `user_keys` row. Refuses (`AIO03`) a custodian id that is the caller's or is not a current custodian, arrays of different lengths, and fewer shares than `p_threshold`. Deletes the caller's shares, inserts the new ones, and upserts `escrow_members` to `accepted` with the hash, the threshold, the count and `ended_at` null.
+- Thirteen functions, each plpgsql, `security definer set search_path = ''`, execute revoked from `public` and granted to `aios_app`. "Current custodian" below means: a row in `escrow_custodians` with `pinned` and a key in use, an `auth.member` row, roles holding neither `owner` nor `admin`, and an `auth."user"` row whose `role` is not `admin` and that is not banned. Every function that reads or changes a person's shares, requests or releases takes that person's personal lock first, the caller's own for the functions that act on the caller.
+  - `app.escrow_enrol(p_key bytea) returns void`: the caller must be a member who is neither owner nor admin (`AIO03`). Inserts their row if there is none and sets `pending_key`. It touches no key in use, no `pinned` and no share. It keeps the times of the caller's calls in the last 24 hours in a column `enrol_times timestamptz[]` and refuses a fourth (`AIO05`).
+  - `app.escrow_set_shares(p_list_hash text, p_threshold int, p_custodians text[], p_sealed bytea[]) returns void`: the caller must have a `user_keys` row. Refuses (`AIO03`) a custodian id that is the caller's, appears twice or is not a current custodian, arrays of different lengths, a `p_threshold` under 2, and fewer shares than `p_threshold`. Deletes the caller's shares, inserts the new ones, and upserts `escrow_members` to `accepted` with the hash, the threshold, the count and `ended_at` null.
   - `app.escrow_clear(p_user text, p_how text) returns void`: as its TypeScript caller documents. `refused` raises `AIO03` when the caller's `shares` is above 0. `left` needs the system context and no `auth.member` row for `p_user`, and sets that person's open request to `cancelled`.
-  - `app.escrow_sweep(p_mode text, p_pinned text[]) returns jsonb`: system context only. Sets `pinned` on each custodian row to whether its id is in the array, and returns the ids it turned off. Deletes the shares of every custodian who is not pinned, and recounts `shares`. Does for every user with no `auth.member` row what `left` does. When `p_mode` is `codes`: deletes every share, and each `accepted` row becomes `ended` with hash null, `shares` 0 and `ended_at` now. Returns `{ "unpinned": [...], "sharesEnded": n }`.
-  - `app.escrow_open_request(p_id uuid, p_key bytea) returns app.escrow_requests`: the caller's `shares` must be above 0 (`AIO03`). At most three requests opened by the caller in the last 24 hours (`AIO05`). Cancels the caller's open request, nulling its `resealed` rows, and inserts the new one with `expires_at` 7 days on.
-  - `app.escrow_open_requests() returns table (...)`: for a current custodian, the open, unexpired requests of people they hold a share of, each with whether they have released under it. For anyone else, no rows.
-  - `app.escrow_release(p_request uuid) returns table (sealed bytea, subject text, first boolean)`: the caller must be a current custodian (`AIO03`). The request must be `open`, unexpired, not the caller's own, and its subject must have an `auth.member` row (`AIO04`). A share for (subject, caller) must exist (`AIO03`). Inserts the `escrow_releases` row, or leaves the one that exists.
-  - `app.escrow_store_resealed(p_request uuid, p_resealed bytea) returns boolean`: sets `resealed` on the caller's release row when the request is open. 93 bytes, or `AIO03`.
-  - `app.escrow_close_request() returns text`: closes the caller's open request, if any: `completed` when the count of its rows with `resealed` set is at least the caller's stored `threshold`, else `cancelled`. Nulls every `resealed` under it. When the request had any release row, sets the caller's `list_hash` to null (call 20).
-  - `app.escrow_seen() returns void`: sets `seen_at` to now on the caller's requests, and `ended_seen_at` where `ended_at` is set.
-  - `app.escrow_context(p_request uuid) returns table (type text, at timestamptz)`: for a caller who holds a share of the request's subject: the newest `audit_log` row about that subject for each of `admin.password-reset`, `passkey.removed`, `directory.linked`, `directory.added`, `directory.removed` and `personal.unlocked`, and one row `account.created` from `auth."user"."createdAt"`. For anyone else, no rows.
+  - `app.escrow_sweep(p_mode text, p_named text[], p_promote text[], p_pinned text[]) returns jsonb`: system context only. For each id in `p_promote` with a pending key: deletes the shares sealed to that custodian, moves `pending_key` to `public_key` and nulls `pending_key`. Sets `pinned` on each row to whether its id is in `p_pinned`. For each row whose id is not in `p_named`: deletes its shares and the row, and returns the id as removed. A row that is named and not pinned keeps its shares. Recounts every `shares`. Does for every user with no `auth.member` row what `left` does. When `p_mode` is `codes`: deletes every share, and each `accepted` row becomes `ended` with hash null, `shares` 0 and `ended_at` now. Returns `{ "removed": [...], "promoted": [...], "sharesEnded": n }`.
+  - `app.escrow_usable_shares() returns int`: the count of the caller's shares whose custodian is current.
+  - `app.escrow_open_request(p_id uuid, p_key bytea) returns app.escrow_requests`: the caller's usable shares must be at least their stored `threshold` (`AIO03`). At most three requests opened by the caller in the last 24 hours (`AIO05`). Cancels the caller's open request, nulling its `resealed` rows, and inserts the new one with `expires_at` 7 days on.
+  - `app.escrow_open_requests() returns table (id uuid, user_id text, recipient_key bytea, opened_at timestamptz, expires_at timestamptz, released boolean)`: for a current custodian, the open, unexpired requests of people they hold a share of. For anyone else, no rows.
+  - `app.escrow_release(p_request uuid) returns table (sealed bytea, subject text, recipient_key bytea, first boolean)`: the caller must be a current custodian (`AIO03`). The request must be `open`, unexpired, not the caller's own, and its subject must have an `auth.member` row (`AIO04`). A share for (subject, caller) must exist (`AIO03`). Inserts the `escrow_releases` row, or leaves the one that exists. On a first release it sets the subject's `list_hash` to null (call 20).
+  - `app.escrow_store_resealed(p_request uuid, p_resealed bytea) returns boolean`: one `update` of the caller's release row, joined to the request being open. 93 bytes, or `AIO03`.
+  - `app.escrow_close_request() returns text`: closes the caller's open request, if any: `completed` when the count of its rows with `resealed` set is at least the caller's stored `threshold`, else `cancelled`. Nulls every `resealed` under it.
+  - `app.escrow_seen() returns void`: sets `seen_at` to now on the caller's requests, and `ended_seen_at` to now where `ended_at` is set.
+  - `app.escrow_context(p_request uuid) returns table (type text, at timestamptz)`: for a current custodian who holds a share of the subject of an open, unexpired request: the newest `audit_log` row about that subject for each of `admin.password-reset`, `passkey.removed`, `directory.linked`, `directory.added`, `directory.removed` and `personal.unlocked`, and one row `account.created` from `auth."user"."createdAt"`. For anyone else, no rows.
+  - `app.escrow_counts(p_list_hash text) returns table (members int, current int, older int, refused int)`: for an owner or admin (`AIO03` otherwise): the count of `auth.member` rows, of `accepted` rows with shares whose hash is `p_list_hash`, of `accepted` rows with shares and another hash, and of `refused` rows.
 - `setShares` wraps each `sealed` with `pepperWrap(pepper, "escrow_shares\n<userId>\n<custodianId>", sealed)` before the call, and `releaseShare` unwraps with the same context. `setShares` refuses a `sealed` that is not 93 bytes.
 - Ids for requests come from the caller (`randomUUID()`).
 - **Spike first:** write the tables and `app.escrow_release` alone, on PGlite and PostgreSQL, and show three things as `aios_app`: `select * from app.escrow_shares` is refused for lack of privilege, a release with no open request raises `AIO04`, and a release returns the share and leaves a release row that the same transaction reads back. If PGlite refuses any statement, stop and report.
@@ -319,16 +333,21 @@ Decisions:
 Tests:
 - `config.test.ts`: `recovery defaults to codes with a threshold of 2`. `escrow needs as many custodians as the threshold`. `a custodian named twice is refused`. `a fingerprint of the wrong length is refused`. `a threshold of 1 is refused`. Each failure's message holds the variable's name and no value.
 - `standalone.test.ts`: `standalone refuses escrow`.
-- `catalog.test.ts` and `auth.test.ts`: the lists gain SELECT on the four tables and the eleven function names. `catalogSuite` and `rlsSuite` pass on both engines.
+- `catalog.test.ts` and `auth.test.ts`: the lists gain SELECT on the four tables and the thirteen function names. `catalogSuite` and `rlsSuite` pass on both engines.
 - `escrow.test.ts`, with members ann (the subject), cal, dee and eli (custodians, pinned by a `sweepEscrow` in the test's set-up), fay (a member) and an administrator:
   - `fingerprintOf matches the browser's`: the fixed vector of "Conventions" gives the two strings Task 1's test holds.
   - `the application role cannot read a share`: a raw `select` on `app.escrow_shares` as `aios_app` throws.
-  - `the application role cannot write the record`: as `aios_app`, an `update` of `escrow_requests` (status, `expires_at`), of `escrow_releases` (`released_at`), of `escrow_members` (`decision`) and of `escrow_custodians` (`pinned`) each throw for lack of privilege.
+  - `the application role cannot write the record`: as `aios_app`, an `update` of `escrow_requests` (status, `expires_at`), of `escrow_releases` (`released_at`), of `escrow_members` (`decision`) and of `escrow_custodians` (`pinned`, `public_key`) each throw for lack of privilege.
+  - `an administrator reads nobody else's escrow row`: a raw select on `escrow_members` as the administrator returns only their own.
   - `an administrator cannot make a custodian key`: `EscrowNotAllowedError`.
-  - `a key nobody pinned takes no share`: fay enrols, and ann's `setShares` naming fay throws `EscrowNotAllowedError`.
-  - `a new key for a custodian is unpinned, and the shares sealed to the old one are gone`: cal enrols again: `pinned` false, ann's `shares` drops from 3 to 2, and cal's release under an open request throws `EscrowNotAllowedError`.
+  - `a key nobody pinned takes no share`: fay enrols, and ann's `setShares` naming fay throws `EscrowNotAllowedError`. `fay's unpinned row is read by fay and by nobody else`.
+  - `a new key is pending and changes nothing in use`: cal enrols again: `publicKey` and `pinned` are unchanged, ann's `shares` stays 3, and cal's release under an open request still returns ann's share.
+  - `a sweep that names the pending key puts it into use and deletes the old shares`: ann's `shares` drops to 2, and `promoted` holds cal.
+  - `a fourth new key in a day is refused`: `EscrowTooManyRequestsError`.
+  - `a named custodian whose key is not pinned keeps their shares, and one no longer named loses them`: a sweep with cal in `named` and not in `pinned` leaves ann's `shares` at 3 and `usableShares(ann)` at 2. A sweep without cal in `named` leaves 2 and 2, and `removed` holds cal.
+  - `the system context reads every custodian row`: `listCustodians` in `withSystem` returns the pinned and the unpinned.
   - `shares are stored under the pepper`: read as the owner role, the stored bytes are not the bytes given and are 121 long.
-  - `setting shares twice leaves only the second set`. `fewer shares than the threshold are refused`.
+  - `setting shares twice leaves only the second set`. `fewer shares than the threshold are refused`. `a custodian named twice and a threshold of 1 are refused`.
   - `a person cannot seal a share to themselves`: cal naming cal: `EscrowNotAllowedError`.
   - `a release returns the sealed share and leaves a record`: the bytes equal what ann gave, `first` is true, and `myRequests(ann)` shows one release by cal.
   - `a second release by the same custodian returns the same share, adds no row and is not first`.
@@ -337,23 +356,25 @@ Tests:
   - `a custodian who became an administrator cannot release, and can again when lowered`.
   - `no share is released for a person who has left`: ann's `auth.member` row is deleted: `EscrowRequestClosedError`.
   - `opening a second request cancels the first and clears its answers`. `a fourth request in a day is refused`: `EscrowTooManyRequestsError`.
-  - `a person with no shares cannot open a request`.
+  - `a person with too few usable shares cannot open a request`: with none, and with two shares of which one custodian is unpinned.
   - `an answer is stored only after a release`: `storeResealed` is false with no release row, true after one.
   - `closing completes with two stored answers and cancels with one, or with two releases and no answer`.
-  - `closing a request that had a release marks the person for a fresh split`: `listHash` null, `shares` unchanged.
+  - `a first release marks the person for a fresh split, whatever happens to the request`: cal releases under request 1, ann opens request 2 and closes it: `listHash` is null, `shares` unchanged.
+  - `a release returns the recipient's key of that request`.
   - `a person reads the releases about them and nobody else's`: ann sees hers, fay sees none, the administrator sees none.
-  - `a custodian sees only the requests of people they hold a share of`: after cal's key change, cal's list is empty and dee's holds ann's.
+  - `a custodian sees only the requests of people they hold a share of`: eli, pinned after ann's split, has an empty list, and dee's holds ann's.
   - `refusing is refused while the person holds shares, and allowed after escrow ended`. `clearing as stale deletes the shares and keeps the decision accepted`. `clearing as left is refused while the person is a member, and cancels their open request once they are not`.
-  - `the sweep unpins a custodian the settings no longer name, and deletes their shares`. `the sweep with codes ends every share and marks who had joined as ended`. `the sweep run twice changes nothing the second time`.
-  - `the notice is on for a new request, off after seen, and on again after a later release`.
+  - `the sweep with codes ends every share and marks who had joined as ended`. `the sweep run twice changes nothing the second time`. `an escrow that ends a second time raises its notice again`.
+  - `the notice is on for a new request and off after seen`. `after a release, seen does not turn the notice off`. `31 days after the last release the notice is off` (`vi.setSystemTime`). `twenty-one later requests do not drop a request that had a release from the list`.
+  - `the counts are four numbers, and a plain member is refused them`.
   - `a purge takes the escrow rows with it`: after `purgePersonalSpace`, no row of any escrow table names ann.
-  - `the context shows a reset 40 days old and the last unlock to a custodian who holds a share, and nothing to anyone else`.
-  - `the migration runs on a database that already holds notes and keys`: `migrate` with `until: "0008_revision_client"`, set up two users with notes, `migrate` again, and both users still unlock.
+  - `the context shows a reset 40 days old and the last unlock to a current custodian who holds a share, and nothing to anyone else or once the request is closed`: the old row is written under `vi.setSystemTime`, since `appendAudit` stamps the current time.
+  - `the migration runs on a database that already holds notes and keys`: its own database from `createTestDatabase` and `openDatabase`, not `forEachEngine`, which always migrates fully. `migrate` with `until: "0008_revision_client"`, set up two users with notes, `migrate` again, and both users still unlock.
 
 - [ ] **Step 1:** The spike. Record it.
 - [ ] **Step 2:** Write the config and standalone tests. Run `@aios/core test config`. Expected: fail, `recovery` is undefined. Implement. Pass.
 - [ ] **Step 3:** Write `escrow.test.ts`, the catalog lists and the `suites.ts` line. Expected: fail, `./escrow` not found. Write the rest of the migration, `until`, and `keys/escrow.ts`. Pass on both engines.
-- [ ] **Step 4:** Remove one behaviour at a time (the membership test in `escrow_release`, its current-custodian test, its own-request test, the pin test in `escrow_set_shares`, the unpin in `escrow_enrol`, the pepper wrap, the insert of the release row) and see the matching test fail. Put each back. Whole suite, typecheck, lint. Commit: "Keep custodians' shares where the application cannot read them".
+- [ ] **Step 4:** Remove one behaviour at a time (the membership test in `escrow_release`, its current-custodian test, its own-request test, the pin test in `escrow_set_shares`, the fingerprint-named promotion in `escrow_sweep` by promoting every pending key, the mark on a first release, the pepper wrap, the insert of the release row) and see the matching test fail. Put each back. Whole suite, typecheck, lint. Commit: "Keep custodians' shares where the application cannot read them".
 
 ### Task 3: Custodians, joining, refusing and leaving on the server
 
@@ -367,11 +388,12 @@ Tests:
   ```ts
   export type CustodianView = { userId: string; name: string; email: string; keyFingerprint: string };
   export type EscrowView = {
-    mode: "codes" | "escrow"; threshold: number; active: boolean;
+    mode: "codes" | "escrow"; threshold: number;
+    active: boolean;                                // for this caller: mode is escrow and `keys` holds at least `threshold` entries
     custodians: CustodianView[];                    // the current custodians, in the settings' order
     keys: { userId: string; publicKey: string }[];  // base64, the current custodians other than the caller
     listHash: string | null;                        // null unless active
-    me: { decision: "accepted" | "refused" | "ended" | null; current: boolean; shares: number; threshold: number | null; ended: string | null };
+    me: { decision: "accepted" | "refused" | "ended" | null; current: boolean; shares: number; usable: number; threshold: number | null; ended: string | null };
   };
   export function escrowView(deps: ServerDeps, userId: string): Promise<EscrowView>;
   /** SHA-256, hex, over the threshold and the sorted "<userId>:<base64 key>" lines of every current custodian, the caller included, so one deployment state has one hash. */
@@ -386,38 +408,47 @@ Tests:
   | GET `/api/personal/escrow` | | `EscrowView`, plus `requests` from `myRequests` with each custodian's name |
   | POST `/api/personal/escrow/join` | `{ dek, listHash, shares: [{ custodianId, sealed }] }` | 204. `confirmKey` on `dek` first. 409 `ESCROW_NOT_ACTIVE`. 409 `ESCROW_LIST_CHANGED` when `listHash` is not the current one. 422 unless there is exactly one share per entry of the caller's `keys` |
   | POST `/api/personal/escrow/refuse` | | 204. 409 `ESCROW_ALREADY_JOINED` for a person who holds shares |
-  | GET `/api/custodian/key` | | `{ userId, keyFingerprint: string or null, pinned: boolean, eligible: boolean }` |
-  | POST `/api/custodian/key` | `{ publicKey }` | 204. 403 `ADMIN_CUSTODIAN` for an owner or administrator |
+  | GET `/api/custodian/key` | | `{ userId, keyFingerprint: string or null, pendingFingerprint: string or null, current: boolean, eligible: boolean }` |
+  | POST `/api/custodian/key` | `{ publicKey }` | 204. 403 `ADMIN_CUSTODIAN` for an owner or administrator. 429 on the fourth in a day |
   | GET `/api/admin/escrow` | | `{ members, current, older, refused }`, counts only, behind `requireAdmin` |
 
-- Changes, in `routes/personal.ts`: `POST /api/personal/setup` and `POST /api/personal/rotate` accept optional `escrow: { listHash, shares }`, checked as `join` checks them, and call `setShares` inside the handler's `audited` transaction. Set-up answers 422 `ESCROW_REQUIRED` when escrow is active and the body has none. A rotation with none calls `clearShares(trx, userId, "stale")` in the same transaction.
+- Changes, in `routes/personal.ts`: `POST /api/personal/setup` and `POST /api/personal/rotate` accept optional `escrow: { listHash, shares }`, and call `setShares` inside the handler's `audited` transaction, after `saveUserKey` or `rotateUserKey`. Both check the list hash and one share per entry of the caller's `keys`, as `join` does. Rotation, which holds the key, runs `confirmKey` as today. Set-up has no key on the server and checks nothing more. Set-up answers 422 `ESCROW_REQUIRED` when escrow is active for the caller and the body has none, and with shares it writes `escrow.joined` beside `personal.setup` and still answers 204. A rotation with none answers 422 `ESCROW_REQUIRED` when escrow is active for the caller and their decision is `accepted`. Otherwise it calls `clearShares(trx, userId, "stale")` in the same transaction. Shares sent by a person whose decision is not `accepted` are refused with 409 `ESCROW_NOT_JOINED`: a rotation never joins anyone.
 - Produces, in `errors.ts`: `EscrowNotAllowedError` and `EscrowRequestClosedError` map to 404 `NOT_FOUND`, and `EscrowTooManyRequestsError` to 429 `TOO_MANY_REQUESTS`, unless a route catches them first.
 
 Decisions:
-- A current custodian, in TypeScript as in the database: a stored key with `pinned`, a member, neither owner nor administrator. `active` is: mode `escrow` and at least `threshold` current custodians. `me.current` is: decision `accepted`, `shares` above 0, and the stored hash equals `listHash`.
-- `join` passes `config.recovery.threshold` to `setShares`. It is audited `escrow.joined` with `data: { custodians: <count> }`. `refuse` is audited `escrow.refused`. `POST /api/custodian/key` is audited `escrow.custodian-enrolled`, and where `deps.mail` is set the person is mailed: subject "A custodian key was made for your account", text "If this was not you, tell whoever runs this server. The key is not used until they name it." Each audit row rides `audited`.
-- `syncEscrow`: reads `listCustodians`, and `pinned` is each named user id whose stored key has the named fingerprint (`fingerprintOf(publicKey, 26)`). It calls `sweepEscrow` in `withSystem`, writes `escrow.custodian-removed` for each id in `unpinned`, and one `escrow.ended` with `data: { count }` when `sharesEnded` is above 0. It logs one line for each named entry with no matching key, by its position in the list.
+- **A current custodian, in TypeScript:** everything the database's test asks (pinned, a key in use, a member, neither owner nor administrator by either role field, not banned), and one thing more that only the server can check: `fingerprintOf(publicKey, 26)` equals the fingerprint the settings name for that id. `state.ts` applies it in `escrowView`, `listHashOf`'s input, `join`, set-up, rotation, `GET /api/me` and the release route of Task 4. `pinned` in the database is a cache of it.
+- `active` and `listHash` are per caller, as the type says. `me.current` is: decision `accepted`, `usable` at least `me.threshold`, and the stored hash equals `listHash`. `me.usable` is `usableShares`.
+- Every route and `state.ts` read `deps.config.recovery` on each request, never once at mount, so a test can change it.
+- `join` passes `config.recovery.threshold` to `setShares`. It is audited `escrow.joined` with `data: { custodians: <count> }`. `refuse` is audited `escrow.refused`. `POST /api/custodian/key` is audited `escrow.custodian-enrolled`, and where `deps.mail` is set the person is mailed: subject "A custodian key was made for your account", text "If this was not you, tell whoever runs this server. The key is not used until they name it, and your present key keeps working." Each audit row rides `audited`.
+- `syncEscrow`, in `withSystem`: when `config.recovery.modeSet` is false and any `escrow_members` row has shares, it throws `ConfigError("RECOVERY_MODE is not set, and this database holds custodians' shares. Set it to escrow, or to codes to delete them.")`. Otherwise it reads `listCustodians` and builds `named` (every id in the settings), `promote` (ids whose pending key has the named fingerprint) and `pinned` (ids whose key in use, or pending key about to be promoted, has it). It calls `sweepEscrow`, writes `escrow.custodian-removed` for each id in `removed`, `escrow.custodian-enrolled` with `data: { promoted: true }` for each in `promoted`, and one `escrow.ended` with `data: { count }` when `sharesEnded` is above 0. It logs one line for each named entry that matches no key, by its position in the list.
 - Leaving: `removeMember` calls `clearShares(trx, userId, "left")` in `withSystem` after `auth.api.removeMember` returns. `scimHandler` does the same inside `if (response.ok)`, for each user its store marks as removed, and its `deps` gains `db`. A failure of either is logged and does not fail the removal: `escrow_release` already refuses, and the next start sweeps.
-- A custodian who leaves keeps their key row. They cannot sign in, and `escrow_release` needs a member. If they return, by an administrator's or the directory's act, they are a custodian again while the settings still name their key. The guide says to take a leaver out of the settings.
+- A custodian who leaves keeps their key row while the settings name them. They cannot sign in, and `escrow_release` needs a member. If they return, by an administrator's or the directory's act, they are a custodian again while the settings still name their key. The guide says to take a leaver out of the settings.
 
 Tests (`escrow.test.ts`, through the app, both engines, with `RECOVERY_MODE=escrow`, threshold 2, and a helper `named(...people)` that sets the settings from each person's stored key and runs `syncEscrow`):
-- `a key nobody named makes no custodian`: cal makes a key. `GET /api/custodian/key` shows a fingerprint and `pinned: false`, ann's view has no custodians, and `/api/me` for cal has `isCustodian: false`.
-- `escrow is active once two named keys match`: after `named(cal, dee)`, ann's view has `active: true`, two `keys` and a `listHash`.
-- `a custodian and a plain member see the same list hash, and a custodian's keys leave their own out`.
-- `a named key with the wrong fingerprint is not used`: the settings name cal with dee's fingerprint: cal is not in the view.
-- `an administrator who signs in as a custodian cannot take over`: after `named(cal, dee)`, the administrator resets cal's password, signs in as cal and posts a new key. Cal is unpinned at once, ann's view drops to one custodian and `active: false`, and a second `syncEscrow` with the old settings leaves cal unpinned.
+- `a key nobody named makes no custodian`: cal makes a key. `GET /api/custodian/key` shows a pending fingerprint and `current: false`, ann's view has no custodians, and `/api/me` for cal has `isCustodian: false`.
+- `escrow is active for a member once two named keys match`: after `named(cal, dee)`, ann's view has `active: true`, two `keys` and a `listHash`.
+- `with exactly threshold custodians, a custodian sets up with codes only and is not prompted`: after `named(cal, dee)`, cal's view has `active: false` and one key, and cal's set-up with no `escrow` answers 204.
+- `a custodian and a plain member see the same list hash, and a custodian's keys leave their own out`: after `named(cal, dee, eli)`.
+- `a named key with the wrong fingerprint is not used, and deletes nothing`: ann joins under `named(cal, dee, eli)`. The settings then name eli with dee's fingerprint: eli is not in the view, ann's `shares` is 3 and `usable` 2.
+- `a key changed in the database while pinned is not offered and releases nothing`: as the owner role, cal's `public_key` is replaced and `pinned` left true. Ann's view drops cal, a join naming cal is refused, and `/api/me` for cal has `isCustodian: false`.
+- `the application role cannot pin anyone by calling the sweep`: as `aios_app` with no user set, a sweep that pins fay leaves fay out of every view.
+- `an administrator who signs in as a custodian changes nothing`: after `named(cal, dee)` and ann's join, the administrator resets cal's password, signs in as cal, changes the password and posts a new key. Cal is still current on the old key, ann's `shares` is unchanged, and a second `syncEscrow` with the same settings changes nothing.
+- `a pending key comes into use when the settings name it`: the settings name cal's new fingerprint, `syncEscrow` runs: one `escrow.custodian-enrolled` row with `promoted`, and ann's `current` is false.
 - `an administrator cannot make a key`: 403 `ADMIN_CUSTODIAN`. `a custodian raised to administrator leaves the list`.
 - `making a key mails the person`: with `withMail`, one message to cal's address.
 - `joining needs the right key`: a wrong `dek` answers as a wrong unlock does, and `shares` stays 0.
 - `joining under an old list is refused`: `named(cal, dee, eli)` between the view and the join: 409 `ESCROW_LIST_CHANGED`.
 - `joining needs a share for every custodian offered`: two keys offered and one share sent: 422.
-- `set-up while escrow is active needs shares`: 422 `ESCROW_REQUIRED`. With them, `decision: "accepted"`, `current: true`.
-- `set-up before escrow is active makes codes only`: 200 with no `escrow`, and `decision: null`.
+- `set-up while escrow is active needs shares`: 422 `ESCROW_REQUIRED`. With them, 204, `decision: "accepted"`, `current: true`, and an `escrow.joined` row.
+- `set-up before escrow is active makes codes only`: 204 with no `escrow`, and `decision: null`.
 - `a person who holds no shares may refuse, and one who holds shares may not`.
 - `a rotation carries new shares`: after it, `releaseShare` for cal returns the new share.
-- `a rotation without shares leaves none`: `shares` 0, decision still `accepted`.
+- `a person who joined cannot rotate without shares while escrow is active`: 422 `ESCROW_REQUIRED`, and the key is unchanged.
+- `a rotation by a person who refused takes no shares`: with `escrow` in the body, 409 `ESCROW_NOT_JOINED`. Without, 204 and `decision` still `refused`.
+- `a rotation while escrow is not active for the person deletes their shares`: `shares` 0, decision still `accepted`.
 - `a removed member's shares are deleted and their request is cancelled`. `a person the directory deactivates loses their shares`.
-- `a restart without a custodian unpins them, deletes their shares, and asks everyone again`: one `escrow.custodian-removed` row, and ann's `current` is false.
+- `a restart without a custodian removes them, deletes their shares, and asks everyone again`: one `escrow.custodian-removed` row, and ann's `current` is false.
+- `a restart with the mode unset is refused while shares exist`: `syncEscrow` throws, and ann's `shares` is unchanged. With no shares it runs.
 - `a restart with codes ends escrow, says so to each person who had joined, and lets them refuse when it returns`: one `escrow.ended` row with the count, ann's `decision` is `ended` and `me.ended` a date. After `named(cal, dee)` under `escrow` again, ann's refuse answers 204.
 - `the administrators' counts name nobody`: the body's keys are exactly `members`, `current`, `older`, `refused`, and a custodian who joined counts as `current`.
 - `an impersonated session reaches none of these routes`: 401.
@@ -425,7 +456,7 @@ Tests (`escrow.test.ts`, through the app, both engines, with `RECOVERY_MODE=escr
 - [ ] **Step 1:** Write the tests. Run `@aios/server test escrow`. Expected: fail, 404 on `/api/personal/escrow`.
 - [ ] **Step 2:** Implement `state.ts`, the routes, the two handler changes and the error mapping. Pass.
 - [ ] **Step 3:** Implement `syncEscrow` and the two leaving paths. Pass.
-- [ ] **Step 4:** Remove one behaviour at a time (the `confirmKey` in `join`, the list-hash check, the share-per-custodian check, the fingerprint comparison in `syncEscrow`, the clear in `removeMember`, the clear in `scimHandler`, the clear in a rotation) and see the matching test fail. Put each back. Whole suite, typecheck, lint. Commit: "Name custodians by their keys, and join, refuse and leave escrow".
+- [ ] **Step 4:** Remove one behaviour at a time (the `confirmKey` in `join`, the list-hash check, the share-per-custodian check, the fingerprint comparison in `syncEscrow`, the fingerprint comparison in `state.ts`, the unset-mode refusal, the refusal of a joined person's rotation without shares, the clear in `removeMember`, the clear in `scimHandler`, the clear in a rotation) and see the matching test fail. Put each back. Whole suite, typecheck, lint. Commit: "Name custodians by their keys, and join, refuse and leave escrow".
 
 ### Task 4: A recovery on the server
 
@@ -433,12 +464,12 @@ Tests (`escrow.test.ts`, through the app, both engines, with `RECOVERY_MODE=escr
 - Modify: `apps/server/src/http/routes/escrow.ts`, `escrow.test.ts`, `apps/server/src/http/routes/personal.ts` (the unlock handler), `apps/server/src/http/routes/me.ts`
 
 **Interfaces:**
-- Consumes: from `@aios/core`, with the signatures of Task 2: `openRequest`, `openRequestsFor`, `releaseShare` (returns `{ sealed, subjectId, first }`), `storeResealed` (returns `boolean`), `requestContext`, `closeRequest`, `myRequests`, `markSeen`, `hasEscrowNotice`, `escrowMember`, and the three error classes, which `errors.ts` already maps (404, 404, 429). `deps.mail`; `deps.unlock.has(caller)` for "this session is unlocked"; the unlock handler at `routes/personal.ts:391-412`.
+- Consumes: from `@aios/core`, with the signatures of Task 2: `openRequest`, `openRequestsFor`, `releaseShare` (returns `{ sealed, subjectId, recipientKey, first }`), `listCustodians` and `fingerprintOf`, `storeResealed` (returns `boolean`), `requestContext`, `closeRequest`, `myRequests`, `markSeen`, `hasEscrowNotice`, `escrowMember`, and the three error classes, which `errors.ts` already maps (404, 404, 429). `deps.mail`; `deps.unlock.has(caller)` for "this session is unlocked"; the unlock handler at `routes/personal.ts:391-412`.
 - Produces, routes, behind the secure-origin check and `requireFreshSession`:
 
   | Route | Body | Answers |
   |---|---|---|
-  | POST `/api/personal/escrow/requests` | `{ id, recipientKey }` | 201 `{ id, expiresAt }`. 409 `ESCROW_NOT_JOINED` when the caller's `shares` is 0. 429 on the fourth in a day |
+  | POST `/api/personal/escrow/requests` | `{ id, recipientKey }` | 201 `{ id, expiresAt }`. 409 `ESCROW_TOO_FEW` when the caller's usable shares are fewer than their threshold. 429 on the fourth in a day |
   | GET `/api/personal/escrow/requests/open` | | the caller's open request with `releases: [{ custodianId, name, releasedAt, resealed }]`, or 404 |
   | POST `/api/personal/escrow/seen` | | 204. 409 `LOCKED` unless this session is unlocked |
   | GET `/api/custodian/requests` | | `[{ id, userId, name, email, openedAt, expiresAt, recipientKey, context: [{ type, at }], released }]` |
@@ -449,13 +480,13 @@ Tests (`escrow.test.ts`, through the app, both engines, with `RECOVERY_MODE=escr
 
 Decisions:
 - The custodian's page computes the request's fingerprint from `recipientKey` itself. The server sends no fingerprint.
-- Opening a request is audited `escrow.requested`. `POST .../release` runs `releaseShare`, and when `first`, `appendAudit` of `escrow.released` with `subjectId` the subject and `actorId` the custodian, in one `withUser` transaction, and answers after the commit.
+- `POST .../release` first checks that the caller's stored key has the fingerprint the settings name for them, by Task 3's rule, and answers 404 if not. Opening a request is audited `escrow.requested`. `POST .../release` then runs `releaseShare`, and when `first`, `appendAudit` of `escrow.released` with `subjectId` the subject and `actorId` the custodian, in one `withUser` transaction, and answers after the commit.
 - The unlock handler calls `closeRequest(trx, userId)` in its transaction and appends `escrow.completed` or `escrow.cancelled` when it closed one.
-- Mail, where `deps.mail` is set, to the subject's address: on a request, subject "A recovery of your personal space was requested", and on each first release, "A custodian released a share of your personal space". The text names the time, and for a release the custodian's name, and says: "If this was not you, tell an administrator and the custodians now. If you can still open your personal space with your passphrase, opening it cancels the request." A failed send is logged without the address and changes nothing else.
+- Mail, where `deps.mail` is set, to the subject's address: on a request, subject "A recovery of your personal space was requested", and on each first release, "A custodian released a share of your personal space". The text names the time, and for a release the custodian's name, and says: "If this was not you, tell the custodians and an owner now. If you can still open your personal space with your passphrase, opening it cancels the request." A failed send is logged without the address and changes nothing else.
 
 Tests (`escrow.test.ts`, ann joined with cal, dee and eli):
 - `a request is listed to the custodians who hold a share, with the recipient's key`: the three see it, and fay's list is empty.
-- `a person with no shares cannot ask`: 409 `ESCROW_NOT_JOINED`.
+- `a person with too few usable shares cannot ask`: 409 `ESCROW_TOO_FEW`.
 - `a release returns the share sealed to that custodian and records it`: the bytes are the ones ann sent for cal, one `escrow.released` audit row with `actorId` cal and `subjectId` ann, and ann's open request shows cal's name.
 - `a release fetched twice is audited once`.
 - `the answer is stored on the request and can be fetched again`: after the PUT, two GETs by ann return the same `resealed`.
@@ -467,7 +498,8 @@ Tests (`escrow.test.ts`, ann joined with cal, dee and eli):
 - `no share is released once the person has left`: `removeMember(ann)`, then cal's release is 404.
 - `the person is mailed when asked about and when a share leaves`: with `withMail`, `kit.mail.sent` holds two messages to ann's address, and neither holds a share or a key.
 - `a failed mail does not stop a release`: `failNext()`, and the release still answers 200.
-- `a locked session cannot dismiss the notice`: `seen` answers 409, and `escrowNotice` stays true. `a release after seen raises the notice again`.
+- `a locked session cannot dismiss the notice`: `seen` answers 409, and `escrowNotice` stays true. `after a release, an unlocked seen leaves the notice on`.
+- `a custodian whose stored key no longer matches the settings releases nothing`: 404, and no release row.
 - `these routes are refused on an impersonated session`: 401.
 
 - [ ] **Step 1:** Write the tests. Run. Expected: fail, 404 on `/api/personal/escrow/requests`.
@@ -477,7 +509,7 @@ Tests (`escrow.test.ts`, ann joined with cal, dee and eli):
 ### Task 5: What every person sees
 
 **Files:**
-- Create: `apps/web/src/escrow.ts`, `apps/web/src/pages/EscrowPrompt.tsx`, `apps/web/src/pages/Custodian.tsx`, `escrow.test.ts`, `custodian.test.ts`
+- Create: `apps/web/src/escrow.ts`, `apps/web/src/pages/EscrowPrompt.tsx`, `apps/web/src/pages/Custodian.tsx`, `apps/web/src/escrow.test.ts`
 - Modify: `apps/web/src/copy.ts`, `apps/web/src/personal.ts`, `apps/web/src/pages/PersonalSetup.tsx`, `PersonalUnlock.tsx`, `PersonalSettings.tsx`, `Transfer.tsx`, `Shell.tsx` (the `Me` type at `:15` gains `escrowNotice` and `isCustodian`), `Members.tsx`, `Audit.tsx`, `apps/web/src/main.tsx`
 
 **Interfaces:**
@@ -487,56 +519,63 @@ Tests (`escrow.test.ts`, ann joined with cal, dee and eli):
   export type EscrowView = /* the server's EscrowView, with `requests` */;
   export function getEscrow(): Promise<EscrowView>;
   export const holdsShares = (view: EscrowView) => view.me.shares > 0;
+  /** Enough of the person's shares are with custodians who are current. */
+  export const covered = (view: EscrowView) => view.me.threshold !== null && view.me.usable >= view.me.threshold;
   /** Splits `dek` to `view.keys` with `view.threshold`, seals each share with storedContext. */
   export function makeShares(dek: Bytes, userId: string, view: EscrowView): Promise<{ listHash: string; shares: { custodianId: string; sealed: string }[] }>;
   export function join(dek: Bytes, userId: string, view: EscrowView): Promise<void>;
   export function refuse(): Promise<void>;
   export function makeCustodianKey(code: string, userId: string): Promise<string>; // posts the public key, returns its fingerprint
   ```
-- Changes, in `personal.ts`: `setUp(passphrase, userId, view?)` and `rotate(passphrase, userId, view?)` send `escrow` when `view.active`.
-- Produces, in `copy.ts`: `privacySentence(view)`, `loseBothSentence(view)`, `noWayBack(view)`, each returning today's text unless `holdsShares(view)`.
+- Changes, in `personal.ts`: `setUp(passphrase, userId, view?)` sends `escrow` when `view.active`. `rotate(passphrase, userId, view?)` sends it only when `view.active` and the person's decision is `accepted`, so a rotation never joins a person who refused or has not decided.
+- Produces, in `copy.ts`: `privacySentence(view)`, `loseBothSentence(view)`, `noWayBack(view)`, each returning today's text for a person who holds no shares.
 
 Decisions:
-- **Copy.** The sentences turn on whether the person holds shares, not on the mode, so a person whose shares still exist under an escrow that went inactive is told the truth. `N` is `view.me.threshold` for a person who holds shares and `view.threshold` otherwise, written as a word up to ten. Names are the current custodians', each with their address in brackets, joined with commas and "and".
+- **Copy.** The sentences turn on the shares the person holds, not on the mode. A person who is `covered` reads the custodian sentences below. A person who holds shares and is not covered reads, in place of each of the three: "Too few of your custodians remain. Until you open your notes and make new shares, only your passphrase and your recovery codes open them." `N` is `view.me.threshold` for a person who holds shares and `view.threshold` otherwise, written as a word up to ten. Names are the current custodians', each with their address in brackets, joined with commas and "and".
   - On set-up, above the passphrase field, when `active`: "This organization has turned on recovery through custodians. If you lose your passphrase and your recovery codes, any N of these people, acting together, can let you back in: NAMES. They can do this without your passphrase. Every recovery made through this app is recorded and shown to you. N custodians who also obtained this server's data and its secrets could recover your notes without the app, and that would leave no record. Custodians cannot use this app to recover the notes of someone who has left the organization." A checkbox, "I have read who the custodians are", must be ticked to continue.
   - On set-up under `escrow` when not `active`: "This organization has turned on recovery through custodians, but too few custodians are in place so far. Until they are, only your passphrase and your recovery codes open these notes. You will be asked before any custodian can help recover them."
-  - `privacySentence` for a person who holds shares: "Your personal notes are encrypted. Administrators cannot read them through this app, and neither can anyone holding the database or a backup. N custodians acting together can recover them, and each recovery made through this app is recorded and shown to you. Someone who controls the server itself could read them."
+  - `privacySentence` for a person who is covered: "Your personal notes are encrypted. Administrators cannot read them through this app, and neither can anyone holding the database or a backup. N custodians acting together can recover them, and each recovery made through this app is recorded and shown to you. Someone who controls the server itself could read them."
   - `loseBothSentence` for the same person: "Choose a passphrase to protect it. If you lose both the passphrase and your recovery codes, ask the custodians."
   - `noWayBack` for the same person is not shown. Task 6 puts "Ask the custodians" in its place.
 - **`EscrowPrompt`** is shown by `PersonalUnlock` after the passphrase has opened the key and before `sendKey`, when `view.active`, `me.current` is false and the person's decision is not `refused`.
   - For a person who holds no shares and whose decision is null or `ended`: heading "Recovery through custodians", the set-up paragraph above, and three buttons: "Join", "Refuse" and "Not now". Under them: "Not now opens your notes as before. You can export them first and decide later."
   - For a person whose decision is `accepted`: heading "The custodians have changed, or a custodian has seen one share of your key", the names now, the sentence "Continue makes new shares for these custodians and deletes the old ones.", and "Continue" and "Not now".
   - "Join" and "Continue" call `join` and then unlock. "Refuse" calls `refuse` and then unlocks. "Not now" unlocks.
+  - When `join` answers 409 `ESCROW_LIST_CHANGED`, the prompt fetches the view and shows itself again with the new names. On 409 `ESCROW_NOT_ACTIVE` it unlocks.
+- **Set-up when the answer disagrees with what was shown.** On 422 `ESCROW_REQUIRED`, 409 `ESCROW_NOT_ACTIVE` or 409 `ESCROW_LIST_CHANGED`, the page fetches the view and shows the step again, with the paragraph and the box when escrow is now active. It never sends shares the person was not shown the custodians for.
 - **`PersonalSettings`** gains a "Recovery" section: the mode in one sentence; under escrow the custodians' names, addresses and key fingerprints, and whether the person holds shares, with "Join" (asks for the passphrase) for a person who refused or put it off; "Recovery activity", a list of the person's requests, each with its date, its state, and who released a share and when, or "No recovery has been asked for."; and a link, "Custodian key", to `/custodian`. Opening the section while unlocked calls `seen`.
 - **`Shell`** shows one `aside` while `me.escrowNotice`, labelled "Recovery activity": "A recovery of your personal space was asked for, or the recovery setting changed. See what happened." The link goes to the settings section. When `view.me.ended` is set, that section says: "Recovery through custodians was turned off on DATE. The copies of your key that custodians could open were deleted from this server. Backups made before that date still hold them. Rotating your key makes those copies useless for anything you write from now on." with the existing rotate control beside it. The navigation shows "Custodian" while `me.isCustodian`.
 - **`Custodian.tsx`,** at `/custodian`.
   - With no key: "A custodian helps a colleague back into their personal notes when they have lost both their passphrase and their recovery codes. It always takes N custodians. Make a key only if whoever runs this server asked you to. You will be shown a code. Keep it somewhere only you can reach: it cannot be shown again, and nobody can reset it." Then the code from `newCode()`, shown once and typed back, as recovery codes are, then `makeCustodianKey`.
-  - With a key that is not pinned: "Your key is not in use yet. Give these two values to whoever runs this server, by voice or in person, never through this app: your user id USERID and your key's fingerprint FINGERPRINT."
-  - With a pinned key: "You are a custodian. Your key's fingerprint is FINGERPRINT." and "Make a new key" behind a confirmation: "Your old code stops working at once, and you stop being a custodian until whoever runs this server names the new key."
+  - With a pending key: "Your new key is not in use yet. Give these two values to whoever runs this server yourself, by voice or in person, never through this app and never through someone else: your user id USERID and your key's fingerprint FINGERPRINT."
+  - With a key in use: "You are a custodian. Your key's fingerprint is FINGERPRINT." and "Make a new key" behind a confirmation: "Your present key keeps working until whoever runs this server names the new one. When they do, every share you hold for other people is deleted, and each person makes you a new one the next time they open their notes."
   - For an owner or administrator: "An owner or an administrator cannot be a custodian."
   - On `EscrowUnsupportedError`: "This browser cannot do this. Use a current version of Chrome, Edge, Firefox or Safari."
   - The open requests are Task 6's.
 - **`Members.tsx`,** for an owner or administrator, under escrow: one line, "Recovery through custodians: X of Y members have joined under the current custodians, Z under earlier ones, W refused."
 - **`Audit.tsx`:** a label for each of the nine types, and `count` and `custodians` shown.
 
-Tests:
-- `escrow.test.ts`: `makeShares makes one share per key`. `two of the shares it makes rebuild the key` (open with two custodian keys, combine). `each of the three sentences is today's text for a person who holds no shares, under either mode`. `a person who holds shares under an inactive escrow still reads the custodian sentence`. `the privacy sentence uses the threshold the person's shares were made with`.
-- `custodian.test.ts` and the page tests beside the existing ones: `set-up under active escrow cannot continue until the box is ticked`. `set-up under inactive escrow shows the not-yet sentence and no box`. `the prompt offers Refuse to a person who holds no shares and not to one who joined`. `Not now unlocks and stores no share`. `a person who refused is not prompted`. `the custodian page shows the code once, makes the key only after it is typed back, then shows the user id and fingerprint`. `an administrator is told they cannot be a custodian`. `the settings list a request with who released and when`. `opening the section while locked does not dismiss the notice`.
-- Each new page and state passes axe, as the existing page tests do.
+Tests (`escrow.test.ts`, Vitest, functions only. No web test renders a page, so the pages' behaviour and their axe checks are in Task 6's browser spec):
+- `makeShares makes one share per key`. `two of the shares it makes rebuild the key` (open with two custodian keys, combine).
+- `each of the three sentences is today's text for a person who holds no shares, under either mode`.
+- `a covered person under an escrow that is not active for them still reads the custodian sentence`.
+- `a person with one usable share of two reads the too-few sentence`.
+- `the privacy sentence uses the threshold the person's shares were made with`.
+- `a rotation by a person who refused sends no shares`, and `a rotation by a person who joined sends them`: the request body, with `fetch` stubbed as the existing `personal` tests stub it.
 
 - [ ] **Step 1:** Write the tests. Run `@aios/web test`. Expected: fail, `./escrow` not found.
 - [ ] **Step 2:** Implement `escrow.ts`, `copy.ts` and the changes to `personal.ts`. The unit tests pass.
-- [ ] **Step 3:** Implement the pages. Pass.
+- [ ] **Step 3:** Implement the pages. Typecheck. Open each new state once in the dev server and read it against the copy above.
 - [ ] **Step 4:** Whole web suite, typecheck, lint. Commit: "Tell every person the recovery mode, and let them join or refuse".
 
 ### Task 6: Asking the custodians, end to end
 
 **Files:**
 - Create: `apps/web/e2e/escrow.spec.ts`
-- Modify: `apps/web/src/escrow.ts`, `apps/web/src/pages/PersonalUnlock.tsx`, `Custodian.tsx`, `apps/web/playwright.config.ts`, `apps/web/e2e/global-setup.ts`, `apps/web/e2e/seed.ts`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
+- Modify: `apps/web/src/escrow.ts`, `apps/web/src/pages/PersonalUnlock.tsx`, `Custodian.tsx`, `apps/web/playwright.config.ts`, `apps/web/e2e/global-setup.ts`, `apps/web/e2e/seed.ts`, `apps/web/e2e/fixtures.ts`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
 
 **Interfaces:**
-- Consumes: from `crypto/escrow.ts` and `crypto/request-key.ts`: `newRequestKey`, `requestKey`, `forgetRequestKey`, `openShare`, `sealShare`, `combineShares`, `custodianKey`, `releaseContext`, `storedContext`, `requestFingerprint`; Task 4's routes; `join`, `getEscrow` and `EscrowView` in `apps/web/src/escrow.ts`; the code-recovery path of `PersonalUnlock.tsx:162-226` (new passphrase, `setPassphrase`, unlock) and `replaceCodes`; the `bootstrap` project and its server in `playwright.config.ts` and `global-setup.ts:236-248` as the model.
+- Consumes: from `crypto/escrow.ts` and `crypto/request-key.ts`: `newRequestKey`, `requestKey`, `forgetRequestKey`, `openShare`, `sealShare`, `combineShares`, `custodianKey`, `releaseContext`, `storedContext`, `requestFingerprint`, `REQUEST_KEY_DB`; Task 4's routes; `getEscrow` and `EscrowView` in `apps/web/src/escrow.ts`; the code-recovery path of `PersonalUnlock.tsx:162-226` (new passphrase, `setPassphrase`, unlock) and `rotate(passphrase, userId, view)` in `personal.ts`, which returns the new recovery codes; the `mail-fails` server and its own seeded database in `global-setup.ts:208-210`, `:236-260` as the model; the `personalUser` fixture in `fixtures.ts` as the model for a person made per test.
 - Produces, in `escrow.ts`:
   ```ts
   export function askCustodians(): Promise<{ id: string; fingerprint: string; expiresAt: string }>;
@@ -549,25 +588,33 @@ Tests:
 
 Decisions:
 - `PersonalUnlock`, for a person who holds shares, shows "Ask the custodians" under the recovery-code field. Pressing it shows: "Ask N of these people to help: NAMES. Speak to each of them. Read them this code, so they know they are answering this request and not another: FINGERPRINT. The request lasts 7 days. Keep using this browser: the request can only be finished here." The page then checks for answers every 15 seconds while it is open, and shows "X of N custodians have answered."
-- With enough answers, `rebuildKey` returns the key and the page continues as after a recovery code: a new passphrase, `setPassphrase`, unlock. It then calls `replaceCodes` with the new passphrase and shows the new codes, calls `join` with the rebuilt key so the shares are fresh (call 20), and calls `forgetRequestKey`.
+- With enough answers, `rebuildKey` returns the key and the page continues as after a recovery code: a new passphrase, `setPassphrase`, unlock. It then calls `rotate` with the new passphrase and the view (call 22), which makes a new data key, new shares and new recovery codes, shows the codes, and calls `forgetRequestKey`. While the rotation runs the page says: "Making a new key for your notes, so the shares the custodians used stop working."
 - When the rebuilt key fails the server's check: "The custodians' answers did not open your notes. Ask again." with a button that opens a new request.
 - On `RequestKeyMissingError`: "This request was started in another browser, or this browser's storage was cleared. Start a new request." with the same button.
 - `PersonalUnlock` treats a person whose open request has any release as not current, so an unlock with the passphrase shows the "Continue" prompt of Task 5 before it sends the key.
-- `Custodian.tsx` lists the open requests: the member's name and address, when it was asked, the fingerprint the page computes from `recipientKey`, and the account events as sentences ("An administrator reset this person's password on DATE.", "This person last opened their notes with their passphrase on DATE.", and likewise for the others). Above the list: "Before you answer, speak to the person, by voice or in person, on a number you already had. Check that the code they read you matches the one shown here. If you cannot reach them, do not answer." Each request has a field for the custodian code and "Release my share". After a release: "Your share was sent. N custodians must answer."
+- `Custodian.tsx` lists the open requests: the member's name and address, when it was asked, the fingerprint the page computes from `recipientKey`, and the account events as sentences ("An administrator reset this person's password on DATE.", "This person's notes were last opened on DATE.", and likewise for the others). Above the list: "Before you answer, speak to the person, by voice or in person, on a number you already had. Check that the code they read you matches the one shown here. If you cannot reach them, do not answer. A password reset or a directory change shortly before a request is what an attack looks like. A sign-in through your organization's identity provider leaves no event here." Each request has a field for the custodian code and "Release my share". After a release: "Your share was sent. N custodians must answer."
 - `answerRequest` opens the stored share with `storedContext(request.userId, custodianId)` and seals it with `releaseContext(request.id, custodianId)`.
-- The spec runs in a Playwright project of its own, `escrow`, with its own server and port, as `bootstrap` has. `seed.ts` makes its members. Custodian keys are named by restarting that project's server: the spec's set-up makes cal's and dee's keys through the page, reads each fingerprint from it, and `global-setup.ts` exposes a helper that restarts the `escrow` server with `RECOVERY_MODE=escrow`, threshold 2 and those two entries. The `main` and `bootstrap` servers are untouched.
+- **The spec's server.** A fourth server, `escrow`, on `PORTS.escrow = 8791`, with a database and seed folder of its own, as `mail-fails` has. The spec is tagged `@escrow`, the `main` project's exclusion becomes `/@bootstrap|@escrow/`, and a new project `escrow` has `grep: /@escrow/` and that port as its base address.
+- **Custodians without a restart.** The server refuses to start in escrow mode with fewer custodians than the threshold, and a worker cannot restart it with new settings. So the seed makes the keys: for the seeded members alice, bob and carol it derives a key from a fixed test code by `custodianKey`'s method (Node's WebCrypto has the same calls), posts it to `/api/custodian/key`, and writes the three codes and the three `<userId>:<fingerprint>` entries into that folder's `seed.json`. The `escrow` server then starts with `RECOVERY_MODE=escrow`, threshold 2 and those entries, and its start-up puts the three pending keys into use. Carol is the custodian the reset test aims at.
+- **A person per test.** A fixture `escrowUser`, modelled on `personalUser`, makes a fresh member for each test, since set-up happens once and a person may open three requests a day.
+- Clearing a browser's request key is `page.evaluate` of `indexedDB.deleteDatabase(REQUEST_KEY_DB)`. Playwright has no call for it.
 
-Tests (`escrow.spec.ts`, Chromium, four browser contexts: ann, cal, dee, and an administrator):
-- `two custodians bring a person back`: cal and dee make keys and keep their codes, and the server restarts with them named. Ann sets up, ticks the box, writes a personal note. In a context with her session and no passphrase she asks the custodians. Cal sees her name and the same fingerprint, and releases. Ann's page shows "1 of 2". Dee releases. Ann chooses a new passphrase, sees new codes, and her note is there. Her settings list the request as completed with cal's and dee's names.
-- `one custodian is not enough`: after cal alone, ann's page still waits.
-- `the administrator sees counts and no names`: the Members line reads "1 of", and the page holds neither ann's decision nor a request.
-- `a key made in a custodian's session after a password reset is not used`: the administrator resets cal's password, signs in as cal, makes a key. Ann's settings then show one custodian and the not-yet-active sentence.
-- `a cleared browser cannot finish the request`: ann asks, her context's IndexedDB is cleared, both custodians answer, and her page shows the start-a-new-request sentence.
-- `a recovery after a rotation still opens the notes`: ann rotates, then is brought back as in the first test.
-- `the pages pass axe`: the custodian page with a request, the prompt, and the waiting state.
+Tests (`escrow.spec.ts`, tagged `@escrow`, Chromium; "ann" is the test's `escrowUser`, and alice, bob and carol are the custodians):
+- `two custodians bring a person back`: ann sets up, ticks the box, writes a personal note. In a context with her session and no passphrase she asks the custodians. Alice sees her name and the same fingerprint, types her code and releases. Ann's page shows "1 of 2". Bob releases. Ann chooses a new passphrase, sees new codes, and her note is there. Her settings list the request as completed with alice's and bob's names, and the notice is still shown after she opens them.
+- `the shares the custodians used open nothing afterwards`: the test records the two release responses, opens each in Node with the fixed codes by `openShare`'s method, and combines them after the recovery. `POST /api/personal/unlock` with the result is refused as a wrong key.
+- `one custodian is not enough`: after alice alone, ann's page still waits.
+- `set-up cannot continue until the box is ticked, and the prompt offers Refuse only to a person who holds no shares`: a member who set up on the `escrow` server through the API with no shares sees "Join", "Refuse" and "Not now" at unlock, and "Not now" opens the notes with `shares` still 0. Ann, who joined, is not prompted.
+- `a person who refused is not prompted, and can join from their settings`.
+- `the administrator sees counts and no names`: the Members line reads "of", and the page holds neither ann's decision nor a request.
+- `a key made in a custodian's session after a password reset changes nothing`: the administrator resets carol's password, signs in as carol, changes the password and makes a key. Carol's page shows the pending sentence, and ann's settings still list three custodians.
+- `an administrator is told they cannot be a custodian`.
+- `a cleared browser cannot finish the request`: ann asks, her context's request key is deleted, alice and bob answer, and her page shows the start-a-new-request sentence.
+- `a recovery after a rotation still opens the notes`: ann rotates from her settings, then is brought back as in the first test.
+- `opening the settings while locked does not dismiss the notice`.
+- `the pages pass axe`: set-up with the box, the prompt, the custodian page with a request, the waiting state, and the settings' Recovery section.
 
-- [ ] **Step 1:** Write the project, the seed, the restart helper and the spec. Run the `escrow` project locally on PGlite. Expected: fail, no "Ask the custodians" button.
-- [ ] **Step 2:** Implement. The spec passes on PGlite and on PostgreSQL (`E2E_ENGINE=postgres`).
+- [ ] **Step 1:** Write the project, the server, the seed's keys, the fixture and the spec. Run the `escrow` project locally on PGlite. Expected: fail, no "Ask the custodians" button.
+- [ ] **Step 2:** Implement. The spec passes on PGlite and on PostgreSQL (`E2E_ENGINE=postgres` with `E2E_PG_URL`). The `main` and `bootstrap` projects still pass.
 - [ ] **Step 3:** Break `releaseContext` on one side once and see `two custodians bring a person back` fail at "did not open your notes". Put it back. Record the run in the research record: this is the first time a key rebuilt in two real browsers opened a space.
 - [ ] **Step 4:** Whole browser suite, typecheck, lint. Commit: "Ask the custodians".
 
@@ -584,16 +631,18 @@ Decisions:
 - The chart and `compose.yaml` pass `RECOVERY_MODE`, `RECOVERY_THRESHOLD` and `RECOVERY_CUSTODIANS` as plain values. None is a secret.
 - `deploy/RECOVERY.md` covers, each statement marked with how it is known:
   - The two modes and the three settings.
-  - Naming a custodian, in order: the person makes a key on their Custodian page while signed in; they read their user id and fingerprint to whoever deploys, by voice or in person; that person adds the entry and restarts. Why it is done this way: an administrator can reset a custodian's password, so only a key that whoever deploys heard from the custodian is used.
+  - Who decides the custodians, and naming one, in order: the person makes a key on their Custodian page while signed in; they read their user id and fingerprint to whoever deploys, themselves, by voice or in person, never relayed by anyone; that person first reads the audit log for an `admin.password-reset` or an earlier `escrow.custodian-enrolled` on that id, then adds the entry and restarts. Why it is done this way: an administrator can reset a custodian's password, so only a key that whoever deploys heard from the custodian is used. Where whoever deploys is also an owner or administrator, pinning adds nothing against that person.
+  - Reading the start-up log after every change: a line for a named entry that matches no key means a typo or a key not made yet. Nothing is deleted for it. A custodian taken out of the settings loses their shares at that start. `RECOVERY_MODE` must be set explicitly once anyone has joined: a start without it is refused.
   - Choosing custodians: people who are neither owners nor administrators, and who cannot read the database or the server's secrets. `threshold + 1` of them, so the custodians are covered too. Take a custodian who leaves out of the settings.
   - What escrow does not protect against: `threshold` custodians who also hold the database and the pepper can recover without the app and without a record. The restore steps keep the database and the secrets together, so whoever restores a backup holds both. Whoever deploys names the custodians and so is trusted with all of it.
   - Turning it on for an organization that has notes: nobody is covered until they next unlock, a person who already lost both passphrase and codes is not rescued, and each person may refuse.
   - Changing a custodian: a restart, which locks every space; each person is asked again; a person who does not come back keeps their old shares.
-  - A custodian who lost their code makes a new key and is named again.
+  - A custodian who lost their code makes a new key and is named again. Until then the lost key stays named and cannot answer.
   - Turning it off: what is deleted, that backups keep the old shares until they expire, and the rotation offer.
   - A recovery, step by step, for the member and for the custodian, with the sentence about speaking to the person. What a custodian sees about the person who asks.
   - Without mail, the notice in the app is the only thing that reaches a person, so set up mail before escrow.
   - What a directory deactivation does to a person's escrow (call 23), and that raising a custodian to administrator stops them being one (call 14).
+  - That a recovery re-encrypts the person's whole space, and that its notice stays for 30 days.
   - What the administrator sees.
   - "What was run, and what was not."
 - The spec: the "Recovery" bullet of "Personal-space encryption" says what was built. "Calls made in this design" gains this plan's calls 1, 3, 6, 7, 11, 14 and 16 in one line each. "Open and unverified" gains what was not run.
@@ -625,6 +674,7 @@ Tests:
 - Nothing in this plan has run but the fact-checker's WebCrypto script on Node 24.
 - The Shamir library's behaviour first-hand, and that its audits cover the published 0.0.4. Task 1.
 - A non-extractable X25519 key in IndexedDB, in Chromium and in the desktop window. Task 1.
+- That the seed can derive a custodian's key in Node byte for byte as the page does. Task 1's fixed-vector test and Task 6's first test show it.
 - That a table with no grant raises, not answers 0 rows, in `rlsSuite` as it stands. Inferred from PostgreSQL's privilege rules. Task 2 changes the suite either way.
 - That nobody can verify a stored share is good before a recovery needs it. A member's browser could send junk and be counted as joined. Inherent to shares the server cannot open.
 - How long a rotation takes on a large space. "Turning it off" may send many people through one. Not measured, and Task 7's guide says so.
@@ -643,15 +693,27 @@ Two reviewers read the first draft, a fact-checker and a security reviewer. Neit
 - **S9, S10, S11, S12.** No 30-day window on what a custodian sees. Copy keyed on the shares a person holds and the threshold they were made with. An 80-bit request fingerprint that the custodian's browser computes. Answers deleted when a request closes.
 - **F1, F2, F3, F8, F9.** `rlsSuite` would have failed on a table the role cannot read. The directory's clear was placed inside the plugin's transaction. The upgrade test had no way to stop at `0008`. The spike could not run in either harness as described. The escrow spec would have changed set-up for the specs that run after it.
 
-The revised plan has not been reviewed again.
+**Second review, of the revised plan.** A second fact-checker and a second security reviewer read the revision. Their verdict: against one administrator using only the app, confidentiality holds. All 19 fact findings (G1 to G19) and all 12 security findings (T1 to T12) held and are folded in. The ones that changed the design:
+
+- **T1 (Critical).** The pin was compared to the settings only at start, so someone who can write the database could swap a key and leave the flag on. The server now compares the fingerprint on every use (call 11, Task 3).
+- **T2, T6.** Making a new key deleted that custodian's shares at once, so one reset session could strand people already locked out, and a typo or a lost variable at start could delete shares. A new key is now pending until named, a named custodian keeps their shares when their key does not match, and a start with the mode unset is refused while shares exist (calls 11 and 12).
+- **T3, T4.** After a recovery two custodians have each seen a share of an unchanged key. A recovery now ends in a rotation (call 22), and the fresh-split mark is set at the first release, not at close (call 20).
+- **T5.** Whoever completes a recovery holds the key and could dismiss the notice. A notice about a release now lasts 30 days whatever is clicked (call 9).
+- **T7, T8, T10.** The copy told a person they were covered with too few usable shares. A rotation without shares was a way to withdraw. An administrator could read every person's escrow row.
+- **G1, G2 (Critical).** A custodian could not set up a personal space with exactly `threshold` custodians. `syncEscrow` could read no custodian row in the system context, so every start would have unpinned everyone.
+- **G5 to G10.** A rotation would have joined a person who refused. Task 5's page tests had no harness. The browser spec could not restart its server, would have run in the `main` project too, and its tests would have broken each other.
+
+The plan as it now stands has not been reviewed a third time.
 
 ## For the owner
 
 Nothing here blocks the build. Each item is built as written unless he says otherwise.
 
-1. **Naming a custodian takes whoever deploys, and a restart** (call 11). It is the price of his decision that an administrator may not be a custodian: every custodian is then an account an administrator can reset, so a custodian's key has to be vouched for outside the app. The other way to close it keeps naming by address and makes a key replaceable only with the old code, which leaves a custodian who has not enrolled yet open to the same takeover.
+1. **Naming a custodian takes whoever deploys, and a restart** (call 11). Changing one is safe to get wrong: a new key waits as pending, and a mistake in the settings deletes nothing. It is the price of his decision that an administrator may not be a custodian: every custodian is then an account an administrator can reset, so a custodian's key has to be vouched for outside the app. The other way to close it keeps naming by address and makes a key replaceable only with the old code, which leaves a custodian who has not enrolled yet open to the same takeover.
 2. **Who may refuse** (call 16). His decision names "a person who wrote notes before escrow was turned on". The build cannot tell when escrow was turned on without storing it, so the rule is: a person who holds no shares may refuse. That also lets a person refuse who set up while escrow was on but before enough custodians were in place.
 3. **Full coverage needs one more custodian than the threshold** (call 6), because a custodian's own key goes to the others only. The other reading lets a custodian hold a share of their own space, and then one other custodian is enough to recover a custodian.
 4. **The person reads their own escrow record on their settings page, not in the audit log** (call 8).
 5. **A custodian learns account dates about a person who asks** (call 21): the last reset, the last unlock, when the account was made.
-6. **Handover and withdrawal are left out.** If custodians are expected to change often, handover is the first thing to add.
+6. **A recovery re-encrypts the person's whole space** (call 22), because two custodians have by then each seen a share of the old key.
+7. **A notice about a released share stays for 30 days and cannot be dismissed** (call 9). A shorter time, or none after an owner acknowledges it, are the other choices.
+8. **Handover and withdrawal are left out.** If custodians are expected to change often, handover is the first thing to add.
