@@ -6,7 +6,11 @@ Each statement says how it is known:
 
 - **checked by** a named test: a test in this repository that fails when the statement stops being true. `saml.test.ts` is `apps/server/src/auth/saml.test.ts`. It signs answers with `samlify` 2.15.1 as a mock provider and runs on PGlite and PostgreSQL. No real provider is involved.
 - **read in** a file: read in the code, not run.
-- **tested against Keycloak**: `apps/web/e2e/saml.spec.ts` signs in through Keycloak's own SAML form in Chromium. See "Keycloak" below.
+- **tested against Keycloak**: a browser test in `apps/web/e2e/` (`saml.spec.ts`, `directory.spec.ts`, `identity.spec.ts`, or the whole suite where it says so) signs in through Keycloak's own SAML form in Chromium. See "Keycloak" below.
+- **run locally, not in CI**: run on one machine, with no CI run that shows it. **CI run id: pending** marks a statement whose run is local so far and whose CI run is the next push's.
+- **inferred from** a named document: read in that document, not run here.
+- **from memory**: neither run nor checked in a document. Treat it as a lead.
+- **measured** or **seen**: a number or an output observed once, as stated.
 - **not run**: nobody has checked it.
 
 ## SAML
@@ -15,21 +19,24 @@ Keycloak 26.8.2 is the one real identity provider run (tested against Keycloak 2
 
 ### The setting
 
-`AUTH_SAML_PROVIDERS` (or `AUTH_SAML_PROVIDERS_FILE`) is a JSON array with one object per provider. On Kubernetes, set `secrets.saml` to a Secret with the key `auth_saml_providers` ([`KUBERNETES.md`](KUBERNETES.md), "Optional Secrets").
+`AUTH_SAML_PROVIDERS` (or `AUTH_SAML_PROVIDERS_FILE`) is a JSON array with one object per provider. Both `migrate` and `app` need it: the migration checks the same settings, and with SCIM on it stops with `Missing or invalid: AUTH_SCIM_PROVIDER` when the paired provider is missing (read in `packages/core/src/config/config.ts`, `toConfig`).
 
-| Field            | Required | Meaning                                                                                                                    |
-| ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `id`             | yes      | Letters, digits, `-` and `_`. It is part of the three addresses below, so changing it is a new provider.                   |
-| `label`          | no       | The button text. Defaults to `id`.                                                                                         |
-| `domains`        | yes      | Email domains this provider is for. At least one.                                                                          |
-| `join`           | yes      | `auto`: anyone in `domains` may join. `invite`: only people with a pending invitation at an address in `domains` may join. |
-| `defaultRole`    | no       | `member` (default) or `editor`, for people who join through `auto`.                                                        |
-| `trusted`        | yes      | Must be `true`. See "What `trusted` means".                                                                                |
-| `entityId`       | yes      | The provider's entity ID, from its metadata.                                                                               |
-| `ssoUrl`         | yes      | The provider's sign-in address for the HTTP-Redirect binding. `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`.   |
-| `certificate`    | yes      | The provider's signing certificate as PEM text, or a list of them. See "Changing the provider's certificate".              |
-| `emailAttribute` | no       | The attribute that holds the email address. Defaults to `email`.                                                           |
-| `nameAttribute`  | no       | The attribute that holds the display name. Defaults to `displayName`.                                                      |
+- With Compose, `compose.yaml` does not pass it from `deploy/.env`. Put the JSON in `deploy/secrets/auth_saml_providers`, mode `0444`, and add it by the three steps in [`README.md`](README.md#configuration), "Configuration": `auth_saml_providers: { file: ./secrets/auth_saml_providers }` under the top-level `secrets:`, `auth_saml_providers` in the `secrets` list of both `migrate` and `app`, and `AUTH_SAML_PROVIDERS_FILE: /run/secrets/auth_saml_providers` in the `environment` of both (a copy of `compose.yaml` with these lines rendered with `docker compose config` on 2026-12-02; the stack was not started).
+- On Kubernetes, set `secrets.saml` to a Secret with the key `auth_saml_providers` ([`KUBERNETES.md`](KUBERNETES.md), "Optional Secrets"). The chart mounts it in both containers (checked by `deploy/chart/check.mjs`: `the SAML Secret reaches both containers`).
+
+| Field            | Required | Meaning                                                                                                                             |
+| ---------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | yes      | Letters, digits, `-` and `_`. It is part of the three addresses below, so changing it is a new provider.                            |
+| `label`          | no       | The button text. Defaults to `id`.                                                                                                  |
+| `domains`        | yes      | Email domains this provider is for. At least one. Only domains the provider controls: see "What `trusted` means".                   |
+| `join`           | yes      | `auto`: anyone in `domains` may join. `invite`: only people with a pending invitation at an address in `domains` may join.          |
+| `defaultRole`    | no       | `member` (default) or `editor`, for people who join through `auto`.                                                                 |
+| `trusted`        | yes      | Must be `true`. See "What `trusted` means".                                                                                         |
+| `entityId`       | yes      | The provider's entity ID, from its metadata.                                                                                        |
+| `ssoUrl`         | yes      | The provider's sign-in address for the HTTP-Redirect binding. `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`.            |
+| `certificate`    | yes      | The provider's signing certificate as PEM text, with its BEGIN and END lines, or a list. See "Changing the provider's certificate". |
+| `emailAttribute` | no       | The attribute that holds the email address. Defaults to `email`.                                                                    |
+| `nameAttribute`  | no       | The attribute that holds the display name. Defaults to `displayName`.                                                               |
 
 The server refuses to start when an entry breaks one of these rules, and the message names the entry and the field, never its value: an `id` with another character, `trusted` that is not `true`, an `http` sign-in address off `localhost`, an empty `entityId`, or a certificate Node cannot read (checked by `packages/core/src/config/providers.test.ts`). Two entries with one `id` are refused (read in `packages/core/src/config/providers.ts`). An `id` in both `AUTH_OIDC_PROVIDERS` and `AUTH_SAML_PROVIDERS` is refused, and a SAML provider alone counts as a sign-in method when `AUTH_PASSWORD_LOGIN` is `false` (checked by `packages/core/src/config/config.test.ts`).
 
@@ -38,12 +45,12 @@ One provider:
 ```json
 [
   {
-    "id": "okta",
-    "label": "Okta",
+    "id": "idp",
+    "label": "Example IdP",
     "domains": ["example.com"],
     "join": "auto",
     "trusted": true,
-    "entityId": "http://www.okta.com/exampleid",
+    "entityId": "https://idp.example.com/saml",
     "ssoUrl": "https://idp.example.com/app/aios/sso/saml",
     "certificate": "-----BEGIN CERTIFICATE-----\nMIIC...\n-----END CERTIFICATE-----",
     "emailAttribute": "email"
@@ -51,17 +58,17 @@ One provider:
 ]
 ```
 
-In JSON, each line break of the PEM text is written `\n`.
+In JSON, each line break of the PEM text is written `\n`. A certificate given as bare base64, with no BEGIN and END lines, is refused at start with the field named: Node's `X509Certificate`, which the check uses, refuses it (run with Node 24.23.0 on 2026-12-02: `ERR_OSSL_PEM_NO_START_LINE`). Wrap such a value in `-----BEGIN CERTIFICATE-----` and `-----END CERTIFICATE-----` lines.
 
 ### What to give the provider
 
-With `PUBLIC_URL` `https://aios.example.com` and `id` `okta`:
+With `PUBLIC_URL` `https://aios.example.com` and `id` `idp`:
 
-| The provider asks for                         | Give it                                                                   |
-| --------------------------------------------- | ------------------------------------------------------------------------- |
-| Entity ID, audience or identifier             | `https://aios.example.com/saml/okta`                                      |
-| Assertion consumer service (ACS) or reply URL | `https://aios.example.com/api/auth/sso/saml2/sp/acs/okta`                 |
-| Metadata URL, if it reads one                 | `https://aios.example.com/api/auth/sso/saml2/sp/metadata?providerId=okta` |
+| The provider asks for                         | Give it                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------ |
+| Entity ID, audience or identifier             | `https://aios.example.com/saml/idp`                                      |
+| Assertion consumer service (ACS) or reply URL | `https://aios.example.com/api/auth/sso/saml2/sp/acs/idp`                 |
+| Metadata URL, if it reads one                 | `https://aios.example.com/api/auth/sso/saml2/sp/metadata?providerId=idp` |
 
 The metadata names the entity ID and asks for signed assertions (checked by `saml.test.ts`: `our metadata names us and asks for signed assertions`). The ACS address is the one in that metadata (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, `createSP`). A provider given these two addresses signs people in (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: 47003546534).
 
@@ -72,6 +79,22 @@ Ask the provider for:
 - **A signed assertion,** with SHA-256. See below. Keycloak's assertion signature with RSA-SHA256 passes both checks (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: 47003546534).
 
 Each SAML sign-in is bound to the browser that started it, so an answer posted from another browser signs nobody in there. When a sign-in starts, the server sets a cookie that holds the sign-in's RelayState, and the ACS refuses an answer whose RelayState differs with `saml_other_browser`, or carries none with `unsolicited_response` (checked by `saml.test.ts`: `an answer posted by a browser that did not start the sign-in is refused`, `an answer posted with no RelayState is refused`, `the starting browser's answer is accepted once, and its cookie is cleared`). So the provider must send RelayState back unchanged. The SAML POST binding requires it (from memory of the OASIS SAML 2.0 bindings, not checked), and Keycloak does (tested against Keycloak 26.8.2 by the whole browser suite, run locally on 2026-12-02 on PGlite and PostgreSQL; CI run id: pending). Entra and Okta: not run. A sign-in started in two tabs at once fails in the first with `saml_other_browser`, because the second start replaces the cookie, and works when tried again (read in `apps/server/src/auth/auth.ts`; not run in a browser). The cookie is `Secure` with `SameSite=None`, since the provider's post comes from another site (checked by `saml.test.ts`: `the start cookie is limited to the ACS, cross-site, secure and short`). A browser keeps such a cookie only from an `https` address or `localhost`, so SAML needs an `https` `PUBLIC_URL`, or `localhost` for development (Chromium on `http://localhost` tested against Keycloak as above; the rule for other names from memory of the browsers' secure-context rule, not run).
+
+### Where the provider's values come from
+
+For Keycloak, see "Keycloak" below. For the two others, none of this was run:
+
+| Our field        | Entra ID                                                                                                      | Okta                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `entityId`       | "Microsoft Entra Identifier", in the section titled "Set up" and the app's name, on its "Single sign-on" page | "Identity Provider Issuer", in "View SAML setup instructions" (from memory)                     |
+| `ssoUrl`         | "Login URL", in the same section                                                                              | "Identity Provider Single Sign-On URL", in the same place (from memory)                         |
+| `certificate`    | "Certificate (Base64)", downloaded from the "SAML Signing Certificate" section                                | "X.509 Certificate", in the same place (from memory)                                            |
+| `emailAttribute` | `email`, after you add a claim named `email`, source `user.mail`, with no namespace                           | `email`, after you add an attribute statement `email` with the value `user.email` (from memory) |
+| `nameAttribute`  | `displayName`, after you add a claim named `displayName`, source `user.displayname`                           | `displayName`, with the value `user.displayName` (from memory)                                  |
+
+The Entra names are inferred from Microsoft Learn, read on 2026-12-02 and not run: "Enable single sign-on for an enterprise application with a relying party STS" and the gallery tutorials such as "Configure Flipsnack SAML for Single sign-on with Microsoft Entra ID" for the three portal values and the sections that hold them, and "Customize SAML token claims" and "Claims customization using a policy" for "Attributes & Claims", "Add new claim", the namespace being optional, and the sources `user.mail` and `user.displayname`. Whether Entra's "Certificate (Base64)" file holds BEGIN and END lines is from memory; if it does not, wrap it as above. Whether the "Login URL" accepts our redirect-binding request is from memory, not run.
+
+With Entra's default claims, leaving `emailAttribute` at `email` refuses every sign-in with `EMAIL_MISSING`. Entra names its email claim with a URI, not `email` (from memory: `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`; the Learn pages above say the default token carries the email address but do not name its claim), so no attribute named `email` arrives. The server then takes the NameID as the address (checked by `saml.test.ts`: `a NameID that is not an address, with no email attribute, is refused`), and the NameID this guide asks for, the object id, is not one. Add the `email` claim as in the table, or set `emailAttribute` to the URI the claim carries. Inferred, not run against Entra.
 
 ### What is fixed
 
@@ -99,7 +122,7 @@ When someone signs in, the rules in [`README.md`](README.md#single-sign-on), "Si
 
 ### Changing the provider's certificate
 
-List both certificates, old and new, in `certificate`, and restart. Answers signed by either are accepted (checked by `saml.test.ts`: `a second certificate is accepted`). When the provider has switched, remove the old one and restart. A provider an owner added in the app is changed there, with no restart: see "Providers in the app".
+List both certificates, old and new, in `certificate`, and restart. Answers signed by either are accepted (checked by `saml.test.ts`: `a second certificate is accepted`). When the provider has switched, remove the old one and restart. The server reads the setting only when it starts, and each of these two restarts locks every personal space, as any restart does ([`README.md`](README.md), "Locking"). A provider an owner added in the app is changed there, with no restart: see "Providers in the app".
 
 ### What the person sees
 
@@ -107,7 +130,7 @@ A refused sign-in ends at `/sign-in` with a code, and the page says what it mean
 
 | Code                                                                              | Meaning                                                                                      |
 | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `EMAIL_MISSING`                                                                   | The provider sent no email address.                                                          |
+| `EMAIL_MISSING`                                                                   | The provider sent no email address, or one the server does not read as an address.           |
 | `saml_error`                                                                      | The answer could not be checked: often a changed certificate.                                |
 | `unsolicited_response`                                                            | The sign-in started at the provider, not here.                                               |
 | `saml_other_browser`                                                              | The answer was for a sign-in started in another browser or tab. Starting again works.        |
@@ -120,7 +143,7 @@ A sign-in started without our sign-in page's error address also ends at `/sign-i
 
 An app that asked to connect (the connector's approval) continues after a SAML sign-in: the sign-in returns to `/sign-in` with the app's request, and the page continues it to the consent page (the server side checked by `saml.test.ts`: `an app's authorize request continues after a SAML sign-in`; the page's part by `apps/web/e2e/saml.spec.ts`: `an app's connect request continues after a SAML sign-in at Keycloak`, tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: 47003546534). The desktop app's approval page follows a SAML sign-in too (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: 47003546534).
 
-Every SAML sign-in logs one line from `samlify`, `Construct identity provider - missing endpoint of SingleLogoutService`, on the server's standard error (read in `samlify` 2.15.1, `metadata-idp.js`; seen on standard error in this repository's SAML test runs). It means single logout is off, as intended.
+Every SAML sign-in logs one line from `samlify`, `Construct identity provider - missing endpoint of SingleLogoutService`, on the server's standard error (read in `samlify` 2.15.1, `metadata-idp.js`; seen on standard error in this repository's SAML test runs on 2026-12-02). It means single logout is off, as intended.
 
 ### Keycloak
 
@@ -141,6 +164,13 @@ Entra, Okta and Google Workspace: not run.
 ## SCIM
 
 An organization's directory (Entra ID, Okta and others) can push its people to the server over SCIM 2.0. This part covers the endpoint and its tokens. Nothing here was run against a real directory. `scim.test.ts` is `apps/server/src/auth/scim.test.ts`; it sends requests through the app with `@better-auth/scim` 1.7.29 and runs on PGlite and PostgreSQL.
+
+### Before you switch SCIM on
+
+- Assign everyone who uses the paired provider in the directory first. From the moment SCIM is on, the paired provider refuses anyone the directory has not sent.
+- Expect a wait. Entra provisions about every 40 minutes after a longer first cycle, and its "provision on demand" sends one person at once, for someone who cannot wait (`docs/superpowers/research/phase-4/identity.md`, "Four decisions, researched", from Microsoft Learn; not run).
+- List every domain the directory will send in the paired provider's `domains`. A pushed person whose address is outside them cannot sign in there over SAML: `DOMAIN_NOT_ALLOWED` (see "Who the paired provider admits").
+- Keep two owners. An owner or an administrator the directory has not linked still signs in and is shown as not managed.
 
 ### The settings
 
@@ -206,12 +236,6 @@ An owner or an administrator the directory has not sent still signs in at the pa
 
 The Members page shows "Managed by the directory" beside each person the directory has sent: the directory can end their access (tested against Keycloak 26.8.2 by `apps/web/e2e/directory.spec.ts`: `a pushed person is marked as managed by the directory`, run locally on 2026-12-02; CI run id: 47014324577). Nobody else carries it (checked by `scim.test.ts`: `an existing member on the provider's domains is linked and keeps their role, name and address`).
 
-### Before you switch SCIM on
-
-- Assign everyone who uses the paired provider in the directory first. From the moment SCIM is on, the paired provider refuses anyone the directory has not sent.
-- Expect a wait. Entra provisions about every 40 minutes after a longer first cycle, and its "provision on demand" sends one person at once, for someone who cannot wait (`docs/superpowers/research/phase-4/identity.md`, "Four decisions, researched", from Microsoft Learn; not run).
-- Keep two owners. An owner or an administrator the directory has not linked still signs in and is shown as not managed.
-
 ### Linking an owner or an administrator
 
 1. They sign in through the paired provider once. That writes the id they sign in with, the NameID for SAML.
@@ -230,7 +254,7 @@ Under an Entra OpenID Connect provider they cannot be linked: the provider's acc
 - A deactivated person is left as an administrator's removal leaves one: banned, signed out, no membership, no teams, no live app connection, no pending invitation of theirs and no unlocked key (checked by `deprovision.test.ts`: `a removed member and a deprovisioned one are left alike`). The deactivation also deletes the password and provider links, which a removal keeps.
 - Entra sends `active` false when a person is unassigned from the application, soft-deleted or blocked from signing in, and a `DELETE` only at the hard delete about 30 days later (`docs/superpowers/research/phase-4/identity.md`, from Microsoft Learn, "How provisioning works"; not run against Entra). So a short block in Entra costs the person what the next point lists.
 - Reactivation (`active` true) lifts only a ban the directory set. The person returns as a member with the paired provider's `defaultRole`, whatever they held before, with no teams and no password, and signs in again through the paired provider, which links them anew. Their old sessions stay gone, even within the minute the browser's session cookie is cached: an old cookie answers `401`, and approves neither an app's connection nor the desktop app. A password reset link mailed before the deactivation no longer works, and they get no new one: a reset link is mailed only to a person who has a password, and the request answers as it does for an unknown address (checked by `deprovision.test.ts`: `a person with no password gets no reset link, pushed or returned`). The audit log gets "Added by the directory" (checked by `deprovision.test.ts`: `reactivation brings the person back with the default role, no teams and no credentials`, `a reset link mailed before a deactivation does not work after a reactivation`). For anyone who joined after their session began, a returning person or one who joined at their first sign-in, the server reads the session from the database on each request until they sign in again (read in `apps/server/src/http/session.ts`, `memberGate`). An administrator's removal stands: reactivation does not undo it (checked by `deprovision.test.ts`: `reactivation does not undo an administrator's removal`).
-- The directory never deactivates the only owner. A `PATCH`, `PUT` or `DELETE` that would leave no owner answers `400` with `scimType` `mutability` and the `detail` `The only owner cannot be deactivated. Make a second owner first.`, and changes nothing: the owner stays signed in with their space unlocked. The audit log gets "The directory was refused", and the server logs `scim: the directory tried to deactivate the only owner and was refused` (checked by `deprovision.test.ts`: `the only owner is not deactivated`). Entra shows that `detail` in its provisioning log and Okta in its task list (inferred from what each shows of a failed request; not run). Whether either retries is not known. Keep two owners: one of two is deactivated like anyone and returns with the default role (checked by `deprovision.test.ts`: `one of two owners is deactivated, and returns with the default role`). The owner made at setup also loses the global administrator role, so after a reactivation they sign in through the paired provider as a plain member (checked by `deprovision.test.ts`: `the setup owner, deactivated and reactivated, signs in through the paired provider as a member`). Two owners deactivated at once leave one (checked by `deprovision.test.ts`: `two owners deactivated at once leave one owner`, PostgreSQL only).
+- The directory never deactivates the only owner. A `PATCH`, `PUT` or `DELETE` that would leave no owner answers `400` with `scimType` `mutability` and the `detail` `The only owner cannot be deactivated. Make a second owner first.`, and changes nothing: the owner stays signed in with their space unlocked. The audit log gets "The directory was refused", and the server logs `scim: the directory tried to deactivate the only owner and was refused` (checked by `deprovision.test.ts`: `the only owner is not deactivated`). Entra shows that `detail` in its provisioning log and Okta in its task list (from memory; not run). Whether either retries is not known. Keep two owners: one of two is deactivated like anyone and returns with the default role (checked by `deprovision.test.ts`: `one of two owners is deactivated, and returns with the default role`). The owner made at setup also loses the global administrator role, so after a reactivation they sign in through the paired provider as a plain member (checked by `deprovision.test.ts`: `the setup owner, deactivated and reactivated, signs in through the paired provider as a member`). Two owners deactivated at once leave one (checked by `deprovision.test.ts`: `two owners deactivated at once leave one owner`, PostgreSQL only).
 - A push of a deactivated person's address under another directory id answers `409` `uniqueness`, before and after the directory deletes their record, until an administrator releases the address: in Members, under "Removed members", "Release the address" on their row (checked by `deprovision.test.ts`: `a reused address with another directory id is refused until it is released`; the page by `apps/web/e2e/directory.spec.ts`: `an administrator releases a deactivated person's address`, tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: 47014324577). Releasing deletes the directory's record of them, so the directory can send the same `userName` again, and gives the old account the address `released-<id>@released.invalid` (checked by `deprovision.test.ts`: `releasing an address deletes the directory's record of it`). An account named by its address, as a person pushed with no `displayName` is, is renamed "Released account" (checked by `deprovision.test.ts`: `a release renames an account named by its address, in any case`). The audit log gets "Released an address". Only a person the directory deactivated can be released, and only once: the button leaves their row and a second release answers `404` (checked by `deprovision.test.ts`: `an address is released only for a person the directory deactivated`, `a reused address with another directory id is refused until it is released`). Releasing also deletes the plugin's record that the old `externalId` belonged to the account, so a later push of that `externalId` with the address makes a new person, and the released account stays banned under its placeholder address (checked by `deprovision.test.ts`: `after a release, a push of the old directory id makes a new person`).
 - Their personal notes stay, locked, through a deactivation and a release, until an administrator deletes them in Members, under "Removed members" (checked by `deprovision.test.ts`: `one request ends everything`, `a reused address with another directory id is refused until it is released`).
 
@@ -238,16 +262,16 @@ Under an Entra OpenID Connect provider they cannot be linked: the provider's acc
 
 `passkeys.test.ts` is `apps/server/src/auth/passkeys.test.ts`. It signs in through the app with a software authenticator (`apps/server/src/testing/soft-authenticator.ts`), on PGlite and PostgreSQL, with `@better-auth/passkey` 1.7.29. No browser and no real authenticator is involved.
 
-### The switch
-
-- `AUTH_PASSKEYS=true` lets people add a passkey and sign in with it. It is off by default, and anything but `true` or `false` stops the server at start (checked by `packages/core/src/config/config.test.ts`: `AUTH_PASSKEYS is false unset, true when true, and refused otherwise`).
-- Off, every passkey path answers `404` and `/api/sign-in-options` says `"passkey": false` (checked by `passkeys.test.ts`: `with passkeys off every passkey path answers 404, and sign-in options say so`). The table is made either way, so switching it on needs no migration (read in `apps/server/src/auth/auth.ts`: the plugin is always registered).
-- The standalone desktop app has no passkey paths (checked by `apps/server/src/standalone.test.ts`: `standalone has no passkey paths`).
-
 ### Before you switch it on
 
 - A passkey signs in without the identity provider. The provider's own rules, such as its second factor or its conditional access, never see that sign-in (read in `@better-auth/passkey` 1.7.29, `dist/index.mjs`, `verifyPasskeyAuthentication`: the session comes from the `passkey` row alone). An organization that relies on its provider's rules leaves passkeys off.
-- A passkey is bound to `PUBLIC_URL`'s host. Changing the host makes every passkey useless, and people add new ones (the WebAuthn rule that a credential belongs to one relying-party id; not run). Only `PUBLIC_URL`'s own origin is accepted, even though the server trusts each OpenID Connect provider's origin for other requests (checked by `passkeys.test.ts`: `a ceremony from a provider's origin is refused though that origin is trusted`).
+- A passkey is bound to `PUBLIC_URL`'s host. Changing the host makes every passkey useless, and people add new ones (from memory of the WebAuthn rule that a credential belongs to one relying-party id; not run). Only `PUBLIC_URL`'s own origin is accepted, even though the server trusts each OpenID Connect provider's origin for other requests (checked by `passkeys.test.ts`: `a ceremony from a provider's origin is refused though that origin is trusted`).
+
+### The switch
+
+- `AUTH_PASSKEYS=true` lets people add a passkey and sign in with it. With Compose, set it in `deploy/.env`, which `compose.yaml` passes to `migrate` and `app` (read in `deploy/compose.yaml`). On Kubernetes, set `env.AUTH_PASSKEYS` ([`KUBERNETES.md`](KUBERNETES.md); checked by `deploy/chart/check.mjs`: `AUTH_PASSKEYS is an accepted env name`). It is off by default, and anything but `true` or `false` stops the server at start (checked by `packages/core/src/config/config.test.ts`: `AUTH_PASSKEYS is false unset, true when true, and refused otherwise`).
+- Off, every passkey path answers `404` and `/api/sign-in-options` says `"passkey": false` (checked by `passkeys.test.ts`: `with passkeys off every passkey path answers 404, and sign-in options say so`). The table is made either way, so switching it on needs no migration (read in `apps/server/src/auth/auth.ts`: the plugin is always registered).
+- The standalone desktop app has no passkey paths (checked by `apps/server/src/standalone.test.ts`: `standalone has no passkey paths`).
 
 ### What a passkey needs
 
@@ -321,7 +345,7 @@ The add form has the fields of one `AUTH_SAML_PROVIDERS` entry, the certificate 
 
 Change starts from the provider's saved values, its certificates and attribute names included: the routes return those for a stored provider, and nothing else that a deployment's provider does not already show (checked by `providers.test.ts`: `an owner adds a SAML provider and people sign in through it`). A change of the label alone keeps the rest, and people still sign in through the provider (checked by `identity.spec.ts`: `while finn is linked its sign-in URL cannot change, and a change of label alone keeps his sign-in working`).
 
-Remove asks first. It says that everyone else who signed in through the provider is signed out and loses their app connections and passkeys, that an owner who signed in through it stays signed in here and is signed out everywhere else, and that the server refuses while an owner or administrator has no other way to sign in (the last sentence read in `apps/web/src/pages/Identity.tsx`; no test asserts it). After it the sign-in page no longer shows the provider (checked by `identity.spec.ts`: `the owner removes it and the button is gone`). If a removal fails part way, the page reads the list again, so the provider shows as not valid with Remove only (checked by the same test, with the server's answers replaced in the browser). axe passes on the list (with no stored provider, a stored one and an invalid one), the add form, the screen after a save and the remove confirmation (checked by `identity.spec.ts`: `the identity page has no accessibility violations` and the add and remove tests). The Change form and a refused save are not checked by axe.
+Remove asks first. It says that everyone else who signed in through the provider is signed out and loses their app connections and passkeys, that an owner who signed in through it stays signed in here and is signed out everywhere else, and that the server refuses while an owner or administrator has no other way to sign in (the last sentence read in `apps/web/src/pages/Identity.tsx`; no test asserts it). After it the sign-in page no longer shows the provider (checked by `identity.spec.ts`: `the owner removes it and the button is gone`; for the confirmation's present wording, run locally on 2026-12-02; CI run id: pending). If a removal fails part way, the page reads the list again, so the provider shows as not valid with Remove only (checked by the same test, with the server's answers replaced in the browser). axe passes on the list (with no stored provider, a stored one and an invalid one), the add form, the screen after a save and the remove confirmation (checked by `identity.spec.ts`: `the identity page has no accessibility violations` and the add and remove tests). The Change form and a refused save are not checked by axe.
 
 ### Where it is kept
 
@@ -335,7 +359,7 @@ The deployment's wins: an owner cannot add a provider with a deployment provider
 
 Removing a provider first closes it: from then on every sign-in through it is refused with `UNKNOWN_PROVIDER`, a linked person's included, and makes no session (checked by `providers.test.ts`: `a sign-in during a removal is refused and leaves no session`). Then it signs out everyone who signed in through it, ends their app connections and removes their passkeys. The app's routes refuse their sessions at once, even one the browser still holds in its one-minute session cache (checked by `providers.test.ts`: `removing a provider signs its people out and keeps the owner in`, with the cache cookie kept). An owner who signed in through it keeps the session they removed it from, and only their other sessions end: their app connections and passkeys stay. An owner who did not is not signed out at all (read in `apps/server/src/auth/providers.ts`, `removeProvider`, which ends sessions only for people with an account through the provider, and skips the connections and passkeys of the owner who removes it). Then the provider and every account made through it are deleted, and those people's sessions are deleted once more, for a listed person who signed in again another way, by password or passkey, while the removal ran (checked by the same test as the close, which adds such a session itself). The audit log gets "Removed an identity provider" with how many people had signed in through it (checked by `providers.test.ts`: `removing a provider signs its people out and keeps the owner in`).
 
-They stay members. Someone with a password still signs in with it: the removal deletes only the accounts made through the provider (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, `deleteSSOProvider`). A member with no other way in is linked again by a trusted provider that owns their address's domain, such as the provider's replacement (checked by `providers.test.ts`: `a person whose provider was removed signs in through its replacement`). An owner or an administrator is never linked by address, and a reset by mail needs a password, so the server refuses to remove a provider while an owner or administrator has no account but one through it: `409` `ONLY_WAY_IN` with how many, never who, before anything changes, and the provider keeps signing people in. The page says "<n> owners or administrators sign in only through this provider. Give each another way to sign in first." Give each a password or an account through another provider, then remove it. A member in the same position does not block it (checked by `providers.test.ts`: `a provider that is an owner's only way in is not removed`; the page's sentence by `identity.test.ts`: `says how many owners or administrators a removal would lock out`).
+They stay members. Someone with a password still signs in with it: the removal deletes only the accounts made through the provider (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, `deleteSSOProvider`). A member with no other way in is linked again by a trusted provider that owns their address's domain, such as the provider's replacement (checked by `providers.test.ts`: `a person whose provider was removed signs in through its replacement`). An owner or an administrator is never linked by address, and a reset by mail needs a password, so the server refuses to remove a provider while an owner or administrator has no account but one through it: `409` `ONLY_WAY_IN` with how many, never who, before anything changes, and the provider keeps signing people in. The page says, for two of them, "2 owners or administrators sign in only through this provider. Give each another way to sign in first." Give each a password or an account through another provider, then remove it. A member in the same position does not block it (checked by `providers.test.ts`: `a provider that is an owner's only way in is not removed`; the page's sentence by `identity.test.ts`: `says how many owners or administrators a removal would lock out`).
 
 The sign-outs come before the delete. A removal that fails before the delete leaves the provider and its accounts, closed: it admits nobody, is left off the sign-in page, lists as invalid, has already signed people out, and can be removed again (checked by `providers.test.ts`: `a removal that fails leaves the provider`). The audit row is written last. If writing it fails after the delete, the route answers `500`, the provider and its accounts are gone, a second removal answers `404`, and no "Removed an identity provider" row is written; the server logs the failed request (read in `apps/server/src/auth/providers.ts` and `apps/server/src/http/app.ts`; not run).
 
@@ -349,7 +373,7 @@ The sign-outs come before the delete. A removal that fails before the delete lea
 
 ### Run
 
-- **The server tests,** on PGlite and PostgreSQL, in job `check`: `saml.test.ts`, `saml-algorithms.test.ts`, `sso.test.ts`, `scim.test.ts`, `deprovision.test.ts`, `passkeys.test.ts`, `providers.test.ts`, `attempt-limits.test.ts`, `membership.test.ts` and `desktop.test.ts` in `apps/server/src/auth/`, and `config.test.ts` and `providers.test.ts` in `packages/core/src/config/`. Job `check` passed on each of the three pushes: CI runs 47003546534 (commit `3a7b0f0`, SAML and the SCIM endpoint), 47014324577 (commit `b194609`, the directory and deprovisioning) and 47030284250 (commit `680251e`, passkeys and providers in the app).
+- **The server tests,** on PGlite and PostgreSQL, in job `check`: `saml.test.ts`, `saml-algorithms.test.ts`, `sso.test.ts`, `scim.test.ts`, `deprovision.test.ts`, `passkeys.test.ts`, `providers.test.ts`, `attempt-limits.test.ts`, `membership.test.ts` and `desktop.test.ts` in `apps/server/src/auth/`, and `config.test.ts` and `providers.test.ts` in `packages/core/src/config/`, `apps/server/src/standalone.test.ts`, and the web unit tests `identity.test.ts`, `sign-in.test.ts` and `passkey.test.ts` in `apps/web/src/`, which run in the same job (read in `.github/workflows/ci.yml`). Job `check` passed on each of the three pushes: CI runs 47003546534 (commit `3a7b0f0`, SAML and the SCIM endpoint), 47014324577 (commit `b194609`, the directory and deprovisioning) and 47030284250 (commit `680251e`, passkeys and providers in the app).
 - **Keycloak 26.8.2 as a SAML provider,** in Chromium, in job `browser`, on PGlite and PostgreSQL: `saml.spec.ts` and `directory.spec.ts` (CI run 47014324577 and 47030284250), `identity.spec.ts` (CI run 47030284250).
 - **Passkeys in Chromium with a virtual authenticator,** in job `browser`: `passkey.spec.ts` (CI run 47030284250).
 - **The chart's two Secrets and two `env` names,** by `deploy/chart/check.mjs` in job `render` of workflow `kubernetes`, which passed on each push (runs 47003546572, 47014324573 and 47030284255).
@@ -376,7 +400,10 @@ Nobody has run any of these. Each says what to do to run it.
 - **SAML or a passkey from the desktop app's connect mode, end to end.** The browser side is tested, up to the approval page. To run it: connect the desktop app to a server whose only sign-in is Keycloak's SAML, and again with a passkey, and check that the app ends signed in.
 - **Signed requests, encrypted assertions, single logout and a sign-in started at the provider.** Not built. A provider that needs one of them cannot be used.
 - **A signing certificate past its date.** Whether `samlify` refuses an answer signed with one is not known. To run it: a test in `saml.test.ts` that signs with a certificate whose end date has passed.
-- **`/Schemas` and `/ResourceTypes`,** and a change of `PUBLIC_URL`'s host with passkeys registered.
+- **`/Schemas` and `/ResourceTypes`.** To run it: a test in `scim.test.ts` that sends `GET /api/auth/scim/v2/Schemas` and `/ResourceTypes` through the app with no token and with one, and checks the status and that the body lists the User schema.
+- **A change of `PUBLIC_URL`'s host with passkeys registered.** To run it: on a compose stack with `AUTH_PASSKEYS=true`, add a passkey, change `PUBLIC_URL` to another name for the same server, restart, and try to sign in with it; the browser should offer none, and the person adds a new one.
+- **`acquireActiveSCIMUserLink` under two requests at once,** a sign-in and a deactivation of the same person. To run it: on PostgreSQL, hold a deactivation open inside its transaction, start a sign-in through the paired provider, and check that the sign-in waits and is then refused.
+- **An audit write that fails after a deactivation.** The deactivation stands, and no "Removed by the directory" row is written (read in `apps/server/src/auth/scim.ts`, `scimHandler`; not run). To run it: a test that makes the audit sink throw once after a deactivation commits.
 
 ### Known limits
 

@@ -793,7 +793,7 @@ The spikes, each with its outcome:
 | 1 | Does an app's authorize request continue through a SAML sign-in? | No. The sign-in page continues it | Ran it, both engines |
 | 1 | Can an after-hook replace the location of a refused SAML answer? | Yes | Ran it, both engines |
 | 1 | Does the plugin refuse SHA-1? | No, for an answer sent by POST. A hook of ours refuses it | Ran it, both engines |
-| 1 | Is an answer started in another browser accepted? | Yes: the ACS checks no cookie. Nothing is built against it | Read in the plugin (`dist/index.mjs:2664`). The tests post with no cookie, by the build's report. No test names the case |
+| 1 | Is an answer started in another browser accepted? | Yes: the ACS checks no cookie. Fixed in the final review's fix wave: a cookie of ours binds the answer to the starting browser | Read in the plugin (`dist/index.mjs:2664`). Now refused, `saml.test.ts`, both engines; see "Identity plan: the final review's fix wave" |
 | 2 | Keycloak as a SAML provider: its client attributes, NameID and signature | The realm imported as written. Persistent NameID, the assertion signed with RSA-SHA256 | Ran it locally. CI runs 47003546534, 47014324577 and 47030284250 passed `saml.spec.ts` |
 | 3 | Does a SCIM request with a bearer token pass the session gate through `app.ts`? | Yes | Ran it, both engines |
 | 4 | Does clearing the plugin's profile claim keep it from writing an email or a name? | Yes, and nothing after it breaks | Ran it, both engines |
@@ -820,6 +820,20 @@ Seen and not explained:
 - `vite build` printed 520.47 kB for the web bundle and its warning for a chunk over 500 kB (run locally on 2026-12-02). Task 7's report had 510 kB.
 
 Not run: see `deploy/IDENTITY.md`, "What was run, and what was not", and the spec's "Open and unverified".
+
+### Identity plan: the final review's fix wave (2026-12-02)
+
+Two final reviews read the whole branch. This wave fixed their confirmed findings; the plan's "Revision after building", "Fixed after the final review", says where each lives. Each fix was removed once and its test seen to fail, then put back.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| S1: a reset by mail made a password for a person with none. Now no token is made and no mail sent, and the answer matches an unknown address's | `deprovision.test.ts`: `a person with no password gets no reset link, pushed or returned`. Without the check it failed (`expected 1 to be +0`, a token row). Median answer times over 25 requests, unknown, no password, with password: 2.30, 2.65, 2.75 ms on PGlite and 9.90, 9.80, 13.68 ms on PostgreSQL, from a throwaway test not committed | Ran it, both engines |
+| S2: the setup owner could not return after a deactivation, and the general link read the member role only | `deprovision.test.ts`: `the setup owner, deactivated and reactivated, signs in through the paired provider as a member` (without the fix: `/sign-in?error=ACCOUNT_EXISTS`); `saml.test.ts`: `a holder of the global admin role with no account is not linked by address` (without it: a session made) | Ran it, both engines |
+| S3: an answer was not bound to the browser that asked | `saml.test.ts`: four tests; without the check the cross-browser one made a session. The whole browser suite against Keycloak 26.8.2, 125 passed on PGlite and 125 on PostgreSQL, so Chromium sends the `Secure`, `SameSite=None` cookie on Keycloak's cross-site post to `http://localhost` | Ran it, both engines. Browser suite run locally; CI run id: pending |
+| S4: a push of a released account's old directory id revived it | `deprovision.test.ts`: `after a release, a push of the old directory id makes a new person`. Without the delete the push linked the old account and no person held the address | Ran it, both engines |
+| S5: removing a provider could strand an owner or administrator | `providers.test.ts`: `a provider that is an owner's only way in is not removed` (without the check: `200`, not `409`); `identity.test.ts` for the page's sentence | Ran it, both engines |
+| A bare base64 certificate is refused at start | `new X509Certificate(<bare base64>)` in Node 24.23.0: `ERR_OSSL_PEM_NO_START_LINE` | Ran it once |
+| SAML providers on Compose reach both `migrate` and `app` by the three secret-file steps | A copy of `deploy/compose.yaml` with `AUTH_SAML_PROVIDERS_FILE` added to both, rendered with `docker compose config`. The stack was not started | Ran it, render only |
 
 ## Database
 

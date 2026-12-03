@@ -26,7 +26,7 @@ This phase is several independent pieces. The full plan may split it.
 - An owner adding and editing identity providers in the UI. Phase 1 takes them from the deployment only.
 - Passkey sign-in.
 - As built: one pull request, number 31, not the four that were planned, by the owner's word. The guide is `deploy/IDENTITY.md`. An owner adds SAML providers only, and OpenID Connect providers stay in the deployment. SCIM tokens are deploy-time secrets. Passkeys are off by default. The directory never deactivates the last active owner. What building changed is in the plan's "Revision after building".
-- Not done: no real directory and no identity provider but Keycloak 26.8.2 has been run. Entra is the owner's to run or to ask for, by the steps in the guide's last section. The plan's "For the owner, after building" holds four questions for him.
+- Not done: no real directory and no identity provider but Keycloak 26.8.2 has been run. Entra is the owner's to run or to ask for, by the steps in the guide's last section. The plan's "For the owner, after building" holds two questions, two notes and one open item for him.
 
 **Recovery**
 - The recovery mode as a per-deployment setting, shown to every user before they write anything.

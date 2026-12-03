@@ -199,7 +199,7 @@ The desktop app signs in to this server through the person's browser. It opens `
 
 ## Single sign-on
 
-SAML providers are set in `AUTH_SAML_PROVIDERS` and described in [`IDENTITY.md`](IDENTITY.md). They follow the same rules below, with these differences: a SAML provider must be trusted, and it never counts an address as verified.
+SAML providers are set in `AUTH_SAML_PROVIDERS` and described in [`IDENTITY.md`](IDENTITY.md). With Compose they go in the same way, as `AUTH_SAML_PROVIDERS_FILE` on both `migrate` and `app`; [`IDENTITY.md`](IDENTITY.md), "The setting", has the exact lines. On Kubernetes, set `secrets.saml`. They follow the same rules below, with these differences: a SAML provider must be trusted, and it never counts an address as verified.
 
 Nothing in this section was run against this stack. The decision rules and their codes are checked by `apps/server/src/auth/sso.test.ts`, against a mock provider. The one code with no test is `UNKNOWN_PROVIDER` (read in `sso-rules.ts`). The rest is read from the code and from Better Auth's source (inferred).
 
@@ -262,7 +262,7 @@ Two providers, one trusted for staff and one for invited guests:
 ]
 ```
 
-The file holds client secrets. Keep it in `deploy/secrets/` and pass it as `AUTH_OIDC_PROVIDERS_FILE`.
+The file holds client secrets. Keep it in `deploy/secrets/` and pass it as `AUTH_OIDC_PROVIDERS_FILE` to both `migrate` and `app`, by the three steps in "Configuration": the migration checks the providers too, and stops when `AUTH_PASSWORD_LOGIN` is `false` and it sees none, or when SCIM is paired with one it cannot see (read in `packages/core/src/config/config.ts`, `toConfig`). On Kubernetes, set `secrets.oidc` ([`KUBERNETES.md`](KUBERNETES.md), "Optional Secrets").
 
 **What `trusted` means.** A trusted provider may link to an existing password account with the same email in its domains, and it may admit someone whose email it has not verified. Mark a provider trusted only if it controls every address in its domains. If a trusted provider lets users set their own email and marks it verified, anyone there can take over any account in those domains, the owner's included.
 
