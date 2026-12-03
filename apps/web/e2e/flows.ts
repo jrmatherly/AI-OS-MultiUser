@@ -87,5 +87,6 @@ export async function pushToDirectory(
       active: true,
     },
   });
-  expect(r.status(), `push ${email}`).toBe(201);
+  // 409 when a restarted worker pushes the same person again.
+  expect([201, 409], `push ${email}`).toContain(r.status());
 }

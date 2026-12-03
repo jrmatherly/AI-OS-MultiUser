@@ -682,7 +682,7 @@ Each ran through this repository's `createAuth`, on PGlite and PostgreSQL (`aios
 
 ### Identity plan, Task 2 (2026-12-02)
 
-Run locally against Keycloak 26.8.2 (`quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e...`, CI's pinned image) on OrbStack, with `apps/web/e2e/keycloak/aios-realm.json` imported, through `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. CI run id: pending.
+Run locally against Keycloak 26.8.2 (`quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e...`, CI's pinned image) on OrbStack, with `apps/web/e2e/keycloak/aios-realm.json` imported, through `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. CI run 47003546534 (PR 31, commit 3a7b0f0) passed the same `saml.spec.ts` tests.
 
 | Finding | How it was checked | Status |
 |---|---|---|
@@ -715,6 +715,9 @@ On PGlite and PostgreSQL (`aios-test-pg`), with `@better-auth/scim` 1.7.29. The 
 | `@aios/core` resolves from `dist`, so a new audit type needs `pnpm --filter @aios/core build` before the server's tests see it: unbuilt, the create answered 500 when the audit sink refused `directory.added` | the createAuth spike's first run | Ran it |
 | The paired sign-in's owner-and-administrator guard is shadowed by the other-NameID guard for anyone who has signed in there: removing it left the brief's tests green. A person the directory created and an owner raised to administrator before their first sign-in has no such account, and the test now covers them | Step 3 of the task | Ran it |
 | Removing `acquireActiveSCIMUserLink`'s check, not the call, survives every test the brief lists, because none signs in a deactivated person. `a person whose directory record is inactive is refused at the paired provider` was added for it | Step 3 of the task | Ran it |
+| Review fix: the paired provider's address link is kept to its domains unless the provider verified the address. A pushed `@elsewhere.test` person ends at `DOMAIN_NOT_ALLOWED` at the paired SAML provider; with the guard removed they get a session | `scim.test.ts`: `a pushed person outside the paired provider's domains cannot sign in there`, and its removal | Ran it |
+| With its record still in place, a second push for a directory-banned address is refused by the plugin on its own (`This connection already provisions the resolved Better Auth User`), so our `DIRECTORY_BAN` refusal is what answers only after the record is deleted. With our check removed, that push answers 201 | `scim.test.ts`: `an address the directory deactivated is not taken by another directory id`, and its removal | Ran it |
+| With the "Managed by the directory" marker removed from the Members list, `directory.spec.ts`'s `a pushed person is marked as managed by the directory` fails (received `gina@saml.example.com, Member`), against the local Keycloak on PGlite | a local break, not committed | Ran it locally, not in CI |
 | With SCIM paired with `kc-saml`, the five SAML browser tests pass once `dora` and `erin` are pushed in a `beforeAll`; `hugo`, never pushed, ends at `/sign-in` with the `DIRECTORY_NOT_PROVISIONED` sentence; a pushed `gina` shows "Managed by the directory" on Members | `apps/web/e2e/saml.spec.ts` and `directory.spec.ts`, against Keycloak 26.8.2 (CI's pinned image) with the realm recreated from the committed file, on PGlite and PostgreSQL. CI run id: pending | Ran it locally |
 
 ## Database

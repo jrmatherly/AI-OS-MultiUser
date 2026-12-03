@@ -200,6 +200,18 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       });
       if (user !== null && isBanned(user)) return reject("ACCOUNT_DISABLED");
       const member = user === null ? null : await memberOf(database, user.id);
+      const inDomains = p.domains.some(
+        (d) => d.toLowerCase() === domainOf(email),
+      );
+      // SAML has no verified-email claim. For OpenID Connect the address may
+      // come from UserInfo, so the ID token's flag vouches only for the
+      // address the ID token itself names.
+      const claims =
+        input.protocol === "oidc" ? input.verifiedIdTokenClaims : {};
+      const emailVerified =
+        verified(claims) &&
+        typeof claims.email === "string" &&
+        claims.email.toLowerCase() === email;
 
       // With SCIM on, the paired provider admits only people the directory
       // has sent, and an owner or administrator it has not.
@@ -230,9 +242,9 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
           if (user === null || active?.userId !== user.id)
             return reject("ACCOUNT_DISABLED");
           if (account !== null) return { action: "continue" };
-          // Found by address. The directory vouches for them whatever their
-          // domain or accounts, but never for an owner or administrator, nor
-          // over this provider's account under another NameID.
+          // Found by address. The directory vouches for them whatever accounts
+          // they hold, but never for an owner or administrator, nor over this
+          // provider's account under another NameID.
           if (reservedForOwner(member?.role ?? "", user.role))
             return reject("ACCOUNT_EXISTS");
           const own = await database.findOne({
@@ -243,22 +255,13 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
             ],
           });
           if (own !== null) return reject("ACCOUNT_EXISTS");
+          // Trust covers the provider's domains only: elsewhere the provider
+          // must have verified the address it sends.
+          if (!inDomains && !emailVerified) return reject("DOMAIN_NOT_ALLOWED");
           return { action: "link", userId: user.id, profile: "preserve" };
         }
       }
 
-      const inDomains = p.domains.some(
-        (d) => d.toLowerCase() === domainOf(email),
-      );
-      // SAML has no verified-email claim. For OpenID Connect the address may
-      // come from UserInfo, so the ID token's flag vouches only for the
-      // address the ID token itself names.
-      const claims =
-        input.protocol === "oidc" ? input.verifiedIdTokenClaims : {};
-      const emailVerified =
-        verified(claims) &&
-        typeof claims.email === "string" &&
-        claims.email.toLowerCase() === email;
       // A trusted SAML provider vouches for every address on its domains.
       const vouched = input.protocol === "saml" || emailVerified;
       // An account this provider and subject did not make. Only a password
