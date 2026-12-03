@@ -19,6 +19,10 @@ export type Me = {
   mustChangePassword: boolean;
   /** An administrator removed this person's passkeys, and they have not added one since. */
   passkeysRemoved: boolean;
+  /** A current custodian: named in the settings with the key in use. */
+  isCustodian: boolean;
+  /** A recovery was asked for, or the recovery setting changed, since this person last looked. */
+  escrowNotice: boolean;
 };
 
 export const isAdmin = (me: Me) =>
@@ -87,6 +91,11 @@ export function Shell() {
             <li>
               <NavLink to="/search">Search</NavLink>
             </li>
+            {me.isCustodian && (
+              <li>
+                <NavLink to="/custodian">Custodian</NavLink>
+              </li>
+            )}
             {isAdmin(me) && (
               <>
                 {!standalone && (
@@ -138,6 +147,15 @@ export function Shell() {
               "Passkeys page"
             )}
             .
+          </p>
+        </aside>
+      )}
+      {me.escrowNotice && (
+        <aside className="notice unseen" aria-label="Recovery activity">
+          <p>
+            A recovery of your personal space was asked for, or the recovery
+            setting changed.{" "}
+            <Link to="/personal/settings#recovery">See what happened.</Link>
           </p>
         </aside>
       )}

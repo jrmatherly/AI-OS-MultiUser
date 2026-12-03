@@ -7,24 +7,24 @@ import {
   useState,
 } from "react";
 import { useBlocker } from "react-router";
-import { PRIVACY_SENTENCE } from "../copy";
+import { noWayBack, privacySentence } from "../copy";
 import type { Bytes } from "../crypto/keys";
+import { type EscrowView, getEscrow, useEscrow } from "../escrow";
 import {
   chosenPassphrase,
   type NewKek,
   newKek,
   openWithCode,
+  openWithPassphrase,
   PassphraseLostError,
   personalError,
   type Status,
   sendKey,
   setPassphrase,
-  unlock,
 } from "../personal";
+import { asksToJoin, EscrowPrompt } from "./EscrowPrompt";
+import { Alerts } from "./Members";
 import { useMe } from "./Shell";
-
-export const NO_WAY_BACK =
-  "Without your passphrase or a recovery code, these notes cannot be recovered. Nothing has been deleted.";
 
 /**
  * The ref of a personal screen's heading, with `tabIndex={-1}`: focuses it
@@ -170,8 +170,12 @@ export function PersonalUnlock(props: {
 }) {
   const me = useMe();
   const heading = useId();
+  const escrow = useEscrow();
   // The key a spent recovery code opened, kept until the session is unlocked.
   const recovered = useRef<Bytes | null>(null);
+  // The key the passphrase opened, kept while the escrow prompt asks.
+  const opened = useRef<Bytes | null>(null);
+  const [prompt, setPrompt] = useState<EscrowView | null>(null);
   // Whether this screen is gone, so a key that arrives later is zero-filled, not kept.
   const left = useRef(false);
   // Set when a step after the take failed: what failed, and whether the new passphrase is stored.
@@ -193,6 +197,7 @@ export function PersonalUnlock(props: {
     return () => {
       left.current = true;
       recovered.current?.fill(0);
+      opened.current?.fill(0);
     };
   }, []);
 
@@ -294,21 +299,59 @@ export function PersonalUnlock(props: {
     );
   }
 
+  /** Sends the key the passphrase opened, then forgets it. A failure keeps it for another try. */
+  async function sendOpened() {
+    const dek = opened.current as Bytes;
+    await sendKey(dek);
+    dek.fill(0);
+    opened.current = null;
+    props.reload();
+  }
+
+  if (prompt !== null) {
+    return (
+      <EscrowPrompt
+        view={prompt}
+        dek={opened.current as Bytes}
+        unlock={sendOpened}
+      />
+    );
+  }
+
   const codesLeft = props.status.recoveryCodesLeft;
+  const view = escrow.view;
   return (
     <main className="narrow">
       <h1 key="unlock" tabIndex={-1} ref={focusOnMount}>
         Unlock your personal space
       </h1>
       {guard}
-      <p>{PRIVACY_SENTENCE}</p>
+      <Alerts errors={[escrow.error]} />
+      {view !== null && <p>{privacySentence(view)}</p>}
       <KeyForm
         submit="Unlock"
         wait="Opening your personal space. This takes a moment."
-        wrong={codesLeft === 0 ? NO_WAY_BACK : undefined}
+        wrong={
+          codesLeft === 0 && view !== null
+            ? (noWayBack(view) ?? undefined)
+            : undefined
+        }
         onSubmit={async (form) => {
-          await unlock(String(form.get("passphrase")));
-          props.reload();
+          const dek = await openWithPassphrase(String(form.get("passphrase")));
+          if (left.current) {
+            dek.fill(0);
+            return;
+          }
+          opened.current?.fill(0);
+          opened.current = dek;
+          // Read now, not at load: the prompt names the custodians as they are.
+          const now = await getEscrow().catch((e: unknown) => {
+            dek.fill(0);
+            opened.current = null;
+            throw e;
+          });
+          if (asksToJoin(now)) setPrompt(now);
+          else await sendOpened();
         }}
       >
         <PassphraseField />

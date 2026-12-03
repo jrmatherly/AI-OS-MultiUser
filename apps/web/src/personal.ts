@@ -18,6 +18,7 @@ import {
   unwrapDek,
   wrapDek,
 } from "./crypto/keys";
+import { type EscrowView, makeShares } from "./escrow";
 
 /*
  * The personal space's key flows. A data key lives in a local of one of these
@@ -219,10 +220,15 @@ async function verifierOf(dek: Bytes) {
   return { verifier: b64(verifier), verifierNonce: b64(nonce) };
 }
 
-/** Sets up the personal space under `passphrase`, unlocks it, and returns the 8 recovery codes. */
+/**
+ * Sets up the personal space under `passphrase`, unlocks it, and returns the 8
+ * recovery codes. While `view` is active it also splits the key to the
+ * custodians that view names, the ones the page showed.
+ */
 export async function setUp(
   passphrase: string,
   userId: string,
+  view?: EscrowView,
 ): Promise<string[]> {
   const dek = newDek();
   try {
@@ -231,6 +237,7 @@ export async function setUp(
       ...(await newWrap(await newKek(passphrase), dek)),
       ...(await verifierOf(dek)),
       recovery,
+      ...(view?.active && { escrow: await makeShares(dek, userId, view) }),
     };
     setUnseen(userId, true);
     await post("/api/personal/setup", body);
@@ -303,10 +310,12 @@ export async function replaceCodes(
 /**
  * Replaces the data key, which re-encrypts every personal note, under the same
  * passphrase and 8 new codes, then unlocks with the new key and returns the codes.
+ * The new key goes to the custodians only for a person who joined: a rotation never joins anyone.
  */
 export async function rotate(
   passphrase: string,
   userId: string,
+  view?: EscrowView,
 ): Promise<string[]> {
   const dek = await openWithPassphrase(passphrase);
   const next = newDek();
@@ -318,6 +327,10 @@ export async function rotate(
       ...(await newWrap(await newKek(passphrase), next)),
       ...(await verifierOf(next)),
       recovery,
+      ...(view?.active &&
+        view.me.decision === "accepted" && {
+          escrow: await makeShares(next, userId, view),
+        }),
     };
     const unseenBefore = isUnseen(userId);
     // The codes are not replaced after all: take back the flag this set.

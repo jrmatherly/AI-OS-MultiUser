@@ -1,4 +1,6 @@
-/** Shown verbatim wherever the UI introduces or unlocks the personal space. */
+import { covered, type EscrowView, holdsShares } from "./escrow";
+
+/** Today's privacy sentence: for a person who holds no custodians' shares. */
 export const PRIVACY_SENTENCE =
   "Your personal notes are encrypted. Administrators cannot read them through this app, and neither can anyone holding the database or a backup. Someone who controls the server itself could.";
 
@@ -15,3 +17,74 @@ export const NO_CONNECTIONS = "No app is connected to your notes.";
 
 /** When a person disconnects an app: its last access token outlives the disconnect. */
 export const STILL_WORKS = "It can keep working for up to 5 minutes.";
+
+const WORDS = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+];
+
+/** `n` as a word up to ten, with a capital where it opens a sentence. */
+export function count(n: number, capital = false): string {
+  const w = WORDS[n] ?? String(n);
+  return capital ? w.charAt(0).toUpperCase() + w.slice(1) : w;
+}
+
+/** How many custodians it takes: the threshold the person's shares were made with, or the organization's. */
+export const custodiansNeeded = (view: EscrowView) =>
+  (holdsShares(view) ? view.me.threshold : null) ?? view.threshold;
+
+/** The current custodians, "Name (address)", joined with commas and "and". */
+export function custodianNames(view: EscrowView): string {
+  const names = view.custodians.map((c) => `${c.name} (${c.email})`);
+  return names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+const TOO_FEW =
+  "Too few of your custodians remain. Until you open your notes and make new shares, only your passphrase and your recovery codes open them.";
+
+/** Today's text for a person who holds no shares, the custodians' for one who is covered, TOO_FEW otherwise. */
+function byShares<T>(view: EscrowView, today: string, custodial: T) {
+  if (!holdsShares(view)) return today;
+  return covered(view) ? custodial : TOO_FEW;
+}
+
+export const privacySentence = (view: EscrowView) =>
+  byShares(
+    view,
+    PRIVACY_SENTENCE,
+    `Your personal notes are encrypted. Administrators cannot read them through this app, and neither can anyone holding the database or a backup. ${count(custodiansNeeded(view), true)} custodians acting together can recover them, and each recovery made through this app is recorded and shown to you. Someone who controls the server itself could read them.`,
+  );
+
+export const loseBothSentence = (view: EscrowView) =>
+  byShares(
+    view,
+    "Choose a passphrase to protect it. If you lose both the passphrase and your recovery codes, nobody can open these notes, not even an administrator.",
+    "Choose a passphrase to protect it. If you lose both the passphrase and your recovery codes, ask the custodians.",
+  );
+
+/** Null for a covered person: the unlock page offers the custodians instead. */
+export const noWayBack = (view: EscrowView): string | null =>
+  byShares(
+    view,
+    "Without your passphrase or a recovery code, these notes cannot be recovered. Nothing has been deleted.",
+    null,
+  );
+
+/** Above the passphrase on set-up, and in the join prompt, while escrow is active. */
+export const escrowParagraph = (view: EscrowView) =>
+  `This organization has turned on recovery through custodians. If you lose your passphrase and your recovery codes, any ${count(custodiansNeeded(view))} of these people, acting together, can let you back in: ${custodianNames(view)}. They can do this without your passphrase. Every recovery made through this app is recorded and shown to you. ${count(custodiansNeeded(view), true)} custodians who also obtained this server's data and its secrets could recover your notes without the app, and that would leave no record. Custodians cannot use this app to recover the notes of someone who has left the organization.`;
+
+/** On set-up under escrow while too few custodians are in place. */
+export const ESCROW_INACTIVE =
+  "This organization has turned on recovery through custodians, but too few custodians are in place so far. Until they are, only your passphrase and your recovery codes open these notes. You will be asked before any custodian can help recover them.";
