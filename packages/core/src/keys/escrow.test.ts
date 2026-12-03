@@ -14,6 +14,7 @@ import {
   sql,
   stubAuthTables,
   testEnv,
+  withOwnerTx,
 } from "../testing/index.js";
 import {
   clearShares,
@@ -837,6 +838,134 @@ forEachEngine(
       }
       await as(w.ann, (trx) => closeRequest(trx, w.ann));
       expect(await context(w.cal)).toEqual([]);
+    });
+
+    const setUser = (userId: string, set: ReturnType<typeof sql>) =>
+      asAuthOwner(
+        ctx.db,
+        sql`update auth."user" set ${set} where id = ${userId}`,
+      );
+
+    for (const [name, apply, lift] of [
+      [
+        "an administrator by user role",
+        (w: World) => setUser(w.cal, sql`role = 'user,admin'`),
+        (w: World) => setUser(w.cal, sql`role = 'user'`),
+      ],
+      [
+        "a banned user",
+        (w: World) => setUser(w.cal, sql`banned = true`),
+        (w: World) => setUser(w.cal, sql`banned = false`),
+      ],
+      [
+        "an organization owner",
+        (w: World) => setRole(w.cal, "owner"),
+        (w: World) => setRole(w.cal, "member"),
+      ],
+    ] as const) {
+      it(`a custodian who is ${name} cannot release and takes no share`, async () => {
+        const w = await world();
+        await split(w);
+        const req = await open(w);
+        await apply(w);
+        await expect(release(w.cal, req)).rejects.toBeInstanceOf(
+          EscrowNotAllowedError,
+        );
+        await expect(split(w)).rejects.toBeInstanceOf(EscrowNotAllowedError);
+        await lift(w);
+        expect((await release(w.cal, req)).first).toBe(true);
+      });
+    }
+
+    it("a current custodian who holds no share of the person is refused a release", async () => {
+      const w = await world();
+      await split(w, [w.cal, w.dee]);
+      const req = await open(w);
+      await expect(release(w.eli, req)).rejects.toBeInstanceOf(
+        EscrowNotAllowedError,
+      );
+    });
+
+    it("the sweep and clearing as left are refused when a user id is set", async () => {
+      const w = await world();
+      await leaveOrg(w.fay);
+      await expect(
+        as(w.adm, (trx) =>
+          sweepEscrow(trx, {
+            mode: "codes",
+            named: [],
+            promote: [],
+            pinned: [],
+          }),
+        ),
+      ).rejects.toBeInstanceOf(EscrowNotAllowedError);
+      await expect(
+        as(w.adm, (trx) => clearShares(trx, w.fay, "left")),
+      ).rejects.toBeInstanceOf(EscrowNotAllowedError);
+    });
+
+    it("the sweep with codes cancels every open request and clears its answers", async () => {
+      const w = await world();
+      await split(w);
+      const req = await open(w);
+      await release(w.cal, req);
+      await as(w.cal, (trx) => storeResealed(trx, req, w.cal, randomBytes(93)));
+      await sweep({ mode: "codes", named: w.custodians });
+      const r = await asOwner(
+        ctx.db,
+        sql<{ status: string; closed: boolean; resealed: boolean }>`
+          select q.status, q.closed_at is not null as closed,
+            rl.resealed is not null as resealed
+          from app.escrow_requests q join app.escrow_releases rl on rl.request_id = q.id
+          where q.id = ${req}`,
+      );
+      expect(r.rows).toEqual([
+        { status: "cancelled", closed: true, resealed: false },
+      ]);
+    });
+
+    it("a release that waited for the person's lock tests the custodian again", async (t) => {
+      // PGlite has one connection, so a second transaction cannot wait behind the first.
+      if (ctx.config.engine !== "postgres") t.skip();
+      const w = await world();
+      await split(w);
+      const req = await open(w);
+      let letGo = () => {};
+      const held = new Promise<void>((r) => {
+        letGo = r;
+      });
+      let locked = () => {};
+      const hasLock = new Promise<void>((r) => {
+        locked = r;
+      });
+      const holder = withOwnerTx(ctx.db, async (trx) => {
+        await sql`select pg_advisory_xact_lock(7301016, hashtext(${w.ann}))`.execute(
+          trx,
+        );
+        await sql`update app.escrow_custodians set pinned = false where user_id = ${w.cal}`.execute(
+          trx,
+        );
+        locked();
+        await held;
+      });
+      await hasLock;
+      const releasing = release(w.cal, req).then(
+        () => "released",
+        (e) => e,
+      );
+      // Until the release is waiting on an advisory lock.
+      for (let i = 0; ; i++) {
+        const waiting = await asOwner(
+          ctx.db,
+          sql`select 1 from pg_locks where locktype = 'advisory' and not granted`,
+        );
+        if (waiting.rows.length > 0) break;
+        if (i > 200) throw new Error("the release never waited");
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      letGo();
+      await holder;
+      expect(await releasing).toBeInstanceOf(EscrowNotAllowedError);
     });
 
     it("the owner role reads a user's role and not their email", async () => {

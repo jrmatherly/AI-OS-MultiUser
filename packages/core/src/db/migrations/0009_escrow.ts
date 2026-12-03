@@ -183,6 +183,12 @@ const functions: Fn[] = [
       if p_mode = 'codes' then
         delete from app.escrow_shares;
         get diagnostics ended = row_count;
+        -- No request can be answered without shares, so each closes as a close would.
+        update app.escrow_releases rl set resealed = null
+          from app.escrow_requests q
+          where q.id = rl.request_id and q.status = 'open';
+        update app.escrow_requests q set status = 'cancelled', closed_at = now()
+          where q.status = 'open';
         update app.escrow_members em set decision = 'ended', list_hash = null,
             shares = 0, ended_at = now()
           where em.decision = 'accepted';
@@ -249,12 +255,14 @@ const functions: Fn[] = [
     body: `declare
       caller text := app.current_user_id();
     begin
-      if caller is null or not ${current("caller")} then return; end if;
+      if caller is null then return; end if;
+      -- One statement, so the custodian test and the rows read the same snapshot.
       return query select q.id, q.user_id, q.recipient_key, q.opened_at, q.expires_at,
           exists (select 1 from app.escrow_releases rl
             where rl.request_id = q.id and rl.custodian_id = caller)
         from app.escrow_requests q
-        where q.status = 'open' and q.expires_at > now() and q.user_id <> caller
+        where ${current("caller")}
+          and q.status = 'open' and q.expires_at > now() and q.user_id <> caller
           and exists (select 1 from app.escrow_shares s
             where s.user_id = q.user_id and s.custodian_id = caller)
         order by q.opened_at desc;
@@ -276,6 +284,10 @@ const functions: Fn[] = [
       select q.* into req from app.escrow_requests q where q.id = p_request;
       if not found then ${refuse("AIO04", "The request is closed")} end if;
       ${lock("req.user_id")}
+      -- Again after the wait: a sweep, a role change or a ban may have committed meanwhile.
+      if not ${current("caller")} then
+        ${refuse("AIO03", "Not a current custodian")}
+      end if;
       select q.* into req from app.escrow_requests q where q.id = p_request;
       if req.status <> 'open' or req.expires_at <= now() or req.user_id = caller
         or not exists (select 1 from auth.member m where m."userId" = req.user_id) then
@@ -371,7 +383,9 @@ const functions: Fn[] = [
           and q.user_id <> caller;
       if subj is null then return; end if;
       ${lock("subj")}
-      if not exists (select 1 from app.escrow_shares s
+      if not ${current("caller")} or not exists (select 1 from app.escrow_requests q
+          where q.id = p_request and q.status = 'open' and q.expires_at > now())
+        or not exists (select 1 from app.escrow_shares s
           where s.user_id = subj and s.custodian_id = caller) then
         return;
       end if;
