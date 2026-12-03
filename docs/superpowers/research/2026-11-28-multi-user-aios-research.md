@@ -680,6 +680,19 @@ Each ran through this repository's `createAuth`, on PGlite and PostgreSQL (`aios
 | A response started in another browser is accepted: the ACS checks no cookie, and the tests post with none. The after-hook can replace the ACS's location. `samlify` refuses a forged second assertion (`a forged assertion beside the signed one is refused`) | `saml.test.ts` | Ran it. The plan's three "Not verified" expectations hold |
 | Every SAML sign-in prints `Construct identity  provider - missing endpoint of SingleLogoutService` to standard error, from `samlify`'s `IdentityProvider` when the plugin builds one with no logout service | seen in test runs; read in `samlify` 2.15.1 `build/src/metadata-idp.js:136` | Ran it |
 
+### Identity plan, Task 2 (2026-12-02)
+
+Run locally against Keycloak 26.8.2 (`quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e...`, CI's pinned image) on OrbStack, with `apps/web/e2e/keycloak/aios-realm.json` imported, through `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. CI run id: pending.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The SAML client imported as written, first try. Its attributes: `saml.assertion.signature` `true`, `saml.server.signature` `false`, `saml.client.signature` `false`, `saml.signature.algorithm` `RSA_SHA256`, `saml_name_id_format` `persistent`, `saml_force_name_id_format` `true`, `saml.force.post.binding` `true`, `saml_assertion_consumer_url_post` the ACS. Mappers: two `saml-user-property-mapper` with `user.attribute`, `attribute.name`, `attribute.nameformat` `Basic`, `friendly.name`. The names were read in Keycloak 26.8.2's source before the run (`SamlConfigAttributes.java`, `SamlProtocol.java`, `SamlClient.java`, `SamlProtocolFactory.java`, `AttributeStatementHelper.java`, `ProtocolMapperUtils.java`) | the five tests in `apps/web/e2e/saml.spec.ts` pass with no change to the realm | Ran it locally |
+| The NameID Keycloak sent is `Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"`, value `G-<uuid>`, for a request that names no format | a one-off spec that saved the `SAMLResponse` posted to our ACS | Ran it locally |
+| Keycloak signs the assertion itself: one `dsig:Signature`, inside `saml:Assertion`, the `samlp:Response` unsigned, `rsa-sha256` with an `xmlenc#sha256` digest and exclusive canonicalization. It passes `wantAssertionsSigned` and our SHA-256 check | the same capture; the sign-in test passes | Ran it locally |
+| `keycloakSaml` reads the real descriptor: entity ID `http://127.0.0.1:8180/realms/aios`, redirect address `<issuer>/protocol/saml`, a certificate `node:crypto` reads (`CN=aios`) | a one-off Vitest run against the running Keycloak | Ran it locally |
+| With another valid certificate for `kc-saml` (`openssl req -x509 ... -subj /CN=other -days 2`), `a person signs in at Keycloak's SAML form and joins as a member` fails: the browser ends at `/sign-in?error=saml_error&error_description=Invalid+SAML+response`, and the page's alert reads the `saml_error` sentence | the break, run locally against Keycloak 26.8.2 and not pushed; then put back | Ran it locally |
+| Keycloak has no SAML mapper for the full name (the `mappers` folder of 26.8.2), so `displayName` carries the first name | read in source; the captured response has `displayName` `Erin` | Ran it locally |
+
 ### Identity plan, Task 3 (2026-12-02)
 
 Each ran through this repository's `createAuth` and `createApp`, on PGlite and PostgreSQL (`aios-test-pg`), with `@better-auth/scim` 1.7.29.

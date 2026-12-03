@@ -6,11 +6,12 @@ Each statement says how it is known:
 
 - **checked by** a named test: a test in this repository that fails when the statement stops being true. `saml.test.ts` is `apps/server/src/auth/saml.test.ts`. It signs answers with `samlify` 2.15.1 as a mock provider and runs on PGlite and PostgreSQL. No real provider is involved.
 - **read in** a file: read in the code, not run.
+- **tested against Keycloak**: `apps/web/e2e/saml.spec.ts` signs in through Keycloak's own SAML form in Chromium. See "Keycloak" below.
 - **not run**: nobody has checked it.
 
 ## SAML
 
-Nothing here was run against a real identity provider. Keycloak, Entra ID, Okta and Google Workspace are not run.
+Keycloak 26.8.2 is the one real identity provider run (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending). Entra, Okta and Google Workspace: not run.
 
 ### The setting
 
@@ -62,20 +63,20 @@ With `PUBLIC_URL` `https://aios.example.com` and `id` `okta`:
 | Assertion consumer service (ACS) or reply URL | `https://aios.example.com/api/auth/sso/saml2/sp/acs/okta`                 |
 | Metadata URL, if it reads one                 | `https://aios.example.com/api/auth/sso/saml2/sp/metadata?providerId=okta` |
 
-The metadata names the entity ID and asks for signed assertions (checked by `saml.test.ts`: `our metadata names us and asks for signed assertions`). The ACS address is the one in that metadata (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, `createSP`).
+The metadata names the entity ID and asks for signed assertions (checked by `saml.test.ts`: `our metadata names us and asks for signed assertions`). The ACS address is the one in that metadata (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, `createSP`). A provider given these two addresses signs people in (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending).
 
 Ask the provider for:
 
-- **A persistent NameID.** The provider's administrator sets it in the provider: our sign-in request names no NameID format, and our metadata lists none, so the provider's own setting decides (checked by `saml.test.ts`: `our sign-in request asks for no NameID format`). The server keys the person's account on the NameID (checked by `saml.test.ts`: `an auto-join SAML provider signs a new person in as a member`). With an email address as the NameID, a person whose address changes arrives as a stranger. Microsoft documents that Entra ID, given no format in the request, sends the NameID its own configuration names (inferred from Microsoft Learn, "Single sign-on SAML protocol", the NameIDPolicy section, as read for this plan on 2026-12-02; not run against Entra).
+- **A persistent NameID.** The provider's administrator sets it in the provider: our sign-in request names no NameID format, and our metadata lists none, so the provider's own setting decides (checked by `saml.test.ts`: `our sign-in request asks for no NameID format`). Keycloak, set to `persistent`, sends a persistent NameID for that request, and the same person comes back to the same account (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending). The server keys the person's account on the NameID (checked by `saml.test.ts`: `an auto-join SAML provider signs a new person in as a member`). With an email address as the NameID, a person whose address changes arrives as a stranger. Microsoft documents that Entra ID, given no format in the request, sends the NameID its own configuration names (inferred from Microsoft Learn, "Single sign-on SAML protocol", the NameIDPolicy section, as read for this plan on 2026-12-02; not run against Entra).
 - **The email address as an attribute,** named as `emailAttribute` says. Without it the server uses the NameID, and a NameID that is not an address is refused with `EMAIL_MISSING` (checked by `saml.test.ts`: `a NameID that is not an address, with no email attribute, is refused`, and `the email comes from the configured attribute`).
-- **A signed assertion,** with SHA-256. See below.
+- **A signed assertion,** with SHA-256. See below. Keycloak's assertion signature with RSA-SHA256 passes both checks (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending).
 
 ### What is fixed
 
 None of these is a setting:
 
 - The assertion must be signed. A response signed on the `Response` only is refused, and so is an unsigned one (checked by `saml.test.ts`: `a response signed on the Response only is refused`, `an unsigned response is refused`).
-- A signature by a key whose certificate is not listed is refused, and so is an answer changed after signing (checked by `saml.test.ts`: `a response signed by another key ends at the sign-in page`, `a NameID changed after signing is refused`).
+- A signature by a key whose certificate is not listed is refused, and so is an answer changed after signing (checked by `saml.test.ts`: `a response signed by another key ends at the sign-in page`, `a NameID changed after signing is refused`). With another certificate in place of Keycloak's, its sign-in ends at `/sign-in?error=saml_error` and the page shows the `saml_error` sentence (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending, by a change that was put back).
 - SHA-1 is refused, in the signature method and in every digest. A signature must be RSA or ECDSA with SHA-256, SHA-384 or SHA-512. The server checks every signature in the answer itself, before the plugin, because the plugin alone does not refuse SHA-1 over POST: its `algorithms.onDeprecated` check reads only a redirect binding's `SigAlg`, which `samlify` leaves empty for POST (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, `validateSAMLAlgorithms` and `verifySAMLAssertionSignature`, and `samlify` 2.15.1, `build/src/flow.js`). Checked by `saml.test.ts`: `a SHA-1 signature is refused`, `a SHA-1 algorithm written with a character reference is refused`, `a response that is not XML is refused`, and by `apps/server/src/auth/saml-algorithms.test.ts`, which also covers a SHA-1 digest under a SHA-256 method.
 - The assertion must carry `NotBefore` or `NotOnOrAfter`, and the clocks may differ by 5 minutes (checked by `saml.test.ts`: `an assertion with no Conditions times is refused`, and `an assertion that expired 15 minutes ago is refused, and one that expired 3 minutes ago is accepted`).
 - A sign-in must start here. A click on the app's tile at the provider ends at our sign-in page with `unsolicited_response` (checked by `saml.test.ts`: `a response nobody asked for is refused`).
@@ -113,21 +114,23 @@ A refused sign-in ends at `/sign-in` with a code, and the page says what it mean
 
 A sign-in started without our sign-in page's error address also ends at `/sign-in` (checked by `saml.test.ts`: `a refusal of a sign-in started without an error page ends at the sign-in page`), and so does a signed-out visit to the ACS address, with `invalid_request` (checked by `saml.test.ts`: `a GET to our ACS reaches the plugin and makes no session`).
 
-An app that asked to connect (the connector's approval) continues after a SAML sign-in: the sign-in returns to `/sign-in` with the app's request, and the page continues it to the consent page (the server side checked by `saml.test.ts`: `an app's authorize request continues after a SAML sign-in`; the page's part by `apps/web/e2e/saml.spec.ts`: `an app's connect request continues after a SAML sign-in at Keycloak`, not yet run).
+An app that asked to connect (the connector's approval) continues after a SAML sign-in: the sign-in returns to `/sign-in` with the app's request, and the page continues it to the consent page (the server side checked by `saml.test.ts`: `an app's authorize request continues after a SAML sign-in`; the page's part by `apps/web/e2e/saml.spec.ts`: `an app's connect request continues after a SAML sign-in at Keycloak`, tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending). The desktop app's approval page follows a SAML sign-in too (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending).
 
 Every SAML sign-in logs one line from `samlify`, `Construct identity provider - missing endpoint of SingleLogoutService`, on the server's standard error (read in `samlify` 2.15.1, `metadata-idp.js`; seen on standard error in this repository's SAML test runs). It means single logout is off, as intended.
 
 ### Keycloak
 
-The browser tests sign in through Keycloak 26.8.2's SAML form (`apps/web/e2e/saml.spec.ts`, provider `kc-saml`; not yet run). The client in `apps/web/e2e/keycloak/aios-realm.json` is a working example:
+The browser tests sign in through Keycloak 26.8.2's SAML form (`apps/web/e2e/saml.spec.ts`, provider `kc-saml`; tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending). A person on the provider's domain with `join` `auto` joins as a member, and the sign-in page with a SAML button passes axe (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending). The client in `apps/web/e2e/keycloak/aios-realm.json` is a working example:
 
 - `clientId` is our entity ID, and the ACS address is the only redirect URI and `saml_assertion_consumer_url_post`.
 - `saml.assertion.signature` `true`, `saml.server.signature` `false`, `saml.signature.algorithm` `RSA_SHA256`: the assertion is signed with SHA-256 and the `Response` is not.
 - `saml.client.signature` `false`: our sign-in requests are not signed, and Keycloak's import turns the check on when the attribute is missing (read in Keycloak 26.8.2, `SamlProtocolFactory.setupClientDefaults`).
 - `saml_name_id_format` `persistent` with `saml_force_name_id_format` `true`. With no format in the request Keycloak uses the client's (read in Keycloak 26.8.2, `SamlProtocol.getNameIdFormat`), so the force is only a guard.
-- Two `saml-user-property-mapper` mappers: `email` to `email`, and `firstName` to `displayName`. Keycloak has no SAML mapper for the full name (read in Keycloak 26.8.2, `services/.../protocol/saml/mappers`).
+- Two `saml-user-property-mapper` mappers: `email` to `email`, and `firstName` to `displayName`. Keycloak has no SAML mapper for the full name, so the display name is the first name (read in Keycloak 26.8.2, `services/.../protocol/saml/mappers`; the response Keycloak sent carried the first name).
 
 `entityId`, `ssoUrl` and `certificate` come from `<issuer>/protocol/saml/descriptor` (`apps/web/e2e/keycloak/descriptor.ts`). The entity ID is the realm's address, and the redirect sign-in address is `<issuer>/protocol/saml` (read in Keycloak 26.8.2, `SamlService.getIDPMetadataDescriptor`).
+
+The assertion Keycloak sent: signed inside `saml:Assertion`, `Response` unsigned, `rsa-sha256`, NameID `urn:oasis:names:tc:SAML:2.0:nameid-format:persistent` (tested against Keycloak 26.8.2, run locally on 2026-12-02; CI run id: pending).
 
 Entra, Okta and Google Workspace: not run.
 
