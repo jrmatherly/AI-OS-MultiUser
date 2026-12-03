@@ -113,7 +113,7 @@ services:
       - caddy:/data
     depends_on:
       app: { condition: service_healthy }
-    # `down` stops the proxy before the app. Caddy waits for a request under
+    # With docker-compose, `down` stops the proxy before the app. Caddy waits for a request under
     # way and closes idle connections, so it needs the app's time, not 10 seconds.
     stop_grace_period: 130s
     restart: unless-stopped
