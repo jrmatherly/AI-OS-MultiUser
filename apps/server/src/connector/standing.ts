@@ -10,20 +10,30 @@ type Adapter = Pick<
 
 const ROLE_ORDER = ["owner", "admin", "editor", "member"] as const;
 
-/** The highest role on the user's member row and when the row was made, or undefined with no row. Membership is the row, never a session's activeOrganizationId. */
+/**
+ * The highest role on the user's member row, and when the row was made or the
+ * person's sessions were last ended, or undefined with no row. Membership is
+ * the row, never a session's activeOrganizationId.
+ */
 export async function membershipOf(
   adapter: Adapter,
   userId: string,
 ): Promise<{ orgRole: Actor["orgRole"]; since: Date } | undefined> {
-  const member = await adapter.findOne<{ role: string; createdAt: Date }>({
+  const member = await adapter.findOne<{
+    role: string;
+    createdAt: Date;
+    sessionsEndedAt?: Date | null;
+  }>({
     model: "member",
     where: [{ field: "userId", value: userId }],
   });
   const roles = member?.role.split(",") ?? [];
   const orgRole = ROLE_ORDER.find((r) => roles.includes(r));
-  return member === null || orgRole === undefined
-    ? undefined
-    : { orgRole, since: new Date(member.createdAt) };
+  if (member === null || orgRole === undefined) return undefined;
+  const made = new Date(member.createdAt);
+  const ended =
+    member.sessionsEndedAt == null ? made : new Date(member.sessionsEndedAt);
+  return { orgRole, since: ended > made ? ended : made };
 }
 
 /** The highest role on the user's member row, or undefined with no row. */

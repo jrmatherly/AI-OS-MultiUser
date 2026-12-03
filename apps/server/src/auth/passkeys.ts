@@ -31,7 +31,7 @@ export function passkeyOptions(config: MigrationConfig): PasskeyOptions {
 export async function removePasskeys(
   deps: Pick<ServerDeps, "auth" | "audit">,
   userId: string,
-  by: "password" | "reset" | "admin",
+  by: "password" | "reset" | "admin" | "provider",
   actorId: string,
 ): Promise<number> {
   const adapter = await getCurrentAdapter((await deps.auth.$context).adapter);

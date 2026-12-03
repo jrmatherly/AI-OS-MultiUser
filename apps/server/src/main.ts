@@ -11,6 +11,7 @@ import { serve } from "@hono/node-server";
 import { createAuth } from "./auth/auth.js";
 import { prepareBootstrap } from "./auth/bootstrap.js";
 import { createMailer } from "./auth/mail.js";
+import { assertNoShadowedProviders } from "./auth/providers.js";
 import { pruneDelistedClients, seedClients } from "./connector/clients.js";
 import type { ServerDeps } from "./deps.js";
 import { createApp } from "./http/app.js";
@@ -57,6 +58,7 @@ async function main(): Promise<void> {
   }
   const db = await openDatabase(config);
   const deps = buildDeps(config, db, log);
+  await assertNoShadowedProviders(deps);
   const { token } = await prepareBootstrap(deps);
   if (token !== undefined) {
     log(

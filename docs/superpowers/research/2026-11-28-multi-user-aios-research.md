@@ -760,6 +760,16 @@ In Chromium through Playwright 1.65.1, against the built server with `AUTH_PASSK
 | With `signInWithPasskey` made to skip `/passkey/verify-authentication`, `a person adds a passkey, signs out and signs in with it` fails: the page ends on `/sign-in`, not `/` | a local break, not committed | Ran it locally, not in CI |
 | The whole browser suite passes against Keycloak 26.8.2, on PGlite and with `E2E_ENGINE=postgres`: 119 tests each | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. Run locally on 2026-12-02; CI run id: pending | Ran it locally |
 
+### Identity plan, Task 8 (2026-12-02)
+
+The spike ran twice: on a bare Better Auth 1.7.29 on PGlite (the organization plugin and `@better-auth/sso` with the three extra columns, a guard and a limit of 20), and through this repository's `createAuth` on PGlite and PostgreSQL (`aios-test-pg`). Both gave the same answers. The script was a scratch test, not committed.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| `label`, `joinRule` and `defaultRole`, declared in `schema.ssoProvider.additionalFields`, go in through `registerSSOProvider`'s body and come back on the row. With a top-level `issuer` and none in `samlConfig`, the row's `issuer` and its `samlConfig.issuer` are both the one sent. So no `adapter.update` follows the register | the spike; `providers.test.ts`: `an owner adds a SAML provider and people sign in through it` | Ran it |
+| An `AsyncLocalStorage` store set around `updateSSOProvider` and `deleteSSOProvider` reaches `guardProviderMutation`. A throw there answers 409 `SSO_PROVIDER_MUTATION_REJECTED` and leaves the row as it was (an update's new label is not written; a delete keeps the row). So the guard is added | the spike; `providers.test.ts`: `an administrator cannot register through the plugin even server-side` covers the limit, `the plugin refuses a change or removal made outside the owner's routes` the guard | Ran it |
+| With one `account` row linked, an update that replaces only the certificate answers 200 and stores the new one. A changed entity ID answers 409 "Cannot change SSO provider identity fields while linked accounts exist". So does a changed sign-in URL: the plugin counts the identity provider's sign-in service as part of its identity. A changed attribute mapping answers 200 | the spike; `providers.test.ts`: `the certificate can be replaced while people are linked`, `the entity ID cannot change while people are linked` | Ran it |
+
 ## Database
 
 | Finding | Status |

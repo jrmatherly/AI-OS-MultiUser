@@ -66,7 +66,7 @@ export async function revokeGrants(
 export async function endConnections(
   deps: Pick<ServerDeps, "auth" | "audit">,
   userId: string,
-  by: "removal" | "reset" | "password",
+  by: "removal" | "reset" | "password" | "provider",
   actorId: string,
 ): Promise<void> {
   const count = await revokeGrants(deps, userId);

@@ -13,7 +13,7 @@ export class MembershipError extends Error {
   }
 }
 
-type Caller = { actor: Actor; headers: Headers };
+export type Caller = { actor: Actor; headers: Headers };
 type Member = {
   id: string;
   userId: string;

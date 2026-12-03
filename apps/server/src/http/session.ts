@@ -74,8 +74,8 @@ function memberGate(
       }
       throw new HttpError(403, "NOT_A_MEMBER", "You are not a member");
     }
-    // A session older than the membership may be one a removal deleted
-    // before the person returned, still in the cookie cache.
+    // A session older than the membership, or than the last end of the
+    // person's sessions, may be a deleted one still in the cookie cache.
     if (
       !fresh &&
       membership.since > new Date(session.session.createdAt) &&
@@ -100,6 +100,14 @@ export const requireMember = (deps: ServerDeps) => memberGate(deps, false);
 
 /** As requireMember, with the session read from the database: sees a revocation at once. */
 export const requireFreshSession = (deps: ServerDeps) => memberGate(deps, true);
+
+/** After a member gate. Anyone but an owner is told the route is not there. */
+export const requireOwner: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get("actor").orgRole !== "owner") {
+    throw new HttpError(404, "NOT_FOUND", "Not found");
+  }
+  await next();
+};
 
 /** After a member gate. Anyone but an owner or admin is told the route is not there. */
 export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {

@@ -37,6 +37,9 @@ const LABELS: Record<string, string> = {
   "directory.released": "Released an address",
   "passkey.added": "Added a passkey",
   "passkey.removed": "Removed a passkey",
+  "provider.added": "Added an identity provider",
+  "provider.changed": "Changed an identity provider",
+  "provider.removed": "Removed an identity provider",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */
@@ -57,6 +60,9 @@ const FIELDS: [string, string][] = [
   ["connections", "apps"],
   ["reason", "why"],
   ["passkeys", "passkeys"],
+  ["fields", "changed"],
+  ["fingerprints", "certificates"],
+  ["accounts", "people"],
 ];
 
 /** Names by id, built once per load of the directory rather than per line. */

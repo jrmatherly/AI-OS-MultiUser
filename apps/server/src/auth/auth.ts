@@ -524,6 +524,14 @@ export function createAuth(deps: {
       "/organization/accept-invitation",
       "/organization/reject-invitation",
       "/organization/leave",
+      // Providers are added, changed and removed through the owner's routes.
+      "/sso/register",
+      "/sso/providers",
+      "/sso/get-provider",
+      "/sso/update-provider",
+      "/sso/delete-provider",
+      "/sso/request-domain-verification",
+      "/sso/verify-domain",
       ...(config.desktopSignIn
         ? ["/electron/init-oauth-proxy"]
         : DESKTOP_PATHS),
@@ -950,6 +958,13 @@ export function createAuth(deps: {
         // mail failure cannot fail the invitation. `mailed` records that it went,
         // for acceptance to mark the email verified.
         schema: {
+          // Set when the person's sessions are ended while they stay a
+          // member, so the member gate reads a cached session afresh.
+          member: {
+            additionalFields: {
+              sessionsEndedAt: { type: "date", required: false, input: false },
+            },
+          },
           invitation: {
             additionalFields: {
               mailed: {

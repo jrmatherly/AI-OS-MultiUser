@@ -32,6 +32,9 @@ const AUDIT_TYPES = [
   "directory.released",
   "passkey.added",
   "passkey.removed",
+  "provider.added",
+  "provider.changed",
+  "provider.removed",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

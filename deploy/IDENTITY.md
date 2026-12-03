@@ -1,6 +1,6 @@
 # Connecting an identity provider
 
-This page is for whoever deploys the server and connects it to their organization's identity provider. OpenID Connect providers are in [`README.md`](README.md#single-sign-on). This page covers SAML, SCIM and passkeys.
+This page is for whoever deploys the server and connects it to their organization's identity provider. OpenID Connect providers are in [`README.md`](README.md#single-sign-on). This page covers SAML, SCIM, passkeys and the providers an owner adds in the app.
 
 Each statement says how it is known:
 
@@ -97,7 +97,7 @@ When someone signs in, the rules in [`README.md`](README.md#single-sign-on), "Si
 
 ### Changing the provider's certificate
 
-List both certificates, old and new, in `certificate`, and restart. Answers signed by either are accepted (checked by `saml.test.ts`: `a second certificate is accepted`). When the provider has switched, remove the old one and restart.
+List both certificates, old and new, in `certificate`, and restart. Answers signed by either are accepted (checked by `saml.test.ts`: `a second certificate is accepted`). When the provider has switched, remove the old one and restart. A provider an owner added in the app is changed there, with no restart: see "Providers in the app".
 
 ### What the person sees
 
@@ -275,6 +275,52 @@ The audit log gets "Removed a passkey" with who removed it, `by`, and how many w
 - The person removes one of their own on the Passkeys page, which is also the way for a lost one: sign in another way and remove it. Nobody removes another's that way (`a person removes their own passkey and cannot remove another's`; the page by `passkey.spec.ts`: `a removed passkey no longer signs in`).
 - Changing the password, a reset by mail and an administrator's reset remove all of the person's passkeys, since whoever knew the old password may have added one (`changing the password removes the passkeys`, `a reset by mail removes them`, `an administrator's reset removes them`). A reset by mail is recorded with `by` `password`, as the app connections it ends are.
 - An administrator removes them in Members, for a person who lost a device, with "Remove passkeys" on their row: `DELETE /api/admin/users/<id>/passkeys` (the page by `passkey.spec.ts`: `an administrator removes a member's passkeys and the member is told`). Only an owner removes an owner's or an administrator's, nobody uses it on their own, and an editor or a member cannot use it (`an administrator removes a member's passkeys, and the member is told`, `only an owner removes an owner's or an administrator's passkeys`, `nobody uses the administrator's route on their own passkeys`, `an editor and a member cannot remove anyone's passkeys`). The person is told in the app: `/api/me` says `passkeysRemoved` until they add a passkey again, and every page shows a notice meanwhile (the notice by `passkey.spec.ts`, the same test) and, where mail is set up, by mail with the subject "Your passkeys were removed". A mail that fails is logged and the removal stands (`a mail that fails leaves the removal standing`). Their sessions are not ended: removing the member does that. A removal with nothing to remove tells nobody (`a removal with nothing to remove tells nobody`).
+- Removing a provider in the app removes the passkeys of everyone who signed in through it but the owner removing it, recorded with `by` `provider` (checked by `apps/server/src/auth/providers.test.ts`: `removing a provider signs its people out and keeps the owner in`).
 - A directory deactivation or delete removes them with the rest of the person's credentials (`a deprovisioned person's passkey is gone and stays gone`; the delete through the same code, read in `apps/server/src/auth/end-access.ts`).
 
 Removing a member keeps their passkeys, and their ban refuses them (checked by `passkeys.test.ts`: `a banned person's passkey is refused`). A removed passkey stays on the person's device, where it no longer works: the server answers `PASSKEY_NOT_FOUND` (checked by `passkeys.test.ts`: `a deprovisioned person's passkey is gone and stays gone`). A passkey on a lost device still needs that device's own unlock, since every sign-in asks the authenticator to verify the person (checked as above for the server's side; the device's unlock is the authenticator's, not run).
+
+## Providers in the app
+
+`providers.test.ts` is `apps/server/src/auth/providers.test.ts`. It signs answers with the same mock provider as `saml.test.ts`, on PGlite and PostgreSQL. The page that uses these routes is not built yet: this section covers the server.
+
+### Who may
+
+- Only an owner. `GET`, `POST`, `PUT` and `DELETE` on `/api/admin/providers` answer `404` for an administrator, an editor and a member, as if the routes were not there (checked by `providers.test.ts`: `an administrator, an editor and a member are told the routes are not there`).
+- The single sign-on plugin's own seven provider paths, `/api/auth/sso/register`, `/sso/providers`, `/sso/get-provider`, `/sso/update-provider`, `/sso/delete-provider`, `/sso/request-domain-verification` and `/sso/verify-domain`, answer `404` to everyone, an owner included (checked by `providers.test.ts`: `the plugin's own provider paths are closed`). The last two are not served at all while domain verification is off, which it is (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, where the plugin lists its endpoints): they are closed in case it is switched on.
+- Behind those, two more checks: the plugin lets only an owner register a provider, even from inside the server (checked by `providers.test.ts`: `an administrator cannot register through the plugin even server-side`), and it refuses a change or a removal that does not come through the owner's routes (checked by `providers.test.ts`: `the plugin refuses a change or removal made outside the owner's routes`).
+
+### SAML only
+
+An owner adds SAML providers only. An OpenID Connect provider has a client secret, which in the deployment is a mounted file. Stored, it would be plain text in the database and in every backup. OpenID Connect providers stay in `AUTH_OIDC_PROVIDERS`.
+
+### What an owner gives
+
+The same fields as one `AUTH_SAML_PROVIDERS` entry (see "The setting"), checked by the same parser, so an owner's entry meets every rule a deployment's does: `trusted` must be `true`, the certificate must be one Node can read. A refused entry answers `400` with `INVALID` and the failing field, such as `certificate`, never its value (checked by `providers.test.ts`: `a bad certificate is refused with its field`). The addresses to give the provider are the ones in "What to give the provider", with the provider's `id`, and the routes return them.
+
+What follows is checked by `providers.test.ts`:
+
+- A stored provider signs people in under the rule it was saved with: its `join`, its `domains` and its `defaultRole` (`an owner adds a SAML provider and people sign in through it`, `a stored provider's rule is the one it was saved with`). Everything in "What is fixed" applies to it, SHA-1 included (`a SHA-1 answer through a stored provider is refused`).
+- The provider's certificate can be replaced while people sign in through it, and the same people keep their accounts (`the certificate can be replaced while people are linked`). To rotate without a gap, list both certificates, then remove the old one.
+- Its entity ID cannot change while anyone has signed in through it: `409` `IN_USE` (`the entity ID cannot change while people are linked`). Nor can its sign-in URL: the plugin counts the provider's sign-in address as part of who it is (run once while planning this task, recorded in the research record under "Identity plan, Task 8"; no test of its own). To move people to a new entity ID or sign-in URL, add a second provider and remove the first.
+- A certificate past its date is not refused by our check, which reads only that the text is a certificate (read in `packages/core/src/config/providers.ts`). The routes return each certificate's end date so the page can mark it expired. Whether `samlify` refuses an answer signed with an expired certificate: not run.
+
+### Where it is kept
+
+A stored provider is a row in the database (`auth."ssoProvider"`), so it is in every backup. It holds no secret: an identity provider's signing certificate is public. Anyone who can write to the database can change a row, so the server reads the row's join rule and default role on every sign-in and refuses a value it does not write. A row whose join rule is not `auto` or `invite`, or whose default role is not `member` or `editor`, admits nobody (`UNKNOWN_PROVIDER`), is left off the sign-in page, and is listed for the owner as invalid so they can remove it (checked by `providers.test.ts`: `a stored rule the server did not write is refused`).
+
+### When a stored and a deployment provider share an id
+
+The deployment's wins: an owner cannot add a provider with a deployment provider's `id` (`409` `ID_TAKEN`, checked by `providers.test.ts`: `a deploy-time id cannot be stored`). If the deployment later adds an `id` that is already stored, the server refuses to start with `Provider id "<id>" is set by the deployment and is also stored. Rename the deployment's.` (checked by `providers.test.ts`: `the server refuses to start with a stored id the deployment also sets`; that `main.ts` runs the check at start: read). A stored provider is never the one SCIM is paired with: `AUTH_SCIM_PROVIDER` must name a deployment provider (checked by `packages/core/src/config/config.test.ts`), and the deployment's provider is looked up first (read in `apps/server/src/auth/sso-rules.ts`).
+
+### Removing a provider
+
+Removing a provider signs out everyone who signed in through it, ends their app connections and removes their passkeys. The app's routes refuse their sessions at once, even one the browser still holds in its one-minute session cache: the removal marks their member row, and the member gate then reads the session from the database (read in `apps/server/src/http/session.ts`). The owner who removes it keeps the session they did it from, and only their other sessions end. Then the provider and every account made through it are deleted. The audit log gets "Removed an identity provider" with how many people had signed in through it (checked by `providers.test.ts`: `removing a provider signs its people out and keeps the owner in`).
+
+They stay members. Someone with a password still signs in with it: the removal deletes only the accounts made through the provider (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, `deleteSSOProvider`). Someone with no other way in is linked again by a trusted provider that owns their address's domain, such as the provider's replacement (checked by `providers.test.ts`: `a person whose provider was removed signs in through its replacement`).
+
+The sign-outs come before the delete. A removal that fails part way leaves the provider and its accounts, has already signed people out, and can be run again (checked by `providers.test.ts`: `a removal that fails leaves the provider`).
+
+### What the audit log records
+
+"Added an identity provider", "Changed an identity provider" and "Removed an identity provider", each with the owner and the provider's `id`. A change also names the fields that changed and, when a certificate changed, the SHA-256 fingerprints of the certificates now accepted. No row holds a certificate (checked by `providers.test.ts`: `an owner adds a SAML provider and people sign in through it`, `the certificate can be replaced while people are linked`).

@@ -15,6 +15,7 @@ import { inviteRoutes } from "./routes/invite.js";
 import { meRoutes } from "./routes/me.js";
 import { noteRoutes } from "./routes/notes.js";
 import { personalRoutes } from "./routes/personal.js";
+import { providerRoutes } from "./routes/providers.js";
 import { searchRoutes } from "./routes/search.js";
 import { setupRoutes } from "./routes/setup.js";
 import { transferRoutes } from "./routes/transfer.js";
@@ -129,6 +130,7 @@ export function createApp(
   app.route("/", inviteRoutes(deps));
   app.route("/", meRoutes(deps));
   app.route("/", adminRoutes(deps));
+  app.route("/", providerRoutes(deps));
   app.route("/", noteRoutes(deps));
   app.route("/", personalRoutes(deps));
   app.route("/", searchRoutes(deps));

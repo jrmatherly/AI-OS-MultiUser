@@ -789,7 +789,7 @@ it("the mock provider spends a code once, checks the PKCE verifier, and decodes 
   }
 });
 
-it("providers of both kinds are offered", () => {
+it("providers of both kinds are offered", async () => {
   const p = (id: string, label: string): OidcProvider => ({
     ...provider(
       { issuer: "https://idp.example.com", ...MOCK_CLIENT },
@@ -819,7 +819,11 @@ it("providers of both kinds are offered", () => {
     oidcProviders: [p("entra", "Microsoft"), p("kc", "Keycloak")],
     samlProviders: [saml("okta", "Okta")],
   };
-  expect(publicProviders(config)).toEqual([
+  // No stored provider: the deployment's are listed in order.
+  const auth = {
+    $context: Promise.resolve({ adapter: { findMany: async () => [] } }),
+  };
+  expect(await publicProviders({ config, auth })).toEqual([
     { id: "entra", label: "Microsoft" },
     { id: "kc", label: "Keycloak" },
     { id: "okta", label: "Okta" },

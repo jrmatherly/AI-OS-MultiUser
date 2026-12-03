@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   type AuditSink,
   inviteRef,
@@ -7,12 +8,15 @@ import {
 } from "@aios/core";
 import { acquireActiveSCIMUserLink } from "@better-auth/scim";
 import { type SAMLConfig, sso } from "@better-auth/sso";
-import type { BetterAuthPlugin, DBTransactionAdapter } from "better-auth";
+import type { DBTransactionAdapter } from "better-auth";
 import { z } from "zod";
 import { reservedForOwner } from "./access.js";
 import { SCIM_CONNECTION } from "./scim.js";
 
 type Adapter = Pick<DBTransactionAdapter, "findOne" | "findMany" | "update">;
+
+/** Set by the owner's provider routes around the plugin's update and delete. */
+export const ownerRoute = new AsyncLocalStorage<true>();
 
 const ORG_ROLES = ["owner", "admin", "editor", "member"] as const;
 type OrgRole = (typeof ORG_ROLES)[number];
@@ -50,13 +54,50 @@ type Invitation = {
   teamId?: string | null;
 };
 
+/** An `ssoProvider` row as an owner's route stores it. */
+export type StoredProviderRow = {
+  providerId: string;
+  domain: string;
+  label?: string | null;
+  joinRule?: string | null;
+  defaultRole?: string | null;
+  samlConfig?: string | null;
+};
+
+/**
+ * A stored row's rule, or undefined when either rule column holds anything
+ * the server does not write: anyone with the database can write a row, and
+ * `owner` there must not become a role.
+ */
+export function storedRule(row: StoredProviderRow): JoinRule | undefined {
+  const { joinRule: join, defaultRole } = row;
+  if (join !== "auto" && join !== "invite") return undefined;
+  if (defaultRole !== "member" && defaultRole !== "editor") return undefined;
+  return {
+    id: row.providerId,
+    label: row.label || row.providerId,
+    domains: row.domain.split(","),
+    join,
+    defaultRole,
+    // Stored providers are SAML, which only trust can vouch for.
+    trusted: true,
+  };
+}
+
 /** The sign-in buttons: no issuer, client or rule leaves the server. */
-export function publicProviders(
-  config: MigrationConfig,
-): { id: string; label: string }[] {
-  return [...config.oidcProviders, ...config.samlProviders].map(
-    ({ id, label }) => ({ id, label }),
-  );
+export async function publicProviders(deps: {
+  config: MigrationConfig;
+  auth: { $context: Promise<{ adapter: Pick<Adapter, "findMany"> }> };
+}): Promise<{ id: string; label: string }[]> {
+  const deployed = [...deps.config.oidcProviders, ...deps.config.samlProviders];
+  const { adapter } = await deps.auth.$context;
+  const stored = (
+    await adapter.findMany<StoredProviderRow>({ model: "ssoProvider" })
+  ).flatMap((row) => storedRule(row) ?? []);
+  return [
+    ...deployed,
+    ...stored.filter((s) => !deployed.some((d) => d.id === s.id)),
+  ].map(({ id, label }) => ({ id, label }));
 }
 
 /** Who we are to a SAML provider. */
@@ -136,14 +177,42 @@ const memberOf = (adapter: Adapter, userId: string) =>
     where: [{ field: "userId", value: userId }],
   });
 
-export function buildSso(deps: SsoDeps): BetterAuthPlugin {
+export function buildSso(deps: SsoDeps) {
   const { oidcProviders, samlProviders, publicUrl } = deps.config;
   const byId = new Map<string, JoinRule>(
     [...oidcProviders, ...samlProviders].map((p) => [p.id, p]),
   );
+  // A deploy-time provider wins, as the plugin's own lookup does, so a stored
+  // row can never be the provider SCIM is paired with.
+  const ruleOf = async (adapter: Adapter, providerId: string) => {
+    const deployed = byId.get(providerId);
+    if (deployed !== undefined) return deployed;
+    const row = await adapter.findOne<StoredProviderRow>({
+      model: "ssoProvider",
+      where: [{ field: "providerId", value: providerId }],
+    });
+    return row === null ? undefined : storedRule(row);
+  };
 
   return sso({
-    providersLimit: 0,
+    // A second layer behind the closed paths: only an owner may register.
+    providersLimit: async (user) => {
+      const { adapter } = await deps.auth().$context;
+      const member = await memberOf(adapter, user.id);
+      return member?.role.split(",").includes("owner") ? 20 : 0;
+    },
+    schema: {
+      ssoProvider: {
+        additionalFields: {
+          label: { type: "string", required: false },
+          joinRule: { type: "string", required: false },
+          defaultRole: { type: "string", required: false },
+        },
+      },
+    },
+    guardProviderMutation: () => {
+      if (ownerRoute.getStore() !== true) throw new Error("not an owner route");
+    },
     defaultSSO: [
       ...oidcProviders.map((p) => ({
         providerId: p.id,
@@ -172,7 +241,7 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
     // Runs inside Better Auth's transaction: `database` is the only adapter
     // that may be used here, since PGlite has one connection.
     resolveUser: async (input, { database }) => {
-      const p = byId.get(input.providerId);
+      const p = await ruleOf(database, input.providerId);
       if (p === undefined) return reject("UNKNOWN_PROVIDER");
       const email = input.providerUser.email.toLowerCase();
       // A SAML provider falls back to the NameID, which may be no address.
@@ -310,10 +379,10 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
     // After the transaction, with a session already made. resolveUser has
     // refused everyone this cannot admit.
     provisionUser: async ({ user, provider }) => {
-      const p = byId.get(provider.providerId);
-      if (p === undefined) return;
       const auth = deps.auth();
       const { adapter } = await auth.$context;
+      const p = await ruleOf(adapter, provider.providerId);
+      if (p === undefined) return;
       if ((await memberOf(adapter, user.id)) !== null) return;
       const [org] = await adapter.findMany<{ id: string }>({
         model: "organization",
