@@ -282,10 +282,11 @@ Removing a member keeps their passkeys, and their ban refuses them (checked by `
 
 ## Providers in the app
 
-`providers.test.ts` is `apps/server/src/auth/providers.test.ts`. It signs answers with the same mock provider as `saml.test.ts`, on PGlite and PostgreSQL. The page that uses these routes is not built yet: this section covers the server.
+`providers.test.ts` is `apps/server/src/auth/providers.test.ts`. It signs answers with the same mock provider as `saml.test.ts`, on PGlite and PostgreSQL. `identity.spec.ts` is `apps/web/e2e/identity.spec.ts`: an owner uses the Identity page against Keycloak 26.8.2, with the realm's second SAML client, `http://localhost:8787/saml/kc-ui`, and its user `finn`. Run locally on 2026-12-02 on PGlite and PostgreSQL; CI run id: pending. `identity.test.ts` is `apps/web/src/pages/identity.test.ts`.
 
 ### Who may
 
+- The Identity link is in the navigation for an owner only. An administrator who opens `/identity` gets the not-found page (checked by `identity.spec.ts`: `an administrator has no Identity link and gets the not-found page`).
 - Only an owner. `GET`, `POST`, `PUT` and `DELETE` on `/api/admin/providers` answer `404` for an administrator, an editor and a member, as if the routes were not there (checked by `providers.test.ts`: `an administrator, an editor and a member are told the routes are not there`).
 - The single sign-on plugin's own seven provider paths, `/api/auth/sso/register`, `/sso/providers`, `/sso/get-provider`, `/sso/update-provider`, `/sso/delete-provider`, `/sso/request-domain-verification` and `/sso/verify-domain`, answer `404` to everyone, an owner included (checked by `providers.test.ts`: `the plugin's own provider paths are closed`). The last two are not served at all while domain verification is off, which it is (read in `@better-auth/sso` 1.7.29, `dist/index.mjs`, where the plugin lists its endpoints): they are closed in case it is switched on.
 - Behind those, two more checks: the plugin lets only an owner register a provider, even from inside the server (checked by `providers.test.ts`: `an administrator cannot register through the plugin even server-side`), and it refuses a change or a removal that does not come through the owner's routes (checked by `providers.test.ts`: `the plugin refuses a change or removal made outside the owner's routes`).
@@ -302,8 +303,22 @@ What follows is checked by `providers.test.ts`:
 
 - A stored provider signs people in under the rule it was saved with: its `join`, its `domains` and its `defaultRole` (`an owner adds a SAML provider and people sign in through it`, `a stored provider's rule is the one it was saved with`). Everything in "What is fixed" applies to it, SHA-1 included (`a SHA-1 answer through a stored provider is refused`).
 - The provider's certificate can be replaced while people sign in through it, and the same people keep their accounts (`the certificate can be replaced while people are linked`). To rotate without a gap, list both certificates, then remove the old one.
-- Its entity ID cannot change while anyone has signed in through it: `409` `IN_USE` (`the entity ID cannot change while people are linked`). Nor can its sign-in URL: the plugin counts the provider's sign-in address as part of who it is (run once while planning this task, recorded in the research record under "Identity plan, Task 8"; no test of its own). To move people to a new entity ID or sign-in URL, add a second provider and remove the first.
-- A certificate past its date is not refused by our check, which reads only that the text is a certificate (read in `packages/core/src/config/providers.ts`). The routes return each certificate's end date so the page can mark it expired. Whether `samlify` refuses an answer signed with an expired certificate: not run.
+- Its entity ID cannot change while anyone has signed in through it: `409` `IN_USE` (`the entity ID cannot change while people are linked`). Nor can its sign-in URL: the plugin counts the provider's sign-in address as part of who it is (run once while planning this task, recorded in the research record under "Identity plan, Task 8"; through the page, checked by `identity.spec.ts`: `while finn is linked its sign-in URL cannot change, and its certificate can`). To move people to a new entity ID or sign-in URL, add a second provider and remove the first.
+- A certificate past its date is not refused by our check, which reads only that the text is a certificate (read in `packages/core/src/config/providers.ts`). The routes return each certificate's end date, and the page marks one already past "(expired)" (checked by `identity.test.ts`: `marks a certificate already past as expired, and only that one`). Whether `samlify` refuses an answer signed with an expired certificate: not run.
+
+### The Identity page
+
+An owner manages all of this at `/identity`, linked as "Identity" in the navigation. It shows:
+
+- Sign-in methods: whether passwords and passkeys are on, each set by the deployment.
+- Provisioning: whether SCIM is on, its address and the provider it is paired with. Never a token.
+- Identity providers: every provider. A deployment's is marked "set by the deployment" and has no controls. A stored one has Change and Remove. One the server reads as invalid has Remove only (checked by `identity.test.ts`: `offers nothing for a deployment's, Remove alone for an invalid one, both otherwise`).
+
+The add form has the fields of one `AUTH_SAML_PROVIDERS` entry, the certificate as a text area, and a required box: "Whoever controls this provider can sign in as anyone with an address in these domains." Once saved, the page shows our entity ID, ACS address and metadata address to give the provider. An owner who adds Keycloak this way can at once be signed in through it by a new person on its domain, who joins as a member, and the sign-in page shows its button (checked by `identity.spec.ts`: `an owner adds Keycloak as a SAML provider and a person signs in through it`). A refusal names the field: for `certificate`, "That is not a certificate. Paste the PEM text, from BEGIN CERTIFICATE to END CERTIFICATE." (checked by `identity.test.ts`). The page sends `trusted` only when the box is ticked, and a request without it is refused with that field (a page that left it out failed the first `identity.spec.ts` test at the save, showing the refusal for `trusted`: run locally on 2026-12-02, not in CI).
+
+Change shows the saved values but for the certificate and the two attribute names, which the routes do not return. The owner pastes the certificate again and gives both names again, so a change never resets them unseen (read in `apps/server/src/auth/providers.ts`, `ProviderView`).
+
+Remove asks first, and says that everyone who signed in through the provider is signed out, loses their app connections and passkeys, and that the owner stays signed in only here. After it the sign-in page no longer shows the provider (checked by `identity.spec.ts`: `the owner removes it and the button is gone`). Each screen of the page passes axe (checked by `identity.spec.ts`: `the identity page has no accessibility violations`, and in the add and remove tests).
 
 ### Where it is kept
 

@@ -68,6 +68,17 @@
       "credentials": [
         { "type": "password", "value": "hugo-test-pass", "temporary": false }
       ]
+    },
+    {
+      "username": "finn",
+      "email": "finn@ui.example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Finn",
+      "lastName": "Ui",
+      "credentials": [
+        { "type": "password", "value": "finn-test-pass", "temporary": false }
+      ]
     }
   ],
   "clients": [
@@ -97,6 +108,48 @@
         "saml_force_name_id_format": "true",
         "saml.force.post.binding": "true",
         "saml_assertion_consumer_url_post": "http://localhost:8787/api/auth/sso/saml2/sp/acs/kc-saml"
+      },
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "saml",
+          "protocolMapper": "saml-user-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "email",
+            "attribute.name": "email",
+            "attribute.nameformat": "Basic",
+            "friendly.name": "email"
+          }
+        },
+        {
+          "name": "displayName",
+          "protocol": "saml",
+          "protocolMapper": "saml-user-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "firstName",
+            "attribute.name": "displayName",
+            "attribute.nameformat": "Basic",
+            "friendly.name": "displayName"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "http://localhost:8787/saml/kc-ui",
+      "enabled": true,
+      "protocol": "saml",
+      "redirectUris": ["http://localhost:8787/api/auth/sso/saml2/sp/acs/kc-ui"],
+      "attributes": {
+        "saml.assertion.signature": "true",
+        "saml.server.signature": "false",
+        "saml.client.signature": "false",
+        "saml.signature.algorithm": "RSA_SHA256",
+        "saml_name_id_format": "persistent",
+        "saml_force_name_id_format": "true",
+        "saml.force.post.binding": "true",
+        "saml_assertion_consumer_url_post": "http://localhost:8787/api/auth/sso/saml2/sp/acs/kc-ui"
       },
       "protocolMappers": [
         {

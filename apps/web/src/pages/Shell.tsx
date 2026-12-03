@@ -99,6 +99,11 @@ export function Shell() {
                         Teams
                       </NavLink>
                     </li>
+                    {me.orgRole === "owner" && (
+                      <li>
+                        <NavLink to="/identity">Identity</NavLink>
+                      </li>
+                    )}
                   </>
                 )}
                 <li>

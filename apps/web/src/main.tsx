@@ -6,6 +6,7 @@ import { ChangePassword } from "./pages/ChangePassword";
 import { Connections } from "./pages/Connections";
 import { Consent } from "./pages/Consent";
 import { DesktopApprove } from "./pages/DesktopApprove";
+import { Identity } from "./pages/Identity";
 import { Invite } from "./pages/Invite";
 import { Members } from "./pages/Members";
 import { NoteEdit, NoteNew } from "./pages/NoteEdit";
@@ -54,6 +55,7 @@ const router = createBrowserRouter([
       { path: "/members", element: <Members /> },
       { path: "/teams", element: <Teams /> },
       { path: "/audit", element: <Audit /> },
+      { path: "/identity", element: <Identity /> },
       { path: "/connections", element: <Connections /> },
       { path: "/passkeys", element: <Passkeys /> },
       {
