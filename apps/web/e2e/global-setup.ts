@@ -50,6 +50,8 @@ const BASE_ENV = {
     },
   ]),
   AUTH_OAUTH_CLIENT_HOSTS: "unreachable.invalid",
+  // passkey.spec.ts, with Chromium's virtual authenticator.
+  AUTH_PASSKEYS: "true",
 };
 
 /** Keycloak with `keycloak/aios-realm.json`. Untrusted, so its `email_verified` decides who may join. */

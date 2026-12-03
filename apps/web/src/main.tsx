@@ -12,6 +12,7 @@ import { NoteEdit, NoteNew } from "./pages/NoteEdit";
 import { NoteList } from "./pages/NoteList";
 import { NoteView } from "./pages/NoteView";
 import { Crashed, NotFound } from "./pages/NotFound";
+import { Passkeys } from "./pages/Passkeys";
 import { PersonalNotes } from "./pages/PersonalNotes";
 import { PersonalSettings } from "./pages/PersonalSettings";
 import { Search } from "./pages/Search";
@@ -54,6 +55,7 @@ const router = createBrowserRouter([
       { path: "/teams", element: <Teams /> },
       { path: "/audit", element: <Audit /> },
       { path: "/connections", element: <Connections /> },
+      { path: "/passkeys", element: <Passkeys /> },
       {
         // Setup and unlock come before any page here, so its notes are under it too.
         path: "/personal",

@@ -749,6 +749,16 @@ On PGlite and PostgreSQL (`aios-test-pg`), through this repository's `createAuth
 | A SCIM push names a person with no `displayName` after their primary email, and the plugin lowercases every email and a `userName` it falls back to, so a mixed-case `userName` alone never gives a name that differs from the address only in case. A `name.formatted` does | `deprovision.test.ts`: `a release renames an account named by its address, in any case`, first written with a mixed-case `userName` (its name came back lowercased); read in `@better-auth/scim` 1.7.29, `dist/index.mjs:5840-5870` | Ran it |
 | Each Step 3 removal fails its test: `userVerification: "required"`, `origin`, `freshAge`, the three `removePasskeys` calls, the `disabledPaths` line, the `passkey` delete in `endAccess`, the `targetOf` call and the self check in `adminRemovePasskeys`, the `passkeysRemoved` write | Step 3 of the task | Ran it |
 
+### Identity plan, Task 7 (2026-12-02)
+
+In Chromium through Playwright 1.65.1, against the built server with `AUTH_PASSKEYS=true`, with `@simplewebauthn/browser` 13.3.0.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Chromium's virtual authenticator takes the option names as written from memory: `WebAuthn.enable`, then `WebAuthn.addVirtualAuthenticator` with `protocol: "ctap2"`, `transport: "internal"`, `hasResidentKey: true`, `hasUserVerification: true`, `isUserVerified: true`, `automaticPresenceSimulation: true`. It registers under `userVerification` and `residentKey` `required`, and signs in with no `allowCredentials`, so the credential is discoverable | `apps/web/e2e/passkey.spec.ts`, five tests, first run. Run locally on 2026-12-02; CI run id: pending | Ran it |
+| With `signInWithPasskey` made to skip `/passkey/verify-authentication`, `a person adds a passkey, signs out and signs in with it` fails: the page ends on `/sign-in`, not `/` | a local break, not committed | Ran it locally, not in CI |
+| The whole browser suite passes against Keycloak 26.8.2, on PGlite and with `E2E_ENGINE=postgres`: 119 tests each | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. Run locally on 2026-12-02; CI run id: pending | Ran it locally |
+
 ## Database
 
 | Finding | Status |

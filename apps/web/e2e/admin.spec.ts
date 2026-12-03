@@ -208,7 +208,7 @@ test("an administrator removes a member, and that member's open tab is signed ou
 
   await page.goto("/members");
   await memberRow(page, m.email)
-    .getByRole("button", { name: "Remove" })
+    .getByRole("button", { name: "Remove", exact: true })
     .click();
   await expect(h1(page, `Remove ${m.name}?`)).toBeFocused();
   await expect(page.getByText("signed out everywhere")).toBeVisible();
@@ -480,7 +480,7 @@ test("after a refused invitation, removal or reset, focus is on the alert", asyn
   // The same requests, aimed at the owner, get the server's refusal.
   await redirectUser(page, "**/api/admin/members/*", m.id, owner);
   await memberRow(page, m.email)
-    .getByRole("button", { name: "Remove" })
+    .getByRole("button", { name: "Remove", exact: true })
     .click();
   await page.getByRole("button", { name: `Remove ${m.name}` }).click();
   await expect(page.getByRole("alert")).toBeVisible();
@@ -735,7 +735,7 @@ for (const [label, use] of [
       await check("invitation link");
       await page.getByRole("button", { name: "Done" }).click();
       await memberRow(page, m.email)
-        .getByRole("button", { name: "Remove" })
+        .getByRole("button", { name: "Remove", exact: true })
         .click();
       await check("remove confirmation");
       await page.getByRole("button", { name: "Cancel" }).click();

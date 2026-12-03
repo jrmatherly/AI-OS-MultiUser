@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Link,
   NavLink,
   Outlet,
   useLocation,
@@ -8,6 +9,7 @@ import {
 } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { isStandalone } from "../desktop";
+import { passkeysHere, usePasskeysOn } from "../passkey";
 
 /** `/api/me`. Membership and teams are read from the database on every call, never from the session. */
 export type Me = {
@@ -15,6 +17,8 @@ export type Me = {
   orgRole: "owner" | "admin" | "editor" | "member";
   teams: { id: string; name: string }[];
   mustChangePassword: boolean;
+  /** An administrator removed this person's passkeys, and they have not added one since. */
+  passkeysRemoved: boolean;
 };
 
 export const isAdmin = (me: Me) =>
@@ -23,12 +27,13 @@ export const isAdmin = (me: Me) =>
 /** The navigation frame for a signed-in member. Pages inside it read `Me` with `useMe()`. */
 export function Shell() {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { key } = useLocation();
+  const passkeys = passkeysHere(usePasskeysOn());
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // On every navigation, so a removed member's next move signs them out.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname is the trigger, not an input
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key is the trigger, not an input
   useEffect(() => {
     api<Me>("/api/me").then(
       (m) =>
@@ -40,7 +45,7 @@ export function Shell() {
           ? navigate("/sign-in", { replace: true })
           : setError(errorMessage(e)),
     );
-  }, [navigate, pathname]);
+  }, [navigate, key]);
 
   async function signOut() {
     try {
@@ -105,6 +110,7 @@ export function Shell() {
         </nav>
         <nav aria-label="Account" className="actions">
           <NavLink to="/connections">Connected apps</NavLink>
+          {passkeys && <NavLink to="/passkeys">Passkeys</NavLink>}
           {!standalone && (
             <button type="button" className="secondary" onClick={signOut}>
               Sign out
@@ -116,6 +122,14 @@ export function Shell() {
         <p role="alert" className="error">
           {error}
         </p>
+      )}
+      {me.passkeysRemoved && (
+        <aside className="notice unseen" aria-label="Passkeys removed">
+          <p>
+            An administrator removed your passkeys. You can add one again on the{" "}
+            <Link to="/passkeys">Passkeys page</Link>.
+          </p>
+        </aside>
       )}
       <Outlet context={me} />
     </>

@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { EXPIRED_CONNECTION } from "../copy";
+import { cancelled, passkeysHere, signInWithPasskey } from "../passkey";
 import { parseUrl } from "./consent-details";
 import { desktopQuery } from "./DesktopApprove";
 import type { Me } from "./Shell";
@@ -10,7 +11,11 @@ import { continuesAuthorize, providerCallbackURL } from "./sign-in-flow";
 type SignInOptions = {
   password: boolean;
   providers: { id: string; label: string }[];
+  passkey: boolean;
 };
+
+const BANNED =
+  "Your access to this organization has been removed. Ask an administrator.";
 
 // The codes apps/server/src/auth/sso-rules.ts refuses a sign-in with, and the
 // SAML plugin's own. A Map, since the code comes from the address bar and
@@ -162,6 +167,12 @@ export function SignIn() {
     );
   }, [oauthQuery, desktop, expired]);
 
+  // Where a password or passkey sign-in goes next.
+  function signedIn(url: string | undefined) {
+    if (oauthQuery !== undefined && url !== undefined) location.assign(url);
+    else navigate(desktop === null ? "/" : approvePage);
+  }
+
   async function withPassword(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -173,8 +184,7 @@ export function SignIn() {
         password: form.get("password"),
         oauth_query: oauthQuery,
       });
-      if (oauthQuery !== undefined && url !== undefined) location.assign(url);
-      else navigate(desktop === null ? "/" : approvePage);
+      signedIn(url);
     } catch (err) {
       if (expired(err)) return;
       setError(
@@ -183,7 +193,29 @@ export function SignIn() {
           : err.code === "INVALID_EMAIL_OR_PASSWORD"
             ? "Email or password is incorrect, or there were too many attempts. If you are sure of both, wait ten minutes and try again."
             : err.code === "BANNED_USER"
-              ? "Your access to this organization has been removed. Ask an administrator."
+              ? BANNED
+              : errorMessage(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function withPasskey() {
+    setBusy(true);
+    setError(null);
+    try {
+      signedIn((await signInWithPasskey(oauthQuery)).url);
+    } catch (err) {
+      if (expired(err) || cancelled(err)) return;
+      setError(
+        !(err instanceof ApiError)
+          ? "This browser could not use a passkey. Sign in another way."
+          : err.code === "BANNED_USER"
+            ? BANNED
+            : err.code === "PASSKEY_NOT_FOUND" ||
+                err.code === "AUTHENTICATION_FAILED"
+              ? "That passkey did not sign you in. It may have been removed. Sign in another way."
               : errorMessage(err),
       );
     } finally {
@@ -234,6 +266,18 @@ export function SignIn() {
             Sign in
           </button>
         </form>
+      )}
+      {passkeysHere(options?.passkey === true) && (
+        <p>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={withPasskey}
+          >
+            Sign in with a passkey
+          </button>
+        </p>
       )}
       {options !== null && options.providers.length > 0 && (
         <ul className="providers">

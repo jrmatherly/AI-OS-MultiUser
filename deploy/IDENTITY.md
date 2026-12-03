@@ -255,9 +255,18 @@ Under an Entra OpenID Connect provider they cannot be linked: the provider's acc
 - A passkey never unlocks a personal space. It opens only with its passphrase or a recovery code (read in `apps/server/src/http/routes/personal.ts`).
 - Passkey sign-in has no rate rule of its own: four quick starts from one address are answered (checked by `apps/server/src/auth/attempt-limits.test.ts`: `four passkey sign-in starts in 10 seconds from one address are not rate limited`). It checks no password, so no per-account count applies.
 
+### In the browser
+
+`passkey.spec.ts` is `apps/web/e2e/passkey.spec.ts`. It was tested in Chromium with a virtual authenticator, a platform one that keeps its keys and verifies the person. Safari, Firefox and a real authenticator: not run. Run locally on 2026-12-02; CI run id: pending.
+
+- With passkeys on, the sign-in page offers "Sign in with a passkey", and the account menu links the Passkeys page beside "Connected apps". There a person names and adds a passkey, sees each one's name and the date it was added, and removes one after a confirmation (checked by `passkey.spec.ts`: `a person adds a passkey, signs out and signs in with it`, `a removed passkey no longer signs in`). A removed passkey's sign-in ends on the sign-in page with "That passkey did not sign you in. It may have been removed. Sign in another way." (the same test).
+- Adding a passkey with a session older than 10 minutes shows "Sign in again to add a passkey." with a link to the sign-in page (read in `apps/web/src/pages/Passkeys.tsx`; not run in a browser).
+- A person who closes the browser's passkey prompt sees nothing (read in `apps/web/src/passkey.ts`, `cancelled`; not run).
+- The Passkeys page has no accessibility violations axe finds, for the list and the confirmation (checked by `passkey.spec.ts`: `the passkeys page has no accessibility violations`).
+
 ### The desktop app
 
-The desktop app's own window cannot make or use a passkey: Electron refuses public-key credentials on its `app://` origin (`docs/superpowers/research/phase-4/identity.md`, "Passkeys"; run on macOS only). In connect mode the app signs in in the system browser at the server's address, where a passkey works and the app then gets its session through the approval page (inferred from the same page; not run). A passkey sign-in that carries the desktop app's query is refused (checked by `apps/server/src/auth/desktop.test.ts`: `a passkey sign-in that carries the desktop query is refused`).
+The desktop app's own window cannot make or use a passkey: Electron refuses public-key credentials on its `app://` origin (`docs/superpowers/research/phase-4/identity.md`, "Passkeys"; run on macOS only). So that window shows no passkey button and no Passkeys link (checked by `apps/web/src/passkey.test.ts`: `the desktop window offers no passkey`). In connect mode the app signs in in the system browser at the server's address, where a passkey sign-in goes on to the approval page (checked by `passkey.spec.ts`: `a desktop sign-in with a passkey reaches the approval page`; the app's side, inferred from the same research page, not run). A passkey sign-in that carries the desktop app's query is refused (checked by `apps/server/src/auth/desktop.test.ts`: `a passkey sign-in that carries the desktop query is refused`).
 
 ### What removes passkeys
 
