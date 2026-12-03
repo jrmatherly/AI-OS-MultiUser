@@ -172,6 +172,9 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                                                 |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                                            |
 | `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                                                         |
+| `RECOVERY_MODE`                                     | `codes`     | `codes`: only a passphrase and recovery codes open a personal space. `escrow`: custodians acting together also can. Read [`RECOVERY.md`](RECOVERY.md) first.                             |
+| `RECOVERY_THRESHOLD`                                | `2`         | How many custodians a recovery takes, 2 to 10. See [`RECOVERY.md`](RECOVERY.md).                                                                                                         |
+| `RECOVERY_CUSTODIANS`                               | none        | The custodians, each as `<userId>:<fingerprint>`, separated by commas or spaces. Not a secret. See [`RECOVERY.md`](RECOVERY.md).                                                         |
 | `PERSONAL_IDLE_SECONDS`                             | `900`       | Idle time, 60 to 3600 seconds, before an unlocked personal space locks.                                                                                                                  |
 | `CLIENT_IP_HEADER`                                  | `x-real-ip` | The header the proxy sets to the client's address. The per-address rate limits key on it.                                                                                                |
 | `CLIENT_IP_TRUSTED_PROXIES`                         | none        | Proxies in front of the app, as addresses or CIDR ranges separated by commas or spaces. The app then reads the client's address from a forwarded chain. See **Client addresses**.        |
@@ -180,6 +183,8 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `AUTH_OAUTH_CLIENTS`                                | none        | Pre-registered connector clients, a JSON array. Set it in `deploy/.env`, in single quotes. See `CONNECTOR.md`.                                                                           |
 
 `compose.yaml` passes `AUTH_OAUTH_CLIENT_HOSTS` and `AUTH_OAUTH_CLIENTS` from `deploy/.env` to the app. Compose passes an unset variable as an empty string, and the app reads an empty value as unset, so each keeps its default. A value set in the shell that runs `up.sh` wins over `deploy/.env` (checked with `podman compose config`).
+
+`compose.yaml` passes `RECOVERY_MODE`, `RECOVERY_THRESHOLD` and `RECOVERY_CUSTODIANS` from `deploy/.env` the same way, to `migrate` and `app` (read in `deploy/compose.yaml`; the stack was not started with them). Turning on recovery through custodians, naming a custodian and a recovery itself are in [`RECOVERY.md`](RECOVERY.md).
 
 PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`. No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
 

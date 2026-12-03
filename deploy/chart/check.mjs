@@ -229,6 +229,22 @@ const checks = {
     }
   },
 
+  "the recovery settings reach both containers"() {
+    const custodians =
+      "user-a:CC6WTAB6RGSPD48JAH4BQCJV9Z user-b:CC6WTAB6RGSPD48JAH4BQCJV9Z";
+    const { migrate, app } = containers([
+      ...minimal,
+      "env.RECOVERY_MODE=escrow",
+      "env.RECOVERY_THRESHOLD=2",
+      `env.RECOVERY_CUSTODIANS=${custodians}`,
+    ]);
+    for (const c of [migrate, app]) {
+      assert.equal(envValue(c, "RECOVERY_MODE"), "escrow", c.name);
+      assert.equal(envValue(c, "RECOVERY_THRESHOLD"), "2", c.name);
+      assert.equal(envValue(c, "RECOVERY_CUSTODIANS"), custodians, c.name);
+    }
+  },
+
   "a missing value fails the render and names itself"() {
     const messages = {
       publicUrl: "publicUrl is required",

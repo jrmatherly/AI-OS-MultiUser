@@ -131,6 +131,14 @@ The owner did not decide these. Each is open to correction.
   - On PGlite the connection drops to a restricted role once after migrating, so a query outside a transaction sees no rows.
   - PGlite takes no lock on its folder, so the app allows one instance.
   - No tray or login item in phase 3. Phase 6 adds them.
+- **Recovery, from the phase 4 recovery plan (2026-12-03).** The numbers are that plan's calls:
+  - Call 1. Each person's data key is split with Shamir's scheme, and each share is sealed to one custodian's own public key. No key opens more than one person's space.
+  - Call 3. A custodian's private key is derived from a custodian code shown once. Nothing secret of a custodian is stored on the server.
+  - Call 6. A custodian's own key is split among the other custodians only, so full coverage needs one more custodian than the threshold.
+  - Call 7. The application role reads four escrow tables and writes none. Every write is a database function, and a share leaves only through the one that writes the release record in the same statement.
+  - Call 11. Three deploy-time settings. Each custodian is named by user id and key fingerprint, a new key is pending until the settings name it, and the server compares the fingerprint on every use.
+  - Call 14. A custodian is current while their key is pinned and they are a member who is neither owner nor administrator. The rule holds per instant, so a custodian raised to administrator stops being one and resumes if lowered.
+  - Call 16. A person who holds no shares may refuse escrow or put the question off. A person who joined has no way to withdraw.
 
 ## Architecture
 
@@ -236,6 +244,14 @@ Sign-in is flexible so that organizations of different kinds can adopt the produ
 - **Search.** Organization and team notes use Postgres full-text search. Personal notes have no plaintext index at rest. They are searched in memory while unlocked.
 - **Vault (phase 4).** Notes encrypted and decrypted only on the device. The server stores ciphertext and never receives the key. The assistant, server search and the connector cannot read them. The vault's guarantee holds only in the signed desktop app. In a browser, the server could serve code that leaks the key.
 - **Recovery.** A deployment setting, shown to each user before they write anything. Phase 1 has the default mode only, and the setting itself arrives with escrow in phase 4. Default: recovery codes held by the user. Each code is at least 128 bits, wraps the data key, works once, and is created before the user's first write. Optional, from phase 4: an escrow key split between two or more named custodians, with every use logged and visible to the user.
+  - **As built (2026-12-03, plan `../plans/2026-12-03-phase-4-recovery.md`, guide `deploy/RECOVERY.md`).** Three deploy-time settings: `RECOVERY_MODE` (`codes` or `escrow`), `RECOVERY_THRESHOLD` and `RECOVERY_CUSTODIANS`. No escrow key exists. Each person's own data key is split in their browser with Shamir's scheme, and each share is sealed to one custodian's public key, so no key opens more than one person's space. The server wraps each sealed share again under the pepper, in a table the application role cannot read.
+  - A custodian's private key is derived from a code only they hold. Whoever deploys names each custodian by user id and key fingerprint, and the server compares the two on every use, so a session alone never makes a custodian.
+  - A person is shown the custodians before they write anything. One who set up earlier is asked at their next unlock, and may join, refuse or put it off.
+  - A recovery: the person asks from their own session, each custodian speaks to them and releases a share, and the key is rebuilt in the person's browser. Every release writes its record in the same statement. The person reads the record on their settings page, is mailed where mail is set up, and sees a notice that stays 30 days after a release. The recovery ends in a new data key.
+  - Shares are deleted when a person leaves, and a release is refused for anyone who is not a member. Standalone refuses escrow. The vault is never covered.
+  - A completed recovery forces a new data key. The server marks a person whose request completed after their key last changed, and the unlock page replaces the key, with new codes and new shares, before it opens the space. A passphrase change does not clear the mark. New shares go only to custodians the person was shown.
+  - Under `escrow`, a start refuses an entry of `RECOVERY_CUSTODIANS` whose user id is no user's, so a mistyped id deletes nothing; under `codes` it logs the entry and goes on, and a key made but not yet named survives a restart. Refusing escrow needs the person's key, as joining does. Each audit row about a request carries the request's id.
+  - What it does not stop: a threshold of custodians who also hold the database and the pepper, whoever deploys, whoever controls the server, and someone who can run statements as the application role, who can delete every share. `deploy/RECOVERY.md` lists these, and what is left of the gap between a completed recovery and the new key.
 
 Phase 1 runs the application server as a single replica, because unlock state lives in one process's memory. Running several replicas needs a design for sharing that state and is left open.
 
@@ -487,7 +503,7 @@ Found while building, and open:
 
 From the identity plan's build (2026-12-02):
 
-What ran: the server tests on PGlite and PostgreSQL, and the browser tests in Chromium against Keycloak 26.8.2 and a virtual authenticator, in workflow `CI` on pull request 31. Runs 47003546534 (commit `3a7b0f0`), 47014324577 (commit `b194609`) 47030284250 (commit `680251e`) and 47036844208 (commit `af152d6`, the merged head) each passed `check` and `browser` (read with `gh pr checks` and `gh run view`). `deploy/IDENTITY.md` names the test behind each statement, and its last section has the steps to run each line below by hand.
+What ran: the server tests on PGlite and PostgreSQL, and the browser tests in Chromium against Keycloak 26.8.2 and a virtual authenticator, in workflow `CI` on pull request 31. Runs 47003546534 (commit `3a7b0f0`), 47014324577 (commit `b194609`), 47030284250 (commit `680251e`) and 47036844208 (commit `af152d6`, the merged head) each passed `check` and `browser` (read with `gh pr checks` and `gh run view`). `deploy/IDENTITY.md` names the test behind each statement, and its last section has the steps to run each line below by hand.
 
 Not run:
 
@@ -513,6 +529,39 @@ Found while building, and open:
 - The web bundle is 520 kB, over the 500 kB at which Vite warns (measured in a local build on 2026-12-02).
 - Keycloak's display name is the first name only, because Keycloak 26.8.2 has no SAML mapper for the full name (read in its source, and seen in the answer it sent).
 - A failed audit write after a deactivation or a provider's removal leaves no audit row, and a retry does not write one. The server's log line is the only record (read, not run).
+
+From the recovery plan's build (2026-12-03):
+
+What ran, on one Apple Silicon Mac against the test PostgreSQL container, at the working tree of 2026-12-03 after the final fixes and before the final commits, by the build's own reports: the whole core and server suites on PGlite and PostgreSQL, with `packages/core/src/keys/escrow.test.ts` and `apps/server/src/http/routes/escrow.test.ts` in them, the crypto and page functions in Node, the whole ceremony in Chromium on both engines with three custodians and a threshold of 2 (`apps/web/e2e/escrow.spec.ts`, 17 tests), the whole browser suite on PGlite, the crypto steps alone in the desktop window during Task 1, and `deploy/chart/check.mjs`. Nothing has run in CI: the branch was not pushed when this was written. CI run id: pending. The guide `deploy/RECOVERY.md` marks each statement with how it is known.
+
+Not run:
+
+- Any browser but Chromium. Firefox and Safari are taken to have X25519 in WebCrypto from the plan's call 2. Settled by one key, one join and one recovery in each.
+- The ceremony in the desktop app's own window. Only the crypto spike ran there. Settled by one recovery in connect mode with a quit in the middle.
+- A custodian on a phone.
+- More than three custodians, and a threshold above 2.
+- A space with thousands of revisions through a rotation. A recovery ends in one, and turning escrow off may send many people through one. Not measured.
+- The Keycloak-backed browser tests locally with this work in place. CI runs them.
+- Mail delivery beyond the test kit.
+- An upgrade of a real deployment. A test migrates a database that holds notes and keys from `0008` (`the migration runs on a database that already holds notes and keys`). Migration `0009_escrow` was edited in place during the build, and no deployed database ran an intermediate version.
+- The compose stack and a cluster with the three settings. `compose.yaml` was read and the chart rendered.
+- The Automation folder, which is not built. Its recovery follows this setting when it is.
+
+Found while building, and open:
+
+- Between a completed recovery and the new key, the shares the custodians saw rebuild the key in use. The mark that a completed recovery sets and a rotation clears is built (`app.user_keys.dek_changed_at`), and the next unlock through the page replaces the key (`a recovery whose tab closed before the rotation demands it at the next unlock`, run locally). The page enforces it, not the server: a client that unlocks without the page, an attacker's own client after a recovery, and an unlock with a recovery code do not replace the key. Releases under requests that closed as cancelled ask only for new shares of the same key.
+- A share sealed to a lost key that the settings still name counts as usable, so a person left with exactly a threshold of shares, one of them to the lost key, can open a request that nobody can complete (read in `0009_escrow.ts`, `escrow_open_request`; not run).
+- Someone who can run statements as the database's application role can delete every share and every custodian with a key in use with one call of the start-up sweep (read in `0009_escrow.ts`, `escrow_sweep`; not run). That role can already destroy notes.
+- No audit covers `shamir-secret-sharing` 0.0.4 as published. It was built from commit `ab8673658aeece52b6961d4aade2b0a62f7e1299`. Cure53 covered `3383ad927211615f3d70b5ceb5489f8a149be191` and Zellic `cd8422d`. 0.0.4 does not force a non-zero top coefficient, which reverts the change made for Cure53's PVY-01-002, and the reason upstream gave was not checked (research record, "Recovery plan, Task 1"). Settled by a qualified reading of the published arithmetic.
+- The desktop window's IndexedDB does not survive a quit, because its session is in memory (run, `apps/desktop/e2e/escrow-crypto.spec.ts`). A recovery request's key therefore also derives from a request code the person keeps.
+- Someone who can run statements as the database's application role can enrol a custodian key and mark it as in use, by calling the start-up sweep. They read no share, and the server offers a browser only keys whose fingerprint the settings name (`the application role cannot pin anyone by calling the sweep`).
+- `aios_owner` holds a column grant on `auth."user"`: `id`, `role`, `banned` and `"createdAt"`, with no grant option. A definer function does not read a table its owner holds no privilege on.
+- Nobody can check that a stored share is good before a recovery needs it. The server cannot open one.
+- The unlock page shows no form until `GET /api/personal/escrow` answers, under `codes` too (read, not run with a failing route).
+- An owner or administrator reads in the audit log who joined, who refused, who asked and which custodian released, and the request each row is about. The Members page and the escrow tables show counts only.
+- The server starts on a wrong pepper, as above. With escrow, every release then fails to unwrap.
+- Four tests each failed once in a local run under load and passed when run again, none investigated: the three listed above from the identity build, which did not fail in that build's CI runs, and `apps/server/src/connector/local.test.ts`, which failed at file level once on PostgreSQL with no failing test and has not run in CI (CI run id: pending).
+- The two final reviews of the whole branch are done, and one fix wave answered them. The plan's "Revision after building" lists what changed.
 
 ## Left to the builder
 

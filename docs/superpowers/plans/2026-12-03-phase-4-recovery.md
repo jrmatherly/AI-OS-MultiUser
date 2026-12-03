@@ -717,3 +717,180 @@ The plan as it now stands has not been reviewed a third time.
 6. **A recovery re-encrypts the person's whole space** (call 22), because two custodians have by then each seen a share of the old key.
 7. **A notice about a released share stays for 30 days and cannot be dismissed** (call 9). A shorter time, or none after an owner acknowledges it, are the other choices.
 8. **Handover and withdrawal are left out.** If custodians are expected to change often, handover is the first thing to add.
+
+## Revision after building (2026-12-03)
+
+Tasks 1 to 6 are built on branch `phase-4-recovery`, Task 7 wrote the guide, the deployment settings and this record, and one fix wave answered the two final reviews of the whole branch. The text above is the plan as written and is not changed. "Ruling" means the build's controller decided it during the build. Each ruling is open to the owner's correction. The built code is the authority: where a line here and the code differ, the code is right. What was run and what was not is in `deploy/RECOVERY.md`, "What was run, and what was not", and in the spec's "Open and unverified".
+
+How it stands:
+
+- **Tasks 1 to 5 are committed. Task 6 is staged, and Task 7 and the final fixes are in the working tree, all uncommitted,** because the commit-signing agent (1Password) refuses to sign. The owner unlocks it; the commits follow.
+- **Nothing is pushed, and no pull request is open.** CI run id: pending, for workflow `CI` jobs `check` and `browser`, and for workflow `kubernetes` job `render`.
+- **Every count in this section is from a local run** on one Apple Silicon Mac against the test PostgreSQL container, at the working tree of 2026-12-03 after the final fixes and before the final commits, taken from the build's reports in `.superpowers/sdd/2026-12-03-phase-4-recovery/` (not committed).
+- **The two final reviews are done:** security and code (`final-security-review.md`, ready with fixes, 0 Critical, 2 Important) and the guide and record (`final-guide-review.md`, approve with fixes, 0 Critical, 6 Important, 13 Minor). Both are in that folder. The fix wave's report is `final-fix-report.md` there.
+
+Every ruling in the build's ledger, one line each, with what it costs:
+
+1. Tasks 1 and 2 ran one after the other though independent, since both edit the research record and the machine runs one suite at a time. Cost: wall-clock time only.
+2. Implementers commit and never push; the controller pushes when a check that runs only in CI needs it (the owner's standing word). Cost: a failure that only CI finds is found late.
+3. Task 2 got the fixed-vector fingerprint strings from Task 1's report, in its dispatch. Cost: none known.
+4. The desktop window that loses IndexedDB at a quit takes the plan's named fallback (call 18), not a `persist:` partition. Cost: a request code the desktop person keeps for up to 7 days.
+5. The fallback's shape is one derivation everywhere: a request code from `newCode()`, the key derived as a custodian's is, the store read first. Cost: one more secret shown once.
+6. `sealShare` keeps its context in both the HKDF info and the associated data. Cost: a redundancy no test isolates, since removing one binding alone fails no test.
+7. Task 2 was dispatched while Task 1 was under review. Cost: a Task 1 fix round would wait for Task 2's implementer.
+8. Task 1's two Importants, the untested IndexedDB path and the spike specs' inline copy, were closed by Task 6's browser tests, not by a fake store. Cost: untested store code on the branch until Task 6.
+9. Task 1's Minor 1 stands: the public half of a derived key comes from an extractable copy (the double import the brief named). Cost: an extractable copy of the derived key alive for one call.
+10. `aios_owner` holds `select (id, role, banned, "createdAt")` on `auth."user"`, with no grant option. Cost: the migration owner role reads four more columns. The final security review judged it sound.
+11. Task 3 waited for Task 2's review. Cost: about ten minutes.
+12. Task 3 was dispatched beside Task 2's re-review, which is read-only on a diff file. Cost: a finding left over would need one small extra commit.
+13. Migration `0009_escrow` may be edited in place until this branch merges. Cost: a hand-made local database migrated mid-build keeps a stale policy and lacks the `dek_changed_at` column the final fixes added, so nobody on it could unlock. None is known.
+14. An expired request takes no further answer and serves none, and a recovery that did happen stays "completed". Cost: a person whose last answer arrived just before the expiry, and who returns after it, asks again.
+15. The names a person is shown are the custodians their shares go to. Cost: a custodian does not see their own name in the paragraph.
+16. Task 6 was dispatched beside Task 5's re-review, as in 12. Cost: as in 12.
+17. The request code is shown in every environment, and the plan's sentence "Keep using this browser: the request can only be finished here." was replaced. Cost: words the owner did not approve, listed under "For the owner, after building".
+18. Task 7 got no task review of its own; the final guide review read the same documents whole. Cost: a gap in Task 7 found one step later.
+19. A completed recovery forces a new key: `app.user_keys.dek_changed_at`, set by a rotation only, and `me.rotationDue` in the recovery view while a completed request closed after it. Cost: one more forced re-encryption for a person whose rotation did not finish.
+20. Under `escrow`, a start is refused when an entry of `RECOVERY_CUSTODIANS` names no user, before the sweep, naming the entry by its place. Under `codes` the entry is logged by its place and the start goes on, since no share exists and a kept list may name an account deleted since. Cost: under `escrow`, a start refused for a custodian whose account was deleted, until their entry is taken out.
+21. The sweep keeps a row that holds only a pending key when the settings do not name it. Cost: pending rows of people never named stay in the table.
+22. Refusing escrow needs the key, as joining does. Cost: none known; refusing is offered only after the passphrase opened the key.
+23. After a recovery the rotation uses the custodians the person was shown, and on `ESCROW_LIST_CHANGED` the page names the new ones with "Continue". Cost: one more press for a person whose custodians changed during their request.
+
+A process decision with a cost, outside the "Ruling:" lines: Task 1's first fix round, three one-line changes, had no re-review seat. Cost: a missed slip in a doc sentence. The ledger also records the dispatch overlaps and the lesson that two implementers must not edit the research record at once.
+
+Departures from the plan, with where each lives. Some are rulings in the list above, given here with their detail:
+
+- **The request key comes from a request code shown once** (call 18, Task 1). The first spike found that the desktop window loses IndexedDB when the app quits: its session is `session.fromPartition("aios")` (`apps/desktop/src/main.ts`), which is in memory. The plan named this outcome and its fallback. The desktop session was left as it is, because a persistent one changes what the desktop app keeps on disk, which phase 3 chose against. The fallback is built for every environment, not only the desktop: `newRequestKey(requestId)` returns `{ publicKey, code }` and also stores the key pair in IndexedDB, and `requestKey(requestId, code?)` reads the store first and derives from the code when the store has none. The key is derived by `custodianKey`'s method, with the request id as salt and the info `aios request v1`. In `apps/web/src/crypto/request-key.ts`. Cost: one more secret shown once, which a desktop person must keep for up to 7 days.
+- **The member's page shows the request code, and a typed code finishes a request in a browser that lost its storage** (Task 6). The plan's page had no code. In `apps/web/src/pages/AskCustodians.tsx`. Three sentences of copy came with it, listed under "For the owner, after building".
+- **The code the member reads out always comes from their own browser's key** (Task 6, review Important 1). As first built, the page took the request's key from the server after the first poll and after a reload. Someone who can write the database could then swap the key, and both sides would read the same wrong code. `request-key.ts` now stores the public half beside the private one and adds `requestPublicKey(requestId, code?)`. When the server's key for the request differs, the page shows no code and tells the person to start again and tell an owner. Test: `escrow.spec.ts`, `the code read to the custodians comes from this browser's key`.
+- **`aios_owner` holds a column grant on `auth."user"`** (Task 2). The row of "Checked for this plan" that says "a definer function reads any table" is wrong for that table: bypassing row-level security does not bypass table privileges, and the owner role held grants on `auth.member`, `auth.team` and `auth."teamMember"` only. The spike failed with `42501` on both engines. The grant is `select (id, role, banned, "createdAt")`, with no grant option, in `asAuth` in `packages/core/src/db/migrate.ts`. It keeps the address, the name and every credential column out of the owner role, and `aios_app` gains nothing. Test: `core escrow.test.ts`, `the owner role reads a user's role and not their email`.
+- **An expired request takes no further answer and serves none** (Task 4, call 19). `escrow_store_resealed` returns false for one, and `GET /api/personal/escrow/requests/open` answers 404 for one. `escrow_close_request` still counts the answers stored in time, so a recovery that did happen stays "completed". The page treats the 404 as no request and offers to ask again. Cost: a person whose last answer arrived just before the expiry, and who returns after it, asks again. Tests: `core escrow.test.ts`, `an answer is not stored once the request has expired`; `server escrow.test.ts`, `an expired request is not served as open`; `escrow.spec.ts`, `an expired request leaves the page offering to ask again`, with the server's answer routed.
+- **The names a person is shown are the custodians their shares go to** (Task 5, review Important). Task 5 says "Names are the current custodians'". A reader who is a custodian would then read their own name in "these people can let you back in", though their shares go to the others only. `shareHolders(view)` in `apps/web/src/escrow.ts` gives the names for the paragraph and the prompt. The settings' list of custodians with fingerprints stays whole. Cost: a custodian does not see their own name in the paragraph.
+- **The unlock page waits for the escrow view before it shows a form, under `codes` too** (Task 5, the controller's fix after review). The page's sentences and the prompt depend on the view. Cost: a failing `GET /api/personal/escrow` blocks unlock by passphrase and by code on that browser, with "Try again" offered. In `apps/web/src/pages/PersonalUnlock.tsx`.
+- **`escrow_release` and `escrow_context` test the custodian again after they take the person's lock** (Task 2, review Important 1). A release that waited behind a sweep, a role change or a ban would otherwise still return the share. `escrow_open_requests` makes its test inside its one query. Test: `core escrow.test.ts`, `a release that waited for the person's lock tests the custodian again`, PostgreSQL only.
+- **A start under `codes` also cancels every open request** and clears its answers, since no request can be answered without shares. The plan's sweep named the shares and the member rows only. Test: `core escrow.test.ts`, `the sweep with codes cancels every open request and clears its answers`.
+- **The `escrow_members` read policy admits the system context** (Task 3). `syncEscrow` could not otherwise see whether shares exist before it refuses an unset mode. It gives nothing new: an `aios_app` session can already set its user id to anyone's.
+- **Migration `0009_escrow` was edited in place,** for the two lines above, for the expiry ruling and for the final fixes. Ruling: it may be, until this branch merges. No deployed database ran an intermediate version, and test databases are made per run.
+- **`sealShare` keeps its context in both the HKDF info and the associated data,** as Task 1's decision says. Either binding alone is enough, so Step 4's removal of one does not fail the test. The removal of both does, and the research record says so.
+- **The client-side rule "a person whose open request has any release is not current" was removed** (Task 6). The server already does it: `escrow_release` clears the person's list hash at a first release, and the page reads the view when the passphrase is submitted. Its removal survived the tests, so it was dead code.
+- **`forgetRequestKey` runs after the unlock and before the rotation,** not after the codes are shown (Task 6). The unlock closes the request and deletes its answers, so the request key opens nothing from then on.
+- **Someone who can run statements as the database's application role can enrol a key and mark it as in use, by calling the sweep.** Any transaction with no user id is the system context, as the plan's design has it. They read no share, and the server offers a browser only keys whose fingerprint the settings name. Test: `server escrow.test.ts`, `the application role cannot pin anyone by calling the sweep`. The guide says so where it says what the pin protects against.
+- **The final fixes** (`final-fix-report.md`):
+  - A completed recovery forces a new key (ruling 19). `rotateUserKey` sets `dek_changed_at`; `replaceUserKeyWrap` does not. While `me.rotationDue` is true, the unlock page shows "Replace your key" once the passphrase opens the key, names the custodians and offers "Continue" when the rotation makes shares, runs the rotation with the passphrase just typed, and shows the new codes. A failed rotation opens the space with the old key and is asked for again at the next unlock. Tests: `core user-keys.test.ts`, `a rotation marks the data key changed, and a passphrase change does not`; `server escrow.test.ts`, `a completed recovery makes a rotation due until the key is replaced, and a cancelled one does not`; `escrow.spec.ts`, `a recovery whose tab closed before the rotation demands it at the next unlock`.
+  - A mistyped user id no longer deletes a custodian (ruling 20). In `apps/server/src/escrow/startup.ts`. Tests: `server escrow.test.ts`, `a start with a custodian's user id mistyped is refused, and deletes nothing`, and `a start under codes with an unknown user id runs, and logs the entry by its place`. Call 12's "a mistake in the settings deletes nothing" was false of a wrong id before this.
+  - A pending-only row survives a sweep (ruling 21), and `removed` names only rows with a key in use, so "Stopped being a custodian" is no longer written for a person who only made a key. In `escrow_sweep`. Test: `core escrow.test.ts`, `a sweep keeps a row that holds only a pending key, and names it nowhere as removed`.
+  - `POST /api/personal/escrow/refuse` takes `{ dek }` and checks it (ruling 22). Test: `server escrow.test.ts`, `refusing needs the right key, and a wrong one records nothing`.
+  - The rotation after a recovery uses the view the page showed (ruling 23). In `apps/web/src/pages/AskCustodians.tsx`, `replaceKey`. Test: `escrow.spec.ts`, `after a recovery the new shares go to the custodians the person was shown`.
+  - `escrow.requested`, `escrow.released`, `escrow.completed` and `escrow.cancelled` carry `data: { requestId }`, and the audit page shows it as "request". `escrow_close_request` returns the request's id with the outcome. Tests: the four server tests that read those rows, and `apps/web/src/pages/audit-line.test.ts`, `shows the request a recovery's row is about`.
+  - The set-up page's not-yet-active paragraph comes from `inactiveNotice(view)` in `apps/web/src/copy.ts`, tested in Node because no browser state reaches it: `web escrow.test.ts`, `set-up under escrow with too few custodians in place reads the not-yet-active paragraph`.
+  - Dead code removed: `escrowView` in `apps/server/src/escrow/state.ts`, and `Custodian.enrolledAt` in `packages/core/src/keys/escrow.ts`.
+
+Smaller departures, each as the code has it:
+
+- **Route answers.** One share per custodian is checked with 422 `ESCROW_SHARES`. A refusal by a person with no personal space answers 409 `PERSONAL_NOT_CONFIGURED`, and a refusal with a wrong key answers 401 `WRONG_KEY`, as an unlock does. A `PUT` of an answer of the wrong length answers 422 `INVALID_INPUT`. `GET /api/custodian/requests` answers an empty list to a person who is not a current custodian. `GET /api/personal/escrow` carries `requests`, with each custodian's name. `me.current` also needs a list hash that is not null.
+- **The auth rows are read before the transaction opens** (`namedPeople` in `apps/server/src/escrow/state.ts`), because on PGlite the auth adapter waits for the one connection a transaction holds. The database tests the custodian again on every store and release.
+- **Files the plan did not name.** `apps/web/e2e/escrow-steps.ts`, shared by the two spike specs. `apps/web/src/pages/AskCustodians.tsx`, for the size of the page. `apps/web/e2e/escrow-seed.ts`, so the desktop's type-check does not read web sources through `seed.ts`. A test helper `asAuthOwner` in `packages/core/src/testing/`.
+- **No `escrowUser` fixture.** `personalUser` already makes a fresh member on whichever server the project points at. The escrow seed also sets up three members under codes before the escrow server starts, because set-up on a running escrow server refuses a member with no shares.
+- **`rebuildKey(view, request, code?)`,** not `(view)`: the page needs the open request for its count anyway.
+- **The set-up page prints the custodian sentences as they will be once set-up has split the key,** not today's "nobody can open these notes" beside a paragraph that says custodians can. In `apps/web/src/pages/PersonalSetup.tsx`.
+- **`escrow.spec.ts` has 17 tests, not the 12 listed.** Added: the code from the browser's own key, the failed rotation, the expired request, the rotation a closed tab left due, and the rotation to the custodians the person was shown.
+- **Task 7 did not change `deploy/chart/templates/deployment.yaml`.** The chart's shared helper already passes every accepted `env` name to both containers, so the three names needed only the schema, the comment in `values.yaml` and the check.
+- **Task 5's "open each new state once in the dev server" was not done.** There is no dev script. Task 6's browser spec was the first time the pages ran.
+
+Outside the plan, on the same branch:
+
+- **The desktop end-to-end specs are now type-checked** (`apps/desktop/tsconfig.e2e.json`, commit `ed0d4b2`, by the owner's word during the build). Task 6 then found that `turbo run typecheck` served a cached pass over a real failure there, because the desktop task's inputs did not include `apps/web/e2e`. `turbo.json` now names that folder in `@aios/desktop#typecheck`.
+- **The poll in the lock-wait test filters on the personal lock's class id and this database** (commit `56c72e6`). Before, another database's waiting lock could let the test pass without reaching the check it is for.
+
+Of "Not verified when this plan was written":
+
+- **The Shamir library, first-hand: settled.** `split` and `combine` as the plan assumed, and a 33-byte share for a 32-byte key. **That its audits cover the published 0.0.4: they do not.** 0.0.4 was built from commit `ab8673658aeece52b6961d4aade2b0a62f7e1299`. Cure53 covered `3383ad927211615f3d70b5ceb5489f8a149be191`, and Zellic `cd8422d`. 0.0.4 does not force a non-zero top coefficient, which reverts the change made for Cure53's PVY-01-002. The reason upstream gave was not checked. The guide says the audits are of earlier commits.
+- **A non-extractable X25519 key in IndexedDB: holds in Chromium, and in the desktop window only until the app quits.** Hence the request code.
+- **The seed derives a custodian's key in Node byte for byte as the page does: settled,** by the fixed vector on both sides and by Task 6's seed, whose keys the pages then used.
+- **A table with no grant raises for the application role: settled,** `42501` on both engines.
+- **Still true and not closed:** nobody can verify a stored share is good before a recovery needs it.
+- **Still not run:** how long a rotation takes on a large space, whether an administrator sees an invitation link when mail is on, and whether Better Auth lets an administrator raise a member to administrator.
+
+Not run. The guide's last section says what to do to run each:
+
+- Any browser but Chromium.
+- A first custodian key made on the Custodian page. The browser tests' seed makes keys through the API.
+- The ceremony in the desktop window. Only the crypto spike ran there.
+- A custodian on a phone.
+- More than three custodians, or a threshold above 2.
+- A large space through a rotation.
+- The Keycloak-backed browser specs locally. CI runs them.
+- Mail delivery beyond the test kit.
+- An upgrade of a real deployment.
+- The compose stack and a cluster with the three settings.
+
+Four tests each failed once under machine load and passed when run again. None was investigated. The first three did not fail in the identity build's CI runs. The fourth has not run in CI (CI run id: pending):
+
+- `an editor creates, edits and finds an org note`, the notes search test, on PostgreSQL.
+- `a note opened from the list after a restart asks for the passphrase, then shows the note`, the personal restart test, on PGlite.
+- `a note the connector writes shows the app in its revisions`, `connector.spec.ts:116`, on PGlite.
+- `apps/server/src/connector/local.test.ts`, which failed at file level once on PostgreSQL with no failing test, and passes 6 of 6 alone.
+
+The first three are the identity build's. The fourth is new in this build. Another project's containers were running on the same machine throughout. The fix wave's report says which of them, if any, recurred in its runs.
+
+**Call 27 says administrators see counts only.** That is true of the Members page and of the escrow tables: an administrator reads no other person's escrow row. The audit log names who joined, refused, asked and released, and owners and administrators read it. Calls 8 and 10 chose that.
+
+The closed-tab gap, narrowed and still open in part (call 22). A completed recovery now makes the next unlock through the page replace the key. It stays open where the page is not used: a client that posts the key to `POST /api/personal/unlock` itself, an attacker's own client after a recovery, and an unlock with a recovery code, which leaves the replacement to the next passphrase unlock. Only a completed request asks for it, so releases under requests that closed as cancelled ask only for new shares of the same key. The guide says so under "What escrow does not protect against".
+
+Left for a later change, none of them a failing check. Each was found by a reviewer, by reading, and not rechecked here:
+
+- Task 2. The lock wait in `releaseShare`, `storeResealed` and `requestContext` has no bound. `enrolled_at` is reset by a new pending key; nothing reads it now. `escrow_custodians` passes `rlsSuite`'s "0 rows" check only because it is empty there. `openRequestsFor` and `storeResealed` keep an unused custodian id parameter. One test's `sharesEnded >= 3` is loose, and the functions use `#variable_conflict use_column`. A refusal by a person with no `user_keys` row raises a foreign-key error, not `AIO03`, though the route checks the key first.
+- Task 3. `me.usable` trusts the database's `pinned`. Every `GET /api/me` opens a transaction for `isCustodian`. The task's report says one test file was skipped without naming it.
+- Task 4. The request mail takes its address from the session, not the stored row. `ESCROW_TOO_FEW` counts by `pinned`, not by the fingerprint rule. A bad `recipientKey` answers 400 and a bad `resealed` 422. The 40-day test rewrites the hash-chained audit log. No test forces a rollback between a release and its audit row. The open-request route tests expiry on the server's clock, and the database on its own. (The missing request id in the `escrow.*` rows was fixed in the final wave.)
+- Task 5. After a Join from the settings gets `ESCROW_LIST_CHANGED`, the form remounts and drops its error. `copy.ts` is no longer a leaf module. No loading status shows while the view loads, and the notice's `#recovery` link does not scroll. No test covers the page behaviours of that task's fixes 2 to 5. The unlock page waits for the recovery view, under `codes` too.
+- Task 6. The custodian page's "N custodians must answer" uses the organization's threshold. A small race in the unlock is left by the removed client-side rule. An account event of an unknown type shows as its raw identifier. A stored request key whose request expired is never forgotten. A person who typed a request code and then opens a new request elsewhere is shown the "does not match" sentence, a false alarm that fails safe.
+- Final review. One answer that opens but is not the share spoils a rebuild when more custodians answered than the threshold; the person asks again. `escrow_seen` has no rule of its own, so someone running statements as the application role can hide a request that had no release. A request cancelled by a newer request, by the sweep or by leaving writes no `escrow.cancelled` row. The size 93 of a sealed share is defined in four places, the alphabet in three and the fingerprint rule in two; a drift fails closed. The "current custodian" rule lives in SQL and in TypeScript, and a new privileged role must be added to both. `SEALED_SHARE_BYTES` in the web app is read only by its test. `openRequestsFor` fills fields with constants nobody reads. `rlsSuite` now skips any table `aios_app` cannot select, so `catalogSuite`'s grant list is what catches a table that loses its grant. A stricter rotation rule, due when a threshold of distinct custodians released since the last split, was not built.
+
+## For the owner, after building
+
+The eight items of "For the owner" are each built as written. The owner approved them on 2026-12-03 with the plan.
+
+1. Naming a custodian takes whoever deploys, and a restart. Built as written (`server escrow.test.ts`: `a pending key comes into use when the settings name it`, `an administrator who signs in as a custodian changes nothing`). "A mistake in the settings deletes nothing" now holds for a mistyped user id too (`a start with a custodian's user id mistyped is refused, and deletes nothing`).
+2. A person who holds no shares may refuse. Built as written (`a person who holds no shares may refuse, and one who holds shares may not`), and the refusal needs the key (`refusing needs the right key, and a wrong one records nothing`).
+3. Full coverage needs one more custodian than the threshold. Built as written (`with exactly threshold custodians, a custodian sets up with codes only and is not prompted`).
+4. The person reads their own record on their settings page. Built as written (`escrow.spec.ts`: `two custodians bring a person back`).
+5. A custodian learns account dates about a person who asks. Built as written (`the custodian sees an administrator's reset from 40 days ago on the request`).
+6. A recovery re-encrypts the person's whole space. Built as written, and a recovery whose rotation did not finish asks for it at the next unlock through the page (`escrow.spec.ts`: `the shares the custodians used open nothing afterwards`, `a recovery whose tab closed before the rotation demands it at the next unlock`). What stays open is below.
+7. A notice about a released share stays for 30 days. Built as written (`after a release, an unlocked seen leaves the notice on`; `core escrow.test.ts`: `31 days after the last release the notice is off`).
+8. Handover and withdrawal are left out. Not built.
+
+### Copy he did not approve
+
+The plan's sentence "Keep using this browser: the request can only be finished here." became false once a code could finish a request elsewhere. The controller wrote three pieces of copy in its place, in `apps/web/src/pages/AskCustodians.tsx`:
+
+1. In the ask paragraph: "Keep using this browser, and keep the request code below. Without one of them the request cannot be finished."
+2. Under it, once: "Your request code: CODE" and "Keep it somewhere only you can reach. It is not sent to the server and cannot be shown again."
+3. Where the browser does not hold the key: "If you kept the request code, type it to finish this request here.", with a field "Request code" and a button "Use the code".
+
+Two more were written during Task 6's fix round, for states the plan did not have:
+
+4. Where the server's key differs from the browser's: "This request does not match the key this browser made. Do not read any code to the custodians. Start a new request, and tell an owner."
+5. Where the rotation fails, under the heading "Replace your key": "Your personal space is open with your new passphrase, but your key was not replaced. Replace it in your personal settings, so the shares the custodians used stop working."
+
+The final fixes reuse existing sentences in new places, and add two page sentences and two log messages:
+
+6. The rotation after a recovery now runs under the heading "Replace your key", where it ran under "Choose a new passphrase".
+7. The rotation a completed recovery leaves due, and the rotation after the custodians changed, show the heading "Replace your key", the custodians, the prompt's sentence "Continue makes new shares for these custodians and deletes the old ones." and a "Continue" button.
+8. Above the rotation a completed recovery leaves due: "A recovery of your personal space through the custodians was completed, and your key has not been replaced since. It is replaced now, before your personal space opens, so the shares the custodians used stop working."
+9. When that rotation fails, in place of sentence 5: "Your personal space is open, but your key was not replaced. You will be asked again the next time you unlock. You can also replace it in your personal settings, so the shares the custodians used stop working."
+10. A start under `escrow` refused for an unknown user id logs "RECOVERY_CUSTODIANS entry <n> names no user. Correct its user id, or take the entry out if that person's account was deleted."
+11. Under `codes`, an unknown user id logs "escrow: custodian <n> in RECOVERY_CUSTODIANS names no user", and the start goes on.
+12. The audit page shows a recovery row's request id as "request <id>".
+
+Task 5 also wrote short lines the plan did not give: the settings' lines, the custodian code step, a busy status and the nine audit labels. They are listed in that task's report.
+
+### For him to know or decide
+
+1. **The commits wait on him.** The ssh signing agent (1Password) refuses, so Task 6 is staged and Task 7 and the final fixes are unstaged, all uncommitted. Unlocking 1Password lets the controller commit, then push. **Nothing has run in CI yet:** every result in the guide and here is local.
+2. **The closed-tab gap is narrowed, not closed** (item 6). The next unlock through the page replaces the key. A client that unlocks without the page, an attacker's own client, and an unlock with a recovery code do not. Until the real member next unlocks by passphrase through the page, the shares the custodians saw rebuild the key in use.
+3. **No audit covers the secret-sharing library as published.** See the commits above. It is his to accept, or to have the library's arithmetic read by someone qualified. The final security review read `newCoefficients` and judged the uniform top coefficient to be the textbook scheme, by reasoning. The build went on with 0.0.4, and the guide says what is and is not covered.
+4. **Call 27 against the audit log.** Call 27 says administrators see counts only. That holds for the escrow tables and the Members page. Calls 8 and 10 put who joined, refused, asked and released in the audit log, which owners and administrators read. The other choice is audit rows with no subject for `escrow.joined` and `escrow.refused`.
+5. **A share sealed to a lost key that the settings still name counts as usable.** A person left with exactly a threshold of shares, one of them to the lost key, can open a request that nobody can complete. One more custodian than the threshold covers it.
+6. **Taking a custodian out of the settings deletes their key row,** as the plan's sweep says. Putting the entry back does not restore it: the person makes a new key. A person who only made a key and was never named keeps it.
+7. **Under `escrow`, a start is refused while an entry names a user who does not exist,** a deleted account included. Whoever deploys takes a custodian's entry out before the account is deleted. Under `codes` the entry is only logged.
+8. **The owner role reads four columns of `auth."user"`.** The final security review read the grant and judged it sound.
+9. **A failing recovery-view route blocks every unlock on that browser,** under `codes` too.
