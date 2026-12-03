@@ -3,7 +3,7 @@ import { sql, withSystem, withUser } from "@aios/core";
 import { forEachEngine, TEST_CERTIFICATE } from "@aios/core/testing";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { authStatements, migrateAll } from "../migrate-all.js";
 import {
   countUsersWithEmail,
@@ -14,7 +14,7 @@ import {
 import { createAuth } from "./auth.js";
 
 // 150 requests in a row outlast the default 5 seconds on PostgreSQL under the whole suite.
-vi.setConfig({ testTimeout: 60_000 });
+const LONG = 60_000;
 
 const TOKENS = ["1".repeat(64), "2".repeat(64)];
 const WRONG = "9".repeat(64);
@@ -92,8 +92,10 @@ forEachServerEngine(
       expect(r.status).toBe(401);
     });
 
-    it("a refused token is logged without the token", () => {
-      const text = get().log.text();
+    it("a refused token is logged without the token", async () => {
+      const kit = get();
+      await scimRequest(kit, "GET", "/Users", { token: WRONG });
+      const text = kit.log.text();
       expect(text).toContain("refused for its token");
       expect(text).not.toContain(WRONG);
     });
@@ -140,43 +142,59 @@ forEachServerEngine(
       expect(r.status).toBe(200);
     });
 
-    it("150 creates in a row from one address are not rate limited", async () => {
-      const kit = get();
-      const address = newAddress();
-      const statuses: number[] = [];
-      for (let i = 0; i < 150; i++) {
-        const r = await scimRequest(kit, "POST", "/Users", {
+    it(
+      "150 creates in a row from one address are not rate limited",
+      async () => {
+        const kit = get();
+        const address = newAddress();
+        const statuses: number[] = [];
+        for (let i = 0; i < 150; i++) {
+          const r = await scimRequest(kit, "POST", "/Users", {
+            token: TOKENS[0],
+            body: scimUser().body,
+            address,
+          });
+          statuses.push(r.status);
+        }
+        expect(statuses).not.toContain(429);
+      },
+      LONG,
+    );
+
+    it(
+      "150 reads of one person from one address are not rate limited",
+      async () => {
+        const kit = get();
+        const made = await scimRequest(kit, "POST", "/Users", {
           token: TOKENS[0],
           body: scimUser().body,
-          address,
         });
-        statuses.push(r.status);
-      }
-      expect(statuses).not.toContain(429);
-    });
+        const { id } = (await made.json()) as { id: string };
+        const address = newAddress();
+        const statuses: number[] = [];
+        for (let i = 0; i < 150; i++) {
+          const r = await scimRequest(kit, "GET", `/Users/${id}`, {
+            token: TOKENS[0],
+            address,
+          });
+          statuses.push(r.status);
+        }
+        expect(statuses).not.toContain(429);
+        expect(statuses[0]).toBe(200);
+      },
+      LONG,
+    );
 
-    it("150 reads of one person from one address are not rate limited", async () => {
+    it("no token reaches the log", async () => {
       const kit = get();
-      const made = await scimRequest(kit, "POST", "/Users", {
-        token: TOKENS[0],
-        body: scimUser().body,
-      });
-      const { id } = (await made.json()) as { id: string };
-      const address = newAddress();
-      const statuses: number[] = [];
-      for (let i = 0; i < 150; i++) {
-        const r = await scimRequest(kit, "GET", `/Users/${id}`, {
-          token: TOKENS[0],
-          address,
+      for (const token of TOKENS) {
+        await scimRequest(kit, "GET", "/Users", { token });
+        await scimRequest(kit, "POST", "/Users", {
+          token,
+          body: scimUser().body,
         });
-        statuses.push(r.status);
       }
-      expect(statuses).not.toContain(429);
-      expect(statuses[0]).toBe(200);
-    });
-
-    it("no token reaches the log", () => {
-      const text = get().log.text();
+      const text = kit.log.text();
       for (const token of TOKENS) expect(text).not.toContain(token);
     });
   },

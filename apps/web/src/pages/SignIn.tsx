@@ -15,7 +15,7 @@ type SignInOptions = {
 // The codes apps/server/src/auth/sso-rules.ts refuses a sign-in with, and the
 // SAML plugin's own. A Map, since the code comes from the address bar and
 // could be "constructor".
-const PROVIDER_ERRORS = new Map([
+export const PROVIDER_ERRORS = new Map([
   [
     "EMAIL_NOT_VERIFIED",
     "Your identity provider has not verified your email address. Verify it there, then sign in again.",
