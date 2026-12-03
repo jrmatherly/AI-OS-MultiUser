@@ -403,6 +403,7 @@ forEachServerEngine("http app", (get) => {
         { id: "entra", label: "Microsoft" },
         { id: "kc", label: "Keycloak" },
       ],
+      passkey: false,
     });
   });
 

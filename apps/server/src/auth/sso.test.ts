@@ -1,4 +1,9 @@
-import { type Config, inviteRef, type OidcProvider } from "@aios/core";
+import {
+  type Config,
+  inviteRef,
+  type OidcProvider,
+  type SamlProvider,
+} from "@aios/core";
 import { forEachEngine } from "@aios/core/testing";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { authMigrationsFor } from "../migrate-all.js";
@@ -24,6 +29,7 @@ import {
   s256,
   startMockIdp,
 } from "../testing/mock-idp.js";
+import { authorize, testClient } from "../testing/oauth.js";
 import { completeWithToken, prepareBootstrap } from "./bootstrap.js";
 import { createInvite } from "./invites.js";
 import { removeMember } from "./membership.js";
@@ -207,6 +213,30 @@ function ruleMatrix(get: () => Kit): void {
     });
     expect(location(r)).toBe(APP);
     expect(await orgRoleOf(kit, "trusted-invite@example.com")).toBe("editor");
+  });
+
+  it("a trusted provider cannot claim an invitation at an unverified address outside its domains", async () => {
+    const kit = get();
+    const { id } = await createInvite(kit.deps, kit.users.owner, {
+      email: "eve@elsewhere.test",
+      role: "admin",
+    });
+    const eve = {
+      sub: "invite-8",
+      email: "eve@elsewhere.test",
+      name: "Eve",
+      emailVerified: false,
+    };
+    const r = await login("trusted-invite", eve);
+    expect(location(r)).toMatch(/error=DOMAIN_NOT_ALLOWED/);
+    expect(await countUsersWithEmail(kit, "eve@elsewhere.test")).toBe(0);
+    expect(await invitationStatus(kit, id)).toBe("pending");
+    const verified = await login("trusted-invite", {
+      ...eve,
+      emailVerified: true,
+    });
+    expect(location(verified)).toBe(APP);
+    expect(await orgRoleOf(kit, "eve@elsewhere.test")).toBe("admin");
   });
 
   it("an auto-join provider refuses an address outside its domains and creates no account", async () => {
@@ -673,6 +703,29 @@ withIdp(
       expect(await refused(kit, a.callback)).toMatch(/error=state_mismatch$/);
     });
 
+    // The sign-in page now returns a provider sign-in to /sign-in with the
+    // app's query. OpenID Connect still continues to consent on its own.
+    it("an app's authorize request continues after an OpenID Connect sign-in", async () => {
+      const kit = get();
+      const authorized = await authorize(kit, testClient(kit), null, [
+        "notes:org:read",
+      ]);
+      const oauthQuery = new URL(location(authorized), "http://x").search.slice(
+        1,
+      );
+      const a = await authorizeSso(
+        kit,
+        "auto",
+        someone(),
+        undefined,
+        `/sign-in?${oauthQuery}`,
+        oauthQuery,
+      );
+      expect(location(await a.callback())).toMatch(
+        /^(http:\/\/localhost:8787)?\/consent\?/,
+      );
+    });
+
     it("a provider's access_denied ends at the sign-in page and creates nothing", async () => {
       const kit = get();
       const to = await refused(kit, () =>
@@ -736,7 +789,7 @@ it("the mock provider spends a code once, checks the PKCE verifier, and decodes 
   }
 });
 
-it("two providers are offered", () => {
+it("providers of both kinds are offered", async () => {
   const p = (id: string, label: string): OidcProvider => ({
     ...provider(
       { issuer: "https://idp.example.com", ...MOCK_CLIENT },
@@ -748,13 +801,32 @@ it("two providers are offered", () => {
     ),
     label,
   });
+  const saml = (id: string, label: string): SamlProvider => ({
+    id,
+    label,
+    domains: ["example.com"],
+    join: "auto",
+    defaultRole: "member",
+    trusted: true,
+    entityId: "https://idp.example.com/saml",
+    ssoUrl: "https://idp.example.com/saml/sso",
+    certificates: [],
+    emailAttribute: "email",
+    nameAttribute: "displayName",
+  });
   const config: Config = {
     ...schemaConfig,
     oidcProviders: [p("entra", "Microsoft"), p("kc", "Keycloak")],
+    samlProviders: [saml("okta", "Okta")],
   };
-  expect(publicProviders(config)).toEqual([
+  // No stored provider: the deployment's are listed in order.
+  const auth = {
+    $context: Promise.resolve({ adapter: { findMany: async () => [] } }),
+  };
+  expect(await publicProviders({ config, auth })).toEqual([
     { id: "entra", label: "Microsoft" },
     { id: "kc", label: "Keycloak" },
+    { id: "okta", label: "Okta" },
   ]);
 });
 

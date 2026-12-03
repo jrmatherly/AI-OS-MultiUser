@@ -1,13 +1,22 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   type AuditSink,
   inviteRef,
+  type JoinRule,
   type MigrationConfig,
-  type OidcProvider,
+  type SamlProvider,
 } from "@aios/core";
-import { sso } from "@better-auth/sso";
-import type { BetterAuthPlugin, DBTransactionAdapter } from "better-auth";
+import { acquireActiveSCIMUserLink } from "@better-auth/scim";
+import { type SAMLConfig, sso } from "@better-auth/sso";
+import type { DBTransactionAdapter } from "better-auth";
+import { z } from "zod";
+import { reservedForOwner } from "./access.js";
+import { SCIM_CONNECTION } from "./scim.js";
 
 type Adapter = Pick<DBTransactionAdapter, "findOne" | "findMany" | "update">;
+
+/** Set by the owner's provider routes around the plugin's update and delete. */
+export const ownerRoute = new AsyncLocalStorage<true>();
 
 const ORG_ROLES = ["owner", "admin", "editor", "member"] as const;
 type OrgRole = (typeof ORG_ROLES)[number];
@@ -45,11 +54,94 @@ type Invitation = {
   teamId?: string | null;
 };
 
+/** An `ssoProvider` row as an owner's route stores it. */
+export type StoredProviderRow = {
+  providerId: string;
+  domain: string;
+  label?: string | null;
+  joinRule?: string | null;
+  defaultRole?: string | null;
+  samlConfig?: string | null;
+};
+
+/**
+ * A stored row's rule, or undefined when either rule column holds anything
+ * the server does not write: anyone with the database can write a row, and
+ * `owner` there must not become a role.
+ */
+export function storedRule(row: StoredProviderRow): JoinRule | undefined {
+  const { joinRule: join, defaultRole } = row;
+  if (join !== "auto" && join !== "invite") return undefined;
+  if (defaultRole !== "member" && defaultRole !== "editor") return undefined;
+  return {
+    id: row.providerId,
+    label: row.label || row.providerId,
+    domains: row.domain.split(","),
+    join,
+    defaultRole,
+    // Stored providers are SAML, which only trust can vouch for.
+    trusted: true,
+  };
+}
+
 /** The sign-in buttons: no issuer, client or rule leaves the server. */
-export function publicProviders(
-  config: MigrationConfig,
-): { id: string; label: string }[] {
-  return config.oidcProviders.map(({ id, label }) => ({ id, label }));
+export async function publicProviders(deps: {
+  config: MigrationConfig;
+  auth: { $context: Promise<{ adapter: Pick<Adapter, "findMany"> }> };
+}): Promise<{ id: string; label: string }[]> {
+  const deployed = [...deps.config.oidcProviders, ...deps.config.samlProviders];
+  const { adapter } = await deps.auth.$context;
+  const stored = (
+    await adapter.findMany<StoredProviderRow>({ model: "ssoProvider" })
+  ).flatMap((row) => storedRule(row) ?? []);
+  return [
+    ...deployed,
+    ...stored.filter((s) => !deployed.some((d) => d.id === s.id)),
+  ].map(({ id, label }) => ({ id, label }));
+}
+
+/** Who we are to a SAML provider. */
+export const samlEntityId = (publicUrl: string, id: string): string =>
+  `${publicUrl}/saml/${id}`;
+
+/** Where a SAML provider posts its answer. */
+export const samlAcsUrl = (publicUrl: string, id: string): string =>
+  `${publicUrl}/api/auth/sso/saml2/sp/acs/${id}`;
+
+const escapeXml = (v: string) =>
+  v.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+
+/**
+ * Our metadata, written out because samlify's generated one names the
+ * emailAddress format and our sign-in request then asks for it. With none
+ * here the request names none, and the provider's own setting decides.
+ */
+function spMetadataOf(publicUrl: string, id: string): string {
+  return (
+    `<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="${escapeXml(samlEntityId(publicUrl, id))}">` +
+    `<SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">` +
+    `<AssertionConsumerService index="0" Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="${escapeXml(samlAcsUrl(publicUrl, id))}"/>` +
+    `</SPSSODescriptor></EntityDescriptor>`
+  );
+}
+
+/** The plugin's settings for one SAML provider. Task 8 stores what this returns. */
+export function samlConfigOf(publicUrl: string, p: SamlProvider): SAMLConfig {
+  // Unset, so off: identity-provider-started sign-in, single logout, signed
+  // requests and encrypted assertions.
+  return {
+    issuer: samlEntityId(publicUrl, p.id),
+    entryPoint: p.ssoUrl,
+    cert: p.certificates,
+    idpMetadata: { entityID: p.entityId },
+    // Our metadata's WantAssertionsSigned decides; the plugin refuses a
+    // config that disagrees with it.
+    wantAssertionsSigned: true,
+    // Where a response with no usable RelayState ends, its error included.
+    callbackUrl: "/sign-in",
+    spMetadata: { metadata: spMetadataOf(publicUrl, p.id) },
+    mapping: { email: p.emailAttribute, name: p.nameAttribute },
+  };
 }
 
 const reject = (code: string) => ({ action: "reject" as const, code });
@@ -80,41 +172,80 @@ async function pendingInvitationFor(
 }
 
 const memberOf = (adapter: Adapter, userId: string) =>
-  adapter.findOne<{ id: string }>({
+  adapter.findOne<{ id: string; role: string }>({
     model: "member",
     where: [{ field: "userId", value: userId }],
   });
 
-export function buildSso(deps: SsoDeps): BetterAuthPlugin {
-  const byId = new Map<string, OidcProvider>(
-    deps.config.oidcProviders.map((p) => [p.id, p]),
+export function buildSso(deps: SsoDeps) {
+  const { oidcProviders, samlProviders, publicUrl } = deps.config;
+  const byId = new Map<string, JoinRule>(
+    [...oidcProviders, ...samlProviders].map((p) => [p.id, p]),
   );
+  // A deploy-time provider wins, as the plugin's own lookup does, so a stored
+  // row can never be the provider SCIM is paired with.
+  const ruleOf = async (adapter: Adapter, providerId: string) => {
+    const deployed = byId.get(providerId);
+    if (deployed !== undefined) return deployed;
+    const row = await adapter.findOne<StoredProviderRow>({
+      model: "ssoProvider",
+      where: [{ field: "providerId", value: providerId }],
+    });
+    return row === null ? undefined : storedRule(row);
+  };
 
   return sso({
-    providersLimit: 0,
-    defaultSSO: deps.config.oidcProviders.map((p) => ({
-      providerId: p.id,
-      domain: p.domains.join(","),
-      oidcConfig: {
-        issuer: p.issuer,
-        discoveryEndpoint: `${p.issuer}/.well-known/openid-configuration`,
-        clientId: p.clientId,
-        clientSecret: p.clientSecret,
-        pkce: true,
-        scopes: ["openid", "email", "profile"],
+    // A second layer behind the closed paths: only an owner may register.
+    providersLimit: async (user) => {
+      const { adapter } = await deps.auth().$context;
+      const member = await memberOf(adapter, user.id);
+      return member?.role.split(",").includes("owner") ? 20 : 0;
+    },
+    schema: {
+      ssoProvider: {
+        additionalFields: {
+          label: { type: "string", required: false },
+          joinRule: { type: "string", required: false },
+          defaultRole: { type: "string", required: false },
+        },
       },
-    })),
+    },
+    guardProviderMutation: () => {
+      if (ownerRoute.getStore() !== true) throw new Error("not an owner route");
+    },
+    defaultSSO: [
+      ...oidcProviders.map((p) => ({
+        providerId: p.id,
+        domain: p.domains.join(","),
+        oidcConfig: {
+          issuer: p.issuer,
+          discoveryEndpoint: `${p.issuer}/.well-known/openid-configuration`,
+          clientId: p.clientId,
+          clientSecret: p.clientSecret,
+          pkce: true,
+          scopes: ["openid", "email", "profile"],
+        },
+      })),
+      ...samlProviders.map((p) => ({
+        providerId: p.id,
+        domain: p.domains.join(","),
+        samlConfig: samlConfigOf(publicUrl, p),
+      })),
+    ],
+    // Single logout stays off: enableSingleLogout is never set.
+    // onDeprecated covers the redirect binding only; auth.ts checks POST.
+    saml: { requireTimestamps: true, algorithms: { onDeprecated: "reject" } },
     organizationProvisioning: { disabled: true },
     provisionUserOnEveryLogin: true,
 
     // Runs inside Better Auth's transaction: `database` is the only adapter
     // that may be used here, since PGlite has one connection.
     resolveUser: async (input, { database }) => {
-      const p = byId.get(input.providerId);
-      if (p === undefined || input.protocol !== "oidc") {
-        return reject("UNKNOWN_PROVIDER");
-      }
+      const p = await ruleOf(database, input.providerId);
+      if (p === undefined) return reject("UNKNOWN_PROVIDER");
       const email = input.providerUser.email.toLowerCase();
+      // A SAML provider falls back to the NameID, which may be no address.
+      if (!z.email().safeParse(email).success) return reject("EMAIL_MISSING");
       // The person: whoever this provider subject already signs in as, else
       // whoever holds the email.
       const account = await database.findOne<{ userId: string }>({
@@ -126,6 +257,7 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       });
       const user = await database.findOne<{
         id: string;
+        role?: string | null;
         banned?: boolean | null;
         banExpires?: Date | null;
       }>({
@@ -136,41 +268,92 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
             : [{ field: "id", value: account.userId }],
       });
       if (user !== null && isBanned(user)) return reject("ACCOUNT_DISABLED");
-
+      const member = user === null ? null : await memberOf(database, user.id);
       const inDomains = p.domains.some(
         (d) => d.toLowerCase() === domainOf(email),
       );
-      // The address may come from UserInfo, so the ID token's flag vouches
-      // only for the address the ID token itself names.
-      const idEmail = input.verifiedIdTokenClaims.email;
+      // SAML has no verified-email claim. For OpenID Connect the address may
+      // come from UserInfo, so the ID token's flag vouches only for the
+      // address the ID token itself names.
+      const claims =
+        input.protocol === "oidc" ? input.verifiedIdTokenClaims : {};
       const emailVerified =
-        verified(input.verifiedIdTokenClaims) &&
-        typeof idEmail === "string" &&
-        idEmail.toLowerCase() === email;
-      // An account this provider and subject did not make. Only a password
-      // account may be taken over, and only by a provider that owns the domain
-      // and vouches for the address: an account another provider made stays
-      // that provider's.
-      const link = user !== null && account === null;
-      if (
-        link &&
-        !(
-          p.trusted &&
-          inDomains &&
-          emailVerified &&
-          (await database.findOne({
+        verified(claims) &&
+        typeof claims.email === "string" &&
+        claims.email.toLowerCase() === email;
+
+      // With SCIM on, the paired provider admits only people the directory
+      // has sent, and an owner or administrator it has not.
+      if (p.id === deps.config.scim?.providerId) {
+        const row =
+          user === null
+            ? null
+            : await database.findOne<{ externalId: string | null }>({
+                model: "scimUser",
+                where: [
+                  { field: "userId", value: user.id },
+                  { field: "connectionId", value: SCIM_CONNECTION },
+                ],
+              });
+        if (row === null) {
+          if (user === null || !reservedForOwner(member?.role ?? "", user.role))
+            return reject("DIRECTORY_NOT_PROVISIONED");
+        } else {
+          // The plugin's lookup also serializes this sign-in against a
+          // concurrent deactivation.
+          const active =
+            row.externalId === null
+              ? null
+              : await acquireActiveSCIMUserLink(
+                  { connectionId: SCIM_CONNECTION, externalId: row.externalId },
+                  { database },
+                );
+          if (user === null || active?.userId !== user.id)
+            return reject("ACCOUNT_DISABLED");
+          if (account !== null) return { action: "continue" };
+          // Found by address. The directory vouches for them whatever accounts
+          // they hold, but never for an owner or administrator, nor over this
+          // provider's account under another NameID.
+          if (reservedForOwner(member?.role ?? "", user.role))
+            return reject("ACCOUNT_EXISTS");
+          const own = await database.findOne({
             model: "account",
             where: [
               { field: "userId", value: user.id },
-              { field: "providerId", value: "credential" },
+              { field: "providerId", value: p.id },
             ],
-          })) !== null
-        )
-      ) {
-        return reject("ACCOUNT_EXISTS");
+          });
+          if (own !== null) return reject("ACCOUNT_EXISTS");
+          // Trust covers the provider's domains only: elsewhere the provider
+          // must have verified the address it sends.
+          if (!inDomains && !emailVerified) return reject("DOMAIN_NOT_ALLOWED");
+          return { action: "link", userId: user.id, profile: "preserve" };
+        }
       }
 
-      const member = user === null ? null : await memberOf(database, user.id);
+      // A trusted SAML provider vouches for every address on its domains.
+      const vouched = input.protocol === "saml" || emailVerified;
+      // An account this provider and subject did not make. Only a password
+      // account, or a person with no account at all, may be taken over, and
+      // only by a trusted provider that owns the domain and vouches for the
+      // address: an account another provider made stays that provider's. An
+      // owner or administrator with no account, or a holder of the global
+      // admin role, is never matched by address.
+      const link = user !== null && account === null;
+      if (link) {
+        const accounts = await database.findMany<{ providerId: string }>({
+          model: "account",
+          where: [{ field: "userId", value: user.id }],
+        });
+        const claimable =
+          accounts.length === 0
+            ? !reservedForOwner(member?.role ?? "", user.role)
+            : accounts.some((a) => a.providerId === "credential");
+        if (!(p.trusted && inDomains && vouched && claimable)) {
+          return reject("ACCOUNT_EXISTS");
+        }
+      }
+
       if (member === null) {
         if (
           p.join === "invite" &&
@@ -178,8 +361,10 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
         ) {
           return reject("INVITATION_REQUIRED");
         }
-        // An invited address may be on any domain; an auto-join one may not.
-        if (p.join === "auto" && !inDomains)
+        // Claiming an invitation needs an address the provider owns or
+        // verified: trust alone would let it claim any invitation, admin
+        // included. An auto-join address must be on its domains.
+        if (p.join === "invite" ? !inDomains && !emailVerified : !inDomains)
           return reject("DOMAIN_NOT_ALLOWED");
         // Joining claims the address, so only a provider trusted with it, or
         // one that verified it, may.
@@ -193,10 +378,10 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
     // After the transaction, with a session already made. resolveUser has
     // refused everyone this cannot admit.
     provisionUser: async ({ user, provider }) => {
-      const p = byId.get(provider.providerId);
-      if (p === undefined) return;
       const auth = deps.auth();
       const { adapter } = await auth.$context;
+      const p = await ruleOf(adapter, provider.providerId);
+      if (p === undefined) return;
       if ((await memberOf(adapter, user.id)) !== null) return;
       const [org] = await adapter.findMany<{ id: string }>({
         model: "organization",

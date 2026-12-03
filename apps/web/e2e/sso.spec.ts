@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import { keycloakLogin, me } from "./flows";
 
 // The users and providers of keycloak/aios-realm.json and global-setup.ts.
 type KeycloakUser = "alice" | "bob" | "carol";
@@ -21,26 +22,6 @@ async function startSignIn(
   await page
     .getByRole("button", { name: `Sign in with ${provider}`, exact: true })
     .click();
-}
-
-async function keycloakLogin(page: Page, user: KeycloakUser) {
-  await page.locator("#username").fill(user);
-  await page.locator("#password").fill(`${user}-test-pass`);
-  await page.locator("#kc-login").click();
-}
-
-async function me(page: Page) {
-  const r = await page.request.get("/api/me");
-  return {
-    status: r.status(),
-    body: r.ok()
-      ? ((await r.json()) as {
-          user: { id: string; email: string };
-          orgRole: string;
-          teams: { id: string; name: string }[];
-        })
-      : null,
-  };
 }
 
 test.describe("single sign-on through Keycloak (needs E2E_OIDC_ISSUER)", () => {

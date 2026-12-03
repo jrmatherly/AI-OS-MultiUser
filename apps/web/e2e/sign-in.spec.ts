@@ -40,9 +40,9 @@ test("the sign-in page shows the password form and one button per provider", asy
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Sign in with / })).toHaveText(
-    options.providers.map((p) => `Sign in with ${p.label}`),
-  );
+  await expect(
+    page.getByRole("listitem").getByRole("button", { name: /^Sign in with / }),
+  ).toHaveText(options.providers.map((p) => `Sign in with ${p.label}`));
 });
 
 test('a wrong password shows "Email or password is incorrect" and stays on the page', async ({

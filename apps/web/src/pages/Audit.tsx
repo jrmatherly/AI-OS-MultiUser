@@ -30,6 +30,16 @@ const LABELS: Record<string, string> = {
   "connector.connected": "Connected an app",
   "connector.disconnected": "Disconnected an app",
   "desktop.approved": "Signed in the desktop app",
+  "directory.added": "Added by the directory",
+  "directory.linked": "Linked to the directory",
+  "directory.removed": "Removed by the directory",
+  "directory.refused": "The directory was refused",
+  "directory.released": "Released an address",
+  "passkey.added": "Added a passkey",
+  "passkey.removed": "Removed a passkey",
+  "provider.added": "Added an identity provider",
+  "provider.changed": "Changed an identity provider",
+  "provider.removed": "Removed an identity provider",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */
@@ -46,6 +56,13 @@ const FIELDS: [string, string][] = [
   ["rejected", "rejected"],
   ["count", "files"],
   ["client", "app"],
+  ["by", "by"],
+  ["connections", "apps"],
+  ["reason", "why"],
+  ["passkeys", "passkeys"],
+  ["fields", "changed"],
+  ["fingerprints", "certificates"],
+  ["accounts", "people"],
 ];
 
 /** Names by id, built once per load of the directory rather than per line. */
@@ -80,6 +97,9 @@ export function auditLine(r: AuditRow, names: Names): string {
     for (const [key, label] of FIELDS) {
       const v = r.data[key];
       if (typeof v !== "string" && typeof v !== "number") continue;
+      // A directory row has no actor, so `by` names it. A disconnect's `by`
+      // is its cause, which its line has never shown.
+      if (key === "by" && !r.type.startsWith("directory.")) continue;
       const shown =
         key === "teamId" ? (names.teams.get(String(v)) ?? "unknown team") : v;
       // A disconnect's count is of connections, not files.

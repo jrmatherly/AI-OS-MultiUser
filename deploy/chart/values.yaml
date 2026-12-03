@@ -23,11 +23,15 @@ secrets:
   bootstrap: ""
   # Key auth_oidc_providers.
   oidc: ""
+  # Key auth_saml_providers.
+  saml: ""
+  # Key auth_scim_tokens. Set env.AUTH_SCIM_PROVIDER with it.
+  scim: ""
   # Key smtp_url. Set env.SMTP_FROM with it.
   smtp: ""
 
 # Plain settings: AUTH_PASSWORD_LOGIN, AUTH_DESKTOP_SIGN_IN, AUTH_OAUTH_CLIENT_HOSTS,
-# AUTH_OAUTH_CLIENTS, PERSONAL_IDLE_SECONDS, SMTP_FROM.
+# AUTH_OAUTH_CLIENTS, AUTH_SCIM_PROVIDER, AUTH_PASSKEYS, PERSONAL_IDLE_SECONDS, SMTP_FROM.
 env: {}
 
 ingress:

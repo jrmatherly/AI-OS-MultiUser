@@ -664,6 +664,177 @@ Not run for the plan: stored providers through the register, update and delete c
 | The owner's four decisions, D1 to D4, and what writing them in left for him | the plan, "Decided by the owner (2026-12-02)" and "For the owner"; the spec's "Owner decisions" table | Decided by the owner |
 | What the decisions rest on in `@better-auth/scim` and `@better-auth/passkey` 1.7.29 | the plan, "Checked for this plan", the row "Read for the owner's decisions" | Read in the unpacked packages. None run. The plan's Tasks 4 and 5 hold the spikes |
 
+### Identity plan, Task 1 (2026-12-02)
+
+Each ran through this repository's `createAuth`, on PGlite and PostgreSQL (`aios-test-pg`), with answers signed by `samlify` 2.15.1 in `apps/server/src/testing/mock-saml.ts`.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The spike: an app's authorize request does not survive a SAML sign-in. With `oauth_query` in the `/sign-in/sso` body, the ACS answers with a redirect to the `callbackURL` (`/`), not to `/consent?`. The plan's second outcome was applied: the sign-in page passes `callbackURL: "/sign-in?" + <query>` for a provider sign-in, and on arriving signed in with a signed query posts `/api/auth/oauth2/continue` with `{ postLogin: true, oauth_query }`, which answers 200 with a `url` to `/consent?` | `saml.test.ts`: `an app's authorize request continues after a SAML sign-in`, first in the plan's form (failed: location `/`), then in the applied form (passes) | Ran it. The page's half (`SignIn.tsx`) is not run in a browser |
+| `algorithms: { onDeprecated: "reject" }` does not refuse a SHA-1 signature. An answer whose `SignatureMethod` is `rsa-sha1` and `DigestMethod` is `sha1` signs in. The plugin's `validateSAMLAlgorithms` checks only `response.sigAlg`, and `samlify`'s POST flow sets it to `null`; `verifySAMLAssertionSignature` passes no algorithm allow-list | `saml.test.ts`: `a SHA-1 signature is refused`, which fails; the algorithms printed from the signed XML; read in `@better-auth/sso` 1.7.29 `dist/index.mjs` (`validateSignatureAlgorithm`, `processSAMLResponse`) and `samlify` 2.15.1 `build/src/flow.js` | Ran it. Resolved by the controller's ruling: our own check, below |
+| Our AuthnRequest's `NameIDPolicy` and our metadata's `NameIDFormat` are `urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress`, because `samlConfigOf` sets no `identifierFormat` | a one-off test that printed both | Ran it. Resolved by the controller's ruling, below |
+| The spike again, with the ACS post sent as a browser's navigation (`sec-fetch-mode: navigate`, `accept: text/html`): still no continuation, the ACS answers with the `callbackURL`. An OpenID Connect sign-in sent the same way continues to `/consent?` on its own, with `callbackURL` `/` and with `/sign-in?<query>` alike; without those two headers it answers with the `callbackURL` | one-off runs, then `sso.test.ts`: `an app's authorize request continues after an OpenID Connect sign-in` | Ran it |
+| Fix for SHA-1: a before-hook on `/sso/saml2/sp/acs` parses the posted answer with `@xmldom/xmldom` 0.9.12 (the plugin's copy) and refuses unless every `SignatureMethod` and `DigestMethod` in the XML-signature namespace is SHA-256 or stronger, with at least one `SignatureMethod`. A SHA-1 answer, one respelled with `&#x73;ha1` (whose signature still verifies) and one that is not XML end at `/sign-in?error=saml_error` with no session. With the hook removed, the three are accepted or refused otherwise | `saml.test.ts`, `saml-algorithms.test.ts`; Step 4 of the fix | Ran it |
+| Fix for the NameID format: with `samlConfig.spMetadata.metadata` set to metadata of our own that lists no `NameIDFormat`, samlify's sign-in request carries `<samlp:NameIDPolicy AllowCreate="true"/>` with no `Format`: samlify drops an attribute whose value is undefined (`build/src/libsaml.js:449-455`), and takes the SP's format from its metadata (`build/src/entity.js:74`, `metadata-sp.js:127-131` adds `emailAddress` only to metadata it generates). The plugin uses given metadata as is (`createSP`, `dist/index.mjs:1671-1680`). With custom metadata the plugin takes the signed-assertion policy from its `WantAssertionsSigned`, so the config's `wantAssertionsSigned` alone no longer decides it | `saml.test.ts`: `our sign-in request asks for no NameID format`; Step 4 of the fix | Ran it. What a real provider then sends is not run |
+| With the sign-in page's `errorCallbackURL: "/sign-in"`, every refusal the tests make already lands on `/sign-in?error=`, `saml_error` included. A sign-in started with no `errorCallbackURL` sends a bad signature to `<PUBLIC_URL>/api/auth/error?error=saml_error` and a rule's refusal to `<PUBLIC_URL>/api/auth/error?error=<CODE>`; the after-hook's ACS branch moves both to `/sign-in` | a one-off test, then `saml.test.ts`: `a refusal of a sign-in started without an error page ends at the sign-in page` | Ran it |
+| When Task 1 was built, a response started in another browser was accepted: the plugin's ACS checks no cookie, and the tests posted with none. The final review's fix wave closed this with the server's own start cookie (commit b2b8f0f; `saml.test.ts`). The after-hook can replace the ACS's location. `samlify` refuses a forged second assertion (`a forged assertion beside the signed one is refused`) | `saml.test.ts` | Ran it. The plan's three "Not verified" expectations hold |
+| Every SAML sign-in prints `Construct identity  provider - missing endpoint of SingleLogoutService` to standard error, from `samlify`'s `IdentityProvider` when the plugin builds one with no logout service | seen in test runs; read in `samlify` 2.15.1 `build/src/metadata-idp.js:136` | Ran it |
+
+### Identity plan, Task 2 (2026-12-02)
+
+Run locally against Keycloak 26.8.2 (`quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e...`, CI's pinned image) on OrbStack, with `apps/web/e2e/keycloak/aios-realm.json` imported, through `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. CI run 47003546534 (PR 31, commit 3a7b0f0) passed the same `saml.spec.ts` tests.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The SAML client imported as written, first try. Its attributes: `saml.assertion.signature` `true`, `saml.server.signature` `false`, `saml.client.signature` `false`, `saml.signature.algorithm` `RSA_SHA256`, `saml_name_id_format` `persistent`, `saml_force_name_id_format` `true`, `saml.force.post.binding` `true`, `saml_assertion_consumer_url_post` the ACS. Mappers: two `saml-user-property-mapper` with `user.attribute`, `attribute.name`, `attribute.nameformat` `Basic`, `friendly.name`. The names were read in Keycloak 26.8.2's source before the run (`SamlConfigAttributes.java`, `SamlProtocol.java`, `SamlClient.java`, `SamlProtocolFactory.java`, `AttributeStatementHelper.java`, `ProtocolMapperUtils.java`) | the five tests in `apps/web/e2e/saml.spec.ts` pass with no change to the realm | Ran it locally |
+| The NameID Keycloak sent is `Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"`, value `G-<uuid>`, for a request that names no format | a one-off spec that saved the `SAMLResponse` posted to our ACS | Ran it locally |
+| Keycloak signs the assertion itself: one `dsig:Signature`, inside `saml:Assertion`, the `samlp:Response` unsigned, `rsa-sha256` with an `xmlenc#sha256` digest and exclusive canonicalization. It passes `wantAssertionsSigned` and our SHA-256 check | the same capture; the sign-in test passes | Ran it locally |
+| `keycloakSaml` reads the real descriptor: entity ID `http://127.0.0.1:8180/realms/aios`, redirect address `<issuer>/protocol/saml`, a certificate `node:crypto` reads (`CN=aios`) | a one-off Vitest run against the running Keycloak | Ran it locally |
+| With another valid certificate for `kc-saml` (`openssl req -x509 ... -subj /CN=other -days 2`), `a person signs in at Keycloak's SAML form and joins as a member` fails: the browser ends at `/sign-in?error=saml_error&error_description=Invalid+SAML+response`, and the page's alert reads the `saml_error` sentence | the break, run locally against Keycloak 26.8.2 and not pushed; then put back | Ran it locally |
+| Keycloak has no SAML mapper for the full name (the `mappers` folder of 26.8.2), so `displayName` carries the first name | read in source; the captured response has `displayName` `Erin` | Ran it locally |
+
+### Identity plan, Task 3 (2026-12-02)
+
+Each ran through this repository's `createAuth` and `createApp`, on PGlite and PostgreSQL (`aios-test-pg`), with `@better-auth/scim` 1.7.29.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The plan's stop condition did not occur: a `POST /api/auth/scim/v2/Users` with a bearer token, no `Origin` and no cookie passes the session gate (which calls `getSession` with every header) and the origin check, and answers 201 | `scim.test.ts`: `a create through the app makes a user` | Ran it |
+| An instance built from `createAuth(...).options` with plugin `scim` filtered out, as `provider.test.ts` builds phase 1's, throws `OAuth Provider extensions register client discovery id "cimd" more than once`: `cimd` registers itself with the OAuth provider when the first instance is built. Leaving `cimd` out too works; it declares no table (read in `@better-auth/cimd` 1.7.29, `dist`: no `schema`) | the upgrade test, first as the plan wrote it (failed), then with `cimd` also left out (passes) | Ran it |
+| A full instance (SCIM included) on a database without the SCIM tables refuses to create a user: `BetterAuthError: Database schema mismatch` | the upgrade test, in an intermediate form that created the user through the full instance | Ran it. The server migrates before it builds its instance, so a start is not affected (inferred) |
+| With the rate rule removed both 150-request tests fail; written `/scim/v2/*` only the per-person read fails; with the 404 branch removed `/ServiceProviderConfig` answers 200 with SCIM off | Step 3 of the task | Ran it |
+
+### Identity plan, Task 4 (2026-12-02)
+
+On PGlite and PostgreSQL (`aios-test-pg`), with `@better-auth/scim` 1.7.29. The spike ran first on a bare Better Auth 1.7.29 (organization, admin and SCIM plugins, its own `identity` callbacks) and then through this repository's `createAuth` and `createApp`. Neither spike was committed.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The spike passed. After a create, the plugin hands `reconcileUser` the new record's `profileSourceId`; clearing it with `database.update` on `scimSubject` commits with the create. A PATCH that replaces `emails` and `displayName` then answers 200, leaves `user.email` and `user.name`, and the record shows the new values | both spikes, step 2 | Ran it |
+| After the clear, a deactivation answers 200 and the plugin deletes the person's sessions; the same deactivation again answers 200 and calls `reconcileUser` not at all; a reactivation answers 200; a DELETE answers 204 and calls `reconcileUser` with `active` false and no sources, and its tombstone holds `profile` `preserve`; a new push of the same `externalId` answers 201 and finds the same user, whose address stays the old one | both spikes, steps 3 to 6 | Ran it |
+| `@aios/core` resolves from `dist`, so a new audit type needs `pnpm --filter @aios/core build` before the server's tests see it: unbuilt, the create answered 500 when the audit sink refused `directory.added` | the createAuth spike's first run | Ran it |
+| The paired sign-in's owner-and-administrator guard is shadowed by the other-NameID guard for anyone who has signed in there: removing it left the brief's tests green. A person the directory created and an owner raised to administrator before their first sign-in has no such account, and the test now covers them | Step 3 of the task | Ran it |
+| Removing `acquireActiveSCIMUserLink`'s check, not the call, survives every test the brief lists, because none signs in a deactivated person. `a person whose directory record is inactive is refused at the paired provider` was added for it | Step 3 of the task | Ran it |
+| Review fix: the paired provider's address link is kept to its domains unless the provider verified the address. A pushed `@elsewhere.test` person ends at `DOMAIN_NOT_ALLOWED` at the paired SAML provider; with the guard removed they get a session | `scim.test.ts`: `a pushed person outside the paired provider's domains cannot sign in there`, and its removal | Ran it |
+| With its record still in place, a second push for a directory-banned address is refused by the plugin on its own (`This connection already provisions the resolved Better Auth User`), so our `DIRECTORY_BAN` refusal is what answers only after the record is deleted. With our check removed, that push answers 201 | `scim.test.ts`: `an address the directory deactivated is not taken by another directory id`, and its removal. Task 5 replaced that test with `deprovision.test.ts`'s `a reused address with another directory id is refused until it is released` | Ran it |
+| With the "Managed by the directory" marker removed from the Members list, `directory.spec.ts`'s `a pushed person is marked as managed by the directory` fails (received `gina@saml.example.com, Member`), against the local Keycloak on PGlite | a local break, not committed | Ran it locally, not in CI |
+| With SCIM paired with `kc-saml`, the five SAML browser tests pass once `dora` and `erin` are pushed in a `beforeAll`; `hugo`, never pushed, ends at `/sign-in` with the `DIRECTORY_NOT_PROVISIONED` sentence; a pushed `gina` shows "Managed by the directory" on Members | `apps/web/e2e/saml.spec.ts` and `directory.spec.ts`, against Keycloak 26.8.2 (CI's pinned image) with the realm recreated from the committed file, on PGlite and PostgreSQL. CI run 47014324577 (PR 31, commit b194609) passed them on both engines | Ran it locally |
+
+### Identity plan, Task 5 (2026-12-02)
+
+On PGlite and PostgreSQL (`aios-test-pg`), through this repository's `createAuth` and `createApp`, with `@better-auth/scim` 1.7.29.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Spike 1 passed. A deactivation's ban, grant deletes, team, invitation, account and member writes, made with the plugin's `database` inside `identity.reconcileUser`, commit with the plugin's own session delete. With `keyBus.dropUser` made to throw at the end of the callback, the PATCH answers 500 and nothing is written on either engine: not banned, still in the team, cookie, refresh token and password still work, `scimUser.active` still true | `deprovision.test.ts`: `one request ends everything`, `a deactivation that fails changes nothing` | Ran it |
+| Spike 2 passed. `releaseAddress` sends `DELETE /Users/<id>` through `scimHandler` with the first token: it answers 204, the plugin deletes its `scimUser` row, the person stays banned, and the directory can push the same `userName` again | `deprovision.test.ts`: `releasing an address deletes the directory's record of it` | Ran it |
+| A refresh token is refused with `invalid_grant` after a deactivation even with `deleteGrants` removed, because the token endpoint checks the person's standing first. The removal is caught by the audit row's `connections` and by the parity test's live refresh tokens | Step 3 of the task | Ran it |
+| After a deactivation and a reactivation, the old session cookie answered 200 at `/api/me` for up to the cookie cache's 60 seconds, and approved an app's connection and the desktop app: the member row existed again, so nothing read the session from the database. Review fix: `memberGate` reads the session fresh when the member row is newer than the session, and the consent and desktop approval hook checks the session row on every approval. With either check removed the test fails (`expected 200 to be 401`) | `deprovision.test.ts`: `reactivation brings the person back with the default role, no teams and no credentials` | Ran it |
+| Better Auth 1.7.29 stores a reset link as a `verification` row with `identifier` `reset-password:<token>` and `value` the user id (`dist/api/routes/password.mjs:75-79`), and a reset creates a password for a person with none. `endAccess` deletes those rows; with the delete removed, a link mailed before a deactivation sets a password after a reactivation | `deprovision.test.ts`: `a reset link mailed before a deactivation does not work after a reactivation`, and its removal | Ran it |
+| A retry of the plugin's identity transaction cannot run `reconcileUser` twice in a request that then succeeds. PATCH, PUT and DELETE retry only on a revision conflict, and every conflict is thrown before `identity.reconcileUser` (`@better-auth/scim` 1.7.29, `dist/index.mjs:4158-4181` the loop, `:7301` and `:7417` the revision, `:4366` the profile clear inside the plugin's reconcile, before our callback at `:4381`). A link create also retries once on any error when a concurrent request made the subject (`:4170-4178`); after our callback only `fenceActiveSCIMConnection` can throw (`:7091`), and it throws again on the retry, so the request fails and writes no event | read | Read, not run |
+| An editor's `POST /api/admin/users/<id>/release-address` answers 404, as `requireAdmin` answers anyone but an owner or administrator | `deprovision.test.ts`: `a reused address with another directory id is refused until it is released` | Ran it |
+| With the organization row lock removed, two owners deactivated at once both answer 200 on PostgreSQL (3 runs of 3). With it, one answers 200 and one 400 (5 runs of 5). The test is a timing witness: without the lock it fails only when the two transactions overlap, so a run where they happen to go one after the other passes without it | `deprovision.test.ts`: `two owners deactivated at once leave one owner` | Ran it |
+| A person pushed with no `displayName` is named after their `userName`, which is usually their address, and a release leaves the name as it is | `directory.spec.ts`: `an administrator releases a deactivated person's address`, first written to look for the address in the whole row (failed) | Ran it locally, not in CI |
+| With "Release the address" hidden, `directory.spec.ts`'s `an administrator releases a deactivated person's address` fails waiting for the button, against the local Keycloak on PGlite | a local break, not committed | Ran it locally, not in CI |
+| The whole browser suite passes against Keycloak 26.8.2 (CI's pinned image), on PGlite and with `E2E_ENGINE=postgres`: 114 tests each. CI run id: 47014324577 (PR 31, commit b194609, 114 passed on each engine) | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios` | Ran it locally |
+
+### Identity plan, Task 6 (2026-12-02)
+
+On PGlite and PostgreSQL (`aios-test-pg`), through this repository's `createAuth` and `createApp`, with `@better-auth/passkey` 1.7.29 and a software authenticator ported from `p4-passkey.mjs`.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The spike passed, the first of the brief's two outcomes. `oauth_query` in the body of `/passkey/verify-authentication` is kept: the plugin's body schema strips it after the OAuth provider's before-hook has stored the authorize request, and the answer carries a `url` to `/consent?`. Consenting with the new session gives a code that exchanges for a token. The web UI sends `oauth_query` with the passkey sign-in, as it does with `/sign-in/email`, and needs no `/oauth2/continue` call | `passkeys.test.ts`: `a passkey sign-in continues an app's authorize request` | Ran it |
+| With the plugin in `createAuth`'s plugin list, `tsc` cannot declare `createAuth`'s type: three endpoint types name `@simplewebauthn/server`, which `apps/server` does not depend on (TS2883). The plugin is registered with its `endpoints` typed as empty; the endpoints still run, and nothing here calls them through `auth.api` | `pnpm turbo run typecheck` before and after | Ran it |
+| A SCIM push names a person with no `displayName` after their primary email, and the plugin lowercases every email and a `userName` it falls back to, so a mixed-case `userName` alone never gives a name that differs from the address only in case. A `name.formatted` does | `deprovision.test.ts`: `a release renames an account named by its address, in any case`, first written with a mixed-case `userName` (its name came back lowercased); read in `@better-auth/scim` 1.7.29, `dist/index.mjs:5840-5870` | Ran it |
+| Each Step 3 removal fails its test: `userVerification: "required"`, `origin`, `freshAge`, the three `removePasskeys` calls, the `disabledPaths` line, the `passkey` delete in `endAccess`, the `targetOf` call and the self check in `adminRemovePasskeys`, the `passkeysRemoved` write | Step 3 of the task | Ran it |
+
+### Identity plan, Task 7 (2026-12-02)
+
+In Chromium through Playwright 1.65.1, against the built server with `AUTH_PASSKEYS=true`, with `@simplewebauthn/browser` 13.3.0.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Chromium's virtual authenticator takes the option names as written from memory: `WebAuthn.enable`, then `WebAuthn.addVirtualAuthenticator` with `protocol: "ctap2"`, `transport: "internal"`, `hasResidentKey: true`, `hasUserVerification: true`, `isUserVerified: true`, `automaticPresenceSimulation: true`. It registers under `userVerification` and `residentKey` `required`, and signs in with no `allowCredentials`, so the credential is discoverable | `apps/web/e2e/passkey.spec.ts`, five tests, first run. Run locally on 2026-12-02; CI run id: 47030284250 | Ran it |
+| With `PublicKeyCredential` removed from the page, as a stand-in for the desktop window, `/passkeys` shows "Not found" and the removal notice has no link. Removing the page's guard fails `a window that cannot use passkeys offers no passkey page, link or button` at the "Not found" heading; removing the notice's guard fails it at the link count | `apps/web/e2e/passkey.spec.ts`, and two local breaks, not committed | Ran it locally, not in CI |
+| With `signInWithPasskey` made to skip `/passkey/verify-authentication`, `a person adds a passkey, signs out and signs in with it` fails: the page ends on `/sign-in`, not `/` | a local break, not committed | Ran it locally, not in CI |
+| The whole browser suite passes against Keycloak 26.8.2, on PGlite and with `E2E_ENGINE=postgres`: 119 tests each | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. Run locally on 2026-12-02. CI run 47030284250, on commit `680251e`, passed the suite as it stood after Task 9: 125 tests on each engine | Ran it locally |
+
+### Identity plan, Task 8 (2026-12-02)
+
+The spike ran twice: on a bare Better Auth 1.7.29 on PGlite (the organization plugin and `@better-auth/sso` with the three extra columns, a guard and a limit of 20), and through this repository's `createAuth` on PGlite and PostgreSQL (`aios-test-pg`). Both gave the same answers. The script was a scratch test, not committed.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| `label`, `joinRule` and `defaultRole`, declared in `schema.ssoProvider.additionalFields`, go in through `registerSSOProvider`'s body and come back on the row. With a top-level `issuer` and none in `samlConfig`, the row's `issuer` and its `samlConfig.issuer` are both the one sent. So no `adapter.update` follows the register | the spike; `providers.test.ts`: `an owner adds a SAML provider and people sign in through it` | Ran it |
+| An `AsyncLocalStorage` store set around `updateSSOProvider` and `deleteSSOProvider` reaches `guardProviderMutation`. A throw there answers 409 `SSO_PROVIDER_MUTATION_REJECTED` and leaves the row as it was (an update's new label is not written; a delete keeps the row). So the guard is added | the spike; `providers.test.ts`: `an administrator cannot register through the plugin even server-side` covers the limit, `the plugin refuses a change or removal made outside the owner's routes` the guard | Ran it |
+| With one `account` row linked, an update that replaces only the certificate answers 200 and stores the new one. A changed entity ID answers 409 "Cannot change SSO provider identity fields while linked accounts exist". So does a changed sign-in URL: the plugin counts the identity provider's sign-in service as part of its identity. A changed attribute mapping answers 200 | the spike; `providers.test.ts`: `the certificate can be replaced while people are linked`, `the entity ID cannot change while people are linked` | Ran it |
+
+### Identity plan, Task 9 (2026-12-02)
+
+In Chromium through Playwright, against Keycloak 26.8.2 (CI's pinned image) run locally, with the realm's second SAML client `kc-ui` and its user `finn`.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| An owner adds Keycloak as a SAML provider on the Identity page, a new person on its domain signs in through it and joins as a member, the sign-in URL cannot change while he is linked, a change of the label alone keeps his sign-in working, and the owner removes the provider | `apps/web/e2e/identity.spec.ts`, five tests. Run locally on 2026-12-02, and again on 2026-12-02 after the Remove sentence changed (5 passed, PGlite); CI run id: 47030284250 | Ran it |
+| With the page made to leave `trusted` out of the request, `an owner adds Keycloak as a SAML provider and a person signs in through it` fails at the save, with the refusal for `trusted` | a local break, not committed | Ran it locally, not in CI |
+| The view of a stored provider did not hold its certificate text or attribute names, so the Change form started those fields empty. Review fix: the owner's routes return them, and the form starts from them | `providers.test.ts`: `an owner adds a SAML provider and people sign in through it`; `identity.spec.ts`: the second test | Ran it |
+| A sign-in through a provider and that provider's removal wait for each other, because the plugin's sign-in is one transaction that opens by locking the provider row | read in `@better-auth/sso` 1.7.29, `dist/index.mjs:2036-2049`, `:2091-2104`, `:3003`. On PGlite, a one-off `node -e` script in `packages/core` held the row lock in a transaction and saw a second `UPDATE` of the row wait for it. The script is not in the repository | Read. Measured on PGlite. Not run on PostgreSQL |
+| The whole browser suite passes against Keycloak 26.8.2, on PGlite and with `E2E_ENGINE=postgres`: 125 tests each. On PGlite one run of two had 124 passed and 1 failed (`connector.spec.ts`: `a note the connector writes shows the app in its revisions`), and the error was not kept | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`, from the build's Task 9 report. CI run 47030284250 passed 125 on each engine (read in its log) | Ran it locally |
+
+### Identity plan: results (2026-12-02)
+
+The plan was built as one pull request, number 31, on branch `phase-4-identity`. The sections "Identity plan, Task 1" to "Task 9" above hold each finding. This section gathers the spikes and the runs.
+
+The spikes, each with its outcome:
+
+| Task | Spike | Outcome | Status |
+|---|---|---|---|
+| 1 | Does an app's authorize request continue through a SAML sign-in? | No. The sign-in page continues it | Ran it, both engines |
+| 1 | Can an after-hook replace the location of a refused SAML answer? | Yes | Ran it, both engines |
+| 1 | Does the plugin refuse SHA-1? | No, for an answer sent by POST. A hook of ours refuses it | Ran it, both engines |
+| 1 | Is an answer started in another browser accepted? | Yes: the ACS checks no cookie. Fixed in the final review's fix wave: a cookie of ours binds the answer to the starting browser | Read in the plugin (`dist/index.mjs:2664`). Now refused, `saml.test.ts`, both engines; see "Identity plan: the final review's fix wave" |
+| 2 | Keycloak as a SAML provider: its client attributes, NameID and signature | The realm imported as written. Persistent NameID, the assertion signed with RSA-SHA256 | Ran it locally. CI runs 47003546534, 47014324577 and 47030284250 passed `saml.spec.ts` |
+| 3 | Does a SCIM request with a bearer token pass the session gate through `app.ts`? | Yes | Ran it, both engines |
+| 4 | Does clearing the plugin's profile claim keep it from writing an email or a name? | Yes, and nothing after it breaks | Ran it, both engines |
+| 5 | Do the deactivation's writes commit and roll back with the plugin's transaction? | Yes | Ran it, both engines |
+| 5 | Does the server's own DELETE through `scimHandler` release an address? | Yes | Ran it, both engines |
+| 5 | Does the organization-row lock make a second deactivation wait? | Yes on PostgreSQL: 5 runs of 5 with the lock, and 3 of 3 failed without it | Ran it, PostgreSQL only. The test is a timing witness |
+| 6 | Does an app's authorize request continue through a passkey sign-in? | Yes | Ran it, both engines |
+| 7 | Chromium's virtual authenticator options, written from memory | They work as written | Ran it locally. CI run 47030284250 |
+| 8 | Stored providers: the extra columns, the mutation guard, a certificate change while linked | All three as the plan hoped. The sign-in URL is locked while linked, as the entity ID is | Ran it, both engines |
+
+The runs on pull request 31. Each was read with `gh pr checks 31` or `gh run view <id>`.
+
+| Commit | Tasks | `CI` (`check`, `browser`) | `Desktop` | `kubernetes` |
+|---|---|---|---|---|
+| `3a7b0f0` | 1 to 3 | 47003546534, passed | 47003546497, passed | 47003546572, passed |
+| `b194609` | 4 and 5 | 47014324577, passed | 47014324746, passed | 47014324573, passed |
+| `680251e` | 6 to 9 | 47030284250, passed | 47030284216, passed | 47030284255, passed (`cloudnative-pg` skipped) |
+
+The record holds no failing CI run for a break. Keycloak ran locally by the owner's word, so each break of a browser test was run locally and put back without a commit: another certificate for Keycloak (Task 2), the "Managed by the directory" marker (Task 4), "Release the address" (Task 5), the passkey sign-in call and the two passkey guards (Task 7), and a request without `trusted` (Task 9).
+
+Seen and not explained:
+
+- Three browser tests each failed once in a local run and passed on the next. `notes.spec.ts`: `an editor creates, edits and finds an org note`, on PostgreSQL, at Task 4. `personal.spec.ts`: `a note opened from the list after a restart asks for the passphrase, then shows the note`, on PGlite, at Task 7. `connector.spec.ts`: `a note the connector writes shows the app in its revisions`, on PGlite, at Task 9. From the build's reports. The cause is not found. None failed in the three CI runs.
+- `vite build` printed 520.47 kB for the web bundle and its warning for a chunk over 500 kB (run locally on 2026-12-02). Task 7's report had 510 kB.
+
+Not run: see `deploy/IDENTITY.md`, "What was run, and what was not", and the spec's "Open and unverified".
+
+### Identity plan: the final review's fix wave (2026-12-02)
+
+Two final reviews read the whole branch. This wave fixed their confirmed findings; the plan's "Revision after building", "Fixed after the final review", says where each lives. Each fix was removed once and its test seen to fail, then put back.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| S1: a reset by mail made a password for a person with none. Now no token is made and no mail sent, and the answer matches an unknown address's | `deprovision.test.ts`: `a person with no password gets no reset link, pushed or returned`. Without the check it failed (`expected 1 to be +0`, a token row). Median answer times over 25 requests, unknown, no password, with password: 2.30, 2.65, 2.75 ms on PGlite and 9.90, 9.80, 13.68 ms on PostgreSQL, from a throwaway test not committed | Ran it, both engines |
+| S2: the setup owner could not return after a deactivation, and the general link read the member role only | `deprovision.test.ts`: `the setup owner, deactivated and reactivated, signs in through the paired provider as a member` (without the fix: `/sign-in?error=ACCOUNT_EXISTS`); `saml.test.ts`: `a holder of the global admin role with no account is not linked by address` (without it: a session made) | Ran it, both engines |
+| S3: an answer was not bound to the browser that asked | `saml.test.ts`: four tests; without the check the cross-browser one made a session. The whole browser suite against Keycloak 26.8.2, 125 passed on PGlite and 125 on PostgreSQL, so Chromium sends the `Secure`, `SameSite=None` cookie on Keycloak's cross-site post to `http://localhost` | Ran it, both engines. Browser suite run locally; CI run id: pending |
+| S4: a push of a released account's old directory id revived it | `deprovision.test.ts`: `after a release, a push of the old directory id makes a new person`. Without the delete the push linked the old account and no person held the address | Ran it, both engines |
+| S5: removing a provider could strand an owner or administrator | `providers.test.ts`: `a provider that is an owner's only way in is not removed` (without the check: `200`, not `409`); `identity.test.ts` for the page's sentence | Ran it, both engines |
+| A bare base64 certificate is refused at start | `new X509Certificate(<bare base64>)` in Node 24.23.0: `ERR_OSSL_PEM_NO_START_LINE` | Ran it once |
+| SAML providers on Compose reach both `migrate` and `app` by the three secret-file steps | A copy of `deploy/compose.yaml` with `AUTH_SAML_PROVIDERS_FILE` added to both, rendered with `docker compose config`. The stack was not started | Ran it, render only |
+
 ## Database
 
 | Finding | Status |

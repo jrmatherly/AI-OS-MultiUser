@@ -20,6 +20,7 @@ const config = (dir: string): Config => ({
   authSecrets: "1:test-only-secret-not-for-deployment-0123456789",
   passwordLogin: true,
   oidcProviders: [],
+  samlProviders: [],
   personalKeyPepper: Buffer.alloc(32),
   personalIdleSeconds: 900,
   clientIpHeader: "x-real-ip",
@@ -27,6 +28,7 @@ const config = (dir: string): Config => ({
   oauthClientHosts: [],
   oauthClients: [],
   desktopSignIn: true,
+  passkeys: false,
   connectTimeoutMs: 10_000,
 });
 

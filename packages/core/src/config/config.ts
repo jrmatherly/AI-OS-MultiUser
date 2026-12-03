@@ -6,7 +6,12 @@ import {
   parseClients,
 } from "./clients.js";
 import { ConfigError, isSecureUrl, readEnv } from "./env.js";
-import { type OidcProvider, parseProviders } from "./providers.js";
+import {
+  type OidcProvider,
+  parseProviders,
+  parseSamlProviders,
+  type SamlProvider,
+} from "./providers.js";
 
 export type Config = {
   publicUrl: string;
@@ -18,6 +23,7 @@ export type Config = {
   authSecrets: string;
   passwordLogin: boolean;
   oidcProviders: OidcProvider[];
+  samlProviders: SamlProvider[];
   smtp?: { url: string; from: string };
   bootstrap?: { email: string; password: string };
   personalKeyPepper: Buffer;
@@ -31,6 +37,10 @@ export type Config = {
   oauthClients: OAuthClientConfig[];
   /** The desktop app may sign in through the approval page. */
   desktopSignIn: boolean;
+  /** People may sign in with a passkey. */
+  passkeys: boolean;
+  /** The directory's tokens and the provider its people sign in through. */
+  scim?: { tokens: string[]; providerId: string };
   /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
   connectTimeoutMs?: number;
 };
@@ -50,6 +60,7 @@ const migrationSchema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   AUTH_OIDC_PROVIDERS: z.string().optional(),
+  AUTH_SAML_PROVIDERS: z.string().optional(),
   AUTH_DESKTOP_SIGN_IN: z
     .enum(["true", "false"])
     .default("true")
@@ -69,6 +80,22 @@ const migrationSchema = z.object({
     .refine((list) => list.every(isAddressOrRange)),
   AUTH_OAUTH_CLIENT_HOSTS: z.string().optional(),
   AUTH_OAUTH_CLIENTS: z.string().optional(),
+  AUTH_SCIM_TOKENS: z
+    .string()
+    .transform((v) => v.split(/[\s,]+/).filter(Boolean))
+    .refine(
+      (list) =>
+        list.length >= 1 &&
+        list.length <= 5 &&
+        new Set(list).size === list.length &&
+        list.every((t) => t.length >= 32),
+    )
+    .optional(),
+  AUTH_SCIM_PROVIDER: z.string().optional(),
+  AUTH_PASSKEYS: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
 });
 
 const schema = migrationSchema.extend({
@@ -108,12 +135,12 @@ function readsAsIPv4(address: string): boolean {
 const CONNECT_TIMEOUT_MS = 5_000;
 
 /** Both or neither of a pair, so a half-configured feature fails at start. */
-function pair<T>(
+function pair<A, B, T>(
   nameA: string,
   nameB: string,
-  a: string | undefined,
-  b: string | undefined,
-  make: (a: string, b: string) => T,
+  a: A | undefined,
+  b: B | undefined,
+  make: (a: A, b: B) => T,
 ): T | undefined {
   if (a === undefined && b === undefined) return undefined;
   if (a === undefined || b === undefined) {
@@ -156,10 +183,40 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     throw new ConfigError("Set DATABASE_URL or PGLITE_DIR");
   }
   const oidcProviders = parseProviders(v.AUTH_OIDC_PROVIDERS);
-  if (!v.AUTH_PASSWORD_LOGIN && oidcProviders.length === 0) {
+  const samlProviders = parseSamlProviders(v.AUTH_SAML_PROVIDERS);
+  // The plugin finds a provider by id alone, so one would hide the other.
+  const shared = oidcProviders.find((o) =>
+    samlProviders.some((s) => s.id === o.id),
+  );
+  if (shared !== undefined) {
     throw new ConfigError(
-      "There is no sign-in method: AUTH_PASSWORD_LOGIN is false and AUTH_OIDC_PROVIDERS is empty",
+      `Provider id "${shared.id}" is in both AUTH_OIDC_PROVIDERS and AUTH_SAML_PROVIDERS`,
     );
+  }
+  if (
+    !v.AUTH_PASSWORD_LOGIN &&
+    oidcProviders.length === 0 &&
+    samlProviders.length === 0
+  ) {
+    throw new ConfigError(
+      "There is no sign-in method: AUTH_PASSWORD_LOGIN is false, and AUTH_OIDC_PROVIDERS and AUTH_SAML_PROVIDERS are empty",
+    );
+  }
+  const scim = pair(
+    "AUTH_SCIM_TOKENS",
+    "AUTH_SCIM_PROVIDER",
+    v.AUTH_SCIM_TOKENS,
+    v.AUTH_SCIM_PROVIDER,
+    (tokens, providerId) => ({ tokens, providerId }),
+  );
+  // Its people join with no invitation, so only a trusted provider may vouch for them.
+  if (
+    scim !== undefined &&
+    ![...oidcProviders, ...samlProviders].some(
+      (p) => p.id === scim.providerId && p.trusted,
+    )
+  ) {
+    throw new ConfigError("Missing or invalid: AUTH_SCIM_PROVIDER");
   }
   return {
     publicUrl: v.PUBLIC_URL,
@@ -171,6 +228,7 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     authSecrets: v.BETTER_AUTH_SECRETS,
     passwordLogin: v.AUTH_PASSWORD_LOGIN,
     oidcProviders,
+    samlProviders,
     smtp: pair(
       "SMTP_URL",
       "SMTP_FROM",
@@ -191,6 +249,8 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     oauthClientHosts: parseClientHosts(v.AUTH_OAUTH_CLIENT_HOSTS),
     oauthClients: parseClients(v.AUTH_OAUTH_CLIENTS),
     desktopSignIn: v.AUTH_DESKTOP_SIGN_IN,
+    passkeys: v.AUTH_PASSKEYS,
+    scim,
     connectTimeoutMs: CONNECT_TIMEOUT_MS,
   };
 }

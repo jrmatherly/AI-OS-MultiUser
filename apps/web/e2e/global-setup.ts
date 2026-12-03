@@ -7,7 +7,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTestDatabase, type TestDatabase } from "@aios/core/testing";
 import { enginePlan } from "./engine";
+import { keycloakSaml } from "./keycloak/descriptor";
 import { BOOTSTRAP_ADMIN, seed } from "./seed";
+
+/** The main server's SCIM token when Keycloak runs. Test-only, 64 characters. */
+export const SCIM_TOKEN = "e2e-scim-token-".padEnd(64, "0");
 
 export const PORTS = {
   main: 8787,
@@ -46,6 +50,8 @@ const BASE_ENV = {
     },
   ]),
   AUTH_OAUTH_CLIENT_HOSTS: "unreachable.invalid",
+  // passkey.spec.ts, with Chromium's virtual authenticator.
+  AUTH_PASSKEYS: "true",
 };
 
 /** Keycloak with `keycloak/aios-realm.json`. Untrusted, so its `email_verified` decides who may join. */
@@ -65,7 +71,7 @@ const keycloakProviders = (issuer: string) =>
     join,
   }));
 
-/** The main server's extra variables: Keycloak's providers when `E2E_OIDC_ISSUER` names its realm. */
+/** The main server's extra variables: Keycloak's OIDC and SAML providers, and SCIM paired with the SAML one, when `E2E_OIDC_ISSUER` names its realm. */
 async function oidcEnv(): Promise<Record<string, string>> {
   const issuer = process.env.E2E_OIDC_ISSUER;
   if (!issuer) {
@@ -96,6 +102,19 @@ async function oidcEnv(): Promise<Record<string, string>> {
       ...PLACEHOLDER_PROVIDERS,
       ...keycloakProviders(issuer),
     ]),
+    AUTH_SAML_PROVIDERS: JSON.stringify([
+      {
+        id: "kc-saml",
+        label: "Keycloak SAML",
+        domains: ["saml.example.com"],
+        join: "auto",
+        trusted: true,
+        ...(await keycloakSaml(issuer)),
+      },
+    ]),
+    // From here kc-saml refuses anyone the directory has not sent.
+    AUTH_SCIM_PROVIDER: "kc-saml",
+    AUTH_SCIM_TOKENS: SCIM_TOKEN,
   };
 }
 

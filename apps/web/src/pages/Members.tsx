@@ -6,17 +6,26 @@ import {
   useState,
 } from "react";
 import { ApiError, api, errorMessage, post, send } from "../api/client";
+import { usePasskeysOn } from "../passkey";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
 import { isAdmin, type Me, useMe } from "./Shell";
 
-export type Person = { id: string; name: string; email: string };
+/** `directory`: the directory has sent this person and can end their access. */
+export type Person = {
+  id: string;
+  name: string;
+  email: string;
+  directory: boolean;
+};
 type Member = Person & { role: string; teamIds: string[] };
 export type Team = { id: string; name: string };
+/** `byDirectory`: the directory deactivated them, so their address can be released. */
+type Removed = Person & { byDirectory: boolean };
 /** `/api/admin/members` and Better Auth's team list. */
 export type Directory = {
   members: Member[];
-  removed: Person[];
+  removed: Removed[];
   teams: Team[];
 };
 
@@ -119,13 +128,14 @@ type Invited = { link: string; mailed: boolean; mailError?: string };
 type Screen =
   | { kind: "list"; notice?: string }
   | { kind: "invited"; email: string; invited: Invited }
-  | { kind: "remove" | "reset" | "purge"; who: Person }
+  | { kind: "remove" | "reset" | "purge" | "release" | "passkeys"; who: Person }
   | { kind: "password"; who: Person; password: string };
 
 const userPath = (who: Person) => encodeURIComponent(who.id);
 
 export function Members() {
   const me = useMe();
+  const passkeysOn = usePasskeysOn();
   const { directory, missing, error: loadError, reload } = useDirectory();
   const { screen, shown, error, busy, go, act } = useScreens<Screen>({
     kind: "list",
@@ -254,6 +264,86 @@ export function Members() {
       );
       break;
     }
+    case "release": {
+      const { who } = screen;
+      page = (
+        <>
+          {heading(`Release ${who.email}?`)}
+          <p>
+            The directory can then send a new person with this address. This
+            account keeps its notes until you delete them.
+          </p>
+          {alerts}
+          <p className="actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  await post(
+                    `/api/admin/users/${userPath(who)}/release-address`,
+                    {},
+                  );
+                  return { kind: "list", notice: `Released ${who.email}.` };
+                }, reload)
+              }
+            >
+              Release the address
+            </button>
+            {cancel}
+          </p>
+        </>
+      );
+      break;
+    }
+    case "passkeys": {
+      const { who } = screen;
+      page = (
+        <>
+          {heading(`Remove ${who.name}'s passkeys?`)}
+          <p>
+            They are told, and can add one again after signing in another way.
+          </p>
+          {alerts}
+          <p className="actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  let passkeys: number;
+                  try {
+                    ({ passkeys } = await api<{ passkeys: number }>(
+                      `/api/admin/users/${userPath(who)}/passkeys`,
+                      { method: "DELETE" },
+                    ));
+                  } catch (e) {
+                    if (!(e instanceof ApiError) || e.status !== 403) throw e;
+                    throw new ApiError(
+                      e.status,
+                      e.code,
+                      "Only an owner can do this for an owner or an administrator.",
+                      e.body,
+                    );
+                  }
+                  return {
+                    kind: "list",
+                    notice:
+                      passkeys === 0
+                        ? `${who.name} has no passkeys.`
+                        : `Removed ${passkeys} passkeys.`,
+                  };
+                })
+              }
+            >
+              Remove passkeys
+            </button>
+            {cancel}
+          </p>
+        </>
+      );
+      break;
+    }
     case "password":
       page = (
         <>
@@ -340,23 +430,38 @@ export function Members() {
                       <span className="name">{m.name}</span>
                       <span className="meta">
                         {m.email}, {roleName(m.role)}
+                        {m.directory && ", Managed by the directory"}
                       </span>
-                      {canActOn(me, m) && (
+                      {(canActOn(me, m) ||
+                        (passkeysOn && m.id !== me.user.id)) && (
                         <span className="actions">
-                          <button
-                            type="button"
-                            className="secondary"
-                            onClick={() => go({ kind: "remove", who: m })}
-                          >
-                            Remove
-                          </button>
-                          <button
-                            type="button"
-                            className="secondary"
-                            onClick={() => go({ kind: "reset", who: m })}
-                          >
-                            Reset password
-                          </button>
+                          {canActOn(me, m) && (
+                            <>
+                              <button
+                                type="button"
+                                className="secondary"
+                                onClick={() => go({ kind: "remove", who: m })}
+                              >
+                                Remove
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary"
+                                onClick={() => go({ kind: "reset", who: m })}
+                              >
+                                Reset password
+                              </button>
+                            </>
+                          )}
+                          {passkeysOn && m.id !== me.user.id && (
+                            <button
+                              type="button"
+                              className="secondary"
+                              onClick={() => go({ kind: "passkeys", who: m })}
+                            >
+                              Remove passkeys
+                            </button>
+                          )}
                         </span>
                       )}
                     </li>
@@ -376,8 +481,20 @@ export function Members() {
                     {directory.removed.map((p) => (
                       <li key={p.id}>
                         <span className="name">{p.name}</span>
-                        <span className="meta">{p.email}</span>
+                        <span className="meta">
+                          {p.email}
+                          {p.directory && ", Managed by the directory"}
+                        </span>
                         <span className="actions">
+                          {p.byDirectory && (
+                            <button
+                              type="button"
+                              className="secondary"
+                              onClick={() => go({ kind: "release", who: p })}
+                            >
+                              Release the address
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="secondary"
@@ -413,8 +530,8 @@ function Done({ go }: { go: (s: Screen) => void }) {
   );
 }
 
-/** A value shown once, with a button that copies it. */
-function Secret({
+/** A value with a button that copies it. */
+export function Secret({
   label,
   value,
   copy,

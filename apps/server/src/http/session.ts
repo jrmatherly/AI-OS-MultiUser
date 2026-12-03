@@ -1,6 +1,6 @@
 import type { Actor } from "@aios/core";
 import type { MiddlewareHandler } from "hono";
-import { orgRoleOf, teamIdsOf } from "../connector/standing.js";
+import { membershipOf, teamIdsOf } from "../connector/standing.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "./errors.js";
 
@@ -66,14 +66,24 @@ function memberGate(
     if (!session || session.session.impersonatedBy) throw unauthenticated();
     const { adapter } = await deps.auth.$context;
     const userId = session.user.id;
-    const orgRole = await orgRoleOf(adapter, userId);
-    if (orgRole === undefined) {
+    const membership = await membershipOf(adapter, userId);
+    if (membership === undefined) {
       // A removal deletes the sessions, which the cookie cache has not seen yet.
       if (!fresh && (await readSession(deps, headers, true)) === null) {
         throw unauthenticated();
       }
       throw new HttpError(403, "NOT_A_MEMBER", "You are not a member");
     }
+    // A session no newer than the membership, or than the last end of the
+    // person's sessions, may be a deleted one still in the cookie cache.
+    if (
+      !fresh &&
+      membership.since >= new Date(session.session.createdAt) &&
+      (await readSession(deps, headers, true)) === null
+    ) {
+      throw unauthenticated();
+    }
+    const { orgRole } = membership;
     c.set("session", session);
     c.set("actor", {
       userId,
@@ -90,6 +100,14 @@ export const requireMember = (deps: ServerDeps) => memberGate(deps, false);
 
 /** As requireMember, with the session read from the database: sees a revocation at once. */
 export const requireFreshSession = (deps: ServerDeps) => memberGate(deps, true);
+
+/** After a member gate. Anyone but an owner is told the route is not there. */
+export const requireOwner: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get("actor").orgRole !== "owner") {
+    throw new HttpError(404, "NOT_FOUND", "Not found");
+  }
+  await next();
+};
 
 /** After a member gate. Anyone but an owner or admin is told the route is not there. */
 export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {

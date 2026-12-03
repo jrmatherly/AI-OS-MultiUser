@@ -229,13 +229,16 @@ Then, in this order:
 | ------------------- | --------------------------------------------------- | ------------------------------ | --------------------------------------------------------- |
 | `secrets.bootstrap` | `bootstrap_admin_email`, `bootstrap_admin_password` |                                | Section 5                                                 |
 | `secrets.oidc`      | `auth_oidc_providers`                               |                                | [`README.md`, "Single sign-on"](README.md#single-sign-on) |
+| `secrets.saml`      | `auth_saml_providers`                               |                                | [`IDENTITY.md`, "SAML"](IDENTITY.md#saml)                 |
+| `secrets.scim`      | `auth_scim_tokens`                                  | `env.AUTH_SCIM_PROVIDER`       | [`IDENTITY.md`, "SCIM"](IDENTITY.md#scim)                 |
 | `secrets.smtp`      | `smtp_url`                                          | `env.SMTP_FROM`, a plain value | [`README.md`, "Mail"](README.md#mail)                     |
 
 - The keys are read in `deploy/chart/values.yaml` and `deploy/chart/templates/deployment.yaml`.
-- An optional Secret reaches both containers, because the migration checks the same settings as the server (checked by `deploy/chart/check.mjs`: `an optional Secret reaches both containers`).
+- An optional Secret reaches both containers, because the migration checks the same settings as the server (checked by `deploy/chart/check.mjs`: `an optional Secret reaches both containers`, `the SAML Secret reaches both containers`, and `the SCIM Secret reaches both containers`).
+- `auth_scim_tokens` without `env.AUTH_SCIM_PROVIDER`, or the reverse, stops both containers at start (checked by `packages/core/src/config/config.test.ts`: `a SCIM token needs its provider`; not run on a cluster).
 - `smtp_url` without `env.SMTP_FROM`, or the reverse, stops both containers at start: the two are set together or not at all (read in `packages/core/src/config/config.ts`; not run on a cluster).
-- `env.AUTH_PASSWORD_LOGIN=false` needs `secrets.oidc`: with no sign-in method both containers stop at start (read in `packages/core/src/config/config.ts`; not run on a cluster).
-- None of the three was installed on a cluster. The render with all three was checked here.
+- `env.AUTH_PASSWORD_LOGIN=false` needs `secrets.oidc` or `secrets.saml`: with no sign-in method both containers stop at start (read in `packages/core/src/config/config.ts`; not run on a cluster).
+- None of the five was installed on a cluster. The render with all five was checked here.
 
 ## 4. Install
 
@@ -309,7 +312,7 @@ This is the form CI runs, with its own image and values (checked in CI: `helm in
   - With no scheme, as in `aios.example.com`, the render fails with "publicUrl has no host".
   - An IP address as host fails the render while the Ingress is on. Use a name, or set `ingress.enabled=false`.
   - A path in it is ignored by the Ingress, which serves `/` (checked here with `https://aios.example.com/notes`). The server itself was not run with a path.
-- **Plain settings** go under `env`. The chart accepts only `AUTH_PASSWORD_LOGIN`, `AUTH_DESKTOP_SIGN_IN`, `AUTH_OAUTH_CLIENT_HOSTS`, `AUTH_OAUTH_CLIENTS`, `PERSONAL_IDLE_SECONDS` and `SMTP_FROM`, and refuses any other name (checked by `deploy/chart/check.mjs`: `an unknown env name is refused`). Their meaning is in [`README.md`, "Configuration"](README.md#configuration).
+- **Plain settings** go under `env`. The chart accepts only `AUTH_PASSWORD_LOGIN`, `AUTH_DESKTOP_SIGN_IN`, `AUTH_OAUTH_CLIENT_HOSTS`, `AUTH_OAUTH_CLIENTS`, `AUTH_SCIM_PROVIDER`, `AUTH_PASSKEYS`, `PERSONAL_IDLE_SECONDS` and `SMTP_FROM`, and refuses any other name (checked by `deploy/chart/check.mjs`: `an unknown env name is refused`, `AUTH_SCIM_PROVIDER is an accepted env name` and `AUTH_PASSKEYS is an accepted env name`). Their meaning is in [`README.md`, "Configuration"](README.md#configuration).
   - Put them in the values file. On the command line use `--set-string`, which passes the value as text. `--set` splits a value at each comma: `--set env.AUTH_OAUTH_CLIENT_HOSTS=claude.ai,example.com` failed with `key "com" has no value`, and `--set-string 'env.AUTH_OAUTH_CLIENT_HOSTS=claude.ai\,example.com'` rendered the whole value (checked here).
 - **`podAnnotations` and `nodeSelector` values must be strings.** `--set podAnnotations.restarted=1` is refused with "got number, want string". Use `--set-string` (checked here; checked by `deploy/chart/check.mjs`: `a map value that is not a string is refused`).
 - **`replicas` is not a value.** The chart runs one pod and refuses the key (checked by `deploy/chart/check.mjs`: `replicas is refused`, `one replica, recreated`). See section 9.

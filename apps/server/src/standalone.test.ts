@@ -273,6 +273,14 @@ describe("startStandalone", () => {
     }
   });
 
+  it("standalone has no passkey paths", async () => {
+    const r = await call(
+      "GET",
+      "/api/auth/passkey/generate-authenticate-options",
+    );
+    expect(r.status).toBe(404);
+  });
+
   it("the web UI is served from webRoot", async () => {
     for (const path of ["/", "/notes/x"]) {
       const r = await call("GET", path);

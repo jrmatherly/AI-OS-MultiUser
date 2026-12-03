@@ -165,6 +165,9 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `BETTER_AUTH_SECRETS`                               | none        | Signing secrets as `<version>:<secret>`, comma-separated, current first. To rotate, put a new entry with a higher version first and keep the old one after it.                           |
 | `AUTH_PASSWORD_LOGIN`                               | `true`      | `false` turns off email and password sign-in. Then at least one provider must be set.                                                                                                    |
 | `AUTH_OIDC_PROVIDERS`                               | none        | A JSON array of OpenID Connect providers. See the next section.                                                                                                                          |
+| `AUTH_SAML_PROVIDERS`                               | none        | A JSON array of SAML providers. See [`IDENTITY.md`](IDENTITY.md), "SAML".                                                                                                                |
+| `AUTH_SCIM_TOKENS`, `AUTH_SCIM_PROVIDER`            | none        | The directory's SCIM tokens, as a secret file, and the provider its people sign in through. Set both or neither. See [`IDENTITY.md`](IDENTITY.md), "SCIM".                               |
+| `AUTH_PASSKEYS`                                     | `false`     | `true` lets people sign in with a passkey. See [`IDENTITY.md`](IDENTITY.md), "Passkeys".                                                                                                 |
 | `AUTH_DESKTOP_SIGN_IN`                              | `true`      | `false` turns off sign-in from the desktop app. See **Desktop app sign-in**.                                                                                                             |
 | `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                                                 |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                                            |
@@ -195,6 +198,8 @@ The desktop app signs in to this server through the person's browser. It opens `
 - Approvals and exchanges are each limited to 60 a minute from one client address. (Checked here: `apps/server/src/auth/attempt-limits.test.ts`.)
 
 ## Single sign-on
+
+SAML providers are set in `AUTH_SAML_PROVIDERS` and described in [`IDENTITY.md`](IDENTITY.md). With Compose they go in the same way, as `AUTH_SAML_PROVIDERS_FILE` on both `migrate` and `app`; [`IDENTITY.md`](IDENTITY.md), "The setting", has the exact lines. On Kubernetes, set `secrets.saml`. They follow the same rules below, with these differences: a SAML provider must be trusted, and it never counts an address as verified.
 
 Nothing in this section was run against this stack. The decision rules and their codes are checked by `apps/server/src/auth/sso.test.ts`, against a mock provider. The one code with no test is `UNKNOWN_PROVIDER` (read in `sso-rules.ts`). The rest is read from the code and from Better Auth's source (inferred).
 
@@ -257,18 +262,18 @@ Two providers, one trusted for staff and one for invited guests:
 ]
 ```
 
-The file holds client secrets. Keep it in `deploy/secrets/` and pass it as `AUTH_OIDC_PROVIDERS_FILE`.
+The file holds client secrets. Keep it in `deploy/secrets/` and pass it as `AUTH_OIDC_PROVIDERS_FILE` to both `migrate` and `app`, by the three steps in "Configuration": the migration checks the providers too, and stops when `AUTH_PASSWORD_LOGIN` is `false` and it sees none, or when SCIM is paired with one it cannot see (read in `packages/core/src/config/config.ts`, `toConfig`). On Kubernetes, set `secrets.oidc` ([`KUBERNETES.md`](KUBERNETES.md), "Optional Secrets").
 
 **What `trusted` means.** A trusted provider may link to an existing password account with the same email in its domains, and it may admit someone whose email it has not verified. Mark a provider trusted only if it controls every address in its domains. If a trusted provider lets users set their own email and marks it verified, anyone there can take over any account in those domains, the owner's included.
 
 When someone signs in through a provider, the server checks these in order. The first that applies decides:
 
-1. An unknown provider gives `UNKNOWN_PROVIDER`.
+1. An unknown provider gives `UNKNOWN_PROVIDER`, and an address that is not one gives `EMAIL_MISSING`.
 2. The person is found by this provider's account for them, or else by email.
 3. A banned person gives `ACCOUNT_DISABLED`.
-4. A person who exists but has no account with this provider is linked only when all of these hold: the provider is trusted, the email's domain is in `domains`, the provider says the email is verified, and the person has a password account. Otherwise the answer is `ACCOUNT_EXISTS`.
+4. A person who exists but has no account with this provider is linked only when all of these hold: the provider is trusted, the email's domain is in `domains`, the provider vouches for the email (an OpenID Connect provider says it is verified; a SAML provider always vouches), and the person has a password account or no account at all. A person with no account at all who is an owner or an administrator is never linked this way. Otherwise the answer is `ACCOUNT_EXISTS`. (Checked by `apps/server/src/auth/saml.test.ts` for SAML and `sso.test.ts` for OpenID Connect.)
 5. Someone who is not yet a member, through an `invite` provider, with no pending invitation, gets `INVITATION_REQUIRED`.
-6. Someone who is not yet a member, through an `auto` provider, with an email outside `domains`, gets `DOMAIN_NOT_ALLOWED`.
+6. Someone who is not yet a member, with an email outside `domains`, gets `DOMAIN_NOT_ALLOWED`: always through an `auto` provider, and through an `invite` provider unless the provider says the email is verified. So a trusted provider cannot claim an invitation, an administrator's included, at an address it neither owns nor verified. (Checked by `sso.test.ts` and `saml.test.ts`.)
 7. Someone who is not yet a member, through an untrusted provider that did not verify the email, gets `EMAIL_NOT_VERIFIED`.
 8. Otherwise the person signs in, and joins if they were not a member.
 
@@ -281,7 +286,7 @@ Consequences:
 
 ## Mail
 
-Tested against Mailpit 1.34 over STARTTLS with a user and password: delivery, the invitation link arriving intact, and a refused recipient or sender reported as a failed send (from the test suite). Implicit TLS (`smtps://`) and a real mail relay are not run. Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations and password-reset links. Nothing sends a verification email: an invitation verifies the address, and the endpoint that would send one on request is disabled. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
+Tested against Mailpit 1.34 over STARTTLS with a user and password: delivery, the invitation link arriving intact, and a refused recipient or sender reported as a failed send (from the test suite). Implicit TLS (`smtps://`) and a real mail relay are not run. Set `SMTP_URL` (for example `smtps://user:password@mail.example.com:465`) and `SMTP_FROM` (for example `AIOS <aios@example.com>`), both as secret files. With mail set, the server sends invitations and password-reset links. A reset link goes only to a person who already has a password, so it never makes one for a person who signs in only through an identity provider or whom a directory pushed, and the request answers as it does for an unknown address (checked by `apps/server/src/auth/deprovision.test.ts`: `a person with no password gets no reset link, pushed or returned`). Nothing sends a verification email: an invitation verifies the address, and the endpoint that would send one on request is disabled. Without mail, password reset is off, and an administrator copies each invitation link from the **Members** page instead. A mail server that does not answer fails the request after 10 seconds.
 
 - Use `smtps://host:465` or `smtp://host:587`. With `smtp://` the app requires STARTTLS and sends nothing, neither the password nor the mail, to a server that does not offer it (from the test suite).
 - A relay with no TLS, on this host or a network you trust, needs `?requireTLS=false` on the URL. The password and every mail, invitation and reset links included, then cross that network unencrypted.

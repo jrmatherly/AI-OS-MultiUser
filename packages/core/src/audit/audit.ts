@@ -25,6 +25,16 @@ const AUDIT_TYPES = [
   "connector.connected",
   "connector.disconnected",
   "desktop.approved",
+  "directory.added",
+  "directory.linked",
+  "directory.removed",
+  "directory.refused",
+  "directory.released",
+  "passkey.added",
+  "passkey.removed",
+  "provider.added",
+  "provider.changed",
+  "provider.removed",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

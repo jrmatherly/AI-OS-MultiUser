@@ -26,6 +26,7 @@ const config: Config = {
   authSecrets: "1:test-only-secret-not-for-deployment-0123456789",
   passwordLogin: true,
   oidcProviders: [],
+  samlProviders: [],
   personalKeyPepper: Buffer.alloc(32),
   personalIdleSeconds: 900,
   clientIpHeader: "x-real-ip",
@@ -33,6 +34,7 @@ const config: Config = {
   oauthClientHosts: ["client.test"],
   oauthClients: [],
   desktopSignIn: true,
+  passkeys: false,
 };
 
 const PASSWORD = "a-long-test-password";
@@ -191,7 +193,15 @@ forEachEngine(
           "oauthRefreshToken",
           "oauthResource",
           "organization",
+          "passkey",
           "rateLimit",
+          "scimConnectionBinding",
+          "scimGroup",
+          "scimGroupMember",
+          "scimIdentityTombstone",
+          "scimProjectionGrant",
+          "scimSubject",
+          "scimUser",
           "session",
           "ssoProvider",
           "team",

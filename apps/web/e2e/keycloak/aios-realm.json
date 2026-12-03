@@ -35,6 +35,50 @@
       "credentials": [
         { "type": "password", "value": "carol-test-pass", "temporary": false }
       ]
+    },
+    {
+      "username": "dora",
+      "email": "dora@saml.example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Dora",
+      "lastName": "Saml",
+      "credentials": [
+        { "type": "password", "value": "dora-test-pass", "temporary": false }
+      ]
+    },
+    {
+      "username": "erin",
+      "email": "erin@saml.example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Erin",
+      "lastName": "Saml",
+      "credentials": [
+        { "type": "password", "value": "erin-test-pass", "temporary": false }
+      ]
+    },
+    {
+      "username": "hugo",
+      "email": "hugo@saml.example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Hugo",
+      "lastName": "Saml",
+      "credentials": [
+        { "type": "password", "value": "hugo-test-pass", "temporary": false }
+      ]
+    },
+    {
+      "username": "finn",
+      "email": "finn@ui.example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Finn",
+      "lastName": "Ui",
+      "credentials": [
+        { "type": "password", "value": "finn-test-pass", "temporary": false }
+      ]
     }
   ],
   "clients": [
@@ -47,6 +91,92 @@
       "standardFlowEnabled": true,
       "redirectUris": ["http://localhost:8787/api/auth/sso/callback/*"],
       "attributes": { "pkce.code.challenge.method": "S256" }
+    },
+    {
+      "clientId": "http://localhost:8787/saml/kc-saml",
+      "enabled": true,
+      "protocol": "saml",
+      "redirectUris": [
+        "http://localhost:8787/api/auth/sso/saml2/sp/acs/kc-saml"
+      ],
+      "attributes": {
+        "saml.assertion.signature": "true",
+        "saml.server.signature": "false",
+        "saml.client.signature": "false",
+        "saml.signature.algorithm": "RSA_SHA256",
+        "saml_name_id_format": "persistent",
+        "saml_force_name_id_format": "true",
+        "saml.force.post.binding": "true",
+        "saml_assertion_consumer_url_post": "http://localhost:8787/api/auth/sso/saml2/sp/acs/kc-saml"
+      },
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "saml",
+          "protocolMapper": "saml-user-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "email",
+            "attribute.name": "email",
+            "attribute.nameformat": "Basic",
+            "friendly.name": "email"
+          }
+        },
+        {
+          "name": "displayName",
+          "protocol": "saml",
+          "protocolMapper": "saml-user-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "firstName",
+            "attribute.name": "displayName",
+            "attribute.nameformat": "Basic",
+            "friendly.name": "displayName"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "http://localhost:8787/saml/kc-ui",
+      "enabled": true,
+      "protocol": "saml",
+      "redirectUris": ["http://localhost:8787/api/auth/sso/saml2/sp/acs/kc-ui"],
+      "attributes": {
+        "saml.assertion.signature": "true",
+        "saml.server.signature": "false",
+        "saml.client.signature": "false",
+        "saml.signature.algorithm": "RSA_SHA256",
+        "saml_name_id_format": "persistent",
+        "saml_force_name_id_format": "true",
+        "saml.force.post.binding": "true",
+        "saml_assertion_consumer_url_post": "http://localhost:8787/api/auth/sso/saml2/sp/acs/kc-ui"
+      },
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "saml",
+          "protocolMapper": "saml-user-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "email",
+            "attribute.name": "email",
+            "attribute.nameformat": "Basic",
+            "friendly.name": "email"
+          }
+        },
+        {
+          "name": "displayName",
+          "protocol": "saml",
+          "protocolMapper": "saml-user-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "firstName",
+            "attribute.name": "displayName",
+            "attribute.nameformat": "Basic",
+            "friendly.name": "displayName"
+          }
+        }
+      ]
     }
   ]
 }

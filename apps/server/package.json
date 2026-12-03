@@ -26,15 +26,20 @@
     "@better-auth/electron": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
+    "@better-auth/passkey": "1.7.29",
+    "@better-auth/scim": "1.7.29",
     "@better-auth/sso": "1.7.29",
     "@hono/node-server": "2.1.11",
     "@modelcontextprotocol/server": "2.4.0",
+    "@xmldom/xmldom": "0.9.12",
     "better-auth": "1.7.29",
     "hono": "4.13.23",
     "nodemailer": "10.6.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "jose": "6.2.18"
+    "@levischuck/tiny-cbor": "0.2.13",
+    "jose": "6.2.18",
+    "samlify": "2.15.1"
   }
 }

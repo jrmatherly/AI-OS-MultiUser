@@ -156,6 +156,20 @@ forEachServerEngine("member removal and administrator reset", (get) => {
     ).rejects.toThrow();
   });
 
+  it("an administrator reset ends a session the cookie cache still carries", async () => {
+    const kit = get();
+    // Signed in after the member row was made, with the cache cookie kept.
+    const m = await newMember(kit, "member");
+    expect((await kit.request(m, "GET", "/api/me")).status).toBe(200);
+    const r = await kit.request(
+      kit.users.admin,
+      "POST",
+      `/api/admin/users/${m.id}/reset-password`,
+    );
+    expect(r.status).toBe(200);
+    expect((await kit.request(m, "GET", "/api/me")).status).toBe(401);
+  });
+
   it("a reset is audited and the temporary password is not logged", async () => {
     const kit = get();
     const m = await newMember(kit, "member");

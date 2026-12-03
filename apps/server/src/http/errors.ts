@@ -26,10 +26,11 @@ import type { z } from "zod";
 import { BootstrapError } from "../auth/bootstrap.js";
 import { InviteError } from "../auth/invites.js";
 import { MembershipError } from "../auth/membership.js";
+import { ProviderError } from "../auth/providers.js";
 
-/** `current` is the note as it stands, on STALE_REVISION only. `committed` is how many files an import saved before it failed. */
+/** `current` is the note as it stands, on STALE_REVISION only. `committed` is how many files an import saved before it failed. `field` names the input a provider was refused for, and `count` how many people a provider's removal would lock out. */
 export type ErrorBody = {
-  error: { code: string; message: string };
+  error: { code: string; message: string; field?: string; count?: number };
   current?: NoteView;
   committed?: number;
 };
@@ -98,6 +99,22 @@ const MEMBERSHIP: Record<
   NOT_FOUND: [404, "No such member"],
   LAST_OWNER: [409, "The last owner cannot be removed"],
 };
+
+const PROVIDER: Record<ProviderError["code"], [ContentfulStatusCode, string]> =
+  {
+    INVALID: [400, "The provider's settings are not valid"],
+    ID_TAKEN: [409, "Another provider has this id"],
+    // The same body as an unknown route's.
+    NOT_FOUND: [404, "Not found"],
+    IN_USE: [
+      409,
+      "People sign in through this provider, so its entity ID and sign-in URL cannot change",
+    ],
+    ONLY_WAY_IN: [
+      409,
+      "Owners or administrators sign in only through this provider",
+    ],
+  };
 
 const BOOTSTRAP_STATUS: Record<BootstrapError["code"], ContentfulStatusCode> = {
   DONE: 409,
@@ -174,6 +191,20 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
   if (e instanceof MembershipError) {
     const [status, message] = MEMBERSHIP[e.code];
     return [status, body(e.code, message)];
+  }
+  if (e instanceof ProviderError) {
+    const [status, message] = PROVIDER[e.code];
+    const { field, count } = e;
+    return [
+      status,
+      {
+        error: {
+          ...body(e.code, message).error,
+          ...(field !== undefined && { field }),
+          ...(count !== undefined && { count }),
+        },
+      },
+    ];
   }
   if (e instanceof BootstrapError) {
     return [BOOTSTRAP_STATUS[e.code], body(e.code, e.message)];

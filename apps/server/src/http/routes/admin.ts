@@ -9,7 +9,14 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { createInvite } from "../../auth/invites.js";
-import { adminResetPassword, removeMember } from "../../auth/membership.js";
+import {
+  adminRemovePasskeys,
+  adminResetPassword,
+  isReleased,
+  releaseAddress,
+  removeMember,
+} from "../../auth/membership.js";
+import { DIRECTORY_BAN, SCIM_CONNECTION } from "../../auth/scim.js";
 import type { ServerDeps } from "../../deps.js";
 import { HttpError, readBody } from "../errors.js";
 import {
@@ -103,13 +110,29 @@ export function adminRoutes(deps: ServerDeps) {
           { field: "id", value: rows.map((m) => m.userId), operator: "in" },
         ],
       });
-      // Only removeMember bans: the ban endpoints are closed.
-      const banned = await adapter.findMany<User>({
+      // Only removeMember and the directory ban: the ban endpoints are closed.
+      const banned = await adapter.findMany<
+        User & { banReason?: string | null }
+      >({
         model: "user",
         where: [{ field: "banned", value: true }],
       });
+      // Whom the directory has sent, and so can end the access of.
+      const managed = new Set(
+        (
+          await adapter.findMany<{ userId: string }>({
+            model: "scimUser",
+            where: [{ field: "connectionId", value: SCIM_CONNECTION }],
+          })
+        ).map((r) => r.userId),
+      );
       const memberIds = new Set(rows.map((m) => m.userId));
-      const person = ({ id, name, email }: User) => ({ id, name, email });
+      const person = ({ id, name, email }: User) => ({
+        id,
+        name,
+        email,
+        directory: managed.has(id),
+      });
       const byId = new Map(users.map((u) => [u.id, u]));
       return c.json(
         {
@@ -126,7 +149,14 @@ export function adminRoutes(deps: ServerDeps) {
               },
             ];
           }),
-          removed: banned.filter((u) => !memberIds.has(u.id)).map(person),
+          removed: banned
+            .filter((u) => !memberIds.has(u.id))
+            .map((u) => ({
+              ...person(u),
+              // Released already, so no longer the address to free.
+              byDirectory:
+                u.banReason === DIRECTORY_BAN && !isReleased(u.email),
+            })),
         },
         200,
         NO_STORE,
@@ -167,6 +197,11 @@ export function adminRoutes(deps: ServerDeps) {
       deps.unlock.dropUser(userId);
       return c.body(null, 204);
     })
+    .post("/api/admin/users/:userId/release-address", async (c) => {
+      const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
+      await releaseAddress(deps, caller, c.req.param("userId"));
+      return c.body(null, 204);
+    })
     .post("/api/admin/users/:userId/reset-password", async (c) => {
       const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
       const result = await adminResetPassword(
@@ -175,6 +210,12 @@ export function adminRoutes(deps: ServerDeps) {
         c.req.param("userId"),
       );
       return c.json(result, 200, NO_STORE);
+    })
+    .delete("/api/admin/users/:userId/passkeys", async (c) => {
+      const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
+      return c.json(
+        await adminRemovePasskeys(deps, caller, c.req.param("userId")),
+      );
     })
     .get("/api/audit", requireMember(deps), async (c) => {
       const after = intParam(

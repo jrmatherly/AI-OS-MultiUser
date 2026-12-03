@@ -1,22 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { LOCAL_APP_WARNING } from "../src/copy";
 import { expect, type RecordedRequest, test } from "./fixtures";
+import { desktopQuery } from "./flows";
 
 const APPROVE = "/api/auth/electron/transfer-user";
-
-/** What the desktop app opens the browser with. */
-function desktopQuery() {
-  const verifier = randomBytes(32).toString("base64url");
-  const state = randomBytes(16).toString("base64url");
-  const query = new URLSearchParams({
-    client_id: "electron",
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-    state,
-  }).toString();
-  return { state, query };
-}
 
 /**
  * Records each aios: address the page navigates to, and stops it there.

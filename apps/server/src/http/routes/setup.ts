@@ -18,10 +18,11 @@ const setupBody = z.object({
 export function setupRoutes(deps: ServerDeps) {
   return (
     new Hono<AppEnv>()
-      .get("/api/sign-in-options", (c) =>
+      .get("/api/sign-in-options", async (c) =>
         c.json({
           password: deps.config.passwordLogin,
-          providers: publicProviders(deps.config),
+          providers: await publicProviders(deps),
+          passkey: deps.config.passkeys,
         }),
       )
       // No attempt limit: the token is 32 random bytes and a wrong guess costs

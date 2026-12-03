@@ -25,7 +25,14 @@ export {
   type MigrationConfig,
 } from "./config/config.js";
 export { ConfigError, isLocalhost, readEnv } from "./config/env.js";
-export { type OidcProvider, parseProviders } from "./config/providers.js";
+export {
+  type JoinRule,
+  type OidcProvider,
+  parseProviders,
+  parseSamlProvider,
+  parseSamlProviders,
+  type SamlProvider,
+} from "./config/providers.js";
 export {
   DecryptError,
   type NoteAad,

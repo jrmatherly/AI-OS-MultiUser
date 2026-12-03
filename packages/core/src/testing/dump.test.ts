@@ -35,6 +35,7 @@ describe("dumpSql", () => {
       authSecrets: "1:test-only-secret-not-for-deployment-0123456789",
       passwordLogin: true,
       oidcProviders: [],
+      samlProviders: [],
       personalKeyPepper: Buffer.alloc(32),
       personalIdleSeconds: 900,
       clientIpHeader: "x-real-ip",
@@ -42,6 +43,7 @@ describe("dumpSql", () => {
       oauthClientHosts: [],
       oauthClients: [],
       desktopSignIn: true,
+      passkeys: false,
     };
     // Opened first, so migrate shares this instance.
     db = await openDatabase(config);

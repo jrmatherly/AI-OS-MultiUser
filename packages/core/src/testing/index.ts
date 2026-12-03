@@ -10,5 +10,6 @@ export {
   type TestDatabase,
 } from "./engines.js";
 export { TEST_ENV, testEnv } from "./env.js";
+export { TEST_CERTIFICATE } from "./saml-certificate.js";
 export { catalogSuite, type RlsSeed, rlsSuite } from "./suites.js";
 export { TRUSTED_PROXY_ENTRIES } from "./trusted-proxies.js";

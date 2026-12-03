@@ -138,6 +138,7 @@ A server that gives an organization three enforced knowledge scopes (organizatio
 - Design and phases: [docs/superpowers/specs/2026-11-28-multi-user-aios-design.md](docs/superpowers/specs/2026-11-28-multi-user-aios-design.md)
 - Run the server and read its limits: [deploy/README.md](deploy/README.md)
 - Install the server on Kubernetes with its Helm chart: [deploy/KUBERNETES.md](deploy/KUBERNETES.md)
+- Connect an identity provider (SAML, SCIM, passkeys): [deploy/IDENTITY.md](deploy/IDENTITY.md)
 - Connect an AI client: [deploy/CONNECTOR.md](deploy/CONNECTOR.md)
 - Install or build the desktop app: [deploy/DESKTOP.md](deploy/DESKTOP.md)
 - Plans for each built phase: [docs/superpowers/plans/completed/](docs/superpowers/plans/completed/)

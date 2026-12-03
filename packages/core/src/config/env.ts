@@ -2,6 +2,13 @@ import { readFileSync } from "node:fs";
 
 export class ConfigError extends Error {
   override name = "ConfigError";
+  /** The fields that failed, such as ["certificate"], for a form to point at. */
+  constructor(
+    message: string,
+    readonly fields: string[] = [],
+  ) {
+    super(message);
+  }
 }
 
 /** Reads NAME, or the file NAME_FILE points at. An empty value counts as unset. */

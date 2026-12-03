@@ -13,6 +13,7 @@ import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { electron } from "@better-auth/electron";
 import { mcp } from "@better-auth/mcp";
 import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
+import { passkey } from "@better-auth/passkey";
 import { betterAuth, getCurrentAdapter } from "better-auth";
 import {
   APIError,
@@ -46,7 +47,10 @@ import {
   type Rule,
 } from "./attempt-limits.js";
 import type { Mailer } from "./mail.js";
-import { buildSso, type SsoAuth } from "./sso-rules.js";
+import { PASSKEY_PATHS, passkeyOptions, removePasskeys } from "./passkeys.js";
+import { samlResponseAllowed } from "./saml-algorithms.js";
+import { buildScim } from "./scim.js";
+import { buildSso, type SsoAuth, samlAcsUrl } from "./sso-rules.js";
 
 export type AuditSink = (event: {
   type: string;
@@ -98,6 +102,13 @@ const REDIRECT_FIELDS = [
   "newUserCallbackURL",
 ];
 
+/**
+ * Holds the RelayState of the SAML sign-in this browser started, so an answer
+ * posted by another browser (login CSRF) is refused. SameSite=None, because
+ * the provider's post is cross-site, so it must be Secure.
+ */
+const SAML_START_COOKIE = "aios.saml_start";
+
 /** Authorize refusals Better Auth sends to its error page, which the sign-in page explains instead. */
 const CLIENT_REFUSALS = new Set([
   "client_disabled",
@@ -107,6 +118,7 @@ const CLIENT_REFUSALS = new Set([
 
 /** The endpoints that check a password over HTTP, and the answer each gives a wrong one. */
 // /delete-user checks one too, and is off (deleteUser is not enabled): add it here before turning it on.
+// The passkey paths check no password.
 const WRONG_PASSWORD: Record<string, () => APIError> = {
   "/sign-in/email": () =>
     APIError.from("UNAUTHORIZED", {
@@ -235,7 +247,11 @@ function signInMethod(
   // A password change replaces the caller's session, which is recorded as a sign-in.
   if (path === "/change-password") return { method: "password change" };
   if (path === DESKTOP_EXCHANGE) return { method: "desktop" };
-  if (path?.startsWith("/sso/callback")) {
+  if (path === "/passkey/verify-authentication") return { method: "passkey" };
+  if (
+    path?.startsWith("/sso/callback") ||
+    path?.startsWith("/sso/saml2/sp/acs")
+  ) {
     const providerId = params?.providerId;
     return typeof providerId === "string"
       ? { method: "sso", providerId }
@@ -294,6 +310,12 @@ export function createAuth(deps: {
     [DESKTOP_APPROVE]: new URL(config.publicUrl).origin,
     [DESKTOP_EXCHANGE]: DESKTOP_ORIGIN,
   };
+  const samlStart = {
+    httpOnly: true,
+    secure: true,
+    sameSite: "none",
+    path: new URL(samlAcsUrl(config.publicUrl, "")).pathname,
+  } as const;
   /** Reset requests over their limit: the endpoint answers as usual and sends no mail. */
   const throttledResets = new WeakSet<Request>();
   // Called only during a request, after the instance exists.
@@ -309,6 +331,14 @@ export function createAuth(deps: {
     await (await self().$context).internalAdapter.updateUser(userId, {
       mustChangePassword: false,
     });
+  };
+  const passkeys = passkey(passkeyOptions(config));
+  // Its endpoints' types name @simplewebauthn/server, which this package does
+  // not depend on, so createAuth's type could not be declared. Nothing here
+  // calls them through auth.api.
+  const passkeyPlugin = {
+    ...passkeys,
+    endpoints: passkeys.endpoints as Record<never, never>,
   };
   const auth = betterAuth({
     // Its messages only: an argument can be an error carrying database text or
@@ -371,6 +401,12 @@ export function createAuth(deps: {
             "password",
             user.id,
           );
+          await removePasskeys(
+            { auth, audit: deps.audit },
+            user.id,
+            "password",
+            user.id,
+          );
           await passwordChosen(user.id);
         },
       }),
@@ -378,6 +414,12 @@ export function createAuth(deps: {
     user: {
       additionalFields: {
         mustChangePassword: {
+          type: "boolean",
+          defaultValue: false,
+          input: false,
+        },
+        // An administrator removed their passkeys; the app tells them until they add one.
+        passkeysRemoved: {
           type: "boolean",
           defaultValue: false,
           input: false,
@@ -392,6 +434,8 @@ export function createAuth(deps: {
       expiresIn: 604800,
       updateAge: 86400,
       cookieCache: { enabled: true, maxAge: 60 },
+      // Adding a passkey needs a sign-in from the last 10 minutes.
+      freshAge: 600,
     },
     // Keyed by address, which behind the bundled proxy can be one for every
     // client, so only a flood ceiling here. The hooks limit per account.
@@ -406,6 +450,9 @@ export function createAuth(deps: {
         "/request-password-reset": { window: 60, max: 30 },
         [DESKTOP_EXCHANGE]: { window: 60, max: 60 },
         [DESKTOP_APPROVE]: { window: 60, max: 60 },
+        // A directory's initial sync is one address. Two stars, since one
+        // stops at a "/" and would leave /scim/v2/Users/<id> at the default.
+        "/scim/v2/**": { window: 10, max: 1000 },
       },
     },
     advanced: {
@@ -490,9 +537,18 @@ export function createAuth(deps: {
       "/organization/accept-invitation",
       "/organization/reject-invitation",
       "/organization/leave",
+      // Providers are added, changed and removed through the owner's routes.
+      "/sso/register",
+      "/sso/providers",
+      "/sso/get-provider",
+      "/sso/update-provider",
+      "/sso/delete-provider",
+      "/sso/request-domain-verification",
+      "/sso/verify-domain",
       ...(config.desktopSignIn
         ? ["/electron/init-oauth-proxy"]
         : DESKTOP_PATHS),
+      ...(config.passkeys ? [] : PASSKEY_PATHS),
     ],
     databaseHooks: {
       session: {
@@ -527,6 +583,26 @@ export function createAuth(deps: {
           after: async (session) => keyBus.dropSession(session.id),
         },
       },
+      verification: {
+        create: {
+          // A reset makes a password where none was, so a person who signs in
+          // only through a provider, or whom the directory pushed, gets no
+          // link. The endpoint then answers as for an unknown address.
+          before: async (verification, ctx) => {
+            if (!verification.identifier.startsWith("reset-password:")) return;
+            if (ctx === null) return false;
+            const adapter = await getCurrentAdapter(ctx.context.adapter);
+            const password = await adapter.findOne({
+              model: "account",
+              where: [
+                { field: "userId", value: verification.value },
+                { field: "providerId", value: "credential" },
+              ],
+            });
+            if (password === null) return false;
+          },
+        },
+      },
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
@@ -544,6 +620,38 @@ export function createAuth(deps: {
             code: "DESKTOP_APPROVAL_REQUIRED",
             message: "Approve the desktop app from the approval page",
           });
+        }
+        // A GET carries no answer: the plugin only redirects it.
+        if (
+          ctx.path.startsWith("/sso/saml2/sp/acs") &&
+          !(
+            ctx.request?.method === "GET" &&
+            ctx.body?.SAMLResponse === undefined
+          )
+        ) {
+          // The plugin's RelayState is one use but bound to no browser. With
+          // none, the sign-in did not start here.
+          const relayState = ctx.body?.RelayState;
+          const started = await ctx.getSignedCookie(
+            SAML_START_COOKIE,
+            ctx.context.secret,
+          );
+          if (typeof relayState !== "string" || relayState === "") {
+            throw ctx.redirect(
+              `${config.publicUrl}/sign-in?error=unsolicited_response`,
+            );
+          }
+          if (started !== relayState) {
+            throw ctx.redirect(
+              `${config.publicUrl}/sign-in?error=saml_other_browser`,
+            );
+          }
+          // The plugin checks algorithms only against a redirect binding's
+          // SigAlg, so a SHA-1 answer by POST would pass. Delete when it
+          // passes samlify's allowedSignatureAlgorithms.
+          if (!samlResponseAllowed(ctx.body?.SAMLResponse)) {
+            throw ctx.redirect(`${config.publicUrl}/sign-in?error=saml_error`);
+          }
         }
         for (const field of REDIRECT_FIELDS) {
           for (const value of [ctx.body?.[field], ctx.query?.[field]]) {
@@ -617,15 +725,25 @@ export function createAuth(deps: {
           throw wrongPassword();
         }
         if (ctx.path === "/oauth2/consent" || ctx.path === DESKTOP_APPROVE) {
-          const userId = (await getSessionFromCtx(ctx))?.user.id;
+          const session = await getSessionFromCtx(ctx);
           // With no session the endpoint refuses on its own.
-          if (
-            userId !== undefined &&
-            (await standingOf({ auth }, userId)) === null
-          ) {
+          if (session === null) return;
+          if ((await standingOf({ auth }, session.user.id)) === null) {
             throw APIError.from("FORBIDDEN", {
               code: "NOT_A_MEMBER",
               message: "You are not a member",
+            });
+          }
+          // An approval outlives the session, so a session the cookie cache
+          // still carries after its row was deleted may not give one.
+          if (
+            (await ctx.context.internalAdapter.findSession(
+              session.session.token,
+            )) === null
+          ) {
+            throw APIError.from("UNAUTHORIZED", {
+              code: "UNAUTHENTICATED",
+              message: "Sign in first",
             });
           }
           return;
@@ -761,6 +879,53 @@ export function createAuth(deps: {
             },
           });
         }
+        // A SAML start: its RelayState is in the provider's address.
+        if (ctx.path === "/sign-in/sso") {
+          const url = (ctx.context.returned as { url?: unknown } | undefined)
+            ?.url;
+          const relayState =
+            typeof url === "string"
+              ? URL.parse(url)?.searchParams.get("RelayState")
+              : null;
+          if (relayState) {
+            await ctx.setSignedCookie(
+              SAML_START_COOKIE,
+              relayState,
+              ctx.context.secret,
+              { ...samlStart, maxAge: 600 },
+            );
+          }
+          return;
+        }
+        // A SAML sign-in started without an error page of ours sends its
+        // refusal to Better Auth's bare error page, and a signed-out GET to
+        // `<origin>/error`, a page the app does not have.
+        if (ctx.path.startsWith("/sso/saml2/sp/acs")) {
+          // One answer per start, whatever became of it.
+          if (ctx.request?.method === "POST") {
+            ctx.setCookie(SAML_START_COOKIE, "", { ...samlStart, maxAge: 0 });
+          }
+          const errorPage = URL.parse(
+            ctx.context.responseHeaders?.get("location") ?? "",
+          );
+          if (
+            !errorPage ||
+            ![
+              `${ctx.context.baseURL}/error`,
+              `${new URL(ctx.context.baseURL).origin}/error`,
+            ].includes(`${errorPage.origin}${errorPage.pathname}`)
+          ) {
+            return;
+          }
+          const error = errorPage.searchParams.get("error") ?? "saml_error";
+          ctx.context.responseHeaders?.delete("location");
+          return new Response(null, {
+            status: 302,
+            headers: {
+              location: `${config.publicUrl}/sign-in?${new URLSearchParams({ error })}`,
+            },
+          });
+        }
         // After-hooks also run when the endpoint threw.
         const returned = ctx.context.returned as
           | { user?: { id?: unknown } }
@@ -769,6 +934,25 @@ export function createAuth(deps: {
         if (ctx.path === DESKTOP_APPROVE) {
           const actorId = (await getSessionFromCtx(ctx))?.user.id;
           await deps.audit({ type: "desktop.approved", actorId });
+          return;
+        }
+        if (ctx.path === "/passkey/verify-registration") {
+          const actorId = (await getSessionFromCtx(ctx))?.user.id;
+          if (actorId === undefined) return;
+          await deps.audit({ type: "passkey.added", actorId });
+          await ctx.context.internalAdapter.updateUser(actorId, {
+            passkeysRemoved: false,
+          });
+          return;
+        }
+        if (ctx.path === "/passkey/delete-passkey") {
+          const actorId = (await getSessionFromCtx(ctx))?.user.id;
+          await deps.audit({
+            type: "passkey.removed",
+            actorId,
+            subjectId: actorId,
+            data: { by: "self", passkeys: 1 },
+          });
           return;
         }
         // Clears only the counter this attempt was charged to: a sign-in from
@@ -819,6 +1003,12 @@ export function createAuth(deps: {
             "password",
             userId,
           );
+          await removePasskeys(
+            { auth, audit: deps.audit },
+            userId,
+            "password",
+            userId,
+          );
           await passwordChosen(userId);
         }
       }),
@@ -841,6 +1031,13 @@ export function createAuth(deps: {
         // mail failure cannot fail the invitation. `mailed` records that it went,
         // for acceptance to mark the email verified.
         schema: {
+          // Set when the person's sessions are ended while they stay a
+          // member, so the member gate reads a cached session afresh.
+          member: {
+            additionalFields: {
+              sessionsEndedAt: { type: "date", required: false, input: false },
+            },
+          },
           invitation: {
             additionalFields: {
               mailed: {
@@ -859,6 +1056,14 @@ export function createAuth(deps: {
         adminRoles: ["admin"],
       }),
       buildSso({ config, audit: deps.audit, auth: (): SsoAuth => auth }),
+      buildScim({
+        config,
+        audit: deps.audit,
+        auth: (): SsoAuth => auth,
+        keyBus,
+      }),
+      // Always registered, so every database has its table; disabledPaths closes it.
+      passkeyPlugin,
       electron(),
       jwt({ disableSettingJwtHeader: true }),
       mcp({
