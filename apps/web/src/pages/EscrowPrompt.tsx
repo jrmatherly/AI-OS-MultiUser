@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ApiError } from "../api/client";
-import { escrowParagraph } from "../copy";
+import { CHOICE_SEEN, escrowParagraph } from "../copy";
 import type { Bytes } from "../crypto/keys";
 import {
   type EscrowView,
@@ -87,7 +87,10 @@ export function EscrowPrompt(props: {
           </p>
         </>
       ) : (
-        <p>{escrowParagraph(view)}</p>
+        <>
+          <p>{escrowParagraph(view)}</p>
+          <p>{CHOICE_SEEN}</p>
+        </>
       )}
       <p className="actions">
         <button type="button" disabled={busy} onClick={joinNow}>

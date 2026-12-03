@@ -15,6 +15,7 @@ import { expect, it } from "vitest";
 import { syncEscrow } from "../../escrow/startup.js";
 import { type EscrowView, FINGERPRINT_CHARS } from "../../escrow/state.js";
 import {
+  auditRows,
   findUser,
   forEachServerEngine,
   type Kit,
@@ -1261,6 +1262,85 @@ forEachServerEngine(
       );
       expect(status.rows).toEqual([{ status: "completed" }]);
       expect((await view(kit, ann)).me.rotationDue).toBe(true);
+    });
+
+    it("a rotation with shares while an answered request is open completes it on the record", async () => {
+      const kit = get();
+      const { cal, dee, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      for (const c of [cal, dee]) {
+        expect((await release(kit, c, id)).status).toBe(200);
+        expect((await answer(kit, c, id, randomBytes(93))).status).toBe(204);
+      }
+      const v = await view(kit, ann);
+      const { r } = await rotate(kit, ann, {
+        listHash: v.listHash,
+        shares: sharesFor(v),
+      });
+      expect(r.status).toBe(204);
+      const row = {
+        actorId: ann.id,
+        subjectId: ann.id,
+        data: { requestId: id },
+      };
+      const mine = <T extends { subjectId: string | null }>(rows: T[]) =>
+        rows.filter((a) => a.subjectId === ann.id);
+      expect(mine(await storedAuditRows(kit, "escrow.completed"))).toEqual([
+        row,
+      ]);
+      expect(
+        mine(auditRows(kit, "escrow.completed")).map(
+          ({ actorId, subjectId, data }) => ({ actorId, subjectId, data }),
+        ),
+      ).toEqual([row]);
+      const status = await asOwner(
+        kit.deps.db,
+        sql<{
+          status: string;
+        }>`select status from app.escrow_requests where id = ${id}`,
+      );
+      expect(status.rows).toEqual([{ status: "completed" }]);
+    });
+
+    it("a removal whose share clean-up fails still removes the member, and logs it", async () => {
+      const kit = get();
+      const ann = await joinedWithRequest(kit);
+      // Makes the clean-up's delete of ann's shares fail.
+      await asOwner(
+        kit.deps.db,
+        sql`
+          create function app.test_refuse_delete() returns trigger
+          language plpgsql as $$ begin raise exception 'refused by test'; end $$`,
+      );
+      await asOwner(
+        kit.deps.db,
+        sql`
+          create trigger test_refuse_delete before delete on app.escrow_shares
+          for each row execute function app.test_refuse_delete()`,
+      );
+      try {
+        const r = await kit.request(
+          kit.users.admin,
+          "DELETE",
+          `/api/admin/members/${ann.id}`,
+        );
+        expect(r.status).toBe(204);
+      } finally {
+        await asOwner(
+          kit.deps.db,
+          sql`drop trigger test_refuse_delete on app.escrow_shares`,
+        );
+        await asOwner(kit.deps.db, sql`drop function app.test_refuse_delete()`);
+      }
+      expect(kit.log.lines).toContain(
+        "escrow: the shares of a person who left were not deleted",
+      );
+      expect((await leftRows(kit, ann.id))?.shares).toBe(2);
+      expect(
+        (await storedAuditRows(kit, "member.removed")).filter(
+          (a) => a.subjectId === ann.id,
+        ),
+      ).toHaveLength(1);
     });
 
     it("two releases with no answer stored do not complete it", async () => {

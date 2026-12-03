@@ -4,6 +4,10 @@ import { covered, type EscrowView, holdsShares, shareHolders } from "./escrow";
 export const PRIVACY_SENTENCE =
   "Your personal notes are encrypted. Administrators cannot read them through this app, and neither can anyone holding the database or a backup. Someone who controls the server itself could.";
 
+/** Beside every Join and Refuse: the audit log names who joined and who refused. */
+export const CHOICE_SEEN =
+  "Owners and administrators can see whether you joined or refused.";
+
 /** When this browser has no X25519, which every escrow step needs. */
 export const UNSUPPORTED =
   "This browser cannot do this. Use a current version of Chrome, Edge, Firefox or Safari.";

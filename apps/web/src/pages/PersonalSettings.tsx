@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { post } from "../api/client";
-import { escrowParagraph, TOO_FEW } from "../copy";
+import { CHOICE_SEEN, escrowParagraph, TOO_FEW } from "../copy";
 import {
   covered,
   type EscrowView,
@@ -149,6 +149,7 @@ function RecoverySection(props: {
               }}
             >
               <p>{escrowParagraph(view)}</p>
+              <p>{CHOICE_SEEN}</p>
               <PassphraseField />
             </KeyForm>
           )}
