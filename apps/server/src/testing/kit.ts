@@ -103,6 +103,7 @@ export const schemaConfig: Config = {
   oauthClients: [],
   desktopSignIn: true,
   passkeys: false,
+  recovery: { mode: "codes", modeSet: false, threshold: 2, custodians: [] },
 };
 
 // Fourteen characters each.

@@ -40,6 +40,15 @@ const LABELS: Record<string, string> = {
   "provider.added": "Added an identity provider",
   "provider.changed": "Changed an identity provider",
   "provider.removed": "Removed an identity provider",
+  "escrow.custodian-enrolled": "Made a custodian key",
+  "escrow.custodian-removed": "Stopped being a custodian",
+  "escrow.joined": "Joined recovery through custodians",
+  "escrow.refused": "Refused recovery through custodians",
+  "escrow.requested": "Asked the custodians for a recovery",
+  "escrow.released": "Released a share for a recovery",
+  "escrow.completed": "Completed a recovery",
+  "escrow.cancelled": "Cancelled a recovery",
+  "escrow.ended": "Ended recovery through custodians",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */
@@ -63,6 +72,8 @@ const FIELDS: [string, string][] = [
   ["fields", "changed"],
   ["fingerprints", "certificates"],
   ["accounts", "people"],
+  ["custodians", "custodians"],
+  ["requestId", "request"],
 ];
 
 /** Names by id, built once per load of the directory rather than per line. */
@@ -102,11 +113,15 @@ export function auditLine(r: AuditRow, names: Names): string {
       if (key === "by" && !r.type.startsWith("directory.")) continue;
       const shown =
         key === "teamId" ? (names.teams.get(String(v)) ?? "unknown team") : v;
-      // A disconnect's count is of connections, not files.
+      // A disconnect's count is of connections, and escrow's of shares, not files.
       const named =
-        key === "count" && r.type === "connector.disconnected"
-          ? "connections"
-          : label;
+        key !== "count"
+          ? label
+          : r.type === "connector.disconnected"
+            ? "connections"
+            : r.type.startsWith("escrow.")
+              ? "shares"
+              : label;
       parts.push(`${named} ${shown}`);
     }
   }

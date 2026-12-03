@@ -5,6 +5,7 @@ import { Audit } from "./pages/Audit";
 import { ChangePassword } from "./pages/ChangePassword";
 import { Connections } from "./pages/Connections";
 import { Consent } from "./pages/Consent";
+import { Custodian } from "./pages/Custodian";
 import { DesktopApprove } from "./pages/DesktopApprove";
 import { Identity } from "./pages/Identity";
 import { Invite } from "./pages/Invite";
@@ -58,6 +59,7 @@ const router = createBrowserRouter([
       { path: "/identity", element: <Identity /> },
       { path: "/connections", element: <Connections /> },
       { path: "/passkeys", element: <Passkeys /> },
+      { path: "/custodian", element: <Custodian /> },
       {
         // Setup and unlock come before any page here, so its notes are under it too.
         path: "/personal",

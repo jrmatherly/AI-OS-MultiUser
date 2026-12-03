@@ -10,6 +10,7 @@ import * as userKeys from "./migrations/0005_user_keys.js";
 import * as purgePersonal from "./migrations/0006_purge_personal.js";
 import * as attemptCounts from "./migrations/0007_attempt_counts.js";
 import * as revisionClient from "./migrations/0008_revision_client.js";
+import * as escrow from "./migrations/0009_escrow.js";
 
 type Migration = [
   name: string,
@@ -26,6 +27,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0006_purge_personal", purgePersonal.up],
   ["0007_attempt_counts", attemptCounts.up],
   ["0008_revision_client", revisionClient.up],
+  ["0009_escrow", escrow.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */
@@ -35,8 +37,17 @@ const LOCK_KEY = 7_301_001;
 
 export async function migrate(
   config: MigrationConfig,
-  opts: { authMigrations?: (db: Db) => Promise<string[]> } = {},
+  opts: {
+    authMigrations?: (db: Db) => Promise<string[]>;
+    /** Applies migrations up to and including this name only. Tests use it to make an older database. */
+    until?: string;
+  } = {},
 ): Promise<void> {
+  const last =
+    opts.until === undefined
+      ? migrations.length
+      : migrations.findIndex(([name]) => name === opts.until) + 1;
+  if (last === 0) throw new Error(`No migration named ${opts.until}`);
   const db = await openDatabase(config);
   try {
     const { owner } = handlesOf(db);
@@ -52,7 +63,10 @@ export async function migrate(
             name text primary key,
             applied_at timestamptz not null default now()
           )`.execute(conn);
-        const [first, ...later] = migrations;
+        const [first, ...later] = migrations.slice(
+          0,
+          last,
+        ) as typeof migrations;
         await apply(conn, first, false);
         await asAuth(db, conn, opts.authMigrations);
         for (const m of later) await apply(conn, m, true);
@@ -128,6 +142,10 @@ async function asAuth(
     await sql`
       grant select on auth.member, auth.team, auth."teamMember"
       to aios_owner with grant option`.execute(auth);
+    // The escrow functions test the user's role and ban, and read when the account was made.
+    await sql`
+      grant select (id, role, banned, "createdAt") on auth."user"
+      to aios_owner`.execute(auth);
   } finally {
     if (db.engine === "pglite") await sql`reset role`.execute(conn);
   }

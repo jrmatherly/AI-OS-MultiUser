@@ -29,6 +29,7 @@ const config = (dir: string): Config => ({
   oauthClients: [],
   desktopSignIn: true,
   passkeys: false,
+  recovery: { mode: "codes", modeSet: false, threshold: 2, custodians: [] },
   connectTimeoutMs: 10_000,
 });
 

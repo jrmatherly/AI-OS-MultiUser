@@ -1,9 +1,11 @@
 import { type FormEvent, useContext, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api, errorMessage, send } from "../api/client";
-import { PRIVACY_SENTENCE } from "../copy";
+import { privacySentence } from "../copy";
+import { useEscrow } from "../escrow";
 import { canWrite, scopeName, scopePath, useScope } from "../notes";
 import { b64, openWithPassphrase, Relock } from "../personal";
+import { Alerts } from "./Members";
 import { NotFound } from "./NotFound";
 import { KeyForm, PassphraseField } from "./PersonalUnlock";
 import { useMe } from "./Shell";
@@ -59,6 +61,8 @@ export function Transfer() {
   const me = useMe();
   const scope = useScope();
   const relock = useContext(Relock);
+  // Read on every scope, shown on the personal one.
+  const escrow = useEscrow();
   const [result, setResult] = useState<ImportResult | null>(null);
   const [importing, setImporting] = useState(false);
   const [importFailed, setImportFailed] = useState<string | null>(null);
@@ -193,7 +197,8 @@ export function Transfer() {
         </p>
         {scope.scope === "personal" ? (
           <>
-            <p>{PRIVACY_SENTENCE}</p>
+            <Alerts errors={[escrow.error]} />
+            {escrow.view !== null && <p>{privacySentence(escrow.view)}</p>}
             <p>
               The zip holds your notes unencrypted. Each export asks for your
               passphrase.

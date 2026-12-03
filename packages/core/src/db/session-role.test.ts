@@ -36,6 +36,7 @@ describe("the PGlite session role", () => {
       oauthClients: [],
       desktopSignIn: true,
       passkeys: false,
+      recovery: { mode: "codes", modeSet: false, threshold: 2, custodians: [] },
       connectTimeoutMs: 10_000,
     };
     // Opened first, so migrate shares this instance.

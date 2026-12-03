@@ -35,6 +35,15 @@ const AUDIT_TYPES = [
   "provider.added",
   "provider.changed",
   "provider.removed",
+  "escrow.custodian-enrolled",
+  "escrow.custodian-removed",
+  "escrow.joined",
+  "escrow.refused",
+  "escrow.requested",
+  "escrow.released",
+  "escrow.completed",
+  "escrow.cancelled",
+  "escrow.ended",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

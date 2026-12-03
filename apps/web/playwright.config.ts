@@ -14,13 +14,18 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      grepInvert: /@bootstrap/,
+      grepInvert: /@bootstrap|@escrow/,
       use: { baseURL: `http://localhost:${PORTS.main}` },
     },
     {
       name: "bootstrap",
       grep: /@bootstrap/,
       use: { baseURL: `http://localhost:${PORTS.bootstrap}` },
+    },
+    {
+      name: "escrow",
+      grep: /@escrow/,
+      use: { baseURL: `http://localhost:${PORTS.escrow}` },
     },
   ],
 });

@@ -3,6 +3,7 @@ export { strToU8, zipSync } from "fflate";
 export { asBareApp, asOwner, asRawApp, sql, withOwnerTx } from "../db/tx.js";
 export { dumpSql } from "./dump.js";
 export {
+  asAuthOwner,
   createTestDatabase,
   type EngineCtx,
   forEachEngine,

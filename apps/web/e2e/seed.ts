@@ -22,6 +22,19 @@ export type SeedInfo = {
   t1NoteId: string;
   /** For the bootstrap server, which starts on an empty database. */
   bootstrapAdmin: { email: string; password: string };
+  /** On the escrow server's seed only. */
+  escrow?: EscrowSeed;
+};
+
+export type Custodian = "alice" | "bob" | "carol";
+
+export type EscrowSeed = {
+  /** Each custodian's id and the fixed code their key was derived from. */
+  custodians: Record<Custodian, { id: string; code: string }>;
+  /** RECOVERY_CUSTODIANS: `<userId>:<fingerprint>` of each key. */
+  named: string[];
+  /** Members whose personal space was set up before escrow, so they hold no shares. */
+  unshared: { email: string; password: string; passphrase: string }[];
 };
 
 /** A pre-registered client the e2e servers start with disabled. */
@@ -57,7 +70,8 @@ async function invite(
 
 /**
  * The kit's users, teams, two notes and three invitations, and `dir/seed.json`.
- * In `database` when given, else in a PGlite database at `dir/db`.
+ * In `database` when given, else in a PGlite database at `dir/db`. `more` adds
+ * to the seed, as `escrowSeed` in escrow-seed.ts does.
  */
 export async function seed(
   dir: string,
@@ -65,6 +79,7 @@ export async function seed(
     Config,
     "engine" | "databaseUrl" | "authDatabaseUrl" | "migrateDatabaseUrl"
   >,
+  more?: (kit: Kit) => Promise<Partial<SeedInfo>>,
 ): Promise<SeedInfo> {
   const ctx = await openMigrated({
     ...schemaConfig,
@@ -123,6 +138,7 @@ export async function seed(
         "seeded/t1.md",
       ),
       bootstrapAdmin: BOOTSTRAP_ADMIN,
+      ...(await more?.(kit)),
     };
     await writeFile(join(dir, "seed.json"), JSON.stringify(info, null, 2));
     return info;

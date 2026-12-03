@@ -138,6 +138,11 @@ export async function startStandalone(
       "Standalone runs on PGlite only: set PGLITE_DIR and not DATABASE_URL",
     );
   }
+  if (config.recovery.mode !== "codes") {
+    throw new ConfigError(
+      "Standalone has no custodians: RECOVERY_MODE must be codes",
+    );
+  }
   await migrateAll(config);
   const db = await openDatabase(config);
   let deps: ServerDeps | undefined;

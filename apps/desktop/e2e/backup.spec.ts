@@ -336,7 +336,7 @@ test("an interrupted restore rolls back", async () => {
     env: { ...process.env, AIOS_TEST_STOP_AFTER_MOVE: "1" },
   });
   const running = app;
-  const exited = new Promise((r) => running.once("close", r));
+  const exited = new Promise<void>((r) => running.once("close", () => r()));
   await windowAt(running, "app://aios");
   await restoreFrom(
     running,

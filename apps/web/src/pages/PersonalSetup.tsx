@@ -1,7 +1,15 @@
 import { type FormEvent, useState } from "react";
-import { PRIVACY_SENTENCE } from "../copy";
+import { ApiError } from "../api/client";
+import {
+  escrowParagraph,
+  inactiveNotice,
+  loseBothSentence,
+  privacySentence,
+} from "../copy";
 import { canonicalCode } from "../crypto/keys";
+import { type EscrowView, useEscrow } from "../escrow";
 import { chosenPassphrase, codesSeen, setUp } from "../personal";
+import { Alerts } from "./Members";
 import { focusOnMount, KeyForm, NewPassphraseFields } from "./PersonalUnlock";
 import { useMe } from "./Shell";
 
@@ -71,9 +79,32 @@ export function RecoveryCodes(props: {
   );
 }
 
+/** The answers to a set-up whose custodians are no longer the ones the page showed. */
+const CHANGED = new Set([
+  "ESCROW_REQUIRED",
+  "ESCROW_NOT_ACTIVE",
+  "ESCROW_LIST_CHANGED",
+]);
+
+/** `view` as it will be once set-up has split the key to its custodians. */
+const joined = (view: EscrowView): EscrowView =>
+  view.active
+    ? {
+        ...view,
+        me: {
+          ...view.me,
+          shares: view.keys.length,
+          usable: view.keys.length,
+          threshold: view.threshold,
+        },
+      }
+    : view;
+
 /** First use: a passphrase, then the recovery codes, shown once. */
 export function PersonalSetup(props: { onDone(): void }) {
   const me = useMe();
+  const { view, error, reload } = useEscrow();
+  const [changed, setChanged] = useState(false);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [backupKey, setBackupKey] = useState<string | null>(null);
 
@@ -100,30 +131,62 @@ export function PersonalSetup(props: { onDone(): void }) {
       <h1 key="setup" tabIndex={-1} ref={focusOnMount}>
         Set up your personal space
       </h1>
-      <p>{PRIVACY_SENTENCE}</p>
-      <p>
-        Choose a passphrase to protect it. If you lose both the passphrase and
-        your recovery codes, nobody can open these notes, not even an
-        administrator.
-      </p>
-      <KeyForm
-        submit="Set up"
-        wait="Setting up your personal space. This takes a few seconds."
-        onSubmit={async (form) => {
-          const made = await setUp(
-            chosenPassphrase(form, me.user.email),
-            me.user.id,
-          );
-          // The space is set up by now, so a failed call must not hide the codes.
-          setBackupKey(
-            (await window.aiosDesktop?.takeBackupKey().catch(() => null)) ??
-              null,
-          );
-          setCodes(made);
-        }}
-      >
-        <NewPassphraseFields />
-      </KeyForm>
+      <Alerts
+        errors={[
+          error,
+          changed
+            ? "The custodians changed while you were setting up. Read who they are now, then set up again."
+            : null,
+        ]}
+      />
+      {view !== null && (
+        <>
+          <p>{privacySentence(joined(view))}</p>
+          <p>{loseBothSentence(joined(view))}</p>
+          {inactiveNotice(view) !== null && <p>{inactiveNotice(view)}</p>}
+          {/* Keyed by the list, so a changed list shows its box unticked. */}
+          <KeyForm
+            key={view.listHash ?? "inactive"}
+            submit="Set up"
+            wait="Setting up your personal space. This takes a few seconds."
+            onSubmit={async (form) => {
+              setChanged(false);
+              let made: string[];
+              try {
+                // The view the page shows: no share goes to a custodian the person was not shown.
+                made = await setUp(
+                  chosenPassphrase(form, me.user.email),
+                  me.user.id,
+                  view,
+                );
+              } catch (e) {
+                if (!(e instanceof ApiError && CHANGED.has(e.code))) throw e;
+                await reload();
+                // Not active: the reloaded view shows the not-active paragraph and no list.
+                setChanged(e.code !== "ESCROW_NOT_ACTIVE");
+                return;
+              }
+              // The space is set up by now, so a failed call must not hide the codes.
+              setBackupKey(
+                (await window.aiosDesktop?.takeBackupKey().catch(() => null)) ??
+                  null,
+              );
+              setCodes(made);
+            }}
+          >
+            {view.active && (
+              <>
+                <p>{escrowParagraph(view)}</p>
+                <label className="check">
+                  <input type="checkbox" name="custodians-read" required />I
+                  have read who the custodians are
+                </label>
+              </>
+            )}
+            <NewPassphraseFields />
+          </KeyForm>
+        </>
+      )}
     </main>
   );
 }

@@ -296,3 +296,112 @@ test("tokens split on commas and spaces", () => {
   });
   expect(loadConfig(base).scim).toBeUndefined();
 });
+
+const FP = "CC6WTAB6RGSPD48JAH4BQCJV9Z";
+
+/** The ConfigError `env` raises: its message names `name` and holds none of `values`. */
+function refusal(env: Record<string, string>, name: string, values: string[]) {
+  let e: unknown;
+  try {
+    loadConfig({ ...base, ...env });
+  } catch (x) {
+    e = x;
+  }
+  expect(e).toBeInstanceOf(ConfigError);
+  const message = (e as Error).message;
+  expect(message).toContain(name);
+  for (const v of values) expect(message).not.toContain(v);
+}
+
+test("recovery defaults to codes with a threshold of 2", () => {
+  expect(loadConfig(base).recovery).toEqual({
+    mode: "codes",
+    modeSet: false,
+    threshold: 2,
+    custodians: [],
+  });
+  expect(
+    loadConfig({
+      ...base,
+      RECOVERY_MODE: "escrow",
+      RECOVERY_CUSTODIANS: `cal:${FP}, dee:${FP}`,
+    }).recovery,
+  ).toEqual({
+    mode: "escrow",
+    modeSet: true,
+    threshold: 2,
+    custodians: [
+      { userId: "cal", fingerprint: FP },
+      { userId: "dee", fingerprint: FP },
+    ],
+  });
+});
+
+test("escrow needs as many custodians as the threshold", () => {
+  refusal(
+    {
+      RECOVERY_MODE: "escrow",
+      RECOVERY_THRESHOLD: "3",
+      RECOVERY_CUSTODIANS: `cal:${FP} dee:${FP}`,
+    },
+    "RECOVERY_CUSTODIANS",
+    ["cal", FP],
+  );
+  refusal(
+    {
+      RECOVERY_MODE: "escrow",
+      RECOVERY_CUSTODIANS: Array.from(
+        { length: 11 },
+        (_, i) => `u${i}:${FP}`,
+      ).join(" "),
+    },
+    "RECOVERY_CUSTODIANS",
+    ["u1", FP],
+  );
+});
+
+test("a custodian named twice is refused", () => {
+  refusal(
+    { RECOVERY_MODE: "escrow", RECOVERY_CUSTODIANS: `cal:${FP} cal:${FP}` },
+    "RECOVERY_CUSTODIANS",
+    ["cal", FP],
+  );
+});
+
+test("a fingerprint of the wrong length is refused", () => {
+  for (const bad of [
+    FP.slice(1),
+    `${FP}0`,
+    `${FP.slice(1)}I`,
+    "cal",
+    `x:${FP}:y`,
+  ]) {
+    refusal(
+      {
+        RECOVERY_MODE: "escrow",
+        RECOVERY_CUSTODIANS: `dee:${FP} ${bad.includes(":") ? bad : `cal:${bad}`}`,
+      },
+      "RECOVERY_CUSTODIANS",
+      ["cal", "dee", FP.slice(1, 20)],
+    );
+  }
+  // With codes the shape is still checked.
+  refusal(
+    { RECOVERY_CUSTODIANS: `cal:${FP.slice(1)}` },
+    "RECOVERY_CUSTODIANS",
+    ["cal"],
+  );
+});
+
+test("a threshold of 1 is refused", () => {
+  refusal(
+    {
+      RECOVERY_MODE: "escrow",
+      RECOVERY_THRESHOLD: "1",
+      RECOVERY_CUSTODIANS: `cal:${FP} dee:${FP}`,
+    },
+    "RECOVERY_THRESHOLD",
+    ["cal", FP],
+  );
+  refusal({ RECOVERY_MODE: "escrows" }, "RECOVERY_MODE", ["escrows"]);
+});

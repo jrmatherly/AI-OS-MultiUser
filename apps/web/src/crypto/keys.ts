@@ -73,8 +73,17 @@ export async function makeVerifier(
 }
 
 // Crockford's base32: no I, L, O or U, so a code survives being read aloud or retyped.
-const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODES = 8;
+
+/** A fresh code of 26 base32 characters (130 bits), with no separators. */
+export function newCode(): string {
+  // 256 is a multiple of 32, so each character is uniform.
+  return Array.from(
+    crypto.getRandomValues(new Uint8Array(26)),
+    (b) => ALPHABET[b & 31],
+  ).join("");
+}
 
 /** The wrapping key and the server proof for a code in canonical form. */
 async function fromCode(canonical: string, userId: string) {
@@ -114,13 +123,7 @@ export async function newRecoveryCodes(
   codes: string[];
   entries: { wrappedDek: Bytes; proofHash: Bytes }[];
 }> {
-  const codes = Array.from({ length: CODES }, () =>
-    // 256 is a multiple of 32, so each character is uniform.
-    Array.from(
-      crypto.getRandomValues(new Uint8Array(26)),
-      (b) => ALPHABET[b & 31],
-    ).join(""),
-  );
+  const codes = Array.from({ length: CODES }, newCode);
   const entries = await Promise.all(
     codes.map(async (code) => {
       const { wrapKey, proof } = await fromCode(code, userId);

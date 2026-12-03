@@ -1,5 +1,8 @@
 import {
   DecryptError,
+  EscrowNotAllowedError,
+  EscrowRequestClosedError,
+  EscrowTooManyRequestsError,
   ExportTooLargeError,
   ForbiddenError,
   ImportTooLargeError,
@@ -149,7 +152,11 @@ const NOTE_ERRORS: [
   [ImportTooLargeError, 413, "IMPORT_TOO_LARGE"],
   [InvalidArchiveError, 400, "INVALID_ARCHIVE"],
   [ExportTooLargeError, 413, "EXPORT_TOO_LARGE"],
+  [EscrowTooManyRequestsError, 429, "TOO_MANY_REQUESTS"],
 ];
+
+// Answered as an unknown route is, so a refusal says nothing of why.
+const ESCROW_HIDDEN = [EscrowNotAllowedError, EscrowRequestClosedError];
 
 /** The Better Auth refusals a wrapper can pass on. Their messages are ours. */
 const BETTER_AUTH: Record<string, [ContentfulStatusCode, string, string]> = {
@@ -208,6 +215,9 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
   }
   if (e instanceof BootstrapError) {
     return [BOOTSTRAP_STATUS[e.code], body(e.code, e.message)];
+  }
+  if (ESCROW_HIDDEN.some((type) => e instanceof type)) {
+    return [404, body("NOT_FOUND", "Not found")];
   }
   // The note errors' messages are fixed in core and carry no database text.
   const note = NOTE_ERRORS.find(([type]) => e instanceof type);

@@ -1,5 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { AuditSink, KeyBus } from "@aios/core";
+import {
+  type AuditSink,
+  clearShares,
+  type KeyBus,
+  withSystem,
+} from "@aios/core";
 import { scim } from "@better-auth/scim";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
@@ -243,9 +248,26 @@ export function buildScim(
   });
 }
 
+/**
+ * Deletes the shares of a person who is no longer a member and cancels their
+ * request. A failure is logged only: the release refuses a non-member, and
+ * the next start sweeps.
+ */
+export async function clearLeaver(
+  deps: Pick<ServerDeps, "db" | "log">,
+  userId: string,
+): Promise<void> {
+  try {
+    // The id is one the server resolved, never a request's.
+    await withSystem(deps.db, (trx) => clearShares(trx, userId, "left"));
+  } catch {
+    deps.log("escrow: the shares of a person who left were not deleted");
+  }
+}
+
 /** Runs Better Auth inside a store, then drops the keys of `users`, audits each of `refused` and, when the answer is ok, writes `events`. */
 export function scimHandler(
-  deps: Pick<ServerDeps, "auth" | "audit" | "keyBus" | "config" | "log">,
+  deps: Pick<ServerDeps, "auth" | "audit" | "keyBus" | "config" | "log" | "db">,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
     const store: ScimStore = {
@@ -277,6 +299,7 @@ export function scimHandler(
     }
     if (response.ok) {
       for (const event of store.events) await deps.audit(event);
+      for (const id of store.users) await clearLeaver(deps, id);
     }
     return response;
   };

@@ -111,6 +111,23 @@ describe("an audit line", () => {
     );
   });
 
+  it("shows the request a recovery's row is about", () => {
+    const id = "4b0c2f4e-9c1d-4e55-a6a3-2f0f5d0e7b11";
+    const line = auditLine(
+      row({
+        type: "escrow.released",
+        subjectId: "u-bob",
+        data: { requestId: id },
+      }),
+      names,
+    );
+    expect(line).toMatch(
+      new RegExp(
+        `Released a share for a recovery · by admin · bob · request ${id}$`,
+      ),
+    );
+  });
+
   it("never shows an invitation's id, the bearer part of its link", () => {
     const line = auditLine(
       row({

@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { ApiError, api, errorMessage, post, send } from "../api/client";
+import { getEscrow } from "../escrow";
 import { usePasskeysOn } from "../passkey";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
@@ -133,6 +134,18 @@ type Screen =
 
 const userPath = (who: Person) => encodeURIComponent(who.id);
 
+/** The one line of escrow counts, or null under codes. */
+async function escrowLine(): Promise<string | null> {
+  if ((await getEscrow()).mode !== "escrow") return null;
+  const c = await api<{
+    members: number;
+    current: number;
+    older: number;
+    refused: number;
+  }>("/api/admin/escrow");
+  return `Recovery through custodians: ${c.current} of ${c.members} members have joined under the current custodians, ${c.older} under earlier ones, ${c.refused} refused.`;
+}
+
 export function Members() {
   const me = useMe();
   const passkeysOn = usePasskeysOn();
@@ -140,8 +153,17 @@ export function Members() {
   const { screen, shown, error, busy, go, act } = useScreens<Screen>({
     kind: "list",
   });
+  const admin = isAdmin(me);
+  const [escrow, setEscrow] = useState<string | null>(null);
+  const [escrowError, setEscrowError] = useState<string | null>(null);
+  useEffect(() => {
+    if (admin)
+      escrowLine().then(setEscrow, (e: unknown) =>
+        setEscrowError(errorMessage(e)),
+      );
+  }, [admin]);
   if (missing) return <NotFound />;
-  const alerts = <Alerts errors={[loadError, error]} />;
+  const alerts = <Alerts errors={[loadError, error, escrowError]} />;
   const cancel = (
     <button
       type="button"
@@ -389,6 +411,7 @@ export function Members() {
           {heading("Members")}
           {screen.notice !== undefined && <p role="status">{screen.notice}</p>}
           {alerts}
+          {escrow !== null && <p>{escrow}</p>}
           <section aria-labelledby="invite">
             <h2 id="invite">Invite someone</h2>
             <form onSubmit={invite}>
