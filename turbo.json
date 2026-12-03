@@ -8,6 +8,10 @@
     "typecheck": {
       "dependsOn": ["^build"]
     },
+    "@aios/desktop#typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/e2e/**"]
+    },
     "test": {
       "dependsOn": ["^build"],
       "env": ["CI", "TEST_PG_URL", "TEST_SMTP_URL", "TEST_MAILPIT_API"]
