@@ -174,7 +174,13 @@ export function install() {
         extractable: priv.extractable,
         plain: await spike.open(priv, sealed, info),
       };
-      if (forget) indexedDB.deleteDatabase("escrow-spike");
+      if (forget) {
+        await new Promise((resolve, reject) => {
+          const del = indexedDB.deleteDatabase("escrow-spike");
+          del.onsuccess = resolve;
+          del.onerror = () => reject(del.error);
+        });
+      }
       return opened;
     },
     /** Whether a key is stored for "request-1", and what the key derived again from `code` opens. */

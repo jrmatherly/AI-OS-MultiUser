@@ -27,7 +27,7 @@ const X25519 = { name: "X25519" };
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
 /** An X25519 call, with a browser that lacks the curve reported as EscrowUnsupportedError. */
-export async function withX25519<T>(call: () => Promise<T>): Promise<T> {
+async function withX25519<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (e) {
