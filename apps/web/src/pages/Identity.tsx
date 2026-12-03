@@ -359,10 +359,10 @@ export function Identity() {
         <>
           {heading(`Remove ${p.label}?`)}
           <p>
-            Everyone who signed in through this provider is signed out, their
-            connected apps are disconnected and their passkeys are removed. If
-            you signed in through it, you stay signed in here and are signed out
-            everywhere else.
+            Everyone else who signed in through this provider is signed out,
+            their connected apps are disconnected and their passkeys are
+            removed. If you signed in through it, you stay signed in here and
+            are signed out everywhere else.
           </p>
           {alerts}
           <p className="actions">

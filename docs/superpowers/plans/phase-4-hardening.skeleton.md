@@ -20,12 +20,13 @@ This phase is several independent pieces. The full plan may split it.
 - As built: the chart is `deploy/chart/` and the guidance is `deploy/KUBERNETES.md`. The migration is an init container, not a job, so the old pod is gone before a schema changes. The chart creates no Secret: the operator makes them and names them. What building changed is in the plan's "Revision after building".
 - Not done: publishing. `.github/workflows/server-release.yml` is built and has never published. No tag `server-v0.1.0` exists, and the first release waits for the owner's tag.
 
-**Identity** (plan: `docs/superpowers/plans/2026-12-02-phase-4-identity.md`, written 2026-12-02, not built)
+**Identity** (built 2026-12-02, plan: `docs/superpowers/plans/2026-12-02-phase-4-identity.md`)
 - SAML single sign-on, through the same Better Auth plugin that provides OpenID Connect in phase 1.
 - SCIM, so an identity provider creates and deactivates users automatically.
 - An owner adding and editing identity providers in the UI. Phase 1 takes them from the deployment only.
 - Passkey sign-in.
-- As planned: four pull requests, in the order SAML, SCIM, passkeys, providers in the UI. Nothing is built until the owner approves the plan. Its "For the owner" holds one open choice: what happens when the directory deactivates the only owner.
+- As built: one pull request, number 31, not the four that were planned, by the owner's word. The guide is `deploy/IDENTITY.md`. An owner adds SAML providers only, and OpenID Connect providers stay in the deployment. SCIM tokens are deploy-time secrets. Passkeys are off by default. The directory never deactivates the last active owner. What building changed is in the plan's "Revision after building".
+- Not done: no real directory and no identity provider but Keycloak 26.8.2 has been run. Entra is the owner's to run or to ask for, by the steps in the guide's last section. The plan's "For the owner, after building" holds four questions for him.
 
 **Recovery**
 - The recovery mode as a per-deployment setting, shown to every user before they write anything.
@@ -59,7 +60,7 @@ This phase is several independent pieces. The full plan may split it.
 ## Done when
 
 - A Helm install passes its probes. **Met (2026-12-02)** by job `install` of workflow `kubernetes`, on a throwaway kind cluster: run 46951607268, on the branch head `9afc5b4`, in which `changes`, `render`, `install` and `cloudnative-pg` all passed and the `install` log holds `every check passed` (read with `gh run view` and in its log). What was not run is in the spec's "Open and unverified".
-- A user deactivated in the identity provider loses access and their unlocked key within one request.
+- A user deactivated in the identity provider loses access and their unlocked key within one request. **Met (2026-12-02)** by the test `one request ends everything` in `apps/server/src/auth/deprovision.test.ts`, on PGlite and PostgreSQL, in job `check` of workflow `CI`: run 47014324577, on commit `b194609`, and run 47030284250, on commit `680251e` (read with `gh run view`). The directory in that test is the test's own SCIM requests. No real directory has been run: see the spec's "Open and unverified".
 - The server never receives a vault key, shown by inspecting every request the desktop app sends.
 - An escrow recovery cannot happen without two custodians, and the affected user can see that it happened.
 

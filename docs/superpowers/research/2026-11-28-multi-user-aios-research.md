@@ -755,10 +755,10 @@ In Chromium through Playwright 1.65.1, against the built server with `AUTH_PASSK
 
 | Finding | How it was checked | Status |
 |---|---|---|
-| Chromium's virtual authenticator takes the option names as written from memory: `WebAuthn.enable`, then `WebAuthn.addVirtualAuthenticator` with `protocol: "ctap2"`, `transport: "internal"`, `hasResidentKey: true`, `hasUserVerification: true`, `isUserVerified: true`, `automaticPresenceSimulation: true`. It registers under `userVerification` and `residentKey` `required`, and signs in with no `allowCredentials`, so the credential is discoverable | `apps/web/e2e/passkey.spec.ts`, five tests, first run. Run locally on 2026-12-02; CI run id: pending | Ran it |
+| Chromium's virtual authenticator takes the option names as written from memory: `WebAuthn.enable`, then `WebAuthn.addVirtualAuthenticator` with `protocol: "ctap2"`, `transport: "internal"`, `hasResidentKey: true`, `hasUserVerification: true`, `isUserVerified: true`, `automaticPresenceSimulation: true`. It registers under `userVerification` and `residentKey` `required`, and signs in with no `allowCredentials`, so the credential is discoverable | `apps/web/e2e/passkey.spec.ts`, five tests, first run. Run locally on 2026-12-02; CI run id: 47030284250 | Ran it |
 | With `PublicKeyCredential` removed from the page, as a stand-in for the desktop window, `/passkeys` shows "Not found" and the removal notice has no link. Removing the page's guard fails `a window that cannot use passkeys offers no passkey page, link or button` at the "Not found" heading; removing the notice's guard fails it at the link count | `apps/web/e2e/passkey.spec.ts`, and two local breaks, not committed | Ran it locally, not in CI |
 | With `signInWithPasskey` made to skip `/passkey/verify-authentication`, `a person adds a passkey, signs out and signs in with it` fails: the page ends on `/sign-in`, not `/` | a local break, not committed | Ran it locally, not in CI |
-| The whole browser suite passes against Keycloak 26.8.2, on PGlite and with `E2E_ENGINE=postgres`: 119 tests each | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. Run locally on 2026-12-02; CI run id: pending | Ran it locally |
+| The whole browser suite passes against Keycloak 26.8.2, on PGlite and with `E2E_ENGINE=postgres`: 119 tests each | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`. Run locally on 2026-12-02. CI run 47030284250, on commit `680251e`, passed the suite as it stood after Task 9: 125 tests on each engine | Ran it locally |
 
 ### Identity plan, Task 8 (2026-12-02)
 
@@ -769,6 +769,57 @@ The spike ran twice: on a bare Better Auth 1.7.29 on PGlite (the organization pl
 | `label`, `joinRule` and `defaultRole`, declared in `schema.ssoProvider.additionalFields`, go in through `registerSSOProvider`'s body and come back on the row. With a top-level `issuer` and none in `samlConfig`, the row's `issuer` and its `samlConfig.issuer` are both the one sent. So no `adapter.update` follows the register | the spike; `providers.test.ts`: `an owner adds a SAML provider and people sign in through it` | Ran it |
 | An `AsyncLocalStorage` store set around `updateSSOProvider` and `deleteSSOProvider` reaches `guardProviderMutation`. A throw there answers 409 `SSO_PROVIDER_MUTATION_REJECTED` and leaves the row as it was (an update's new label is not written; a delete keeps the row). So the guard is added | the spike; `providers.test.ts`: `an administrator cannot register through the plugin even server-side` covers the limit, `the plugin refuses a change or removal made outside the owner's routes` the guard | Ran it |
 | With one `account` row linked, an update that replaces only the certificate answers 200 and stores the new one. A changed entity ID answers 409 "Cannot change SSO provider identity fields while linked accounts exist". So does a changed sign-in URL: the plugin counts the identity provider's sign-in service as part of its identity. A changed attribute mapping answers 200 | the spike; `providers.test.ts`: `the certificate can be replaced while people are linked`, `the entity ID cannot change while people are linked` | Ran it |
+
+### Identity plan, Task 9 (2026-12-02)
+
+In Chromium through Playwright, against Keycloak 26.8.2 (CI's pinned image) run locally, with the realm's second SAML client `kc-ui` and its user `finn`.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| An owner adds Keycloak as a SAML provider on the Identity page, a new person on its domain signs in through it and joins as a member, the sign-in URL cannot change while he is linked, a change of the label alone keeps his sign-in working, and the owner removes the provider | `apps/web/e2e/identity.spec.ts`, five tests. Run locally on 2026-12-02, and again on 2026-12-02 after the Remove sentence changed (5 passed, PGlite); CI run id: 47030284250 | Ran it |
+| With the page made to leave `trusted` out of the request, `an owner adds Keycloak as a SAML provider and a person signs in through it` fails at the save, with the refusal for `trusted` | a local break, not committed | Ran it locally, not in CI |
+| The view of a stored provider did not hold its certificate text or attribute names, so the Change form started those fields empty. Review fix: the owner's routes return them, and the form starts from them | `providers.test.ts`: `an owner adds a SAML provider and people sign in through it`; `identity.spec.ts`: the second test | Ran it |
+| A sign-in through a provider and that provider's removal wait for each other, because the plugin's sign-in is one transaction that opens by locking the provider row | read in `@better-auth/sso` 1.7.29, `dist/index.mjs:2036-2049`, `:2091-2104`, `:3003`. On PGlite, a one-off `node -e` script in `packages/core` held the row lock in a transaction and saw a second `UPDATE` of the row wait for it. The script is not in the repository | Read. Measured on PGlite. Not run on PostgreSQL |
+| The whole browser suite passes against Keycloak 26.8.2, on PGlite and with `E2E_ENGINE=postgres`: 125 tests each. On PGlite one run of two had 124 passed and 1 failed (`connector.spec.ts`: `a note the connector writes shows the app in its revisions`), and the error was not kept | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios`, from the build's Task 9 report. CI run 47030284250 passed 125 on each engine (read in its log) | Ran it locally |
+
+### Identity plan: results (2026-12-02)
+
+The plan was built as one pull request, number 31, on branch `phase-4-identity`. The sections "Identity plan, Task 1" to "Task 9" above hold each finding. This section gathers the spikes and the runs.
+
+The spikes, each with its outcome:
+
+| Task | Spike | Outcome | Status |
+|---|---|---|---|
+| 1 | Does an app's authorize request continue through a SAML sign-in? | No. The sign-in page continues it | Ran it, both engines |
+| 1 | Can an after-hook replace the location of a refused SAML answer? | Yes | Ran it, both engines |
+| 1 | Does the plugin refuse SHA-1? | No, for an answer sent by POST. A hook of ours refuses it | Ran it, both engines |
+| 1 | Is an answer started in another browser accepted? | Yes: the ACS checks no cookie. Nothing is built against it | Read in the plugin (`dist/index.mjs:2664`). The tests post with no cookie, by the build's report. No test names the case |
+| 2 | Keycloak as a SAML provider: its client attributes, NameID and signature | The realm imported as written. Persistent NameID, the assertion signed with RSA-SHA256 | Ran it locally. CI runs 47003546534, 47014324577 and 47030284250 passed `saml.spec.ts` |
+| 3 | Does a SCIM request with a bearer token pass the session gate through `app.ts`? | Yes | Ran it, both engines |
+| 4 | Does clearing the plugin's profile claim keep it from writing an email or a name? | Yes, and nothing after it breaks | Ran it, both engines |
+| 5 | Do the deactivation's writes commit and roll back with the plugin's transaction? | Yes | Ran it, both engines |
+| 5 | Does the server's own DELETE through `scimHandler` release an address? | Yes | Ran it, both engines |
+| 5 | Does the organization-row lock make a second deactivation wait? | Yes on PostgreSQL: 5 runs of 5 with the lock, and 3 of 3 failed without it | Ran it, PostgreSQL only. The test is a timing witness |
+| 6 | Does an app's authorize request continue through a passkey sign-in? | Yes | Ran it, both engines |
+| 7 | Chromium's virtual authenticator options, written from memory | They work as written | Ran it locally. CI run 47030284250 |
+| 8 | Stored providers: the extra columns, the mutation guard, a certificate change while linked | All three as the plan hoped. The sign-in URL is locked while linked, as the entity ID is | Ran it, both engines |
+
+The runs on pull request 31. Each was read with `gh pr checks 31` or `gh run view <id>`.
+
+| Commit | Tasks | `CI` (`check`, `browser`) | `Desktop` | `kubernetes` |
+|---|---|---|---|---|
+| `3a7b0f0` | 1 to 3 | 47003546534, passed | 47003546497, passed | 47003546572, passed |
+| `b194609` | 4 and 5 | 47014324577, passed | 47014324746, passed | 47014324573, passed |
+| `680251e` | 6 to 9 | 47030284250, passed | 47030284216, passed | 47030284255, passed (`cloudnative-pg` skipped) |
+
+The record holds no failing CI run for a break. Keycloak ran locally by the owner's word, so each break of a browser test was run locally and put back without a commit: another certificate for Keycloak (Task 2), the "Managed by the directory" marker (Task 4), "Release the address" (Task 5), the passkey sign-in call and the two passkey guards (Task 7), and a request without `trusted` (Task 9).
+
+Seen and not explained:
+
+- Three browser tests each failed once in a local run and passed on the next. `notes.spec.ts`: `an editor creates, edits and finds an org note`, on PostgreSQL, at Task 4. `personal.spec.ts`: `a note opened from the list after a restart asks for the passphrase, then shows the note`, on PGlite, at Task 7. `connector.spec.ts`: `a note the connector writes shows the app in its revisions`, on PGlite, at Task 9. From the build's reports. The cause is not found. None failed in the three CI runs.
+- `vite build` printed 520.47 kB for the web bundle and its warning for a chunk over 500 kB (run locally on 2026-12-02). Task 7's report had 510 kB.
+
+Not run: see `deploy/IDENTITY.md`, "What was run, and what was not", and the spec's "Open and unverified".
 
 ## Database
 

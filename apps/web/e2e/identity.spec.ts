@@ -182,7 +182,7 @@ test.describe("the owner's identity page (needs E2E_OIDC_ISSUER)", () => {
     await page.goto("/identity");
     await page.getByRole("button", { name: `Remove ${RENAMED}` }).click();
     await expect(page.getByRole("main")).toContainText(
-      "Everyone who signed in through this provider is signed out",
+      "Everyone else who signed in through this provider is signed out",
     );
     await noViolations(page, "remove");
     await page.getByRole("button", { name: `Remove ${RENAMED}` }).click();
