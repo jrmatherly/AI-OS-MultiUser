@@ -15,6 +15,7 @@ import { mcpCalls } from "./connector/mount.js";
 import { SCOPES } from "./connector/resource.js";
 import type { ServerDeps } from "./deps.js";
 import { createApp } from "./http/app.js";
+import { closeWithin } from "./http/close.js";
 import { toErrorBody } from "./http/errors.js";
 import { buildDeps } from "./main.js";
 import { migrateAll } from "./migrate-all.js";
@@ -197,7 +198,7 @@ export async function startStandalone(
     const closeConnector = async () => {
       const open = connector;
       connector = undefined;
-      if (open?.listening) await closeNow(open);
+      if (open?.listening) await closeWithin(open, 0);
     };
     return {
       firstRun: token !== undefined,
@@ -280,18 +281,6 @@ export function restoreStandalone(
   return restoreDatabase(dir, archive);
 }
 
-/**
- * Stops listening and ends every open connection at once: `close` alone waits
- * for each one, which a client could hold open without any token.
- */
-function closeNow(server: ServerType): Promise<void> {
-  const closed = new Promise<void>((resolve, reject) =>
-    server.close((e) => (e ? reject(e) : resolve())),
-  );
-  if ("closeAllConnections" in server) server.closeAllConnections();
-  return closed;
-}
-
 /** Each step runs even when an earlier one fails, and a second call is harmless. */
 async function shutdown(
   server: ServerType | undefined,
@@ -299,7 +288,7 @@ async function shutdown(
   db: Db,
 ): Promise<void> {
   try {
-    if (server?.listening) await closeNow(server);
+    if (server?.listening) await closeWithin(server, 0);
   } finally {
     try {
       deps?.unlock.stop();

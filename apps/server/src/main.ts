@@ -16,7 +16,10 @@ import { pruneDelistedClients, seedClients } from "./connector/clients.js";
 import type { ServerDeps } from "./deps.js";
 import { syncEscrow } from "./escrow/startup.js";
 import { createApp } from "./http/app.js";
+import { closeWithin } from "./http/close.js";
 import { migrateAll } from "./migrate-all.js";
+
+const STOP_GRACE_MS = 5_000;
 
 /**
  * The deployed wiring. The mailer is made once, and its presence turns the
@@ -78,9 +81,12 @@ async function main(): Promise<void> {
   );
   const stop = () => {
     deps.unlock.stop();
-    server.close(() => {
-      void db.close().then(() => process.exit(0));
-    });
+    // Requests under way get a few seconds. Without the limit one spare
+    // connection from a browser holds the process for up to a minute.
+    void closeWithin(server, STOP_GRACE_MS)
+      .catch(() => {})
+      .then(() => db.close())
+      .then(() => process.exit(0));
   };
   process.off("SIGINT", early);
   process.off("SIGTERM", early);
