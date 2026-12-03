@@ -725,7 +725,7 @@ Tasks 1 to 6 are built on branch `phase-4-recovery`, Task 7 wrote the guide, the
 How it stands:
 
 - **Tasks 1 to 5 are committed. Task 6 is staged, and Task 7 and the final fixes are in the working tree, all uncommitted,** because the commit-signing agent (1Password) refuses to sign. The owner unlocks it; the commits follow.
-- **Nothing is pushed, and no pull request is open.** CI run id: pending, for workflow `CI` jobs `check` and `browser`, and for workflow `kubernetes` job `render`.
+- **Pushed once, as pull request 32.** At commit `aeacccf`, workflow `CI` 47113674612 (jobs `check` and `browser`), `Desktop` 47113674541 and `kubernetes` 47113674416 passed. The fixes from the pull request's review came after that commit.
 - **Every count in this section is from a local run** on one Apple Silicon Mac against the test PostgreSQL container, at the working tree of 2026-12-03 after the final fixes and before the final commits, taken from the build's reports in `.superpowers/sdd/2026-12-03-phase-4-recovery/` (not committed).
 - **The two final reviews are done:** security and code (`final-security-review.md`, ready with fixes, 0 Critical, 2 Important) and the guide and record (`final-guide-review.md`, approve with fixes, 0 Critical, 6 Important, 13 Minor). Both are in that folder. The fix wave's report is `final-fix-report.md` there.
 
@@ -823,7 +823,7 @@ Not run. The guide's last section says what to do to run each:
 - An upgrade of a real deployment.
 - The compose stack and a cluster with the three settings.
 
-Four tests each failed once under machine load and passed when run again. None was investigated. The first three did not fail in the identity build's CI runs. The fourth has not run in CI (CI run id: pending):
+Four tests each failed once under machine load and passed when run again. None was investigated. The first three did not fail in the identity build's CI runs. None of the four failed in CI run 47113674612:
 
 - `an editor creates, edits and finds an org note`, the notes search test, on PostgreSQL.
 - `a note opened from the list after a restart asks for the passphrase, then shows the note`, the personal restart test, on PGlite.
@@ -844,6 +844,19 @@ Left for a later change, none of them a failing check. Each was found by a revie
 - Task 5. After a Join from the settings gets `ESCROW_LIST_CHANGED`, the form remounts and drops its error. `copy.ts` is no longer a leaf module. No loading status shows while the view loads, and the notice's `#recovery` link does not scroll. No test covers the page behaviours of that task's fixes 2 to 5. The unlock page waits for the recovery view, under `codes` too.
 - Task 6. The custodian page's "N custodians must answer" uses the organization's threshold. A small race in the unlock is left by the removed client-side rule. An account event of an unknown type shows as its raw identifier. A stored request key whose request expired is never forgotten. A person who typed a request code and then opens a new request elsewhere is shown the "does not match" sentence, a false alarm that fails safe.
 - Final review. One answer that opens but is not the share spoils a rebuild when more custodians answered than the threshold; the person asks again. `escrow_seen` has no rule of its own, so someone running statements as the application role can hide a request that had no release. A request cancelled by a newer request, by the sweep or by leaving writes no `escrow.cancelled` row. The size 93 of a sealed share is defined in four places, the alphabet in three and the fingerprint rule in two; a drift fails closed. The "current custodian" rule lives in SQL and in TypeScript, and a new privileged role must be added to both. `SEALED_SHARE_BYTES` in the web app is read only by its test. `openRequestsFor` fills fields with constants nobody reads. `rlsSuite` now skips any table `aios_app` cannot select, so `catalogSuite`'s grant list is what catches a table that loses its grant. A stricter rotation rule, due when a threshold of distinct custodians released since the last split, was not built.
+
+### After the pull request's review
+
+Four reviewers read pull request 32 at commit `aeacccf`: code, silent failures, tests, and the guide against the code. None found a Critical issue. Fixed in the commit after it:
+
+- A custodian no longer current could still store an answer. The route and `escrow_store_resealed` now test it.
+- New shares left the person's open request open, so later answers came from another split. `storeShares` now closes the request first, with its audit row, and `escrow_set_shares` closes it too.
+- A passphrase unlock that completed an answered request left the key to be replaced at the unlock after. It is replaced in that visit.
+- A browser without X25519 was told "The server could not be reached" in the personal flows. It is told what the custodian page already says.
+- Five behaviours had no test that failed with the behaviour removed: the second read of the request in a release that waited, the fingerprint rule on the custodian's list, the sweep's clean-up of a person who left, expiry on the list and the context, and the secure-origin check on the custodian routes.
+- Four statements in `deploy/RECOVERY.md` and `deploy/KUBERNETES.md` and two comments said what the code does not do.
+
+Left, each needing a sentence the owner has not approved: a failed Join on the settings page drops its error when the list changed (already under Task 5 above); the prompt opens the space without a word when a Join found escrow no longer active; a custodian banned or lowered in the middle of a set-up or a join answers "Not found". Not tested: that a failed clean-up of a leaver does not fail the removal (`apps/server/src/auth/scim.ts`).
 
 ## For the owner, after building
 
@@ -885,7 +898,7 @@ Task 5 also wrote short lines the plan did not give: the settings' lines, the cu
 
 ### For him to know or decide
 
-1. **The commits wait on him.** The ssh signing agent (1Password) refuses, so Task 6 is staged and Task 7 and the final fixes are unstaged, all uncommitted. Unlocking 1Password lets the controller commit, then push. **Nothing has run in CI yet:** every result in the guide and here is local.
+1. **The commits were made and pushed once he unlocked signing** (pull request 32). When this was written: the ssh signing agent (1Password) refused, so Task 6 was staged and Task 7 and the final fixes were unstaged. The first push passed CI (`CI` 47113674612, `Desktop` 47113674541, `kubernetes` 47113674416, at commit `aeacccf`).
 2. **The closed-tab gap is narrowed, not closed** (item 6). The next unlock through the page replaces the key. A client that unlocks without the page, an attacker's own client, and an unlock with a recovery code do not. Until the real member next unlocks by passphrase through the page, the shares the custodians saw rebuild the key in use.
 3. **No audit covers the secret-sharing library as published.** See the commits above. It is his to accept, or to have the library's arithmetic read by someone qualified. The final security review read `newCoefficients` and judged the uniform top coefficient to be the textbook scheme, by reasoning. The build went on with 0.0.4, and the guide says what is and is not covered.
 4. **Call 27 against the audit log.** Call 27 says administrators see counts only. That holds for the escrow tables and the Members page. Calls 8 and 10 put who joined, refused, asked and released in the audit log, which owners and administrators read. The other choice is audit rows with no subject for `escrow.joined` and `escrow.refused`.

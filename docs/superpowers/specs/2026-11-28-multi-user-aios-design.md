@@ -532,7 +532,7 @@ Found while building, and open:
 
 From the recovery plan's build (2026-12-03):
 
-What ran, on one Apple Silicon Mac against the test PostgreSQL container, at the working tree of 2026-12-03 after the final fixes and before the final commits, by the build's own reports: the whole core and server suites on PGlite and PostgreSQL, with `packages/core/src/keys/escrow.test.ts` and `apps/server/src/http/routes/escrow.test.ts` in them, the crypto and page functions in Node, the whole ceremony in Chromium on both engines with three custodians and a threshold of 2 (`apps/web/e2e/escrow.spec.ts`, 17 tests), the whole browser suite on PGlite, the crypto steps alone in the desktop window during Task 1, and `deploy/chart/check.mjs`. Nothing has run in CI: the branch was not pushed when this was written. CI run id: pending. The guide `deploy/RECOVERY.md` marks each statement with how it is known.
+What ran, on one Apple Silicon Mac against the test PostgreSQL container, at the working tree of 2026-12-03 after the final fixes and before the final commits, by the build's own reports: the whole core and server suites on PGlite and PostgreSQL, with `packages/core/src/keys/escrow.test.ts` and `apps/server/src/http/routes/escrow.test.ts` in them, the crypto and page functions in Node, the whole ceremony in Chromium on both engines with three custodians and a threshold of 2 (`apps/web/e2e/escrow.spec.ts`, 17 tests), the whole browser suite on PGlite, the crypto steps alone in the desktop window during Task 1, and `deploy/chart/check.mjs`. At commit `aeacccf`, the pull request's first push, workflow `CI` 47113674612 (the core, server and unit suites, and the whole browser suite on both engines with the Keycloak specs), `Desktop` 47113674541 (the desktop end-to-end specs on macOS and Windows) and `kubernetes` 47113674416 passed. The fixes from the pull request's review came after that commit. The guide `deploy/RECOVERY.md` marks each statement with how it is known.
 
 Not run:
 
@@ -560,7 +560,7 @@ Found while building, and open:
 - The unlock page shows no form until `GET /api/personal/escrow` answers, under `codes` too (read, not run with a failing route).
 - An owner or administrator reads in the audit log who joined, who refused, who asked and which custodian released, and the request each row is about. The Members page and the escrow tables show counts only.
 - The server starts on a wrong pepper, as above. With escrow, every release then fails to unwrap.
-- Four tests each failed once in a local run under load and passed when run again, none investigated: the three listed above from the identity build, which did not fail in that build's CI runs, and `apps/server/src/connector/local.test.ts`, which failed at file level once on PostgreSQL with no failing test and has not run in CI (CI run id: pending).
+- Four tests each failed once in a local run under load and passed when run again, none investigated: the three listed above from the identity build, which did not fail in that build's CI runs, and `apps/server/src/connector/local.test.ts`, which failed at file level once on PostgreSQL with no failing test. None of the four failed in CI run 47113674612.
 - The two final reviews of the whole branch are done, and one fix wave answered them. The plan's "Revision after building" lists what changed.
 
 ## Left to the builder

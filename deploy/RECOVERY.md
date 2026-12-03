@@ -7,7 +7,7 @@ Each statement says how it is known:
 - **checked by** a named test: a test in this repository that fails when the statement stops being true. The test files are named below.
 - **read in** a file: read in the code, not run.
 - **inferred from** a named page or file: reasoned from it, not run.
-- **run locally**: run on one machine, at the working tree of 2026-12-03 after the final fixes and before the final commits. No CI run holds any of this work yet, because the branch has not been pushed. **CI run id: pending** marks that.
+- **run locally**: run on one machine, at the working tree of 2026-12-03. A **CI run id** beside it names the run that ran it too, at commit `aeacccf`, the pull request's first push: workflow `CI` 47113674612 (jobs `check` and `browser`), `Desktop` 47113674541 and `kubernetes` 47113674416. The fixes from the pull request's review came after that commit.
 - **not run**: nobody has checked it.
 
 The test files:
@@ -19,7 +19,7 @@ The test files:
 - `escrow.spec.ts` is `apps/web/e2e/escrow.spec.ts`. It drives the pages in Chromium against a server started with `RECOVERY_MODE=escrow`, a threshold of 2 and three custodians.
 - `web escrow.test.ts` is `apps/web/src/escrow.test.ts`, and `crypto escrow.test.ts` is `apps/web/src/crypto/escrow.test.ts`. Both run in Node.
 
-Every one of them was run locally and in no CI run. CI run id: pending. "What was run, and what was not" has the detail.
+Every one of them was run locally, and in CI run 47113674612. "What was run, and what was not" has the detail.
 
 ## The two modes
 
@@ -88,7 +88,7 @@ Do these steps in this order. Each warning stands before the step it is about.
 
 ## When escrow is active
 
-A **current custodian** is a person named in `RECOVERY_CUSTODIANS` whose stored key has the fingerprint the settings name, who is a member, and who is neither an owner nor an administrator (read in `apps/server/src/escrow/state.ts`, `currentCustodians`).
+A **current custodian** is a person named in `RECOVERY_CUSTODIANS` whose stored key has the fingerprint the settings name, who is a member, is not banned, and is neither an owner nor an administrator (read in `apps/server/src/escrow/state.ts`, `currentCustodians`).
 
 Escrow is active for a person only when at least `RECOVERY_THRESHOLD` current custodians other than that person exist (checked by `server escrow.test.ts`: `escrow is active for a member once two named keys match`).
 
@@ -113,7 +113,7 @@ Take a custodian who leaves the organization out of the settings. A custodian wh
 
 You, whoever deploys, decide who the custodians are. Nobody edits the list in the app. Do the steps in this order.
 
-1. **The person makes a key.** Signed in as themselves, they open `<PUBLIC_URL>/custodian` and press "Make a key". The page shows a custodian code once. They store it and type it back. The page then shows their user id and their key's fingerprint, and says the key is not in use yet (read in `apps/web/src/pages/Custodian.tsx`; a first key, and a first key under `codes`, not run in a browser, because the browser tests' seed makes custodian keys through the API; "Make a new key" for a named custodian run locally in Chromium by `escrow.spec.ts`: `a key made in a custodian's session after a password reset changes nothing`; CI run id: pending). Where mail is set up, the person is mailed that a custodian key was made for their account (checked by `server escrow.test.ts`: `making a key mails the person`).
+1. **The person makes a key.** Signed in as themselves, they open `<PUBLIC_URL>/custodian` and press "Make a key". The page shows a custodian code once. They store it and type it back. The page then shows their user id and their key's fingerprint, and says the key is not in use yet (read in `apps/web/src/pages/Custodian.tsx`; a first key, and a first key under `codes`, not run in a browser, because the browser tests' seed makes custodian keys through the API; "Make a new key" for a named custodian run locally in Chromium by `escrow.spec.ts`: `a key made in a custodian's session after a password reset changes nothing`; CI run id: 47113674612, job `browser`). Where mail is set up, the person is mailed that a custodian key was made for their account (checked by `server escrow.test.ts`: `making a key mails the person`).
 2. **The person reads you both values themselves,** by voice or in person. Never accept them through the app, by mail or chat, or relayed by anyone else.
 3. **Read the audit log for that user id before you go on.** Look for "Reset a password" (`admin.password-reset`) about that person, and for an earlier "Made a custodian key" (`escrow.custodian-enrolled`) you did not expect. Either one means the key may not be the person's own. Ask them. The audit page is for owners and administrators. If you are neither, read the rows of `app.audit_log` for that `subject_id` in the database, or read the page together with an owner (the labels read in `apps/web/src/pages/Audit.tsx`; the steps not run as a whole).
 4. **Add the entry** `<userId>:<fingerprint>` to `RECOVERY_CUSTODIANS` **and restart.**
@@ -170,7 +170,7 @@ Custodians are not mailed about a request. They learn of it from the person, who
 
 ## Turning it on for an organization that has notes
 
-- **Nobody is covered until they next unlock.** Shares are made in the person's browser, with their key, so the server cannot make them for anyone. Each person is asked the next time they open their personal space with their passphrase (read in `apps/web/src/pages/EscrowPrompt.tsx`, `asksToJoin`; run locally in Chromium by `escrow.spec.ts`: `set-up cannot continue until the box is ticked, and the prompt offers Refuse only to a person who holds no shares`; CI run id: pending).
+- **Nobody is covered until they next unlock.** Shares are made in the person's browser, with their key, so the server cannot make them for anyone. Each person is asked the next time they open their personal space with their passphrase (read in `apps/web/src/pages/EscrowPrompt.tsx`, `asksToJoin`; run locally in Chromium by `escrow.spec.ts`: `set-up cannot continue until the box is ticked, and the prompt offers Refuse only to a person who holds no shares`; CI run id: 47113674612, job `browser`).
 - **A person who has already lost both their passphrase and their codes is not rescued.** They cannot open their key, so they cannot make shares (inferred from `apps/web/src/escrow.ts`, `makeShares`, which splits the opened key).
 - **Each person who holds no shares may refuse, or put the question off.** The prompt has "Join", "Refuse" and "Not now". "Not now" opens the notes with no share made, so the person can export first, and they are asked again at the next unlock (the same test). A person who refused is not asked again, and can join later from their personal settings (run locally in Chromium by `escrow.spec.ts`: `a person who refused is not prompted, and can join from their settings`). Refusing needs the key the passphrase opened, as joining does, so a session alone cannot record a refusal (checked by `server escrow.test.ts`: `refusing needs the right key, and a wrong one records nothing`).
 - **A person who joined cannot withdraw** (checked by `server escrow.test.ts`: `a person who holds no shares may refuse, and one who holds shares may not`).
@@ -198,7 +198,7 @@ The member is signed in and cannot open their personal space.
 1. On the unlock page, under "Forgot your passphrase?", they press "Ask the custodians". The button is there only for a person who holds shares (read in `apps/web/src/pages/PersonalUnlock.tsx`).
 2. The page names the custodians and shows two codes:
    - A code of 16 characters, shown as `XXXX-XXXX-XXXX-XXXX`. The member reads it to each custodian, so the custodian knows which request they are answering.
-   - A request code, 26 characters in groups of four, shown once. The member keeps it. It is never sent to the server (run locally in Chromium by `escrow.spec.ts`: `two custodians bring a person back`, which reads every request the page sends; CI run id: pending).
+   - A request code, 26 characters in groups of four, shown once. The member keeps it. It is never sent to the server (run locally in Chromium by `escrow.spec.ts`: `two custodians bring a person back`, which reads every request the page sends; CI run id: 47113674612, job `browser`).
 3. The member speaks to as many custodians as their split needs, by voice or in person, and reads each of them the 16-character code.
 4. The page checks for answers every 15 seconds and shows "X of N custodians have answered." (read in `apps/web/src/pages/AskCustodians.tsx`).
 5. With enough answers the page asks for a new passphrase, saves it and opens the personal space.
@@ -246,7 +246,8 @@ A session of a custodian that an administrator took over after a reset can ask f
 ### The record
 
 - Opening a request writes "Asked the custodians for a recovery" to the audit log. A custodian's first release under a request writes "Released a share for a recovery", in the same transaction as the release, and fetching the share again writes nothing more (checked by `server escrow.test.ts`: `a release returns the share sealed to that custodian and records it`, `a release fetched twice is audited once`).
-- The request closes at the person's next unlock: as completed when as many answers were stored as their split needs, otherwise as cancelled, with "Completed a recovery" or "Cancelled a recovery" (checked by `server escrow.test.ts`: `an unlock after two stored answers completes the request`, `two releases with no answer stored do not complete it`). The stored answers are deleted when it closes.
+- The request closes at the person's next unlock, or when they make new shares first (a join, or a new key): as completed when as many answers were stored as their split needs, otherwise as cancelled, with "Completed a recovery" or "Cancelled a recovery" (checked by `server escrow.test.ts`: `an unlock after two stored answers completes the request`, `two releases with no answer stored do not complete it`; by `core escrow.test.ts`: `new shares close the open request: cancelled with too few answers, completed with enough`). The stored answers are deleted when it closes. A passphrase unlock that completes a request replaces the key in that same visit (run locally by `escrow.spec.ts`: `a passphrase unlock that completes an answered request replaces the key in the same visit`).
+- A custodian stores an answer only while they are a current custodian with the key the settings name (checked by `server escrow.test.ts` and `core escrow.test.ts`: `a custodian no longer current cannot store an answer`).
 - **Each of those four rows carries the request's id,** so a release can be tied to its request (checked by `server escrow.test.ts`: `a request is listed to the custodians who hold a share, with the recipient's key`, `a release returns the share sealed to that custodian and records it`, `opening with the passphrase cancels an open request`, `an unlock after two stored answers completes the request`). A request's id is not a secret. A request cancelled by a newer request, by turning escrow off or by the person leaving writes no "Cancelled a recovery" row (read in `0009_escrow.ts`).
 - No row is written when a request expires. Nothing runs on a timer (read in `0009_escrow.ts`: no function runs on a schedule, and the server starts no timer for escrow).
 - **A released share is replaced.** A custodian who answered has seen one share in the clear. The first release under a request marks the person, so their next unlock with the passphrase asks them to make new shares, however the request ended (checked by `core escrow.test.ts`: `a first release marks the person for a fresh split, whatever happens to the request`). A completed request goes further and asks for a new key, as above.
@@ -325,7 +326,7 @@ If you turn escrow on again later, every person holds no shares and may join or 
 
 ## What the administrator sees
 
-- **On the Members page, one line of counts:** "Recovery through custodians: X of Y members have joined under the current custodians, Z under earlier ones, W refused." The counts come from a database function, and an owner or administrator can read no other person's escrow row (checked by `server escrow.test.ts`: `the administrators' counts name nobody`; by `core escrow.test.ts`: `an administrator reads nobody else's escrow row`; the page by `escrow.spec.ts`: `the administrator sees counts and no names`). In a small organization a count can identify a person.
+- **On the Members page, one line of counts:** "Recovery through custodians: X of Y members have joined under the current custodians, Z under earlier ones, W refused." The counts come from a database function, and an owner or administrator can read no other person's row in `app.escrow_members`; the custodian rows the settings name, with their public keys, are readable by every member (read in `0009_escrow.ts`, policy `escrow_custodians_read`; the first part checked by `server escrow.test.ts`: `the administrators' counts name nobody`; by `core escrow.test.ts`: `an administrator reads nobody else's escrow row`; the page by `escrow.spec.ts`: `the administrator sees counts and no names`). In a small organization a count can identify a person.
 - **In the audit log, nine kinds of row,** which owners and administrators read as they read the rest of the log (labels read in `apps/web/src/pages/Audit.tsx`): "Made a custodian key", "Stopped being a custodian", "Joined recovery through custodians", "Refused recovery through custodians", "Asked the custodians for a recovery", "Released a share for a recovery", "Completed a recovery", "Cancelled a recovery" and "Ended recovery through custodians". Each row about a person names that person. So an owner or administrator can read in the audit log who joined, who refused, who asked and which custodian released (read in `apps/server/src/http/routes/personal.ts`, `audited`, and `routes/escrow.ts`). The four rows about a request carry its id. No row carries a share or a key.
 - An owner or an administrator sees no share, no custodian code and no request's answers. The application role cannot read the share table, and only the custodian who wrote an answer and the person who asked can read it (checked by `core escrow.test.ts`: `the application role cannot read a share`, `a person reads the releases about them and nobody else's`; the answer's read policy read in `0009_escrow.ts`).
 
@@ -366,20 +367,20 @@ What was checked here is behaviour, not the mathematics: any two of three shares
 
 ## What was run, and what was not
 
-"Run locally" means on one Apple Silicon Mac, at the working tree of 2026-12-03 after the final fixes and before the final commits, against the test PostgreSQL container. The counts are from the build's own reports (`.superpowers/sdd/2026-12-03-phase-4-recovery/`, not committed). Nothing here has run in CI: the branch `phase-4-recovery` was not pushed when this page was written.
+"Run locally" means on one Apple Silicon Mac, at the working tree of 2026-12-03 after the final fixes and before the final commits, against the test PostgreSQL container. The counts are from the build's own reports (`.superpowers/sdd/2026-12-03-phase-4-recovery/`, not committed). The CI runs named below are those of commit `aeacccf`, the pull request's first push, read on 2026-12-03. The fixes from the pull request's review came after it.
 
 ### Run
 
-- **The database functions and the server routes,** on PGlite and PostgreSQL: the whole core suite and the whole server suite, with `core escrow.test.ts`, `server escrow.test.ts`, `config.test.ts` and `apps/server/src/standalone.test.ts` in them. Run locally. One test, `a release that waited for the person's lock tests the custodian again`, runs on PostgreSQL only, because PGlite has one connection. CI run id: pending.
-- **The crypto and the page functions in Node:** the whole web unit suite, with `crypto escrow.test.ts`, `apps/web/src/crypto/request-key.test.ts` and `web escrow.test.ts` in it. Run locally. CI run id: pending.
-- **The whole ceremony in Chromium:** `escrow.spec.ts`, 17 tests, on PGlite and on PostgreSQL, with three custodians and a threshold of 2. The pages it visits pass axe (`the pages pass axe`). Run locally. CI run id: pending.
-- **The crypto steps alone in Chromium:** `apps/web/e2e/escrow-crypto.spec.ts`. It stays in the `main` browser project, so each whole browser-suite run ran it, after its one-line change too. Run locally. CI run id: pending.
-- **The crypto steps alone in the desktop window:** `apps/desktop/e2e/escrow-crypto.spec.ts`. Run locally during Task 1, and not run again after a one-line change to how it deletes its test database. CI run id: pending.
-- **The migration on a database that already holds notes and keys:** `core escrow.test.ts`: `the migration runs on a database that already holds notes and keys`, which migrates to `0008`, sets up two people, migrates again and unlocks both. Run locally. CI run id: pending.
-- **The chart's three settings,** by `deploy/chart/check.mjs`: `the recovery settings reach both containers`. Run locally with the output `chart ok`. With `RECOVERY_THRESHOLD` taken out of the `migrate` container alone, the check failed by name. The change was put back. CI run id: pending.
+- **The database functions and the server routes,** on PGlite and PostgreSQL: the whole core suite and the whole server suite, with `core escrow.test.ts`, `server escrow.test.ts`, `config.test.ts` and `apps/server/src/standalone.test.ts` in them. Run locally. One test, `a release that waited for the person's lock tests the custodian again`, runs on PostgreSQL only, because PGlite has one connection. CI run id: 47113674612, job `check` (core 592 passed, server 1532 passed).
+- **The crypto and the page functions in Node:** the whole web unit suite, with `crypto escrow.test.ts`, `apps/web/src/crypto/request-key.test.ts` and `web escrow.test.ts` in it. Run locally. CI run id: 47113674612, job `check` (141 passed).
+- **The whole ceremony in Chromium:** `escrow.spec.ts`, 17 tests, on PGlite and on PostgreSQL, with three custodians and a threshold of 2. The pages it visits pass axe (`the pages pass axe`). Run locally. CI run id: 47113674612, job `browser`, on both engines (144 passed on each, the whole browser suite with the Keycloak specs).
+- **The crypto steps alone in Chromium:** `apps/web/e2e/escrow-crypto.spec.ts`. It stays in the `main` browser project, so each whole browser-suite run ran it, after its one-line change too. Run locally. CI run id: 47113674612, job `browser`.
+- **The crypto steps alone in the desktop window:** `apps/desktop/e2e/escrow-crypto.spec.ts`. Run locally during Task 1, and not run locally again after a one-line change to how it deletes its test database. CI run id: 47113674541, jobs `test (macos-latest)` and `test (windows-latest)` (73 passed on each).
+- **The migration on a database that already holds notes and keys:** `core escrow.test.ts`: `the migration runs on a database that already holds notes and keys`, which migrates to `0008`, sets up two people, migrates again and unlocks both. Run locally. CI run id: 47113674612, job `check`.
+- **The chart's three settings,** by `deploy/chart/check.mjs`: `the recovery settings reach both containers`. Run locally with the output `chart ok`. With `RECOVERY_THRESHOLD` taken out of the `migrate` container alone, the check failed by name. The change was put back. CI run id: 47113674416, job `render`.
 - **Each behaviour's test was shown to fail with the behaviour removed,** locally, one at a time, and each was put back. The build's task reports list them (`.superpowers/sdd/2026-12-03-phase-4-recovery/`, not committed). The research record lists those of Tasks 1, 6 and 7 and of the final fixes.
 
-Migration `0009_escrow` was edited in place during the build, more than once. No deployed database ran an intermediate version. The migration first leaves this branch with the pull request, and test databases are made new for each run. An upgrade from an intermediate `0009` was therefore not run and is not needed.
+An upgrade from an unreleased version of migration `0009_escrow` was not run. None was deployed.
 
 ### Not run
 
