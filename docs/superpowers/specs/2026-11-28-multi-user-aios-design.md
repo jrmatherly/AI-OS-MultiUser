@@ -95,6 +95,11 @@ Each is verified at the source named, unless marked.
 | Vault notes in a browser (phase 4, 2026-12-01) | The web UI shows that they exist and says they open in the desktop app. It never opens them |
 | Vault recovery (phase 4, 2026-12-01) | A recovery key the person keeps, required before the first vault note. Escrow never covers the vault |
 | Turning the vault off (phase 4, 2026-12-01) | A per-deployment switch, on by default |
+| What the server holds about the vault key (phase 4, 2026-12-03) | A one-way check value derived from the key, so a device can tell a right key from a wrong one. It is not a wrap and nothing opens from it |
+| The vault recovery key (phase 4, 2026-12-03) | The vault key itself, written out with a four-bit check. A person with the vault open may see it again after the vault passphrase |
+| Deleting a vault (phase 4, 2026-12-03) | A person may delete their own vault and start again, and is mailed where mail is set up. A deleted note can be restored for 30 days. A deleted vault cannot |
+| Locking the vault (phase 4, 2026-12-03) | It locks when the operating system locks the screen, sleeps or switches user, and keeps unsaved text. No idle timer |
+| With the vault off (phase 4, 2026-12-03) | People keep unlock, read, export and delete of the vault notes they have, and cannot create or write |
 | Server image and chart names (phase 4, 2026-12-01) | The image is `ghcr.io/jrmatherly/ai-os-multiuser/server` and the chart is `aios` under `ghcr.io/jrmatherly/ai-os-multiuser/charts`. Each carries the server's version and no `latest` |
 | Server releases (phase 4, 2026-12-01) | A signed tag `server-v<version>`, pushed on the owner's word, as desktop releases are. The first is 0.1.0. The owner makes the two packages public |
 | Server image architectures (phase 4, 2026-12-01) | `linux/amd64` and `linux/arm64` |

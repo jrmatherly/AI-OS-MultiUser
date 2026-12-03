@@ -202,3 +202,58 @@ The catalog test and the denial tests are in `packages/core/src/testing/suites.t
 - Whether a content security policy set by the app on `app://vault` behaves in Electron as it does for the shell pages. The shell's policy is a `meta` tag and was only read.
 - The assistant and scheduled-run designs beyond the spec's tier table. Neither is built.
 - Legal hold and retention for vault notes. It is on the skeleton's research list and belongs to another researcher.
+
+## Research round for the owner's decisions (2026-12-03)
+
+The owner asked for this before answering the plan's "For the owner". Four delegates each tried to break one set of the plan's recommendations, and a fifth and sixth reviewed the revised plan. Labels: "read" means read at the source that day by a delegate, "ran" means run here, "inferred" means reasoned from what was read. The author re-ran or re-read the lines marked "author". What the owner decided is in the plan, `../../plans/2026-12-03-phase-4-vault.md`, "For the owner".
+
+### The check value on the server
+
+- Storing nothing derived from the key is stricter only while a vault is empty. One note's AES-GCM ciphertext lets its holder test a guessed key as the check value does (inferred).
+- The construction has precedent: age derives its header MAC key with HKDF-SHA-256, empty salt, then HMAC-SHA-256 (read, C2SP `age.md`); Signal derives a backup id from a device-only key with HKDF-SHA-256 and the account id (read, libsignal `rust/account-keys/src/backup.rs`); the AWS Encryption SDK stores a 32-byte HKDF-derived commitment string in clear (read, its algorithms reference); Cryptomator signs its vault file with the raw masterkey (read, docs.cryptomator.org/security/architecture).
+- The X9.24 key check value's weakness (eprint.iacr.org/2014/183, abstract read) comes from encrypting a zero block under the working key itself. The plan derives a separate key first (inferred that it does not apply).
+- A server that kept a deleted vault's check value can put it back, and a device then accepts the old key. No value bound into the check stops that. Only state the device keeps would (inferred).
+- AES-GCM not being key-committing does not matter here: the attacks need the attacker to know candidate keys (USENIX Security 2021, Len et al., abstract read; the link to this design inferred).
+- NIST IR 8547 section 4.1.3 expects no move away from symmetric primitives of 128 bits or more (read).
+- Not read: NIST SP 800-56A section 5.9, the X9.24 and TR-31 texts, the security white papers of Bitwarden, 1Password, Proton, Standard Notes, Tresorit and Keybase.
+
+### The vault recovery key's form
+
+- With four zero spare bits, 63,280 of 64,480 single-character substitutions of a 52-character key are still well formed, 98.1% (ran, author re-ran).
+- With the high four bits of the first byte of SHA-256 over the key in those bits, 1,507 of 1,612 substitutions of the fixed vector are refused, 93.5% (ran by a reviewer). The vector, for the bytes `00` to `1f`: `000G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFP`, and for user `u1` the check value `d1e3fd7662b1094e83d8e28934a18bf2d4964d4228522c696a3e31e138ea9ed3` (ran by a reviewer and by the author, same values).
+- A Crockford mod-37 check symbol catches every single substitution and adjacent transposition, at the cost of a 53rd character from a wider alphabet (ran). Not chosen: the server's check value catches what four bits miss.
+- Standalone's backup key is also 52 characters in groups of 4, in RFC base32 (`apps/desktop/src/standalone/backup.ts:136`, author read).
+- Matrix writes a raw 32-byte key with a parity byte in groups of four (read, spec.matrix.org appendices). No usability study of transcribing 52 characters was found.
+
+### The key's life
+
+- Cryptomator gates "Display Recovery Key" behind the vault password, and its recovery key stays valid after a password reset with no revoke (read, docs.cryptomator.org). Apple offers "Replace Recovery Key" (read, support.apple.com/en-us/109345).
+- 1Password locks when the display sleeps or the user switches, and Bitwarden on idle, sleep, lock and restart (read, their support pages). This product's own Standard tier drops its key after 900 idle seconds (`packages/core/src/config/config.ts:79`, author read).
+- Electron documents `lock-screen` and `unlock-screen` (macOS, Windows), `suspend` and `resume`, and `user-did-resign-active` (macOS) on `powerMonitor` (read, latest docs, not run).
+- Electron's clipboard page documents no way to keep a copy out of clipboard history, and Windows needs registered formats for that (read, electronjs.org and learn.microsoft.com).
+- Bitwarden keeps deleted items 30 days (read). Google Workspace's client-side encryption has an administrator switch that leaves existing content encrypted and reachable (read, its admin help).
+- Microsoft says eDiscovery, content search and data loss prevention cannot be used with Double Key Encryption content (read, learn.microsoft.com/purview/double-key-encryption).
+- Found in the plan and fixed: the server never removes a deleted note (`packages/core/src/db/migrations/0002_notes.ts:107`, `:138`, author read), and the device as first drafted refused a vault past 5,000 deleted heads.
+
+### The desktop app
+
+- `webRequest` lists no hook for WebRTC, a DNS prefetch or a preconnect (read, electronjs.org web-request page). Whether a data channel or a hint gets out of the vault window is not run: Task 5's spike runs it.
+- `safeStorage` on Windows does not protect from other programs of the same user (read, its page). The install is per user (`apps/desktop/electron-builder.yml`, read).
+- `app.isPackaged` is false only when the executable is named `electron` (read, Electron's source). Not run.
+- `setContentProtection` does not hide a window from ScreenCaptureKit on current macOS (read, the BrowserWindow page).
+- Fuses set here: no run-as-Node, no `NODE_OPTIONS`, no `--inspect`, asar integrity, load only from asar (`apps/desktop/electron-builder.yml:19-25`, author read). No fuse turns remote debugging off (read, the fuses page).
+- Electron 45 is supported to April 2027 and 46 is in alpha (read, the release schedule, both dates tentative). The asynchronous `safeStorage` read can ask for a re-seal (read).
+- OWASP's Argon2id minimum is 19,456 KiB, 2 passes, 1 lane, the plan's floor, and RFC 9106's second option is 64 MiB, 3 passes, 4 lanes (read).
+- `hash-wasm` 4.13.0 and `fflate` 0.8.3 are the latest releases (author ran `npm view`). No open advisory was found for either, and `fflate` had one, an unzip loop, fixed in 0.8.3 (read by a delegate in the advisory database). `hash-wasm` makes a new WASM instance per call and does not zero its memory (read, its `dist`).
+- `window.aiosDesktop` exists in standalone only (`apps/desktop/src/main.ts:440-443`, author read), so a page tells the desktop window by `location.protocol`.
+
+### The recovery pages' copy
+
+- Eleven of the sixteen rows first proposed were untrue or unclear in some state, each traced in the code. The rows, with the file and line behind each, are in the plan's Task 8.
+- Six states show the server's own text or nothing, rows d to i there.
+- Guidance read: GOV.UK's error-message component, WCAG 2.2 understanding 4.1.3, MDN's live-regions guide, Nielsen Norman Group's error-message guidelines, Apple's account recovery contact page and Proton's recovery phrase page.
+- Nothing was rendered in a browser, and no screen reader was run.
+
+### Left out, for a later decision
+
+Import into the vault. A signing key derived from the vault key, so the server refuses writes and deletes without it. The unlocked vault in its own process. The passphrase passed as bytes. A higher Argon2id cost for the key file. The fuse `grantFileProtocolExtraPrivileges`. A delay on deleting a vault.
