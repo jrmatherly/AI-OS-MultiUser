@@ -310,7 +310,10 @@ forEachServerEngine(
       const signed = await passkeySignIn(kit, key, {
         origin: "https://idp.example.com",
       });
-      expect(signed.status).toBe(400);
+      expect({ status: signed.status, code: signed.body.code }).toEqual({
+        status: 400,
+        code: "AUTHENTICATION_FAILED",
+      });
       expect(signed.session).toBe(false);
     });
 
