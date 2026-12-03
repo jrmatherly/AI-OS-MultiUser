@@ -1,4 +1,9 @@
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type {
+  IncomingMessage,
+  RequestListener,
+  Server,
+  ServerResponse,
+} from "node:http";
 import { Server as NetServer, type Socket } from "node:net";
 import type { ServerType } from "@hono/node-server";
 
@@ -15,7 +20,7 @@ const seen = new WeakMap<object, Seen>();
 
 /**
  * Notes which connections carry a request, so `closeWithin` can end the
- * others at once. Call it when the server is made.
+ * others at once. Call it when the server is made, after its handler is set.
  */
 export function trackRequests(server: Server): void {
   const state: Seen = {
@@ -24,6 +29,15 @@ export function trackRequests(server: Server): void {
     stopping: false,
   };
   seen.set(server, state);
+  // A client may have sent a request before it saw our side end. It cannot be
+  // answered, and the stop would finish under its handler, so it never runs.
+  for (const handle of server.listeners("request") as RequestListener[]) {
+    server.off("request", handle);
+    server.on("request", (req: IncomingMessage, res: ServerResponse) => {
+      if (req.socket.writableEnded) req.socket.destroy();
+      else handle.call(server, req, res);
+    });
+  }
   server.on("connection", (socket: Socket) => {
     state.open.set(socket, 0);
     socket.once("close", () => state.open.delete(socket));
@@ -35,7 +49,7 @@ export function trackRequests(server: Server): void {
     res.once("close", () => {
       const left = (state.open.get(socket) ?? 1) - 1;
       if (state.open.has(socket)) state.open.set(socket, left);
-      // Answered while stopping: nothing more is coming on it.
+      // Answered while stopping: nothing more is answered on it.
       if (state.stopping && left === 0) socket.end();
     });
   });

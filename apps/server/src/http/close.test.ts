@@ -20,13 +20,13 @@ async function listening(
   return [server, (server.address() as AddressInfo).port];
 }
 
-/** A connection that sends nothing, as a browser's spare one does. */
+/** A connection that sends nothing, as a browser's spare one does, and keeps its side open. */
 async function spare(server: Server, port: number): Promise<void> {
   // The close must find it accepted: one still in the backlog holds nothing.
   const accepted = new Promise<void>((r) =>
     server.once("connection", () => r()),
   );
-  sockets.push(connect(port, "127.0.0.1"));
+  sockets.push(connect({ port, host: "127.0.0.1", allowHalfOpen: true }));
   await accepted;
 }
 
@@ -118,7 +118,7 @@ it("on a tracked server an answer the client is still reading arrives whole", as
   expect(got).toBeGreaterThan(size);
 });
 
-it("on a tracked server a client that keeps an answered connection open holds the close a few seconds, not the grace", async () => {
+it("on a tracked server a client that keeps an answered connection open holds the close to the keep-alive timeout, not the grace", async () => {
   const [server, port] = await listening(0, true);
   // Half open: it does not close its side when the server ends its own.
   const client = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
@@ -130,3 +130,55 @@ it("on a tracked server a client that keeps an answered connection open holds th
   await closeWithin(server, 60_000);
   expect(Date.now() - started).toBeLessThan(10_000);
 }, 15_000);
+
+it("on a tracked server the close waits for a client that has not yet read an answer sent before it", async () => {
+  // Small enough for the kernel to hold, so the response is over while the client has read nothing.
+  const size = 16 * 1024;
+  const server = createServer((_req, res) => res.end(Buffer.alloc(size)));
+  trackRequests(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const sent = new Promise<void>((r) =>
+    server.once("request", (_req, res) => res.once("close", () => r())),
+  );
+  const client = connect(port, "127.0.0.1");
+  sockets.push(client);
+  client.pause();
+  client.write("GET / HTTP/1.1\r\nhost: x\r\n\r\n");
+  await sent;
+  let got = 0;
+  client.on("data", (c: Buffer) => {
+    got += c.length;
+  });
+  let done = false;
+  const closed = closeWithin(server, 60_000).then(() => {
+    done = true;
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  expect(done).toBe(false);
+  client.resume();
+  await closed;
+  expect(got).toBeGreaterThan(size);
+});
+
+it("on a tracked server a request sent as the stop begins never reaches the handler", async () => {
+  const handled: string[] = [];
+  const server = createServer((req, res) => {
+    handled.push(req.url ?? "");
+    setTimeout(() => res.end("ok"), req.url === "/late" ? 500 : 0);
+  });
+  trackRequests(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const client = connect(port, "127.0.0.1");
+  sockets.push(client);
+  const answer = new Promise<void>((r) => client.once("data", () => r()));
+  client.write("GET /first HTTP/1.1\r\nhost: x\r\n\r\n");
+  await answer;
+  const closed = closeWithin(server, 60_000);
+  // Written before the client can have seen the server end its side.
+  client.write("POST /late HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n\r\n");
+  await closed;
+  await new Promise((r) => setTimeout(r, 100));
+  expect(handled).toEqual(["/first"]);
+});
