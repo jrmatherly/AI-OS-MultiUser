@@ -13,6 +13,7 @@ import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { electron } from "@better-auth/electron";
 import { mcp } from "@better-auth/mcp";
 import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
+import { passkey } from "@better-auth/passkey";
 import { betterAuth, getCurrentAdapter } from "better-auth";
 import {
   APIError,
@@ -46,6 +47,7 @@ import {
   type Rule,
 } from "./attempt-limits.js";
 import type { Mailer } from "./mail.js";
+import { PASSKEY_PATHS, passkeyOptions, removePasskeys } from "./passkeys.js";
 import { samlResponseAllowed } from "./saml-algorithms.js";
 import { buildScim } from "./scim.js";
 import { buildSso, type SsoAuth } from "./sso-rules.js";
@@ -109,6 +111,7 @@ const CLIENT_REFUSALS = new Set([
 
 /** The endpoints that check a password over HTTP, and the answer each gives a wrong one. */
 // /delete-user checks one too, and is off (deleteUser is not enabled): add it here before turning it on.
+// The passkey paths check no password.
 const WRONG_PASSWORD: Record<string, () => APIError> = {
   "/sign-in/email": () =>
     APIError.from("UNAUTHORIZED", {
@@ -237,6 +240,7 @@ function signInMethod(
   // A password change replaces the caller's session, which is recorded as a sign-in.
   if (path === "/change-password") return { method: "password change" };
   if (path === DESKTOP_EXCHANGE) return { method: "desktop" };
+  if (path === "/passkey/verify-authentication") return { method: "passkey" };
   if (
     path?.startsWith("/sso/callback") ||
     path?.startsWith("/sso/saml2/sp/acs")
@@ -315,6 +319,14 @@ export function createAuth(deps: {
       mustChangePassword: false,
     });
   };
+  const passkeys = passkey(passkeyOptions(config));
+  // Its endpoints' types name @simplewebauthn/server, which this package does
+  // not depend on, so createAuth's type could not be declared. Nothing here
+  // calls them through auth.api.
+  const passkeyPlugin = {
+    ...passkeys,
+    endpoints: passkeys.endpoints as Record<never, never>,
+  };
   const auth = betterAuth({
     // Its messages only: an argument can be an error carrying database text or
     // a value. A message is quoted, so a request value in it with a newline
@@ -376,6 +388,12 @@ export function createAuth(deps: {
             "password",
             user.id,
           );
+          await removePasskeys(
+            { auth, audit: deps.audit },
+            user.id,
+            "password",
+            user.id,
+          );
           await passwordChosen(user.id);
         },
       }),
@@ -383,6 +401,12 @@ export function createAuth(deps: {
     user: {
       additionalFields: {
         mustChangePassword: {
+          type: "boolean",
+          defaultValue: false,
+          input: false,
+        },
+        // An administrator removed their passkeys; the app tells them until they add one.
+        passkeysRemoved: {
           type: "boolean",
           defaultValue: false,
           input: false,
@@ -397,6 +421,8 @@ export function createAuth(deps: {
       expiresIn: 604800,
       updateAge: 86400,
       cookieCache: { enabled: true, maxAge: 60 },
+      // Adding a passkey needs a sign-in from the last 10 minutes.
+      freshAge: 600,
     },
     // Keyed by address, which behind the bundled proxy can be one for every
     // client, so only a flood ceiling here. The hooks limit per account.
@@ -501,6 +527,7 @@ export function createAuth(deps: {
       ...(config.desktopSignIn
         ? ["/electron/init-oauth-proxy"]
         : DESKTOP_PATHS),
+      ...(config.passkeys ? [] : PASSKEY_PATHS),
     ],
     databaseHooks: {
       session: {
@@ -828,6 +855,25 @@ export function createAuth(deps: {
           await deps.audit({ type: "desktop.approved", actorId });
           return;
         }
+        if (ctx.path === "/passkey/verify-registration") {
+          const actorId = (await getSessionFromCtx(ctx))?.user.id;
+          if (actorId === undefined) return;
+          await deps.audit({ type: "passkey.added", actorId });
+          await ctx.context.internalAdapter.updateUser(actorId, {
+            passkeysRemoved: false,
+          });
+          return;
+        }
+        if (ctx.path === "/passkey/delete-passkey") {
+          const actorId = (await getSessionFromCtx(ctx))?.user.id;
+          await deps.audit({
+            type: "passkey.removed",
+            actorId,
+            subjectId: actorId,
+            data: { by: "self", passkeys: 1 },
+          });
+          return;
+        }
         // Clears only the counter this attempt was charged to: a sign-in from
         // a known browser leaves an attacker's count on the account in place.
         const { attempt } = ctx as { attempt?: { rule: Rule; id: string } };
@@ -871,6 +917,12 @@ export function createAuth(deps: {
         keyBus.dropUser(userId);
         if (ctx.path === "/change-password") {
           await endConnections(
+            { auth, audit: deps.audit },
+            userId,
+            "password",
+            userId,
+          );
+          await removePasskeys(
             { auth, audit: deps.audit },
             userId,
             "password",
@@ -922,6 +974,8 @@ export function createAuth(deps: {
         auth: (): SsoAuth => auth,
         keyBus,
       }),
+      // Always registered, so every database has its table; disabledPaths closes it.
+      passkeyPlugin,
       electron(),
       jwt({ disableSettingJwtHeader: true }),
       mcp({

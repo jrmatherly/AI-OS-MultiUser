@@ -222,6 +222,13 @@ const checks = {
     }
   },
 
+  "AUTH_PASSKEYS is an accepted env name"() {
+    const { migrate, app } = containers([...minimal, "env.AUTH_PASSKEYS=true"]);
+    for (const c of [migrate, app]) {
+      assert.equal(envValue(c, "AUTH_PASSKEYS"), "true", c.name);
+    }
+  },
+
   "a missing value fails the render and names itself"() {
     const messages = {
       publicUrl: "publicUrl is required",

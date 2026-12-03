@@ -25,6 +25,7 @@ const testConfig = {
   oauthClientHosts: ["client.test"],
   oauthClients: [],
   desktopSignIn: true,
+  passkeys: false,
   connectTimeoutMs: CONNECT_TIMEOUT_MS,
 } satisfies Partial<Config>;
 

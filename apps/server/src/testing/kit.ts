@@ -102,6 +102,7 @@ export const schemaConfig: Config = {
   oauthClientHosts: ["client.test"],
   oauthClients: [],
   desktopSignIn: true,
+  passkeys: false,
 };
 
 // Fourteen characters each.

@@ -98,6 +98,20 @@ forEachServerEngine(
       expect(cookiesOf(r)).not.toContain("transfer_token");
     });
 
+    it("a passkey sign-in that carries the desktop query is refused", async () => {
+      const kit = get();
+      const r = await auth(
+        kit,
+        `/passkey/verify-authentication?${desktopStart().query}`,
+        { method: "POST", body: JSON.stringify({ response: {} }) },
+      );
+      expect(r.status).toBe(400);
+      expect(await r.json()).toMatchObject({
+        code: "DESKTOP_APPROVAL_REQUIRED",
+      });
+      expect(cookiesOf(r)).not.toContain("session_token");
+    });
+
     it("approve then exchange gives the app a session of its own", async () => {
       const kit = get();
       const { alice } = kit.users;
@@ -431,7 +445,8 @@ forEachServerEngine(
       expect(await r.json()).toMatchObject({ ok: true });
     });
   },
-  { withMail: true },
+  // Passkeys on, so the walk above covers their paths.
+  { withMail: true, config: { passkeys: true } },
 );
 
 forEachServerEngine(

@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { createInvite } from "../../auth/invites.js";
 import {
+  adminRemovePasskeys,
   adminResetPassword,
   isReleased,
   releaseAddress,
@@ -209,6 +210,12 @@ export function adminRoutes(deps: ServerDeps) {
         c.req.param("userId"),
       );
       return c.json(result, 200, NO_STORE);
+    })
+    .delete("/api/admin/users/:userId/passkeys", async (c) => {
+      const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
+      return c.json(
+        await adminRemovePasskeys(deps, caller, c.req.param("userId")),
+      );
     })
     .get("/api/audit", requireMember(deps), async (c) => {
       const after = intParam(

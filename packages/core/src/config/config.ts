@@ -37,6 +37,8 @@ export type Config = {
   oauthClients: OAuthClientConfig[];
   /** The desktop app may sign in through the approval page. */
   desktopSignIn: boolean;
+  /** People may sign in with a passkey. */
+  passkeys: boolean;
   /** The directory's tokens and the provider its people sign in through. */
   scim?: { tokens: string[]; providerId: string };
   /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
@@ -90,6 +92,10 @@ const migrationSchema = z.object({
     )
     .optional(),
   AUTH_SCIM_PROVIDER: z.string().optional(),
+  AUTH_PASSKEYS: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
 });
 
 const schema = migrationSchema.extend({
@@ -243,6 +249,7 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     oauthClientHosts: parseClientHosts(v.AUTH_OAUTH_CLIENT_HOSTS),
     oauthClients: parseClients(v.AUTH_OAUTH_CLIENTS),
     desktopSignIn: v.AUTH_DESKTOP_SIGN_IN,
+    passkeys: v.AUTH_PASSKEYS,
     scim,
     connectTimeoutMs: CONNECT_TIMEOUT_MS,
   };

@@ -43,6 +43,7 @@ describe("dumpSql", () => {
       oauthClientHosts: [],
       oauthClients: [],
       desktopSignIn: true,
+      passkeys: false,
     };
     // Opened first, so migrate shares this instance.
     db = await openDatabase(config);

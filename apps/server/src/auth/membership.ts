@@ -4,6 +4,7 @@ import { endConnections } from "../connector/grants.js";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
 import { cancelInvitations } from "./end-access.js";
+import { removePasskeys } from "./passkeys.js";
 import { DIRECTORY_BAN, SCIM_CONNECTION, scimHandler } from "./scim.js";
 
 export class MembershipError extends Error {
@@ -218,10 +219,49 @@ export async function adminResetPassword(
   await ctx.internalAdapter.deleteUserSessions(userId);
   deps.keyBus.dropUser(userId);
   await endConnections(deps, userId, "reset", caller.actor.userId);
+  await removePasskeys(deps, userId, "reset", caller.actor.userId);
   await deps.audit({
     type: "admin.password-reset",
     actorId: caller.actor.userId,
     subjectId: userId,
   });
   return { temporaryPassword };
+}
+
+/**
+ * Removes a person's passkeys, for one who lost a device. Their sessions stay:
+ * removing the member is the tool for ending those.
+ */
+export async function adminRemovePasskeys(
+  deps: ServerDeps,
+  caller: Caller,
+  userId: string,
+): Promise<{ passkeys: number }> {
+  await targetOf(deps, caller, userId);
+  // The Passkeys page is the person's own way.
+  if (userId === caller.actor.userId) throw new MembershipError("FORBIDDEN");
+  const passkeys = await removePasskeys(
+    deps,
+    userId,
+    "admin",
+    caller.actor.userId,
+  );
+  if (passkeys === 0) return { passkeys };
+  const user = await (await contextOf(deps)).internalAdapter.updateUser(
+    userId,
+    { passkeysRemoved: true },
+  );
+  if (deps.mail !== undefined && user !== null) {
+    try {
+      await deps.mail.send({
+        to: user.email,
+        subject: "Your passkeys were removed",
+        text: `An administrator removed the passkeys on your AIOS account at ${deps.config.publicUrl}. Sign in another way and add one again. If you did not expect this, ask an owner.`,
+      });
+    } catch {
+      // The error can carry the address; the removal stands.
+      deps.log("passkeys: the mail telling a person of the removal failed");
+    }
+  }
+  return { passkeys };
 }

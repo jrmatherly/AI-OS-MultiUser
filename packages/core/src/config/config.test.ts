@@ -131,6 +131,15 @@ test("AUTH_DESKTOP_SIGN_IN is true unset, false when false, and refused otherwis
   );
 });
 
+test("AUTH_PASSKEYS is false unset, true when true, and refused otherwise", () => {
+  expect(loadConfig(base).passkeys).toBe(false);
+  expect(loadConfig({ ...base, AUTH_PASSKEYS: "true" }).passkeys).toBe(true);
+  expect(loadConfig({ ...base, AUTH_PASSKEYS: "false" }).passkeys).toBe(false);
+  expect(() => loadConfig({ ...base, AUTH_PASSKEYS: "yes" })).toThrow(
+    /AUTH_PASSKEYS/,
+  );
+});
+
 const migrationEnv = {
   PUBLIC_URL: "https://notes.example.com",
   DATABASE_URL: "postgres://aios_app@db.example.com/aios",

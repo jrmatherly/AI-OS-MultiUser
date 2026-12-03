@@ -738,6 +738,17 @@ On PGlite and PostgreSQL (`aios-test-pg`), through this repository's `createAuth
 | With "Release the address" hidden, `directory.spec.ts`'s `an administrator releases a deactivated person's address` fails waiting for the button, against the local Keycloak on PGlite | a local break, not committed | Ran it locally, not in CI |
 | The whole browser suite passes against Keycloak 26.8.2 (CI's pinned image), on PGlite and with `E2E_ENGINE=postgres`: 114 tests each. CI run id: pending | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios` | Ran it locally |
 
+### Identity plan, Task 6 (2026-12-02)
+
+On PGlite and PostgreSQL (`aios-test-pg`), through this repository's `createAuth` and `createApp`, with `@better-auth/passkey` 1.7.29 and a software authenticator ported from `p4-passkey.mjs`.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The spike passed, the first of the brief's two outcomes. `oauth_query` in the body of `/passkey/verify-authentication` is kept: the plugin's body schema strips it after the OAuth provider's before-hook has stored the authorize request, and the answer carries a `url` to `/consent?`. Consenting with the new session gives a code that exchanges for a token. The web UI sends `oauth_query` with the passkey sign-in, as it does with `/sign-in/email`, and needs no `/oauth2/continue` call | `passkeys.test.ts`: `a passkey sign-in continues an app's authorize request` | Ran it |
+| With the plugin in `createAuth`'s plugin list, `tsc` cannot declare `createAuth`'s type: three endpoint types name `@simplewebauthn/server`, which `apps/server` does not depend on (TS2883). The plugin is registered with its `endpoints` typed as empty; the endpoints still run, and nothing here calls them through `auth.api` | `pnpm turbo run typecheck` before and after | Ran it |
+| A SCIM push names a person with no `displayName` after their primary email, and the plugin lowercases every email and a `userName` it falls back to, so a mixed-case `userName` alone never gives a name that differs from the address only in case. A `name.formatted` does | `deprovision.test.ts`: `a release renames an account named by its address, in any case`, first written with a mixed-case `userName` (its name came back lowercased); read in `@better-auth/scim` 1.7.29, `dist/index.mjs:5840-5870` | Ran it |
+| Each Step 3 removal fails its test: `userVerification: "required"`, `origin`, `freshAge`, the three `removePasskeys` calls, the `disabledPaths` line, the `passkey` delete in `endAccess`, the `targetOf` call and the self check in `adminRemovePasskeys`, the `passkeysRemoved` write | Step 3 of the task | Ran it |
+
 ## Database
 
 | Finding | Status |

@@ -18,11 +18,17 @@ export function meRoutes(deps: ServerDeps) {
             model: "team",
             where: [{ field: "id", value: teamIds, operator: "in" }],
           });
+    // The row, not the session: the cookie cache would carry the flag for a minute.
+    const row = await (await deps.auth.$context).internalAdapter.findUserById(
+      id,
+    );
     return c.json({
       user: { id, email, name },
       orgRole,
       teams: teams.map((t) => ({ id: t.id, name: t.name })),
       mustChangePassword: mustChangePassword === true,
+      passkeysRemoved:
+        (row as { passkeysRemoved?: boolean } | null)?.passkeysRemoved === true,
     });
   });
 }

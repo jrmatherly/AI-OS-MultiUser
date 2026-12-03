@@ -28,6 +28,7 @@ const config = (dir: string): Config => ({
   oauthClientHosts: [],
   oauthClients: [],
   desktopSignIn: true,
+  passkeys: false,
   connectTimeoutMs: 10_000,
 });
 

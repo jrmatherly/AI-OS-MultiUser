@@ -22,6 +22,7 @@ export function setupRoutes(deps: ServerDeps) {
         c.json({
           password: deps.config.passwordLogin,
           providers: publicProviders(deps.config),
+          passkey: deps.config.passkeys,
         }),
       )
       // No attempt limit: the token is 32 random bytes and a wrong guess costs

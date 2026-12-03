@@ -34,6 +34,7 @@ const config: Config = {
   oauthClientHosts: ["client.test"],
   oauthClients: [],
   desktopSignIn: true,
+  passkeys: false,
 };
 
 const PASSWORD = "a-long-test-password";
@@ -192,6 +193,7 @@ forEachEngine(
           "oauthRefreshToken",
           "oauthResource",
           "organization",
+          "passkey",
           "rateLimit",
           "scimConnectionBinding",
           "scimGroup",
