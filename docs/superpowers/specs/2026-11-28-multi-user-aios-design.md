@@ -487,7 +487,7 @@ Found while building, and open:
 
 From the identity plan's build (2026-12-02):
 
-What ran: the server tests on PGlite and PostgreSQL, and the browser tests in Chromium against Keycloak 26.8.2 and a virtual authenticator, in workflow `CI` on pull request 31. Runs 47003546534 (commit `3a7b0f0`), 47014324577 (commit `b194609`) and 47030284250 (commit `680251e`) each passed `check` and `browser` (read with `gh pr checks` and `gh run view`). `deploy/IDENTITY.md` names the test behind each statement, and its last section has the steps to run each line below by hand.
+What ran: the server tests on PGlite and PostgreSQL, and the browser tests in Chromium against Keycloak 26.8.2 and a virtual authenticator, in workflow `CI` on pull request 31. Runs 47003546534 (commit `3a7b0f0`), 47014324577 (commit `b194609`) 47030284250 (commit `680251e`) and 47036844208 (commit `af152d6`, the merged head) each passed `check` and `browser` (read with `gh pr checks` and `gh run view`). `deploy/IDENTITY.md` names the test behind each statement, and its last section has the steps to run each line below by hand.
 
 Not run:
 
