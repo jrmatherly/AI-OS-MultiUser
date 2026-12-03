@@ -97,3 +97,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Why:** The phase 4 research left these open, and no plan could be written without them. Each takes the option that keeps the plainest promise to the person whose notes they are.
 
 **Consequence:** Escrow gives an organization no way to produce a leaver's personal notes, and a lost vault recovery key with every device gone loses those notes for good. The research is in `docs/superpowers/research/phase-4/`.
+
+## 2026-12-03 - Escrow: administrators can see who joined and who refused
+
+**Decision:** Phase 4 recovery is built and merged (pull request 32). The audit log keeps naming who joined and who refused recovery through custodians, and owners and administrators read it. The page tells each person so beside Join and Refuse. The Members page still shows counts only. The secret-sharing library stays at `shamir-secret-sharing` 0.0.4.
+
+**Why:** Hiding the name would hide nothing. The person's own named unlock or set-up row sits beside the join or refusal, and an administrator who knows the roster can watch the counts change. An administrator also needs to know who is not covered yet. Telling the person is the honest version of the promise.
+
+**Alternatives considered:** Audit rows without the person, and no row at all. Both leave the choice findable and remove a record. Another secret-sharing library: five were looked at, and none is both maintained and audited.
+
+**Consequence:** Someone who refuses can be asked why by an administrator. No audit covers the library as published: version 0.0.4 undoes one audit fix and returns to the scheme as Shamir gave it. The findings are in `docs/superpowers/plans/2026-12-03-phase-4-recovery.md`, "After the merge".

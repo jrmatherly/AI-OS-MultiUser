@@ -558,7 +558,7 @@ Found while building, and open:
 - `aios_owner` holds a column grant on `auth."user"`: `id`, `role`, `banned` and `"createdAt"`, with no grant option. A definer function does not read a table its owner holds no privilege on.
 - Nobody can check that a stored share is good before a recovery needs it. The server cannot open one.
 - The unlock page shows no form until `GET /api/personal/escrow` answers, under `codes` too (read, not run with a failing route).
-- An owner or administrator reads in the audit log who joined, who refused, who asked and which custodian released, and the request each row is about. The Members page and the escrow tables show counts only.
+- An owner or administrator reads in the audit log who joined, who refused, who asked and which custodian released, and the request each row is about. The Members page and the escrow tables show counts only. The page says so beside Join and Refuse (the owner's decision of 2026-12-03, which reworded the recovery plan's call 27).
 - The server starts on a wrong pepper, as above. With escrow, every release then fails to unwrap.
 - Four tests each failed once in a local run under load and passed when run again, none investigated: the three listed above from the identity build, which did not fail in that build's CI runs, and `apps/server/src/connector/local.test.ts`, which failed at file level once on PostgreSQL with no failing test. None of the four failed in CI run 47113674612.
 - The two final reviews of the whole branch are done, and one fix wave answered them. The plan's "Revision after building" lists what changed.

@@ -25,7 +25,7 @@ const NOTE = "A private heron sighting.";
 const POLL = 15_000;
 
 const ASK = (fingerprint: string) =>
-  `Ask two of these people to help: alice (alice@example.com), bob (bob@example.com) and carol (carol@example.com). Speak to each of them. Read them this code, so they know they are answering this request and not another: ${fingerprint}. The request lasts 7 days. Keep using this browser, and keep the request code below. Without one of them the request cannot be finished.`;
+  `Ask two of these people to help: alice (alice@example.com), bob (bob@example.com) and carol (carol@example.com). Speak to each of them. Read them this code, so they know they are answering this request and not another: ${fingerprint}. The request lasts 7 days. Keep using this browser, and keep the request code below. Either one is enough to finish the request. Without both, it cannot be finished.`;
 const KEEP_CODE =
   "Keep it somewhere only you can reach. It is not sent to the server and cannot be shown again.";
 const ROTATING =
@@ -520,6 +520,11 @@ test.describe("@escrow", () => {
     await expect(other.getByText(PRIVACY_SENTENCE)).toBeVisible();
     await unlock(other, unshared.passphrase);
     await expect(h1(other, "Recovery through custodians")).toBeVisible();
+    await expect(
+      other.getByText(
+        "Owners and administrators can see whether you joined or refused.",
+      ),
+    ).toBeVisible();
     for (const name of ["Join", "Refuse", "Not now"]) {
       await expect(other.getByRole("button", { name })).toBeVisible();
     }
@@ -949,6 +954,51 @@ test.describe("@escrow", () => {
       ),
     ).toBeVisible();
     await page.getByRole("button", { name: "Continue" }).click();
+    await expect(h1(page, "Replace your key")).toBeVisible();
+    await expect(page.getByText(DUE)).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(h1(page, "Save your new recovery codes")).toBeVisible();
+    const codes = page
+      .getByRole("list", { name: "Recovery codes" })
+      .getByRole("listitem");
+    await page
+      .getByLabel("Type one of the codes")
+      .fill((await codes.first().textContent()) as string);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await locked(page);
+    const view = (await (
+      await page.request.get("/api/personal/escrow")
+    ).json()) as { me: { rotationDue: boolean } };
+    expect(view.me.rotationDue).toBe(false);
+  });
+
+  test("a person who puts off the prompt while an answered request is open still replaces the key in the same visit", async ({
+    page,
+    personalUser: ann,
+    seedInfo,
+  }) => {
+    const escrow = escrowOf(seedInfo);
+    await page.clock.install();
+    await joinAndWrite(page);
+    await page.goto("/personal");
+    const asked = await ask(page);
+    for (const who of ["alice", "bob"] as const) {
+      await release(
+        custodians[who],
+        ann,
+        asked.fingerprint,
+        escrow.custodians[who].code,
+      );
+    }
+    await unlock(page);
+    await expect(
+      h1(
+        page,
+        "The custodians have changed, or a custodian has seen one share of your key",
+      ),
+    ).toBeVisible();
+    // Not now joins nothing: the unlock alone completes the request.
+    await page.getByRole("button", { name: "Not now" }).click();
     await expect(h1(page, "Replace your key")).toBeVisible();
     await expect(page.getByText(DUE)).toBeVisible();
     await page.getByRole("button", { name: "Continue" }).click();

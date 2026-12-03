@@ -248,8 +248,8 @@ export function AskCustodians(props: {
             Speak to each of them. Read them this code, so they know they are
             answering this request and not another:{" "}
             <code>{step.fingerprint}</code>. The request lasts 7 days. Keep
-            using this browser, and keep the request code below. Without one of
-            them the request cannot be finished.
+            using this browser, and keep the request code below. Either one is
+            enough to finish the request. Without both, it cannot be finished.
           </p>
           {step.code !== undefined && (
             <>
