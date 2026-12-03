@@ -5,7 +5,12 @@ import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
 import { cancelInvitations, endSessions } from "./end-access.js";
 import { removePasskeys } from "./passkeys.js";
-import { DIRECTORY_BAN, SCIM_CONNECTION, scimHandler } from "./scim.js";
+import {
+  clearLeaver,
+  DIRECTORY_BAN,
+  SCIM_CONNECTION,
+  scimHandler,
+} from "./scim.js";
 
 export class MembershipError extends Error {
   constructor(readonly code: "FORBIDDEN" | "NOT_FOUND" | "LAST_OWNER") {
@@ -114,6 +119,7 @@ export async function removeMember(
     },
     headers: caller.headers,
   });
+  await clearLeaver(deps, userId);
   await deps.audit({
     type: "member.removed",
     actorId: caller.actor.userId,

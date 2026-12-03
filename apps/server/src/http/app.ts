@@ -10,6 +10,7 @@ import type { ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { adminRoutes } from "./routes/admin.js";
 import { connectionRoutes } from "./routes/connections.js";
+import { escrowRoutes } from "./routes/escrow.js";
 import { healthRoutes } from "./routes/health.js";
 import { inviteRoutes } from "./routes/invite.js";
 import { meRoutes } from "./routes/me.js";
@@ -133,6 +134,8 @@ export function createApp(
   app.route("/", providerRoutes(deps));
   app.route("/", noteRoutes(deps));
   app.route("/", personalRoutes(deps));
+  // After personalRoutes and adminRoutes, whose gates its personal and admin paths pass first.
+  app.route("/", escrowRoutes(deps));
   app.route("/", searchRoutes(deps));
   app.route("/", transferRoutes(deps));
   app.route("/", connectionRoutes(deps));

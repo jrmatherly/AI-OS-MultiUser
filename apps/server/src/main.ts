@@ -14,6 +14,7 @@ import { createMailer } from "./auth/mail.js";
 import { assertNoShadowedProviders } from "./auth/providers.js";
 import { pruneDelistedClients, seedClients } from "./connector/clients.js";
 import type { ServerDeps } from "./deps.js";
+import { syncEscrow } from "./escrow/startup.js";
 import { createApp } from "./http/app.js";
 import { migrateAll } from "./migrate-all.js";
 
@@ -70,6 +71,7 @@ async function main(): Promise<void> {
     log(`Removed ${pruned} connector clients whose host is no longer listed`);
   }
   await seedClients(deps);
+  await syncEscrow(deps);
   const port = Number(process.env.PORT ?? 8787);
   const server = serve({ fetch: createApp(deps).fetch, port }, () =>
     log(`listening on port ${port}`),

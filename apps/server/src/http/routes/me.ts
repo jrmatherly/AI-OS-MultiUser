@@ -1,5 +1,7 @@
+import { withUser } from "@aios/core";
 import { Hono } from "hono";
 import type { ServerDeps } from "../../deps.js";
+import { currentCustodians, namedPeople } from "../../escrow/state.js";
 import { type AppEnv, requireMember } from "../session.js";
 
 export function meRoutes(deps: ServerDeps) {
@@ -22,6 +24,10 @@ export function meRoutes(deps: ServerDeps) {
     const row = await (await deps.auth.$context).internalAdapter.findUserById(
       id,
     );
+    const people = await namedPeople(deps);
+    const isCustodian = await withUser(deps.db, id, async (trx) =>
+      (await currentCustodians(deps, trx, people)).some((k) => k.userId === id),
+    );
     return c.json({
       user: { id, email, name },
       orgRole,
@@ -29,6 +35,7 @@ export function meRoutes(deps: ServerDeps) {
       mustChangePassword: mustChangePassword === true,
       passkeysRemoved:
         (row as { passkeysRemoved?: boolean } | null)?.passkeysRemoved === true,
+      isCustodian,
     });
   });
 }

@@ -493,7 +493,10 @@ const statements = [
   sql`
     create policy escrow_custodians_read on app.escrow_custodians for select
     using (${me} is null or ((select app.is_member()) and (pinned or user_id = ${me})))`,
-  sql`create policy escrow_members_read on app.escrow_members for select using (user_id = ${me})`,
+  // The system context reads every row, so a start can refuse to sweep away shares.
+  sql`
+    create policy escrow_members_read on app.escrow_members for select
+    using (${me} is null or user_id = ${me})`,
   sql`create policy escrow_shares_none on app.escrow_shares using (false)`,
   sql`create policy escrow_requests_read on app.escrow_requests for select using (user_id = ${me})`,
   sql`

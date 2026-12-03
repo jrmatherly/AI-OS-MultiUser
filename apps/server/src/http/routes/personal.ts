@@ -3,7 +3,9 @@ import {
   type AuditType,
   appendAudit,
   type Caller,
+  clearShares,
   confirmKey,
+  escrowMember,
   hasUserKey,
   isLocalhost,
   loadKeyMaterial,
@@ -22,6 +24,15 @@ import {
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { ServerDeps } from "../../deps.js";
+import {
+  currentCustodians,
+  type EscrowInput,
+  escrowInput,
+  listFor,
+  type NamedPeople,
+  namedPeople,
+  storeShares,
+} from "../../escrow/state.js";
 import { HttpError, readBody } from "../errors.js";
 import { type AppEnv, requireFreshSession } from "../session.js";
 
@@ -126,9 +137,17 @@ const keyCheckFields = {
     .array(z.object({ wrappedDek: b64, proofHash: b64 }))
     .length(RECOVERY_CODES),
 };
-const setupBody = z.object(keyCheckFields);
+const setupBody = z.object({
+  ...keyCheckFields,
+  escrow: escrowInput.optional(),
+});
 const passphraseBody = z.object({ dek: b64, ...wrapFields });
-const rotateBody = z.object({ dek: b64, newDek: b64, ...keyCheckFields });
+const rotateBody = z.object({
+  dek: b64,
+  newDek: b64,
+  ...keyCheckFields,
+  escrow: escrowInput.optional(),
+});
 const recoveryBody = z.object({ dek: b64, recovery: keyCheckFields.recovery });
 
 const invalid = (field: string) =>
@@ -239,6 +258,13 @@ export async function audited<T>(
   return out;
 }
 
+const escrowRequired = () =>
+  new HttpError(
+    422,
+    "ESCROW_REQUIRED",
+    "Escrow is in use here: send a share for each custodian",
+  );
+
 const alreadyConfigured = (e: unknown): never => {
   const { code, constraint } = (e ?? {}) as {
     code?: unknown;
@@ -253,6 +279,34 @@ const alreadyConfigured = (e: unknown): never => {
 export function personalRoutes(deps: ServerDeps) {
   const allowKeyMaterial = keyMaterialLimiter(deps.now);
   const pepper = deps.config.personalKeyPepper;
+
+  const escrowActive = async (trx: Tx, userId: string, people: NamedPeople) =>
+    listFor(deps, await currentCustodians(deps, trx, people), userId).active;
+
+  /** A rotation's new key replaces the shares of the old one, or deletes them. It never joins anyone. */
+  const rotateShares = async (
+    trx: Tx,
+    userId: string,
+    escrow: EscrowInput | undefined,
+    people: NamedPeople,
+  ) => {
+    const accepted = (await escrowMember(trx, userId))?.decision === "accepted";
+    if (escrow !== undefined) {
+      if (!accepted) {
+        throw new HttpError(
+          409,
+          "ESCROW_NOT_JOINED",
+          "You have not joined escrow",
+        );
+      }
+      await storeShares(deps, trx, userId, escrow, people);
+      return;
+    }
+    if (accepted && (await escrowActive(trx, userId, people))) {
+      throw escrowRequired();
+    }
+    await clearShares(trx, userId, "stale");
+  };
 
   return new Hono<AppEnv>()
     .use(
@@ -280,6 +334,8 @@ export function personalRoutes(deps: ServerDeps) {
     .post("/api/personal/setup", async (c) => {
       const input = await readBody(c, setupBody);
       const actor = c.get("actor");
+      const people = await namedPeople(deps);
+      let joined: string | undefined;
       await decoding(async (d) => {
         const key = {
           ...d.wrap(input),
@@ -287,10 +343,39 @@ export function personalRoutes(deps: ServerDeps) {
           verifierNonce: d.bytes("verifierNonce", input.verifierNonce),
           recovery: d.recovery(input.recovery),
         };
-        await audited(deps, actor, "personal.setup", (trx) =>
-          saveUserKey(trx, pepper, actor.userId, key).catch(alreadyConfigured),
-        );
+        await audited(deps, actor, "personal.setup", async (trx) => {
+          await saveUserKey(trx, pepper, actor.userId, key).catch(
+            alreadyConfigured,
+          );
+          // Set-up has no key on the server to confirm: the shares are of the key it just stored.
+          if (input.escrow === undefined) {
+            if (await escrowActive(trx, actor.userId, people)) {
+              throw escrowRequired();
+            }
+            return;
+          }
+          const custodians = await storeShares(
+            deps,
+            trx,
+            actor.userId,
+            input.escrow,
+            people,
+          );
+          await appendAudit(
+            trx,
+            {
+              type: "escrow.joined",
+              actorId: actor.userId,
+              subjectId: actor.userId,
+              data: { custodians },
+            },
+            (l) => {
+              joined = l;
+            },
+          );
+        });
       });
+      if (joined !== undefined) deps.log(joined);
       return c.body(null, 204);
     })
     .post("/api/personal/passphrase", async (c) => {
@@ -307,6 +392,7 @@ export function personalRoutes(deps: ServerDeps) {
     .post("/api/personal/rotate", async (c) => {
       const input = await readBody(c, rotateBody);
       const actor = c.get("actor");
+      const people = await namedPeople(deps);
       await decoding(async (d) => {
         const key = {
           dek: d.bytes("dek", input.dek),
@@ -319,9 +405,10 @@ export function personalRoutes(deps: ServerDeps) {
         if (key.newDek.equals(key.dek)) throw invalid("newDek");
         // A verifier the new key cannot open would lock the user out for good.
         if (!(await opensVerifier(key.newDek, key))) throw invalid("verifier");
-        await audited(deps, actor, "personal.rotated", (trx) =>
-          rotateUserKey(trx, pepper, actor.userId, key),
-        );
+        await audited(deps, actor, "personal.rotated", async (trx) => {
+          await rotateUserKey(trx, pepper, actor.userId, key);
+          await rotateShares(trx, actor.userId, input.escrow, people);
+        });
       });
       // After the commit: every session holds the old key, which now opens nothing.
       deps.unlock.dropUser(actor.userId);
