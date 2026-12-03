@@ -1,5 +1,34 @@
 import type { DBTransactionAdapter } from "better-auth";
 import { deleteGrants } from "../connector/grants.js";
+import type { ServerDeps } from "../deps.js";
+
+/**
+ * Deletes the person's sessions, all or all but `keep`, then marks their
+ * member row, so the member gate reads afresh a deleted session the cookie
+ * cache still carries. For a person who stays a member.
+ */
+export async function endSessions(
+  ctx: Awaited<ServerDeps["auth"]["$context"]>,
+  userId: string,
+  keep?: string,
+): Promise<void> {
+  if (keep === undefined) {
+    await ctx.internalAdapter.deleteUserSessions(userId);
+  } else {
+    const others = (await ctx.internalAdapter.listSessions(userId)).filter(
+      (s) => s.id !== keep,
+    );
+    if (others.length > 0) {
+      await ctx.internalAdapter.deleteSessions(others.map((s) => s.token));
+    }
+  }
+  // After the deletes: a session made before them is reread.
+  await ctx.adapter.update({
+    model: "member",
+    where: [{ field: "userId", value: userId }],
+    update: { sessionsEndedAt: new Date() },
+  });
+}
 
 /** Cancels the invitations the person sent that nobody has accepted: accepting one reads nothing about its sender. */
 export const cancelInvitations = (

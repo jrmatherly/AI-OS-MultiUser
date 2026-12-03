@@ -8,6 +8,7 @@ import {
 import { isAPIError } from "better-auth/api";
 import { endConnections } from "../connector/grants.js";
 import type { ServerDeps } from "../deps.js";
+import { endSessions } from "./end-access.js";
 import type { Caller } from "./membership.js";
 import { removePasskeys } from "./passkeys.js";
 import {
@@ -65,7 +66,9 @@ const rowsOf = async (deps: Pick<ServerDeps, "auth">) =>
     sortBy: { field: "providerId", direction: "asc" },
   });
 
+/** A stored provider. A row with a deployment's id is not one: the deployment's wins. */
 async function rowOf(deps: ServerDeps, id: string): Promise<Row> {
+  if (deployedIds(deps).includes(id)) throw new ProviderError("NOT_FOUND");
   const row = await (await adapterOf(deps)).findOne<Row>({
     model: "ssoProvider",
     where: [{ field: "providerId", value: id }],
@@ -265,6 +268,7 @@ export async function changeProvider(
     throw e;
   }
   const fields = changedFields(before, p);
+  if (fields.length === 0) return viewOf(deps, p, "saml", "stored");
   await deps.audit({
     type: "provider.changed",
     actorId: caller.actor.userId,
@@ -283,10 +287,11 @@ export async function changeProvider(
 }
 
 /**
- * Signs out everyone who signed in through the provider and ends their
- * connections and passkeys, then deletes it, which deletes their accounts
- * through it. The caller keeps the session the request came in on. A failure
- * before the delete leaves the provider, so the removal can run again.
+ * Closes the provider to sign-ins, signs out everyone who signed in through
+ * it and ends their connections and passkeys, then deletes it, which deletes
+ * their accounts through it. The caller keeps the session the request came in
+ * on. A failure before the delete leaves a provider that admits nobody and
+ * can be removed again.
  */
 export async function removeProvider(
   deps: ServerDeps,
@@ -295,29 +300,24 @@ export async function removeProvider(
 ): Promise<void> {
   await rowOf(deps, id);
   const ctx = await deps.auth.$context;
+  // storedRule refuses a row with no join rule, so from here every sign-in
+  // through it is UNKNOWN_PROVIDER, linked people's included.
+  await ctx.adapter.update({
+    model: "ssoProvider",
+    where: [{ field: "providerId", value: id }],
+    update: { joinRule: null },
+  });
   const accounts = await ctx.adapter.findMany<{ userId: string }>({
     model: "account",
     where: [{ field: "providerId", value: id }],
   });
   const people = [...new Set(accounts.map((a) => a.userId))];
   const by = caller.actor.userId;
+  const keep = (userId: string) =>
+    userId === by ? caller.actor.sessionId : undefined;
   for (const userId of people) {
-    // Before the deletes, so the member gate reads their sessions afresh.
-    await ctx.adapter.update({
-      model: "member",
-      where: [{ field: "userId", value: userId }],
-      update: { sessionsEndedAt: new Date() },
-    });
-    if (userId === by) {
-      const others = (await ctx.internalAdapter.listSessions(userId)).filter(
-        (s) => s.id !== caller.actor.sessionId,
-      );
-      if (others.length > 0) {
-        await ctx.internalAdapter.deleteSessions(others.map((s) => s.token));
-      }
-      continue;
-    }
-    await ctx.internalAdapter.deleteUserSessions(userId);
+    await endSessions(ctx, userId, keep(userId));
+    if (userId === by) continue;
     await endConnections(deps, userId, "provider", by);
     await removePasskeys(deps, userId, "provider", by);
   }
@@ -327,6 +327,9 @@ export async function removeProvider(
       body: { providerId: id },
     }),
   );
+  // A sign-in that passed its check before the close may have made its
+  // session after that person's sessions were deleted.
+  for (const userId of people) await endSessions(ctx, userId, keep(userId));
   await deps.audit({
     type: "provider.removed",
     actorId: by,

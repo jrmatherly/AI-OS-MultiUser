@@ -3,7 +3,7 @@ import type { Actor } from "@aios/core";
 import { endConnections } from "../connector/grants.js";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
-import { cancelInvitations } from "./end-access.js";
+import { cancelInvitations, endSessions } from "./end-access.js";
 import { removePasskeys } from "./passkeys.js";
 import { DIRECTORY_BAN, SCIM_CONNECTION, scimHandler } from "./scim.js";
 
@@ -216,7 +216,7 @@ export async function adminResetPassword(
     await ctx.password.hash(temporaryPassword),
   );
   await ctx.internalAdapter.updateUser(userId, { mustChangePassword: true });
-  await ctx.internalAdapter.deleteUserSessions(userId);
+  await endSessions(ctx, userId);
   deps.keyBus.dropUser(userId);
   await endConnections(deps, userId, "reset", caller.actor.userId);
   await removePasskeys(deps, userId, "reset", caller.actor.userId);

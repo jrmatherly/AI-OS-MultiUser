@@ -74,11 +74,11 @@ function memberGate(
       }
       throw new HttpError(403, "NOT_A_MEMBER", "You are not a member");
     }
-    // A session older than the membership, or than the last end of the
+    // A session no newer than the membership, or than the last end of the
     // person's sessions, may be a deleted one still in the cookie cache.
     if (
       !fresh &&
-      membership.since > new Date(session.session.createdAt) &&
+      membership.since >= new Date(session.session.createdAt) &&
       (await readSession(deps, headers, true)) === null
     ) {
       throw unauthenticated();

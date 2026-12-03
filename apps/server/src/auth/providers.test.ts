@@ -1,4 +1,4 @@
-import { X509Certificate } from "node:crypto";
+import { randomUUID, X509Certificate } from "node:crypto";
 import type { Db, SamlProvider } from "@aios/core";
 import { asOwner, forEachEngine, sql } from "@aios/core/testing";
 import { sso } from "@better-auth/sso";
@@ -574,6 +574,19 @@ forEachServerEngine(
       }
       expect(await storedRow(kit, "s-fail")).not.toBeNull();
       expect(await accountCount(kit, "s-fail")).toBe(2);
+      // Half removed, it admits nobody and lists as invalid.
+      const r = await runSamlLogin(kit, saml, "s-fail", {
+        nameId: "u-fay",
+        attributes: { email: "fay@example.com" },
+      });
+      expect(location(r)).toMatch(/error=UNKNOWN_PROVIDER$/);
+      expect(await signInOptions(kit)).not.toContain("s-fail");
+      const list = (await (
+        await kit.request(kit.users.owner, "GET", PATH)
+      ).json()) as { providers: { id: string }[] };
+      expect(list.providers.find((p) => p.id === "s-fail")).toMatchObject({
+        invalid: true,
+      });
       const again = await kit.request(
         kit.users.owner,
         "DELETE",
@@ -594,6 +607,156 @@ forEachServerEngine(
       await signInThrough(kit, "s-new", "u-hal-2", "hal@example.com");
       expect(await countUsersWithEmail(kit, "hal@example.com")).toBe(1);
       expect((await findUser(kit, "hal@example.com"))?.id).toBe(hal?.id);
+    });
+
+    it("a sign-in during a removal is refused and leaves no session", async () => {
+      const kit = get();
+      await add(kit, entry("s-window"));
+      await signInThrough(kit, "s-window", "u-ivan", "ivan@example.com");
+      await signInThrough(kit, "s-window", "u-jen", "jen@example.com");
+      const jenId = (await findUser(kit, "jen@example.com"))?.id ?? "";
+      const ctx = await kit.auth.$context;
+      const original = kit.auth.api.deleteSSOProvider;
+      let during: Response[] = [];
+      let late = "";
+      // After every person's cleanup, before the plugin's delete.
+      const spy = vi
+        .spyOn(kit.auth.api, "deleteSSOProvider")
+        .mockImplementationOnce(async (input) => {
+          const sessions = await ctx.adapter.count({ model: "session" });
+          during = [
+            await runSamlLogin(kit, saml, "s-window", {
+              nameId: "u-ivan",
+              attributes: { email: "ivan@example.com" },
+            }),
+            await runSamlLogin(kit, saml, "s-window", {
+              nameId: "u-kim",
+              attributes: { email: "kim@example.com" },
+            }),
+          ];
+          expect(await ctx.adapter.count({ model: "session" })).toBe(sessions);
+          // Stands in for a sign-in that passed its check before the close
+          // and made its session after Jen's were deleted.
+          late = randomUUID();
+          await ctx.adapter.create({
+            model: "session",
+            data: {
+              token: late,
+              userId: jenId,
+              expiresAt: new Date(Date.now() + 3_600_000),
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+          });
+          return original(input);
+        });
+      try {
+        const r = await kit.request(
+          kit.users.owner,
+          "DELETE",
+          `${PATH}/s-window`,
+        );
+        expect(r.status).toBe(200);
+      } finally {
+        spy.mockRestore();
+      }
+      for (const r of during) {
+        expect(location(r)).toMatch(/error=UNKNOWN_PROVIDER$/);
+      }
+      expect(await countUsersWithEmail(kit, "kim@example.com")).toBe(0);
+      expect(await ctx.internalAdapter.findSession(late)).toBeNull();
+    });
+
+    it("a deployment's id is not changed or removed through the owner's routes", async () => {
+      const kit = get();
+      const lou = await signInThrough(
+        kit,
+        "deployed",
+        "u-lou",
+        "lou@example.com",
+      );
+      // A row with the deployment's id, as only someone with the database could write.
+      await add(kit, entry("s-shadow-row"));
+      const adapter = await adapterOf(kit);
+      await adapter.update({
+        model: "ssoProvider",
+        where: [{ field: "providerId", value: "s-shadow-row" }],
+        update: { providerId: "deployed" },
+      });
+      try {
+        for (const [method, body] of [
+          ["PUT", entry("deployed")],
+          ["DELETE", undefined],
+        ] as const) {
+          const r = await kit.request(
+            kit.users.owner,
+            method,
+            `${PATH}/deployed`,
+            body,
+          );
+          expect([method, r.status]).toEqual([method, 404]);
+        }
+        expect(await accountCount(kit, "deployed")).toBe(1);
+        expect((await kit.request(lou, "GET", "/api/me")).status).toBe(200);
+      } finally {
+        await adapter.delete({
+          model: "ssoProvider",
+          where: [{ field: "providerId", value: "deployed" }],
+        });
+      }
+    });
+
+    it("a change that changes nothing is not recorded", async () => {
+      const kit = get();
+      await add(kit, entry("s-same"));
+      const r = await kit.request(
+        kit.users.owner,
+        "PUT",
+        `${PATH}/s-same`,
+        entry("s-same"),
+      );
+      expect(r.status).toBe(200);
+      expect(
+        (await storedAuditRows(kit, "provider.changed")).filter(
+          (a) => a.data.providerId === "s-same",
+        ),
+      ).toEqual([]);
+    });
+
+    it("a changed rule and label take effect at the next sign-in", async () => {
+      const kit = get();
+      await add(kit, entry("s-edit"));
+      const put = (p: Record<string, unknown>) =>
+        kit.request(
+          kit.users.owner,
+          "PUT",
+          `${PATH}/s-edit`,
+          entry("s-edit", p),
+        );
+      expect((await put({ join: "invite", label: "Renamed" })).status).toBe(
+        200,
+      );
+      const options = (await (
+        await kit.request(null, "GET", "/api/sign-in-options")
+      ).json()) as { providers: { id: string; label: string }[] };
+      expect(options.providers).toContainEqual({
+        id: "s-edit",
+        label: "Renamed",
+      });
+      const refused = await runSamlLogin(kit, saml, "s-edit", {
+        nameId: "u-mo",
+        attributes: { email: "mo@example.com" },
+      });
+      expect(location(refused)).toMatch(/error=INVITATION_REQUIRED$/);
+
+      expect((await put({ defaultRole: "member" })).status).toBe(200);
+      await signInThrough(kit, "s-edit", "u-mo", "mo@example.com");
+      expect(await orgRoleOf(kit, "mo@example.com")).toBe("member");
+      expect(
+        (await storedAuditRows(kit, "provider.changed"))
+          .filter((a) => a.data.providerId === "s-edit")
+          .map((a) => a.data.fields),
+      ).toEqual(["label,join", "label,join,defaultRole"]);
     });
 
     it("the server refuses to start with a stored id the deployment also sets", async () => {
