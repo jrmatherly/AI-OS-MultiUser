@@ -57,6 +57,8 @@ Stop the stack and keep the data:
 podman compose -f deploy/compose.yaml down
 ```
 
+A stop lets a request under way finish. The app ends at once every connection that carries no request and gives the others up to 125 seconds (checked by `apps/server/src/http/close.test.ts`), and `compose.yaml` gives the app and the proxy 130 seconds before they are killed, where the default is 10 (read in `compose.yaml`, `stop_grace_period`; rendered with `compose config`). So `down` returns at once when nothing is running, and can take up to 130 seconds during an export or an import. Caddy waits for requests under way and closes idle connections when it stops (inferred from Caddy's documentation of `grace_period`). Not run: an export through a stop of this stack.
+
 Do not add `-v` to that command, except in the one case in the next section. `-v` deletes the database.
 
 ### If the first start fails

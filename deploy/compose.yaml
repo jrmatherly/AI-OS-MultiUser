@@ -93,6 +93,9 @@ services:
       timeout: 10s
       retries: 12
     restart: unless-stopped
+    # An export may run 120 seconds, and the server lets a request under way
+    # run 125 before it ends it. The default kills the container after 10.
+    stop_grace_period: 130s
 
   proxy:
     image: docker.io/library/caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
@@ -110,6 +113,9 @@ services:
       - caddy:/data
     depends_on:
       app: { condition: service_healthy }
+    # `down` stops the proxy before the app. Caddy waits for a request under
+    # way and closes idle connections, so it needs the app's time, not 10 seconds.
+    stop_grace_period: 130s
     restart: unless-stopped
 
 volumes:
