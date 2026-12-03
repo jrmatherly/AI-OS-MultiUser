@@ -103,7 +103,7 @@ The spec and the owner's decisions do not settle these. Each is open to the owne
 24. **A key rotation replaces the shares in the rotation's own transaction.** A stale share would rebuild a key that opens nothing. A person who joined cannot rotate without new shares while escrow is active for them, which would be a withdrawal by another name. When it is not active for them, the rotation deletes their shares. A person who holds no shares rotates as today, and a rotation never joins them.
 25. **Turning escrow off deletes every share at the next start,** writes one `escrow.ended` row with the count, and shows each person who had joined a notice that says what deletion does not reach and offers a rotation [15].
 26. **Standalone refuses `RECOVERY_MODE=escrow` at start** [17].
-27. **Administrators see counts only** [18]: members, joined under the current list, joined under an older list, refused. The counts come from a database function, and an administrator can read no other person's escrow row. Cost: in a small organization a count can identify a person.
+27. **Administrators see counts on the Members page, and names in the audit log** [18] (reworded by the owner's decision of 2026-12-03, after the build; it read "Administrators see counts only"): members, joined under the current list, joined under an older list, refused. The counts come from a database function, and an administrator can read no other person's escrow row. The audit log names who joined and who refused, as calls 8 and 10 give it, and the page says so beside Join and Refuse. Cost: an administrator can see who refused, and in a small organization the counts alone identify a person.
 
 **The whole**
 
@@ -832,7 +832,7 @@ Four tests each failed once under machine load and passed when run again. None w
 
 The first three are the identity build's. The fourth is new in this build. Another project's containers were running on the same machine throughout. The fix wave's report says which of them, if any, recurred in its runs.
 
-**Call 27 says administrators see counts only.** That is true of the Members page and of the escrow tables: an administrator reads no other person's escrow row. The audit log names who joined, refused, asked and released, and owners and administrators read it. Calls 8 and 10 chose that.
+**Call 27 said administrators see counts only, and the owner reworded it on 2026-12-03** (see "After the merge" below). It was true of the Members page and of the escrow tables: an administrator reads no other person's escrow row. The audit log names who joined, refused, asked and released, and owners and administrators read it. Calls 8 and 10 chose that.
 
 The closed-tab gap, narrowed and still open in part (call 22). A completed recovery now makes the next unlock through the page replace the key. It stays open where the page is not used: a client that posts the key to `POST /api/personal/unlock` itself, an attacker's own client after a recovery, and an unlock with a recovery code, which leaves the replacement to the next passphrase unlock. Only a completed request asks for it, so releases under requests that closed as cancelled ask only for new shares of the same key. The guide says so under "What escrow does not protect against".
 
@@ -858,6 +858,15 @@ Four reviewers read pull request 32 at commit `aeacccf`: code, silent failures, 
 
 Left, each needing a sentence the owner has not approved: a failed Join on the settings page drops its error when the list changed (already under Task 5 above); the prompt opens the space without a word when a Join found escrow no longer active; a custodian banned or lowered in the middle of a set-up or a join answers "Not found". Not tested: that a failed clean-up of a leaver does not fail the removal (`apps/server/src/auth/scim.ts`).
 
+### After the merge (2026-12-03)
+
+Pull request 32 merged as `76706c7`. Looked into afterwards, and built in the pull request after it:
+
+- **The secret-sharing library stays at 0.0.4.** Its installed source matches the registry tarball and the tag `v0.0.4`. No audit covers 0.0.4: Cure53 read a beta commit and Zellic read 0.0.2. The one code change in 0.0.4 undoes the fix for Cure53's finding PVY-01-002, which had forced each polynomial's top coefficient to be non-zero; coefficients drawn uniformly, zero included, are the scheme as Shamir gave it. `combine` returns a wrong key silently for bad shares, and the server refuses a rebuilt key that does not match the stored verifier (`WRONG_KEY`). No advisory was found in OSV, GitHub or npm on 2026-12-03. Not verified: upstream's own account of the revert, and whether a vulnerability two people asked to report privately in upstream issue 37 exists.
+- **Call 27 is reworded: names stay in the audit log.** A row without the person would hide nothing, because the person's own named `personal.unlocked` or `personal.setup` row is written beside it (read in the routes, not run), and the counts change as an administrator watches. Bitwarden's event log ties "enrolled in account recovery" and "withdrew from account recovery" to the member (read at `bitwarden.com/help/event-logs/`, 2026-12-03). The prompt and the settings' Join form now say "Owners and administrators can see whether you joined or refused."
+- **The request-code sentence is reworded** to "Either one is enough to finish the request. Without both, it cannot be finished."
+- **Three behaviours nothing had run now have tests**, each checked by removing the behaviour: `a person who puts off the prompt while an answered request is open still replaces the key in the same visit` (`apps/web/e2e/escrow.spec.ts`), `a rotation with shares while an answered request is open completes it on the record` and `a removal whose share clean-up fails still removes the member, and logs it` (`apps/server/src/http/routes/escrow.test.ts`). Not run: an unlock with an answered request open while escrow is not active for the person, and the directory's deactivation with a failing clean-up.
+
 ## For the owner, after building
 
 The eight items of "For the owner" are each built as written. The owner approved them on 2026-12-03 with the plan.
@@ -875,7 +884,7 @@ The eight items of "For the owner" are each built as written. The owner approved
 
 The plan's sentence "Keep using this browser: the request can only be finished here." became false once a code could finish a request elsewhere. The controller wrote three pieces of copy in its place, in `apps/web/src/pages/AskCustodians.tsx`:
 
-1. In the ask paragraph: "Keep using this browser, and keep the request code below. Without one of them the request cannot be finished."
+1. In the ask paragraph: "Keep using this browser, and keep the request code below. Either one is enough to finish the request. Without both, it cannot be finished." (the last two sentences reworded with the owner's word on 2026-12-03; they read "Without one of them the request cannot be finished.")
 2. Under it, once: "Your request code: CODE" and "Keep it somewhere only you can reach. It is not sent to the server and cannot be shown again."
 3. Where the browser does not hold the key: "If you kept the request code, type it to finish this request here.", with a field "Request code" and a button "Use the code".
 
@@ -901,7 +910,7 @@ Task 5 also wrote short lines the plan did not give: the settings' lines, the cu
 1. **The commits were made and pushed once he unlocked signing** (pull request 32). When this was written: the ssh signing agent (1Password) refused, so Task 6 was staged and Task 7 and the final fixes were unstaged. The first push passed CI (`CI` 47113674612, `Desktop` 47113674541, `kubernetes` 47113674416, at commit `aeacccf`).
 2. **The closed-tab gap is narrowed, not closed** (item 6). The next unlock through the page replaces the key. A client that unlocks without the page, an attacker's own client, and an unlock with a recovery code do not. Until the real member next unlocks by passphrase through the page, the shares the custodians saw rebuild the key in use.
 3. **No audit covers the secret-sharing library as published.** See the commits above. It is his to accept, or to have the library's arithmetic read by someone qualified. The final security review read `newCoefficients` and judged the uniform top coefficient to be the textbook scheme, by reasoning. The build went on with 0.0.4, and the guide says what is and is not covered.
-4. **Call 27 against the audit log.** Call 27 says administrators see counts only. That holds for the escrow tables and the Members page. Calls 8 and 10 put who joined, refused, asked and released in the audit log, which owners and administrators read. The other choice is audit rows with no subject for `escrow.joined` and `escrow.refused`.
+4. **Call 27 against the audit log. Decided 2026-12-03: the names stay, call 27 is reworded, and the page tells the person.** Call 27 said administrators see counts only. That holds for the escrow tables and the Members page. Calls 8 and 10 put who joined, refused, asked and released in the audit log, which owners and administrators read. The other choice is audit rows with no subject for `escrow.joined` and `escrow.refused`.
 5. **A share sealed to a lost key that the settings still name counts as usable.** A person left with exactly a threshold of shares, one of them to the lost key, can open a request that nobody can complete. One more custodian than the threshold covers it.
 6. **Taking a custodian out of the settings deletes their key row,** as the plan's sweep says. Putting the entry back does not restore it: the person makes a new key. A person who only made a key and was never named keeps it.
 7. **Under `escrow`, a start is refused while an entry names a user who does not exist,** a deleted account included. Whoever deploys takes a custodian's entry out before the account is deleted. Under `codes` the entry is only logged.
