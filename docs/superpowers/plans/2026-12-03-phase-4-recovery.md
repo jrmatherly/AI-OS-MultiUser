@@ -707,7 +707,7 @@ The plan as it now stands has not been reviewed a third time.
 
 ## For the owner
 
-Nothing here blocks the build. Each item is built as written unless he says otherwise.
+**Approved by the owner, 2026-12-03,** as written, with the eight items below. He asked that the build start in a later session. Nothing here blocks the build. Each item is built as written unless he says otherwise.
 
 1. **Naming a custodian takes whoever deploys, and a restart** (call 11). Changing one is safe to get wrong: a new key waits as pending, and a mistake in the settings deletes nothing. It is the price of his decision that an administrator may not be a custodian: every custodian is then an account an administrator can reset, so a custodian's key has to be vouched for outside the app. The other way to close it keeps naming by address and makes a key replaceable only with the old code, which leaves a custodian who has not enrolled yet open to the same takeover.
 2. **Who may refuse** (call 16). His decision names "a person who wrote notes before escrow was turned on". The build cannot tell when escrow was turned on without storing it, so the rule is: a person who holds no shares may refuse. That also lets a person refuse who set up while escrow was on but before enough custodians were in place.
