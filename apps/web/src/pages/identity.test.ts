@@ -109,7 +109,13 @@ describe("refusal", () => {
       error: { code: "ONLY_WAY_IN", message: "server's", count: 2 },
     });
     expect(message(refusal(e))).toBe(
-      "2 owners or administrators sign in only through this provider. Give each another way to sign in first.",
+      '2 owners or administrators sign in only through this provider and would be locked out. Another owner must first change each of them to member: see "Removing a provider" in deploy/IDENTITY.md.',
+    );
+    const one = new ApiError(409, "ONLY_WAY_IN", "server's", {
+      error: { code: "ONLY_WAY_IN", message: "server's", count: 1 },
+    });
+    expect(message(refusal(one))).toMatch(
+      /^1 owner or administrator signs in /,
     );
   });
 

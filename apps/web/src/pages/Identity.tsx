@@ -69,7 +69,7 @@ export function refusal(e: unknown): unknown {
     {};
   const message =
     e.code === "ONLY_WAY_IN"
-      ? `${count} owners or administrators sign in only through this provider. Give each another way to sign in first.`
+      ? `${count === 1 ? "1 owner or administrator signs" : `${count} owners or administrators sign`} in only through this provider and would be locked out. Another owner must first change each of them to member: see "Removing a provider" in deploy/IDENTITY.md.`
       : e.code === "IN_USE"
         ? "People sign in through this provider, so its entity ID and sign-in URL cannot change."
         : e.code === "ID_TAKEN"
