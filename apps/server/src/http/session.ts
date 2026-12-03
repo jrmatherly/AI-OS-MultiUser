@@ -1,6 +1,6 @@
 import type { Actor } from "@aios/core";
 import type { MiddlewareHandler } from "hono";
-import { orgRoleOf, teamIdsOf } from "../connector/standing.js";
+import { membershipOf, teamIdsOf } from "../connector/standing.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "./errors.js";
 
@@ -66,14 +66,24 @@ function memberGate(
     if (!session || session.session.impersonatedBy) throw unauthenticated();
     const { adapter } = await deps.auth.$context;
     const userId = session.user.id;
-    const orgRole = await orgRoleOf(adapter, userId);
-    if (orgRole === undefined) {
+    const membership = await membershipOf(adapter, userId);
+    if (membership === undefined) {
       // A removal deletes the sessions, which the cookie cache has not seen yet.
       if (!fresh && (await readSession(deps, headers, true)) === null) {
         throw unauthenticated();
       }
       throw new HttpError(403, "NOT_A_MEMBER", "You are not a member");
     }
+    // A session older than the membership may be one a removal deleted
+    // before the person returned, still in the cookie cache.
+    if (
+      !fresh &&
+      membership.since > new Date(session.session.createdAt) &&
+      (await readSession(deps, headers, true)) === null
+    ) {
+      throw unauthenticated();
+    }
+    const { orgRole } = membership;
     c.set("session", session);
     c.set("actor", {
       userId,

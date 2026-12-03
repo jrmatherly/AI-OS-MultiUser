@@ -2,6 +2,7 @@ import type { Actor, SamlProvider } from "@aios/core";
 import { asOwner, sql } from "@aios/core/testing";
 import { expect, it, vi } from "vitest";
 import { teamIdsOf } from "../connector/standing.js";
+import { approveDesktop, desktopStart } from "../testing/desktop.js";
 import {
   callerOf,
   countUsersWithEmail,
@@ -18,6 +19,7 @@ import {
 import { callTool } from "../testing/mcp.js";
 import { runSamlLogin, startMockSaml } from "../testing/mock-saml.js";
 import {
+  authorize,
   connect,
   refresh,
   type TestClient,
@@ -454,6 +456,29 @@ forEachServerEngine(
         );
       }
       expect(await rowsOf(kit, "member", user.id)).toBe(0);
+      expect(
+        (await auditOf(kit, "directory.removed", user.id)).map((a) => a.data),
+      ).toEqual([{ role: null, connections: 0, by: "directory" }]);
+    });
+
+    it("a reset link mailed before a deactivation does not work after a reactivation", async () => {
+      const kit = get();
+      const p = await linkedPerson(kit);
+      const before = kit.mail.sent.length;
+      await kit.auth.api.requestPasswordReset({ body: { email: p.email } });
+      const token = kit.mail.sent
+        .slice(before)
+        .find((m) => m.to === p.email)
+        ?.text.match(/reset-password\/([^?\s]+)/)?.[1];
+      expect(token).toBeDefined();
+      expect((await deactivate(kit, p)).status).toBe(200);
+      expect((await reactivate(kit, p)).status).toBe(200);
+      await expect(
+        kit.auth.api.resetPassword({
+          body: { newPassword: "after-return-123", token },
+        }),
+      ).rejects.toMatchObject({ body: { code: "INVALID_TOKEN" } });
+      expect(await rowsOf(kit, "account", p.id)).toBe(0);
     });
 
     it("a removed member and a deprovisioned one are left alike", async () => {
@@ -510,14 +535,19 @@ forEachServerEngine(
       });
       expect(await orgRoleOf(kit, p.email)).toBe("member");
       expect(await teamIdsOf(await adapterOf(kit), p.id)).toEqual([]);
-      // Not /api/me: with a member row again, its gate takes the session from
-      // the cookie cache, which outlives the deleted row by up to a minute.
-      expect(
-        await kit.auth.api.getSession({
-          headers: p.headers,
-          query: { disableCookieCache: true },
-        }),
-      ).toBeNull();
+      // Within the cookie cache's minute: the old session approves nothing.
+      expect((await kit.request(p, "GET", "/api/me")).status).toBe(401);
+      const authorized = await authorize(kit, p.client, p, CONNECT);
+      const consent = await kit.request(p, "POST", "/api/auth/oauth2/consent", {
+        accept: true,
+        scope: CONNECT.join(" "),
+        oauth_query: new URL(
+          authorized.headers.get("location") ?? "",
+          "http://x",
+        ).search.slice(1),
+      });
+      expect(consent.status).toBe(401);
+      expect((await approveDesktop(kit, p, desktopStart())).status).toBe(401);
       expect(
         (await auditOf(kit, "directory.added", p.id)).map((a) => a.data),
       ).toEqual([{ role: "member", by: "directory" }]);
@@ -544,6 +574,12 @@ forEachServerEngine(
     it("the only owner is not deactivated", async () => {
       const kit = get();
       const owner = kit.users.owner;
+      const owners = await (await adapterOf(kit)).findMany<{ userId: string }>({
+        model: "member",
+        where: [{ field: "role", value: "owner", operator: "contains" }],
+      });
+      // The kit is shared: a test before this one made a second owner.
+      expect(owners.map((m) => m.userId)).toEqual([owner.id]);
       expect(
         (await samlLogin(kit, "n-owner", owner.email)).headers.get("location"),
       ).toBe("/");
@@ -633,6 +669,11 @@ forEachServerEngine(
       expect(
         (await auditOf(kit, "directory.released", p.id)).map((a) => a.actorId),
       ).toEqual([kit.users.admin.id]);
+      // Released once: not offered again, and a second release is not found.
+      const { removed } = await membersPage(kit);
+      expect(removed.find((r) => r.id === p.id)?.byDirectory).toBe(false);
+      expect((await release(kit.users.admin)).status).toBe(404);
+      expect(await auditOf(kit, "directory.released", p.id)).toHaveLength(1);
 
       const again = await reuse();
       expect(again.status).toBe(201);
@@ -657,6 +698,31 @@ forEachServerEngine(
       expect((await userRow(kit, p.id))?.banned).toBe(true);
       // The same userName the old record held.
       expect((await push(kit, p.email, "x-successor")).status).toBe(201);
+    });
+
+    it("a release renames an account named by its address", async () => {
+      const kit = get();
+      const email = "named-by-address@example.com";
+      const pushed = await push(kit, email, "x-named-by-address");
+      expect(pushed.status).toBe(201);
+      const { id: scimId } = (await pushed.json()) as { id: string };
+      const user = await findUser(kit, email);
+      if (user === null) throw new Error("test: no pushed user");
+      expect(user.name).toBe(email);
+      expect(
+        (await scimRequest(kit, "PATCH", `/Users/${scimId}`, ENTRA)).status,
+      ).toBe(200);
+      const r = await kit.request(
+        kit.users.admin,
+        "POST",
+        `/api/admin/users/${user.id}/release-address`,
+      );
+      expect(r.status).toBe(204);
+      const after = await (await adapterOf(kit)).findOne<{ name: string }>({
+        model: "user",
+        where: [{ field: "id", value: user.id }],
+      });
+      expect(after?.name).toBe("Released account");
     });
 
     it("an address is released only for a person the directory deactivated", async () => {
@@ -693,7 +759,7 @@ forEachServerEngine(
       expect(await countUsersWithEmail(kit, email)).toBe(0);
     });
   },
-  { config },
+  { config, withMail: true },
 );
 
 forEachServerEngine(

@@ -11,6 +11,7 @@ import { z } from "zod";
 import { createInvite } from "../../auth/invites.js";
 import {
   adminResetPassword,
+  isReleased,
   releaseAddress,
   removeMember,
 } from "../../auth/membership.js";
@@ -151,7 +152,9 @@ export function adminRoutes(deps: ServerDeps) {
             .filter((u) => !memberIds.has(u.id))
             .map((u) => ({
               ...person(u),
-              byDirectory: u.banReason === DIRECTORY_BAN,
+              // Released already, so no longer the address to free.
+              byDirectory:
+                u.banReason === DIRECTORY_BAN && !isReleased(u.email),
             })),
         },
         200,

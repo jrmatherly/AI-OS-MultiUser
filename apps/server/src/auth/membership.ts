@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { Actor } from "@aios/core";
-import type { DBTransactionAdapter } from "better-auth";
-import { deleteGrants, endConnections } from "../connector/grants.js";
+import { endConnections } from "../connector/grants.js";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
+import { cancelInvitations } from "./end-access.js";
 import { DIRECTORY_BAN, SCIM_CONNECTION, scimHandler } from "./scim.js";
 
 export class MembershipError extends Error {
@@ -29,19 +29,6 @@ const memberOf = async (deps: ServerDeps, userId: string) =>
   (await contextOf(deps)).adapter.findOne<Member>({
     model: "member",
     where: [{ field: "userId", value: userId }],
-  });
-
-const cancelInvitations = (
-  adapter: Pick<DBTransactionAdapter, "updateMany">,
-  userId: string,
-) =>
-  adapter.updateMany({
-    model: "invitation",
-    where: [
-      { field: "inviterId", value: userId },
-      { field: "status", value: "pending" },
-    ],
-    update: { status: "canceled" },
   });
 
 /** The caller's roles, once they hold owner or admin. */
@@ -117,7 +104,6 @@ export async function removeMember(
   deps.keyBus.dropUser(userId);
   // A refresh token outlives the sessions.
   await endConnections(deps, userId, "removal", caller.actor.userId);
-  // Accepting an invitation reads nothing about whoever sent it.
   await cancelInvitations(ctx.adapter, userId);
   // It takes a member id, and deletes the team memberships with the member row.
   await deps.auth.api.removeMember({
@@ -135,34 +121,10 @@ export async function removeMember(
   });
 }
 
-/**
- * Ends a person's access with the given adapter only, so it commits or rolls back with the caller's transaction:
- * the ban, the grants, the team rows, the invitations they sent, every account row and the member row. Sessions and keys are the caller's.
- */
-export async function endAccess(
-  adapter: DBTransactionAdapter,
-  userId: string,
-  banReason: string,
-): Promise<{ role: string | null; connections: number }> {
-  const theirs = [{ field: "userId", value: userId }];
-  await adapter.update({
-    model: "user",
-    where: [{ field: "id", value: userId }],
-    update: { banned: true, banReason, banExpires: null },
-  });
-  const connections = await deleteGrants(adapter, theirs);
-  await adapter.deleteMany({ model: "teamMember", where: theirs });
-  await cancelInvitations(adapter, userId);
-  // The password and every provider's link: they come back only through the
-  // paired provider.
-  await adapter.deleteMany({ model: "account", where: theirs });
-  const member = await adapter.findOne<Member>({
-    model: "member",
-    where: theirs,
-  });
-  await adapter.deleteMany({ model: "member", where: theirs });
-  return { role: member?.role ?? null, connections };
-}
+const RELEASED = "@released.invalid";
+
+/** Whether `releaseAddress` gave this account its placeholder address. */
+export const isReleased = (email: string): boolean => email.endsWith(RELEASED);
 
 /** Frees the address of a person the directory deactivated, so the directory can send a new person with it. */
 export async function releaseAddress(
@@ -173,12 +135,15 @@ export async function releaseAddress(
   await administratorRoles(deps, caller);
   const { adapter } = await contextOf(deps);
   const user = await adapter.findOne<{
+    name: string;
+    email: string;
     banned?: boolean | null;
     banReason?: string | null;
   }>({ model: "user", where: [{ field: "id", value: userId }] });
   if (
     user?.banned !== true ||
     user.banReason !== DIRECTORY_BAN ||
+    isReleased(user.email) ||
     (await memberOf(deps, userId)) !== null
   ) {
     throw new MembershipError("NOT_FOUND");
@@ -208,8 +173,10 @@ export async function releaseAddress(
     model: "user",
     where: [{ field: "id", value: userId }],
     update: {
-      email: `released-${userId}@released.invalid`,
+      email: `released-${userId}${RELEASED}`,
       emailVerified: false,
+      // A person pushed with no display name is named by their address.
+      ...(user.name === user.email && { name: "Released account" }),
     },
   });
   await deps.audit({

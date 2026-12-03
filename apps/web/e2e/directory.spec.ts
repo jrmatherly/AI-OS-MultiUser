@@ -49,19 +49,13 @@ test.describe("people the directory sends (needs E2E_OIDC_ISSUER)", () => {
     await deactivateInDirectory(request, email);
     await signInAs(page, "admin");
     await page.goto("/members");
-    // A pushed person with no displayName is named after their userName, so
-    // the row is found by name and the address read from its details.
-    const row = page
-      .getByRole("list", { name: "Removed members" })
-      .getByRole("listitem")
-      .filter({ hasText: email });
-    const address = row.locator(".meta");
-    await expect(address).toContainText(email);
+    const removed = page.getByRole("list", { name: "Removed members" });
+    const row = removed.getByRole("listitem").filter({ hasText: email });
     await row.getByRole("button", { name: "Release the address" }).click();
     await page.getByRole("button", { name: "Release the address" }).click();
     await expect(page.getByRole("status")).toHaveText(`Released ${email}.`);
-    await expect(address).toContainText("@released.invalid");
-    await expect(address).not.toContainText(email);
+    await expect(removed).toContainText("@released.invalid");
+    await expect(row).toHaveCount(0);
   });
 
   test("a person the directory has not sent sees why", async ({ page }) => {

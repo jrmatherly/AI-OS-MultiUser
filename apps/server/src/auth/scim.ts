@@ -5,7 +5,7 @@ import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
-import { endAccess } from "./membership.js";
+import { endAccess } from "./end-access.js";
 import type { SsoDeps } from "./sso-rules.js";
 
 export const SCIM_CONNECTION = "directory"; // never change it: every provisioned row is scoped by it

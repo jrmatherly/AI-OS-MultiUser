@@ -639,15 +639,25 @@ export function createAuth(deps: {
           throw wrongPassword();
         }
         if (ctx.path === "/oauth2/consent" || ctx.path === DESKTOP_APPROVE) {
-          const userId = (await getSessionFromCtx(ctx))?.user.id;
+          const session = await getSessionFromCtx(ctx);
           // With no session the endpoint refuses on its own.
-          if (
-            userId !== undefined &&
-            (await standingOf({ auth }, userId)) === null
-          ) {
+          if (session === null) return;
+          if ((await standingOf({ auth }, session.user.id)) === null) {
             throw APIError.from("FORBIDDEN", {
               code: "NOT_A_MEMBER",
               message: "You are not a member",
+            });
+          }
+          // An approval outlives the session, so a session the cookie cache
+          // still carries after its row was deleted may not give one.
+          if (
+            (await ctx.context.internalAdapter.findSession(
+              session.session.token,
+            )) === null
+          ) {
+            throw APIError.from("UNAUTHORIZED", {
+              code: "UNAUTHENTICATED",
+              message: "Sign in first",
             });
           }
           return;
