@@ -700,29 +700,50 @@ forEachServerEngine(
       expect((await push(kit, p.email, "x-successor")).status).toBe(201);
     });
 
-    it("a release renames an account named by its address", async () => {
+    it("a release renames an account named by its address, in any case", async () => {
       const kit = get();
-      const email = "named-by-address@example.com";
-      const pushed = await push(kit, email, "x-named-by-address");
-      expect(pushed.status).toBe(201);
-      const { id: scimId } = (await pushed.json()) as { id: string };
-      const user = await findUser(kit, email);
-      if (user === null) throw new Error("test: no pushed user");
-      expect(user.name).toBe(email);
-      expect(
-        (await scimRequest(kit, "PATCH", `/Users/${scimId}`, ENTRA)).status,
-      ).toBe(200);
-      const r = await kit.request(
-        kit.users.admin,
-        "POST",
-        `/api/admin/users/${user.id}/release-address`,
-      );
-      expect(r.status).toBe(204);
-      const after = await (await adapterOf(kit)).findOne<{ name: string }>({
-        model: "user",
-        where: [{ field: "id", value: user.id }],
-      });
-      expect(after?.name).toBe("Released account");
+      // The plugin lowercases a userName it takes as the address and the name,
+      // so a mixed-case name comes from name.formatted. No displayName in either.
+      for (const [email, extra, name] of [
+        [
+          "named-by-address@example.com",
+          { emails: undefined },
+          "named-by-address@example.com",
+        ],
+        [
+          "mixed-case@example.com",
+          {
+            userName: "Mixed-Case@Example.com",
+            emails: undefined,
+            name: { formatted: "Mixed-Case@Example.com" },
+          },
+          "Mixed-Case@Example.com",
+        ],
+      ] as const) {
+        const pushed = await push(kit, email, `x-${email}`, extra);
+        expect(pushed.status).toBe(201);
+        const { id: scimId } = (await pushed.json()) as { id: string };
+        const user = await findUser(kit, email);
+        if (user === null) throw new Error("test: no pushed user");
+        expect(user.name).toBe(name);
+        expect(
+          (await scimRequest(kit, "PATCH", `/Users/${scimId}`, ENTRA)).status,
+        ).toBe(200);
+        const r = await kit.request(
+          kit.users.admin,
+          "POST",
+          `/api/admin/users/${user.id}/release-address`,
+        );
+        expect(r.status).toBe(204);
+        const after = await (await adapterOf(kit)).findOne<{ name: string }>({
+          model: "user",
+          where: [{ field: "id", value: user.id }],
+        });
+        expect({ email, name: after?.name }).toEqual({
+          email,
+          name: "Released account",
+        });
+      }
     });
 
     it("an address is released only for a person the directory deactivated", async () => {

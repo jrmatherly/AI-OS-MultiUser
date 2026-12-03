@@ -176,7 +176,9 @@ export async function releaseAddress(
       email: `released-${userId}${RELEASED}`,
       emailVerified: false,
       // A person pushed with no display name is named by their address.
-      ...(user.name === user.email && { name: "Released account" }),
+      ...(user.name.toLowerCase() === user.email && {
+        name: "Released account",
+      }),
     },
   });
   await deps.audit({
