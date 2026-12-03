@@ -5,9 +5,12 @@ import {
   type MigrationConfig,
   type SamlProvider,
 } from "@aios/core";
+import { acquireActiveSCIMUserLink } from "@better-auth/scim";
 import { type SAMLConfig, sso } from "@better-auth/sso";
 import type { BetterAuthPlugin, DBTransactionAdapter } from "better-auth";
 import { z } from "zod";
+import { reservedForOwner } from "./access.js";
+import { SCIM_CONNECTION } from "./scim.js";
 
 type Adapter = Pick<DBTransactionAdapter, "findOne" | "findMany" | "update">;
 
@@ -185,6 +188,7 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
       });
       const user = await database.findOne<{
         id: string;
+        role?: string | null;
         banned?: boolean | null;
         banExpires?: Date | null;
       }>({
@@ -195,6 +199,53 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
             : [{ field: "id", value: account.userId }],
       });
       if (user !== null && isBanned(user)) return reject("ACCOUNT_DISABLED");
+      const member = user === null ? null : await memberOf(database, user.id);
+
+      // With SCIM on, the paired provider admits only people the directory
+      // has sent, and an owner or administrator it has not.
+      if (p.id === deps.config.scim?.providerId) {
+        const row =
+          user === null
+            ? null
+            : await database.findOne<{ externalId: string | null }>({
+                model: "scimUser",
+                where: [
+                  { field: "userId", value: user.id },
+                  { field: "connectionId", value: SCIM_CONNECTION },
+                ],
+              });
+        if (row === null) {
+          if (user === null || !reservedForOwner(member?.role ?? "", user.role))
+            return reject("DIRECTORY_NOT_PROVISIONED");
+        } else {
+          // The plugin's lookup also serializes this sign-in against a
+          // concurrent deactivation.
+          const active =
+            row.externalId === null
+              ? null
+              : await acquireActiveSCIMUserLink(
+                  { connectionId: SCIM_CONNECTION, externalId: row.externalId },
+                  { database },
+                );
+          if (user === null || active?.userId !== user.id)
+            return reject("ACCOUNT_DISABLED");
+          if (account !== null) return { action: "continue" };
+          // Found by address. The directory vouches for them whatever their
+          // domain or accounts, but never for an owner or administrator, nor
+          // over this provider's account under another NameID.
+          if (reservedForOwner(member?.role ?? "", user.role))
+            return reject("ACCOUNT_EXISTS");
+          const own = await database.findOne({
+            model: "account",
+            where: [
+              { field: "userId", value: user.id },
+              { field: "providerId", value: p.id },
+            ],
+          });
+          if (own !== null) return reject("ACCOUNT_EXISTS");
+          return { action: "link", userId: user.id, profile: "preserve" };
+        }
+      }
 
       const inDomains = p.domains.some(
         (d) => d.toLowerCase() === domainOf(email),
@@ -210,7 +261,6 @@ export function buildSso(deps: SsoDeps): BetterAuthPlugin {
         claims.email.toLowerCase() === email;
       // A trusted SAML provider vouches for every address on its domains.
       const vouched = input.protocol === "saml" || emailVerified;
-      const member = user === null ? null : await memberOf(database, user.id);
       // An account this provider and subject did not make. Only a password
       // account, or a person with no account at all, may be taken over, and
       // only by a trusted provider that owns the domain and vouches for the

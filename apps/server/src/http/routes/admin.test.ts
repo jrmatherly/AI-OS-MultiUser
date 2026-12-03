@@ -34,6 +34,7 @@ forEachServerEngine("the administrators' member list", (get) => {
           email: owner.email,
           role: "owner",
           teamIds: [],
+          directory: false,
         },
         {
           id: admin.id,
@@ -41,6 +42,7 @@ forEachServerEngine("the administrators' member list", (get) => {
           email: admin.email,
           role: "admin",
           teamIds: [],
+          directory: false,
         },
         {
           id: alice.id,
@@ -48,6 +50,7 @@ forEachServerEngine("the administrators' member list", (get) => {
           email: alice.email,
           role: "editor",
           teamIds: [kit.teams.t1],
+          directory: false,
         },
         {
           id: bob.id,
@@ -55,6 +58,7 @@ forEachServerEngine("the administrators' member list", (get) => {
           email: bob.email,
           role: "member",
           teamIds: [kit.teams.t2],
+          directory: false,
         },
         {
           id: carol.id,
@@ -62,6 +66,7 @@ forEachServerEngine("the administrators' member list", (get) => {
           email: carol.email,
           role: "member",
           teamIds: [kit.teams.t1],
+          directory: false,
         },
       ]),
     );
@@ -81,6 +86,7 @@ forEachServerEngine("the administrators' member list", (get) => {
       id: m.id,
       name: m.email.replace(/^fresh-(\d+)@.*/, "fresh $1"),
       email: m.email,
+      directory: false,
     });
   });
 

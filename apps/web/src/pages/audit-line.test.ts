@@ -10,6 +10,7 @@ const names = namesOf({
       email: "a@example.com",
       role: "admin",
       teamIds: [],
+      directory: false,
     },
     {
       id: "u-bob",
@@ -17,9 +18,12 @@ const names = namesOf({
       email: "b@example.com",
       role: "member",
       teamIds: [],
+      directory: true,
     },
   ],
-  removed: [{ id: "u-gone", name: "gone", email: "g@example.com" }],
+  removed: [
+    { id: "u-gone", name: "gone", email: "g@example.com", directory: false },
+  ],
   teams: [{ id: "t-1", name: "t1" }],
 });
 
@@ -112,5 +116,20 @@ describe("an audit line", () => {
     );
     expect(line).not.toContain("invite-bearer-id");
     expect(line).toMatch(/Created an invitation · by admin · role member$/);
+  });
+
+  it("says the directory added a person, and with which role", () => {
+    const line = auditLine(
+      row({
+        type: "directory.added",
+        actorId: null,
+        subjectId: "u-bob",
+        data: { role: "editor", by: "directory" },
+      }),
+      names,
+    );
+    expect(line).toMatch(
+      /^#7 · .+ · Added by the directory · bob · role editor · by directory$/,
+    );
   });
 });

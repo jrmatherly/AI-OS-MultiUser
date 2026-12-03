@@ -103,14 +103,15 @@ List both certificates, old and new, in `certificate`, and restart. Answers sign
 
 A refused sign-in ends at `/sign-in` with a code, and the page says what it means (codes read in `apps/web/src/pages/SignIn.tsx`; the redirects checked by `saml.test.ts`):
 
-| Code                                                                              | Meaning                                                       |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `EMAIL_MISSING`                                                                   | The provider sent no email address.                           |
-| `saml_error`                                                                      | The answer could not be checked: often a changed certificate. |
-| `unsolicited_response`                                                            | The sign-in started at the provider, not here.                |
-| `invalid_saml_response`                                                           | The answer took too long or was used twice.                   |
-| `invalid_request`                                                                 | Someone opened the ACS address with no answer.                |
-| `INVITATION_REQUIRED`, `DOMAIN_NOT_ALLOWED`, `ACCOUNT_EXISTS`, `ACCOUNT_DISABLED` | As in [`README.md`](README.md#single-sign-on).                |
+| Code                                                                              | Meaning                                                                                      |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `EMAIL_MISSING`                                                                   | The provider sent no email address.                                                          |
+| `saml_error`                                                                      | The answer could not be checked: often a changed certificate.                                |
+| `unsolicited_response`                                                            | The sign-in started at the provider, not here.                                               |
+| `invalid_saml_response`                                                           | The answer took too long or was used twice.                                                  |
+| `invalid_request`                                                                 | Someone opened the ACS address with no answer.                                               |
+| `INVITATION_REQUIRED`, `DOMAIN_NOT_ALLOWED`, `ACCOUNT_EXISTS`, `ACCOUNT_DISABLED` | As in [`README.md`](README.md#single-sign-on).                                               |
+| `DIRECTORY_NOT_PROVISIONED`                                                       | SCIM is on and the directory has not sent this person. See "Who the paired provider admits". |
 
 A sign-in started without our sign-in page's error address also ends at `/sign-in` (checked by `saml.test.ts`: `a refusal of a sign-in started without an error page ends at the sign-in page`), and so does a signed-out visit to the ACS address, with `invalid_request` (checked by `saml.test.ts`: `a GET to our ACS reaches the plugin and makes no session`).
 
@@ -173,3 +174,44 @@ Make a token with `openssl rand -hex 32`, which prints 64 characters (not run he
 ### Rotating and revoking a token
 
 To rotate: add the new token to `AUTH_SCIM_TOKENS` and restart, switch the directory to it, then remove the old one and restart. To revoke a token, remove it and restart. The server reads the tokens only when it starts (read in `apps/server/src/auth/scim.ts`, `buildScim`). Each of these restarts locks every personal space, as any restart does ([`README.md`](README.md), "Locking").
+
+### What a push does
+
+The directory's people are matched to their accounts here by address and by the directory's record, as below. `scim.test.ts` names the tests; its paired provider is a SAML one with `join` `invite` and `defaultRole` `editor`.
+
+- A person the directory sends who has no account here is a member at once, with the paired provider's `defaultRole`, whatever its `join` says. The audit log gets "Added by the directory" with the role (checked by `scim.test.ts`: `a pushed person is a member at once with the default role, whatever the join rule`).
+- An existing person whose address is in the paired provider's `domains` is linked, not made again. They keep their role, name and address, and the audit log gets "Linked to the directory" with their role (checked by `scim.test.ts`: `an existing member on the provider's domains is linked and keeps their role, name and address`).
+- An existing person outside those domains is not linked: the push answers `409` with `scimType` `uniqueness` (checked by `scim.test.ts`: `an existing person outside the domains is not linked`).
+- An owner or an administrator is linked only when the push's `externalId` is the id they already sign in with at the paired provider, for SAML their NameID. Otherwise `409` `uniqueness`. See "Linking an owner or an administrator" (checked by `scim.test.ts`: `an owner or administrator is linked only by the id they sign in with`).
+- A person an administrator removed stays removed: the push answers `201` and they get no membership back (checked by `scim.test.ts`: `a member an administrator removed stays removed when the directory pushes them`).
+- The directory must send an `externalId` with each person. A person whose record has none cannot sign in at the paired provider, because the server asks the plugin for the active record by that id (read in `apps/server/src/auth/sso-rules.ts`, `resolveUser`).
+
+### What the directory can and cannot change
+
+- It ends and restores access: a person whose record is inactive is refused at the paired provider with `ACCOUNT_DISABLED` (checked by `scim.test.ts`: `a person whose directory record is inactive is refused at the paired provider`).
+- It never sets a name or an address here, for the people it created too. A change answers `200` and is kept on the directory's own record, which a `GET` of the person shows, and the account keeps its old name and address (checked by `scim.test.ts`: `the directory cannot change a person's email or name`, `a person the directory created and an owner then made an administrator keeps their address`). So a person renamed in the directory keeps the old name and address here. They still sign in, by their NameID.
+- The token is a way to add a member with the default role, and to end or restore the access of anyone the directory sent. It is not a way to sign in as anyone, and it cannot move an address to one its holder controls (the tests above).
+
+### Who the paired provider admits
+
+With SCIM on, the paired provider admits only people the directory has sent. Anyone else, a new person, an invited person or an existing member, ends at `/sign-in?error=DIRECTORY_NOT_PROVISIONED`, and nothing is made (checked by `scim.test.ts`: `someone the directory has not sent is refused at the paired provider`). The page says the directory has not sent their account yet (checked by `apps/web/src/pages/sign-in.test.ts`; tested against Keycloak 26.8.2 by `apps/web/e2e/directory.spec.ts`: `a person the directory has not sent sees why`, run locally on 2026-12-02; CI run id: pending). Other providers, passwords and passkeys are not affected (checked by `scim.test.ts`: `another provider still follows its join rule`).
+
+A person the directory sent signs in at the paired provider, SAML or OpenID Connect, even when the NameID is not their `externalId` and an OpenID Connect provider has not verified the address (checked by `scim.test.ts`: `a pushed person signs in through the paired SAML provider`, `a pushed person signs in through a paired OpenID Connect provider`; tested against Keycloak 26.8.2 by `apps/web/e2e/saml.spec.ts`: `a person the directory sent signs in at Keycloak's SAML form`, run locally on 2026-12-02; CI run id: pending). One who already signed in there under another NameID is refused with `ACCOUNT_EXISTS` (checked by `scim.test.ts`: `a pushed person who has this provider's account under another NameID is not linked`).
+
+An owner or an administrator the directory has not sent still signs in at the paired provider, as before SCIM was on (checked by `scim.test.ts`: `an owner and an administrator the directory has not sent still sign in at the paired provider`). The directory cannot end their access.
+
+The Members page shows "Managed by the directory" beside each person the directory has sent: the directory can end their access (tested against Keycloak 26.8.2 by `apps/web/e2e/directory.spec.ts`: `a pushed person is marked as managed by the directory`, run locally on 2026-12-02; CI run id: pending). Nobody else carries it (checked by `scim.test.ts`: `an existing member on the provider's domains is linked and keeps their role, name and address`).
+
+### Before you switch SCIM on
+
+- Assign everyone who uses the paired provider in the directory first. From the moment SCIM is on, the paired provider refuses anyone the directory has not sent.
+- Expect a wait. Entra provisions about every 40 minutes after a longer first cycle, and its "provision on demand" sends one person at once, for someone who cannot wait (`docs/superpowers/research/phase-4/identity.md`, "Four decisions, researched", from Microsoft Learn; not run).
+- Keep two owners. An owner or an administrator the directory has not linked still signs in and is shown as not managed.
+
+### Linking an owner or an administrator
+
+1. They sign in through the paired provider once. That writes the id they sign in with, the NameID for SAML.
+2. In the directory, map the `externalId` it sends and the provider's NameID to one attribute. For Entra that is `objectId` (from memory; not run against Entra).
+3. The directory's next push links them (checked by `scim.test.ts`: `an owner or administrator is linked only by the id they sign in with`).
+
+Under an Entra OpenID Connect provider they cannot be linked: the provider's account key is the token's `sub`, which differs for each application and so can never equal a directory attribute (`docs/superpowers/research/phase-4/identity.md`, the row on `sub`, from Microsoft Learn; not run). Raise a person to administrator only after their first sign-in: one raised before it is refused at the paired provider with `ACCOUNT_EXISTS` until an owner lowers them again (checked by `scim.test.ts`: `an owner or administrator is linked only by the id they sign in with`). A rewritten `externalId` lets nobody else in as them (checked by `scim.test.ts`: `rewriting a linked administrator's externalId lets nobody else in`).

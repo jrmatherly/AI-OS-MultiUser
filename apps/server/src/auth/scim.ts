@@ -4,9 +4,13 @@ import { scim } from "@better-auth/scim";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
 import type { ServerDeps } from "../deps.js";
+import { reservedForOwner } from "./access.js";
 import type { SsoDeps } from "./sso-rules.js";
 
 export const SCIM_CONNECTION = "directory"; // never change it: every provisioned row is scoped by it
+
+/** The ban reason of a person the directory deactivated. Task 5 sets it. */
+export const DIRECTORY_BAN = "Deactivated by the identity provider";
 
 // Groups are read so a directory testing its connection gets an empty list, never written.
 const SCOPES = [
@@ -60,7 +64,118 @@ export function buildScim(
       authentication: { verifyBearerToken: () => null },
     });
   }
+  const paired = [
+    ...deps.config.oidcProviders,
+    ...deps.config.samlProviders,
+  ].find((p) => p.id === settings.providerId);
+  if (paired === undefined) throw new Error("scim: no paired provider");
+  const domains = paired.domains.map((d) => d.toLowerCase());
   return scim({
+    identity: {
+      // Called only for an externalId the plugin has no record or tombstone of.
+      resolveUser: async ({ resource }, { database }) => {
+        const email = resource.primaryEmail.toLowerCase();
+        const user = await database.findOne<{
+          id: string;
+          role?: string | null;
+          banned?: boolean | null;
+          banReason?: string | null;
+        }>({ model: "user", where: [{ field: "email", value: email }] });
+        if (user === null) return { action: "create" };
+        if (user.banned === true && user.banReason === DIRECTORY_BAN) {
+          throw scimRefusal(
+            "CONFLICT",
+            "uniqueness",
+            "This address belongs to a deactivated account with another directory id. An administrator must release the address first.",
+          );
+        }
+        // The plugin answers a create for a taken address with 409.
+        if (!domains.includes(email.slice(email.lastIndexOf("@") + 1))) {
+          return { action: "create" };
+        }
+        const member = await database.findOne<{ role: string }>({
+          model: "member",
+          where: [{ field: "userId", value: user.id }],
+        });
+        // Whoever holds the token can choose any externalId, so an owner or
+        // administrator is linked only by the id a sign-in of theirs wrote.
+        if (reservedForOwner(member?.role ?? "", user.role)) {
+          const signedInAs =
+            resource.externalId === undefined
+              ? null
+              : await database.findOne({
+                  model: "account",
+                  where: [
+                    { field: "userId", value: user.id },
+                    { field: "providerId", value: paired.id },
+                    { field: "accountId", value: resource.externalId },
+                  ],
+                });
+          if (signedInAs === null) {
+            throw scimRefusal(
+              "CONFLICT",
+              "uniqueness",
+              "An owner or administrator is linked only by the id they sign in with. See the guide.",
+            );
+          }
+        }
+        scimStore()?.linked.add(user.id);
+        return { action: "link", userId: user.id, profile: "preserve" };
+      },
+      reconcileUser: async (state, { database }) => {
+        const store = scimStore();
+        // Outside our route nothing would audit what this writes.
+        if (store === undefined) throw new Error("scim: no request store");
+        // The directory never writes a name or an address, the people it
+        // created included: the plugin writes the user row only for the
+        // source that holds the profile.
+        if (state.profileSourceId !== undefined) {
+          await database.update({
+            model: "scimSubject",
+            where: [{ field: "userId", value: state.userId }],
+            update: { profileSourceId: null },
+          });
+        }
+        if (!state.active) return;
+        const user = await database.findOne<{
+          banned?: boolean | null;
+          banReason?: string | null;
+        }>({ model: "user", where: [{ field: "id", value: state.userId }] });
+        // An administrator's removal stands.
+        if (user?.banned === true && user.banReason !== DIRECTORY_BAN) return;
+        const member = await database.findOne<{ role: string }>({
+          model: "member",
+          where: [{ field: "userId", value: state.userId }],
+        });
+        if (member === null) {
+          const [org] = await database.findMany<{ id: string }>({
+            model: "organization",
+            limit: 1,
+          });
+          if (org === undefined) throw new Error("scim: no organization");
+          await database.create({
+            model: "member",
+            data: {
+              organizationId: org.id,
+              userId: state.userId,
+              role: paired.defaultRole,
+              createdAt: new Date(),
+            },
+          });
+          store.events.push({
+            type: "directory.added",
+            subjectId: state.userId,
+            data: { role: paired.defaultRole, by: "directory" },
+          });
+        } else if (store.linked.has(state.userId)) {
+          store.events.push({
+            type: "directory.linked",
+            subjectId: state.userId,
+            data: { role: member.role, by: "directory" },
+          });
+        }
+      },
+    },
     connections: [
       {
         id: SCIM_CONNECTION,

@@ -10,7 +10,13 @@ import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
 import { isAdmin, type Me, useMe } from "./Shell";
 
-export type Person = { id: string; name: string; email: string };
+/** `directory`: the directory has sent this person and can end their access. */
+export type Person = {
+  id: string;
+  name: string;
+  email: string;
+  directory: boolean;
+};
 type Member = Person & { role: string; teamIds: string[] };
 export type Team = { id: string; name: string };
 /** `/api/admin/members` and Better Auth's team list. */
@@ -340,6 +346,7 @@ export function Members() {
                       <span className="name">{m.name}</span>
                       <span className="meta">
                         {m.email}, {roleName(m.role)}
+                        {m.directory && ", Managed by the directory"}
                       </span>
                       {canActOn(me, m) && (
                         <span className="actions">
@@ -376,7 +383,10 @@ export function Members() {
                     {directory.removed.map((p) => (
                       <li key={p.id}>
                         <span className="name">{p.name}</span>
-                        <span className="meta">{p.email}</span>
+                        <span className="meta">
+                          {p.email}
+                          {p.directory && ", Managed by the directory"}
+                        </span>
                         <span className="actions">
                           <button
                             type="button"

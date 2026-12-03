@@ -8,9 +8,11 @@ import {
   desktopQuery,
   keycloakLogin,
   me,
+  pushToDirectory,
 } from "./flows";
+import { PORTS } from "./global-setup";
 
-// Provider kc-saml of global-setup.ts and the users dora and erin of keycloak/aios-realm.json.
+// Provider kc-saml of global-setup.ts, which SCIM is paired with, and the users dora and erin of keycloak/aios-realm.json.
 const BUTTON = "Sign in with Keycloak SAML";
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
@@ -27,7 +29,17 @@ test.describe("SAML sign-in through Keycloak (needs E2E_OIDC_ISSUER)", () => {
     "E2E_OIDC_ISSUER is unset: start Keycloak with apps/web/e2e/keycloak/up.sh",
   );
 
-  test("a person signs in at Keycloak's SAML form and joins as a member", async ({
+  // kc-saml admits only people the directory has sent.
+  test.beforeAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({
+      baseURL: `http://localhost:${PORTS.main}`,
+    });
+    await pushToDirectory(api, "dora@saml.example.com");
+    await pushToDirectory(api, "erin@saml.example.com");
+    await api.dispose();
+  });
+
+  test("a person the directory sent signs in at Keycloak's SAML form", async ({
     page,
   }) => {
     await startSignIn(page);

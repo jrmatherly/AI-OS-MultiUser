@@ -37,6 +37,10 @@ export const PROVIDER_ERRORS = new Map([
     "Your access to this organization has been removed. Ask an administrator.",
   ],
   [
+    "DIRECTORY_NOT_PROVISIONED",
+    "Your organization's directory has not sent your account to this server yet. That can take up to 40 minutes after you are assigned. Ask an administrator.",
+  ],
+  [
     "EMAIL_MISSING",
     "Your identity provider did not send an email address. Ask an administrator.",
   ],

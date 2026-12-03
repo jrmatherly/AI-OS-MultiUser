@@ -10,6 +10,9 @@ import { enginePlan } from "./engine";
 import { keycloakSaml } from "./keycloak/descriptor";
 import { BOOTSTRAP_ADMIN, seed } from "./seed";
 
+/** The main server's SCIM token when Keycloak runs. Test-only, 64 characters. */
+export const SCIM_TOKEN = "e2e-scim-token-".padEnd(64, "0");
+
 export const PORTS = {
   main: 8787,
   mailFails: 8788,
@@ -66,7 +69,7 @@ const keycloakProviders = (issuer: string) =>
     join,
   }));
 
-/** The main server's extra variables: Keycloak's OIDC and SAML providers when `E2E_OIDC_ISSUER` names its realm. */
+/** The main server's extra variables: Keycloak's OIDC and SAML providers, and SCIM paired with the SAML one, when `E2E_OIDC_ISSUER` names its realm. */
 async function oidcEnv(): Promise<Record<string, string>> {
   const issuer = process.env.E2E_OIDC_ISSUER;
   if (!issuer) {
@@ -107,6 +110,9 @@ async function oidcEnv(): Promise<Record<string, string>> {
         ...(await keycloakSaml(issuer)),
       },
     ]),
+    // From here kc-saml refuses anyone the directory has not sent.
+    AUTH_SCIM_PROVIDER: "kc-saml",
+    AUTH_SCIM_TOKENS: SCIM_TOKEN,
   };
 }
 

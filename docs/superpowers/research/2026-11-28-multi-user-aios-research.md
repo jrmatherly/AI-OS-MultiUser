@@ -704,6 +704,19 @@ Each ran through this repository's `createAuth` and `createApp`, on PGlite and P
 | A full instance (SCIM included) on a database without the SCIM tables refuses to create a user: `BetterAuthError: Database schema mismatch` | the upgrade test, in an intermediate form that created the user through the full instance | Ran it. The server migrates before it builds its instance, so a start is not affected (inferred) |
 | With the rate rule removed both 150-request tests fail; written `/scim/v2/*` only the per-person read fails; with the 404 branch removed `/ServiceProviderConfig` answers 200 with SCIM off | Step 3 of the task | Ran it |
 
+### Identity plan, Task 4 (2026-12-02)
+
+On PGlite and PostgreSQL (`aios-test-pg`), with `@better-auth/scim` 1.7.29. The spike ran first on a bare Better Auth 1.7.29 (organization, admin and SCIM plugins, its own `identity` callbacks) and then through this repository's `createAuth` and `createApp`. Neither spike was committed.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| The spike passed. After a create, the plugin hands `reconcileUser` the new record's `profileSourceId`; clearing it with `database.update` on `scimSubject` commits with the create. A PATCH that replaces `emails` and `displayName` then answers 200, leaves `user.email` and `user.name`, and the record shows the new values | both spikes, step 2 | Ran it |
+| After the clear, a deactivation answers 200 and the plugin deletes the person's sessions; the same deactivation again answers 200 and calls `reconcileUser` not at all; a reactivation answers 200; a DELETE answers 204 and calls `reconcileUser` with `active` false and no sources, and its tombstone holds `profile` `preserve`; a new push of the same `externalId` answers 201 and finds the same user, whose address stays the old one | both spikes, steps 3 to 6 | Ran it |
+| `@aios/core` resolves from `dist`, so a new audit type needs `pnpm --filter @aios/core build` before the server's tests see it: unbuilt, the create answered 500 when the audit sink refused `directory.added` | the createAuth spike's first run | Ran it |
+| The paired sign-in's owner-and-administrator guard is shadowed by the other-NameID guard for anyone who has signed in there: removing it left the brief's tests green. A person the directory created and an owner raised to administrator before their first sign-in has no such account, and the test now covers them | Step 3 of the task | Ran it |
+| Removing `acquireActiveSCIMUserLink`'s check, not the call, survives every test the brief lists, because none signs in a deactivated person. `a person whose directory record is inactive is refused at the paired provider` was added for it | Step 3 of the task | Ran it |
+| With SCIM paired with `kc-saml`, the five SAML browser tests pass once `dora` and `erin` are pushed in a `beforeAll`; `hugo`, never pushed, ends at `/sign-in` with the `DIRECTORY_NOT_PROVISIONED` sentence; a pushed `gina` shows "Managed by the directory" on Members | `apps/web/e2e/saml.spec.ts` and `directory.spec.ts`, against Keycloak 26.8.2 (CI's pinned image) with the realm recreated from the committed file, on PGlite and PostgreSQL. CI run id: pending | Ran it locally |
+
 ## Database
 
 | Finding | Status |

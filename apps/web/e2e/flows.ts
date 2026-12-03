@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect } from "./fixtures";
+import { SCIM_TOKEN } from "./global-setup";
 
 // The client global-setup.ts seeds through AUTH_OAUTH_CLIENTS. Its redirect is loopback, so any port matches.
 export const CLIENT_ID = "e2e-app";
@@ -66,4 +67,25 @@ export async function me(page: Page) {
         })
       : null,
   };
+}
+
+/** Sends a person of keycloak/aios-realm.json, or anyone, to the main server as the directory does. */
+export async function pushToDirectory(
+  request: APIRequestContext,
+  email: string,
+): Promise<void> {
+  const r = await request.post("/api/auth/scim/v2/Users", {
+    headers: {
+      authorization: `Bearer ${SCIM_TOKEN}`,
+      "content-type": "application/scim+json",
+    },
+    data: {
+      schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+      userName: email,
+      externalId: `e2e-${email}`,
+      emails: [{ value: email, primary: true }],
+      active: true,
+    },
+  });
+  expect(r.status(), `push ${email}`).toBe(201);
 }

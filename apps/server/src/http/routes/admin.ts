@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { createInvite } from "../../auth/invites.js";
 import { adminResetPassword, removeMember } from "../../auth/membership.js";
+import { SCIM_CONNECTION } from "../../auth/scim.js";
 import type { ServerDeps } from "../../deps.js";
 import { HttpError, readBody } from "../errors.js";
 import {
@@ -108,8 +109,22 @@ export function adminRoutes(deps: ServerDeps) {
         model: "user",
         where: [{ field: "banned", value: true }],
       });
+      // Whom the directory has sent, and so can end the access of.
+      const managed = new Set(
+        (
+          await adapter.findMany<{ userId: string }>({
+            model: "scimUser",
+            where: [{ field: "connectionId", value: SCIM_CONNECTION }],
+          })
+        ).map((r) => r.userId),
+      );
       const memberIds = new Set(rows.map((m) => m.userId));
-      const person = ({ id, name, email }: User) => ({ id, name, email });
+      const person = ({ id, name, email }: User) => ({
+        id,
+        name,
+        email,
+        directory: managed.has(id),
+      });
       const byId = new Map(users.map((u) => [u.id, u]));
       return c.json(
         {

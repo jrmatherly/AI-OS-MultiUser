@@ -57,6 +57,17 @@
       "credentials": [
         { "type": "password", "value": "erin-test-pass", "temporary": false }
       ]
+    },
+    {
+      "username": "hugo",
+      "email": "hugo@saml.example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Hugo",
+      "lastName": "Saml",
+      "credentials": [
+        { "type": "password", "value": "hugo-test-pass", "temporary": false }
+      ]
     }
   ],
   "clients": [
