@@ -41,6 +41,13 @@ export type Config = {
   passkeys: boolean;
   /** The directory's tokens and the provider its people sign in through. */
   scim?: { tokens: string[]; providerId: string };
+  /** How a person gets back into their personal space. `modeSet` is false when RECOVERY_MODE was absent. */
+  recovery: {
+    mode: "codes" | "escrow";
+    modeSet: boolean;
+    threshold: number;
+    custodians: { userId: string; fingerprint: string }[];
+  };
   /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
   connectTimeoutMs?: number;
 };
@@ -96,6 +103,19 @@ const migrationSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  RECOVERY_MODE: z.enum(["codes", "escrow"]).optional(),
+  RECOVERY_THRESHOLD: z.coerce.number().int().min(2).max(10).default(2),
+  RECOVERY_CUSTODIANS: z
+    .string()
+    .default("")
+    .transform((v) => v.split(/[\s,]+/).filter(Boolean))
+    .refine((list) => list.every((e) => CUSTODIAN.test(e)))
+    .transform((list) =>
+      list.map((e) => {
+        const [userId = "", fingerprint = ""] = e.split(":");
+        return { userId, fingerprint };
+      }),
+    ),
 });
 
 const schema = migrationSchema.extend({
@@ -129,6 +149,29 @@ function readsAsIPv4(address: string): boolean {
   return /^\[::ffff:[\da-f]{1,4}:[\da-f]{1,4}\]$/.test(
     new URL(`http://[${address}]`).hostname,
   );
+}
+
+// `<userId>:<fingerprint>`, the fingerprint 26 characters of the browser's alphabet.
+const CUSTODIAN = /^[^:]+:[0-9A-HJKMNP-TV-Z]{26}$/;
+const MAX_CUSTODIANS = 10;
+
+function recoveryOf(v: z.output<typeof migrationSchema>): Config["recovery"] {
+  const recovery = {
+    mode: v.RECOVERY_MODE ?? "codes",
+    modeSet: v.RECOVERY_MODE !== undefined,
+    threshold: v.RECOVERY_THRESHOLD,
+    custodians: v.RECOVERY_CUSTODIANS,
+  };
+  if (recovery.mode !== "escrow") return recovery;
+  const ids = recovery.custodians.map((c) => c.userId);
+  if (
+    ids.length < recovery.threshold ||
+    ids.length > MAX_CUSTODIANS ||
+    new Set(ids).size !== ids.length
+  ) {
+    throw new ConfigError("Missing or invalid: RECOVERY_CUSTODIANS");
+  }
+  return recovery;
 }
 
 // Under the compose healthcheck's 10 s, and long past a healthy connect.
@@ -251,6 +294,7 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     desktopSignIn: v.AUTH_DESKTOP_SIGN_IN,
     passkeys: v.AUTH_PASSKEYS,
     scim,
+    recovery: recoveryOf(v),
     connectTimeoutMs: CONNECT_TIMEOUT_MS,
   };
 }

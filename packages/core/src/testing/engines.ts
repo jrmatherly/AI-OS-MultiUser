@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { Kysely, type RawBuilder } from "kysely";
 import pg from "pg";
 import { afterAll, beforeAll, describe } from "vitest";
 import type { Config } from "../config/config.js";
@@ -26,6 +27,7 @@ const testConfig = {
   oauthClients: [],
   desktopSignIn: true,
   passkeys: false,
+  recovery: { mode: "codes", modeSet: false, threshold: 2, custodians: [] },
   connectTimeoutMs: CONNECT_TIMEOUT_MS,
 } satisfies Partial<Config>;
 
@@ -230,9 +232,15 @@ async function asSuperuser(
  */
 export async function stubAuthTables(): Promise<string[]> {
   return [
-    `create table if not exists auth."user" (id text primary key, email text)`,
+    `create table if not exists auth."user" (id text primary key, email text, role text, banned boolean, "createdAt" timestamptz default now())`,
     `create table if not exists auth.member (id text primary key, "organizationId" text, "userId" text, role text)`,
     `create table if not exists auth.team (id text primary key, "organizationId" text, name text)`,
     `create table if not exists auth."teamMember" (id text primary key, "teamId" text, "userId" text)`,
   ];
+}
+
+/** Runs `query` as the owner of the auth tables: aios_auth on PostgreSQL, the superuser on PGlite. */
+export function asAuthOwner<T>(db: Db, query: RawBuilder<T>) {
+  // Not destroyed: the dialect's pool or instance belongs to `db`.
+  return query.execute(new Kysely<unknown>({ dialect: db.authDialect }));
 }

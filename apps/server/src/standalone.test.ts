@@ -304,6 +304,23 @@ describe("startStandalone", () => {
     expect(existsSync(socketPath)).toBe(false);
   });
 
+  it("standalone refuses escrow", async () => {
+    const socketPath = join(dir, "escrow.sock");
+    const fp = "CC6WTAB6RGSPD48JAH4BQCJV9Z";
+    const refused = startStandalone({
+      ...opts,
+      socketPath,
+      env: {
+        ...opts.env,
+        RECOVERY_MODE: "escrow",
+        RECOVERY_CUSTODIANS: `cal:${fp} dee:${fp}`,
+      },
+    });
+    await expect(refused).rejects.toThrow(ConfigError);
+    await expect(refused).rejects.toThrow(/RECOVERY_MODE must be codes/);
+    expect(existsSync(socketPath)).toBe(false);
+  });
+
   it("an empty or short launch token is refused at start", async () => {
     const socketPath = join(dir, "short.sock");
     for (const launchToken of [

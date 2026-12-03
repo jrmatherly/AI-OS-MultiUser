@@ -35,6 +35,7 @@ const config: Config = {
   oauthClients: [],
   desktopSignIn: true,
   passkeys: false,
+  recovery: { mode: "codes", modeSet: false, threshold: 2, custodians: [] },
 };
 
 const PASSWORD = "a-long-test-password";
@@ -443,7 +444,23 @@ forEachEngine(
     describe("catalog", () => {
       const write = ["SELECT", "INSERT", "UPDATE"];
       catalogSuite(ctx, {
-        definerFunctions: ["audit_head", "purge_personal"],
+        definerFunctions: [
+          "audit_head",
+          "purge_personal",
+          "escrow_enrol",
+          "escrow_set_shares",
+          "escrow_clear",
+          "escrow_sweep",
+          "escrow_usable_shares",
+          "escrow_open_request",
+          "escrow_open_requests",
+          "escrow_release",
+          "escrow_store_resealed",
+          "escrow_close_request",
+          "escrow_seen",
+          "escrow_context",
+          "escrow_counts",
+        ],
         views: [],
         appGrants: {
           notes: write,
@@ -453,6 +470,10 @@ forEachEngine(
           user_keys: write,
           recovery_codes: write,
           attempt_counts: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+          escrow_custodians: ["SELECT"],
+          escrow_members: ["SELECT"],
+          escrow_requests: ["SELECT"],
+          escrow_releases: ["SELECT"],
         },
       });
     });

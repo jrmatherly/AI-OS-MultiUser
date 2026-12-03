@@ -58,6 +58,33 @@ export {
   withSystem,
   withUser,
 } from "./db/tx.js";
+export {
+  type Custodian,
+  clearShares,
+  closeRequest,
+  type EscrowMember,
+  EscrowNotAllowedError,
+  type EscrowRelease,
+  type EscrowRequest,
+  EscrowRequestClosedError,
+  EscrowTooManyRequestsError,
+  enrolCustodian,
+  escrowCounts,
+  escrowMember,
+  fingerprintOf,
+  hasEscrowNotice,
+  listCustodians,
+  markSeen,
+  myRequests,
+  openRequest,
+  openRequestsFor,
+  releaseShare,
+  requestContext,
+  setShares,
+  storeResealed,
+  sweepEscrow,
+  usableShares,
+} from "./keys/escrow.js";
 export type { KdfParams } from "./keys/kdf-params.js";
 export {
   type Caller,

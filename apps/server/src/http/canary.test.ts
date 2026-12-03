@@ -215,7 +215,7 @@ forEachServerEngine("leak canary", (get) => {
   }, 30_000);
 });
 
-/** As the superuser, on this test's database: aios_owner cannot read Better Auth's tables, and a backup holds them too. */
+/** As the superuser, on this test's database: aios_owner reads only four columns of auth.user, and a backup holds Better Auth's tables too. */
 function pgDump(ownerUrl: string): string {
   const dumpUrl = new URL(testEnv("TEST_PG_URL") as string);
   dumpUrl.pathname = new URL(ownerUrl).pathname;
