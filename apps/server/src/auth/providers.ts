@@ -8,6 +8,7 @@ import {
 import { isAPIError } from "better-auth/api";
 import { endConnections } from "../connector/grants.js";
 import type { ServerDeps } from "../deps.js";
+import { reservedForOwner } from "./access.js";
 import { endSessions } from "./end-access.js";
 import type { Caller } from "./membership.js";
 import { removePasskeys } from "./passkeys.js";
@@ -41,8 +42,15 @@ export type ProviderView = {
 
 export class ProviderError extends Error {
   constructor(
-    readonly code: "INVALID" | "ID_TAKEN" | "NOT_FOUND" | "IN_USE",
+    readonly code:
+      | "INVALID"
+      | "ID_TAKEN"
+      | "NOT_FOUND"
+      | "IN_USE"
+      | "ONLY_WAY_IN",
     readonly field?: string,
+    /** ONLY_WAY_IN: how many people, never who. */
+    readonly count?: number,
   ) {
     super(code);
   }
@@ -296,6 +304,40 @@ export async function changeProvider(
 }
 
 /**
+ * How many owners and administrators have no account but one through this
+ * provider. No provider links them by address and a reset needs a password,
+ * so its removal would leave them no way in.
+ */
+async function onlyWayIn(
+  adapter: Awaited<ServerDeps["auth"]["$context"]>["adapter"],
+  id: string,
+): Promise<number> {
+  const accounts = await adapter.findMany<{ userId: string }>({
+    model: "account",
+    where: [{ field: "providerId", value: id }],
+  });
+  let count = 0;
+  for (const userId of new Set(accounts.map((a) => a.userId))) {
+    const theirs = [{ field: "userId", value: userId }];
+    const elsewhere = await adapter.count({
+      model: "account",
+      where: [...theirs, { field: "providerId", value: id, operator: "ne" }],
+    });
+    if (elsewhere > 0) continue;
+    const member = await adapter.findOne<{ role: string }>({
+      model: "member",
+      where: theirs,
+    });
+    const user = await adapter.findOne<{ role: string | null }>({
+      model: "user",
+      where: [{ field: "id", value: userId }],
+    });
+    if (reservedForOwner(member?.role ?? "", user?.role)) count += 1;
+  }
+  return count;
+}
+
+/**
  * Closes the provider to sign-ins, signs out everyone who signed in through
  * it and ends their connections and passkeys, then deletes it, which deletes
  * their accounts through it. The caller keeps the session the request came in
@@ -309,6 +351,8 @@ export async function removeProvider(
 ): Promise<void> {
   await rowOf(deps, id);
   const ctx = await deps.auth.$context;
+  const stranded = await onlyWayIn(ctx.adapter, id);
+  if (stranded > 0) throw new ProviderError("ONLY_WAY_IN", undefined, stranded);
   // storedRule refuses a row with no join rule, so from here every sign-in
   // through it is UNKNOWN_PROVIDER, linked people's included.
   await ctx.adapter.update({

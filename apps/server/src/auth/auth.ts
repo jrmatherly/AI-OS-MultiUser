@@ -50,7 +50,7 @@ import type { Mailer } from "./mail.js";
 import { PASSKEY_PATHS, passkeyOptions, removePasskeys } from "./passkeys.js";
 import { samlResponseAllowed } from "./saml-algorithms.js";
 import { buildScim } from "./scim.js";
-import { buildSso, type SsoAuth } from "./sso-rules.js";
+import { buildSso, type SsoAuth, samlAcsUrl } from "./sso-rules.js";
 
 export type AuditSink = (event: {
   type: string;
@@ -101,6 +101,13 @@ const REDIRECT_FIELDS = [
   "errorCallbackURL",
   "newUserCallbackURL",
 ];
+
+/**
+ * Holds the RelayState of the SAML sign-in this browser started, so an answer
+ * posted by another browser (login CSRF) is refused. SameSite=None, because
+ * the provider's post is cross-site, so it must be Secure.
+ */
+const SAML_START_COOKIE = "aios.saml_start";
 
 /** Authorize refusals Better Auth sends to its error page, which the sign-in page explains instead. */
 const CLIENT_REFUSALS = new Set([
@@ -303,6 +310,12 @@ export function createAuth(deps: {
     [DESKTOP_APPROVE]: new URL(config.publicUrl).origin,
     [DESKTOP_EXCHANGE]: DESKTOP_ORIGIN,
   };
+  const samlStart = {
+    httpOnly: true,
+    secure: true,
+    sameSite: "none",
+    path: new URL(samlAcsUrl(config.publicUrl, "")).pathname,
+  } as const;
   /** Reset requests over their limit: the endpoint answers as usual and sends no mail. */
   const throttledResets = new WeakSet<Request>();
   // Called only during a request, after the instance exists.
@@ -570,6 +583,26 @@ export function createAuth(deps: {
           after: async (session) => keyBus.dropSession(session.id),
         },
       },
+      verification: {
+        create: {
+          // A reset makes a password where none was, so a person who signs in
+          // only through a provider, or whom the directory pushed, gets no
+          // link. The endpoint then answers as for an unknown address.
+          before: async (verification, ctx) => {
+            if (!verification.identifier.startsWith("reset-password:")) return;
+            if (ctx === null) return false;
+            const adapter = await getCurrentAdapter(ctx.context.adapter);
+            const password = await adapter.findOne({
+              model: "account",
+              where: [
+                { field: "userId", value: verification.value },
+                { field: "providerId", value: "credential" },
+              ],
+            });
+            if (password === null) return false;
+          },
+        },
+      },
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
@@ -588,19 +621,37 @@ export function createAuth(deps: {
             message: "Approve the desktop app from the approval page",
           });
         }
-        // The plugin checks algorithms only against a redirect binding's
-        // SigAlg, so a SHA-1 answer by POST would pass. Delete when it passes
-        // samlify's allowedSignatureAlgorithms. A GET carries no answer: the
-        // plugin only redirects it.
+        // A GET carries no answer: the plugin only redirects it.
         if (
           ctx.path.startsWith("/sso/saml2/sp/acs") &&
           !(
             ctx.request?.method === "GET" &&
             ctx.body?.SAMLResponse === undefined
-          ) &&
-          !samlResponseAllowed(ctx.body?.SAMLResponse)
+          )
         ) {
-          throw ctx.redirect(`${config.publicUrl}/sign-in?error=saml_error`);
+          // The plugin's RelayState is one use but bound to no browser. With
+          // none, the sign-in did not start here.
+          const relayState = ctx.body?.RelayState;
+          const started = await ctx.getSignedCookie(
+            SAML_START_COOKIE,
+            ctx.context.secret,
+          );
+          if (typeof relayState !== "string" || relayState === "") {
+            throw ctx.redirect(
+              `${config.publicUrl}/sign-in?error=unsolicited_response`,
+            );
+          }
+          if (started !== relayState) {
+            throw ctx.redirect(
+              `${config.publicUrl}/sign-in?error=saml_other_browser`,
+            );
+          }
+          // The plugin checks algorithms only against a redirect binding's
+          // SigAlg, so a SHA-1 answer by POST would pass. Delete when it
+          // passes samlify's allowedSignatureAlgorithms.
+          if (!samlResponseAllowed(ctx.body?.SAMLResponse)) {
+            throw ctx.redirect(`${config.publicUrl}/sign-in?error=saml_error`);
+          }
         }
         for (const field of REDIRECT_FIELDS) {
           for (const value of [ctx.body?.[field], ctx.query?.[field]]) {
@@ -828,10 +879,32 @@ export function createAuth(deps: {
             },
           });
         }
+        // A SAML start: its RelayState is in the provider's address.
+        if (ctx.path === "/sign-in/sso") {
+          const url = (ctx.context.returned as { url?: unknown } | undefined)
+            ?.url;
+          const relayState =
+            typeof url === "string"
+              ? URL.parse(url)?.searchParams.get("RelayState")
+              : null;
+          if (relayState) {
+            await ctx.setSignedCookie(
+              SAML_START_COOKIE,
+              relayState,
+              ctx.context.secret,
+              { ...samlStart, maxAge: 600 },
+            );
+          }
+          return;
+        }
         // A SAML sign-in started without an error page of ours sends its
         // refusal to Better Auth's bare error page, and a signed-out GET to
         // `<origin>/error`, a page the app does not have.
         if (ctx.path.startsWith("/sso/saml2/sp/acs")) {
+          // One answer per start, whatever became of it.
+          if (ctx.request?.method === "POST") {
+            ctx.setCookie(SAML_START_COOKIE, "", { ...samlStart, maxAge: 0 });
+          }
           const errorPage = URL.parse(
             ctx.context.responseHeaders?.get("location") ?? "",
           );

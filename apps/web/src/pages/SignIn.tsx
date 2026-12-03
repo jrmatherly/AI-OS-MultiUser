@@ -17,8 +17,8 @@ type SignInOptions = {
 const BANNED =
   "Your access to this organization has been removed. Ask an administrator.";
 
-// The codes apps/server/src/auth/sso-rules.ts refuses a sign-in with, and the
-// SAML plugin's own. A Map, since the code comes from the address bar and
+// The codes apps/server/src/auth/sso-rules.ts and auth.ts refuse a sign-in
+// with, and the SAML plugin's own. A Map, since the code comes from the address bar and
 // could be "constructor".
 export const PROVIDER_ERRORS = new Map([
   [
@@ -56,6 +56,10 @@ export const PROVIDER_ERRORS = new Map([
   [
     "unsolicited_response",
     "Start here: this server does not accept a sign-in started from your identity provider's own page.",
+  ],
+  [
+    "saml_other_browser",
+    "That sign-in was started in another browser or tab, or too long ago. Start again from here.",
   ],
   [
     "invalid_saml_response",

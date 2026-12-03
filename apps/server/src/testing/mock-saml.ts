@@ -96,11 +96,15 @@ const escapeXml = (s: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
+/** The browser cookie each start set, by its RelayState, so a post carries its own browser's. */
+const startCookies = new Map<string, string>();
+
 const randomIp = () => `10.${[0, 0, 0].map(() => randomBytes(1)[0]).join(".")}`;
 
 /**
  * Starts at /sign-in/sso as the sign-in page does. Returns the AuthnRequest's
- * ID and the RelayState the provider is to send back.
+ * ID, the RelayState the provider is to send back, and the cookie the
+ * starting browser now holds.
  */
 export async function startSamlSignIn(
   kit: Pick<Kit, "deps">,
@@ -110,7 +114,11 @@ export async function startSamlSignIn(
     errorCallbackURL?: string | null;
     oauthQuery?: string;
   } = {},
-): Promise<{ requestId: string; relayState: string | null }> {
+): Promise<{
+  requestId: string;
+  relayState: string | null;
+  cookie: string | undefined;
+}> {
   const { auth, config } = kit.deps;
   const start = await auth.handler(
     new Request(`${config.publicUrl}/api/auth/sign-in/sso`, {
@@ -139,7 +147,15 @@ export async function startSamlSignIn(
   ).toString();
   const requestId = /\bID="([^"]+)"/.exec(request)?.[1];
   if (requestId === undefined) throw new Error("saml: no request ID");
-  return { requestId, relayState: url.searchParams.get("RelayState") };
+  const relayState = url.searchParams.get("RelayState");
+  const cookie = start.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0] ?? "")
+    .find((c) => c.startsWith("aios.saml_start="));
+  if (relayState !== null && cookie !== undefined) {
+    startCookies.set(relayState, cookie);
+  }
+  return { requestId, relayState, cookie };
 }
 
 /** Our metadata for one provider, as the identity provider would download it. */
@@ -244,12 +260,19 @@ export async function signSamlResponse(
   );
 }
 
-/** Posts an answer to our ACS for `providerId` as the browser's form does: no cookie, no Origin of ours. */
+/**
+ * Posts an answer to our ACS for `providerId` as the browser's form does: no
+ * Origin of ours, and only the cookie the browser that started `relayState`
+ * holds, unless `cookie` names another (or null for none).
+ */
 export function postSamlResponse(
   kit: Pick<Kit, "deps">,
   providerId: string,
   samlResponse: string,
   relayState: string | null,
+  cookie: string | null = relayState === null
+    ? null
+    : (startCookies.get(relayState) ?? null),
 ): Promise<Response> {
   const { auth, config } = kit.deps;
   return auth.handler(
@@ -261,6 +284,7 @@ export function postSamlResponse(
         // A browser's form post is a navigation, which some hooks look at.
         "sec-fetch-mode": "navigate",
         accept: "text/html",
+        ...(cookie !== null && { cookie }),
       },
       body: new URLSearchParams({
         SAMLResponse: samlResponse,

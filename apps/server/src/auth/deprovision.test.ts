@@ -295,6 +295,32 @@ async function samlRefused(
   );
 }
 
+/** What the reset endpoint answers over HTTP. */
+async function resetAnswer(kit: Kit, email: string) {
+  const r = await kit.request(
+    null,
+    "POST",
+    "/api/auth/request-password-reset",
+    {
+      email,
+    },
+  );
+  return { status: r.status, body: await r.json() };
+}
+
+const resetRows = async (kit: Kit, userId: string) =>
+  (await adapterOf(kit)).count({
+    model: "verification",
+    where: [
+      { field: "value", value: userId },
+      {
+        field: "identifier",
+        value: "reset-password:",
+        operator: "starts_with",
+      },
+    ],
+  });
+
 const refreshError = async (kit: Kit, p: Person) => {
   const r = await refresh(kit, p.client, p.refreshToken);
   return { status: r.status, ...((await r.json()) as { error?: string }) };
@@ -479,6 +505,64 @@ forEachServerEngine(
         }),
       ).rejects.toMatchObject({ body: { code: "INVALID_TOKEN" } });
       expect(await rowsOf(kit, "account", p.id)).toBe(0);
+    });
+
+    it("a person with no password gets no reset link, pushed or returned", async () => {
+      const kit = get();
+      const unknown = await resetAnswer(kit, "nobody-here@example.com");
+      const pushedEmail = "pushed-no-password@example.com";
+      expect(
+        (await push(kit, pushedEmail, "x-pushed-no-password")).status,
+      ).toBe(201);
+      const pushed = await findUser(kit, pushedEmail);
+      if (pushed === null) throw new Error("test: no pushed user");
+      const returned = await linkedPerson(kit);
+      expect((await deactivate(kit, returned)).status).toBe(200);
+      expect((await reactivate(kit, returned)).status).toBe(200);
+      const kept = await linkedPerson(kit);
+      const before = kit.mail.sent.length;
+      for (const [id, email] of [
+        [pushed.id, pushedEmail],
+        [returned.id, returned.email],
+      ] as const) {
+        expect(await resetAnswer(kit, email)).toEqual(unknown);
+        expect(await resetRows(kit, id)).toBe(0);
+        expect(await rowsOf(kit, "account", id)).toBe(0);
+      }
+      expect(await passwordRefused(kit, returned)).toBe(
+        "INVALID_EMAIL_OR_PASSWORD",
+      );
+      // A person with a password still gets one, with the same answer.
+      expect(await resetAnswer(kit, kept.email)).toEqual(unknown);
+      expect(kit.mail.sent.slice(before).map((m) => m.to)).toEqual([
+        kept.email,
+      ]);
+      expect(await resetRows(kit, kept.id)).toBe(1);
+    });
+
+    it("after a release, a push of the old directory id makes a new person", async () => {
+      const kit = get();
+      const p = await linkedPerson(kit, { externalId: "x-released-id" });
+      expect((await deactivate(kit, p)).status).toBe(200);
+      expect(
+        (
+          await kit.request(
+            kit.users.admin,
+            "POST",
+            `/api/admin/users/${p.id}/release-address`,
+          )
+        ).status,
+      ).toBe(204);
+      const again = await push(kit, p.email, "x-released-id");
+      expect(again.status).toBe(201);
+      const fresh = await findUser(kit, p.email);
+      expect(fresh?.id).toBeDefined();
+      expect(fresh?.id).not.toBe(p.id);
+      expect(await userRow(kit, p.id)).toMatchObject({
+        banned: true,
+        email: `released-${p.id}@released.invalid`,
+      });
+      expect(await rowsOf(kit, "member", p.id)).toBe(0);
     });
 
     it("a removed member and a deprovisioned one are left alike", async () => {
@@ -781,6 +865,55 @@ forEachServerEngine(
     });
   },
   { config, withMail: true },
+);
+
+// Its own kit: the setup owner is deactivated here.
+forEachServerEngine(
+  "the setup owner and the directory",
+  (get) => {
+    it("the setup owner, deactivated and reactivated, signs in through the paired provider as a member", async () => {
+      const kit = get();
+      const owner = kit.users.owner;
+      const globalRole = async () =>
+        (
+          await (
+            await adapterOf(kit)
+          ).findOne<{ role: string | null }>({
+            model: "user",
+            where: [{ field: "id", value: owner.id }],
+          })
+        )?.role;
+      expect(await globalRole()).toBe("admin");
+      await newMember(kit, "owner");
+      expect(
+        (await samlLogin(kit, "n-setup-owner", owner.email)).headers.get(
+          "location",
+        ),
+      ).toBe("/");
+      const pushed = await push(kit, owner.email, "n-setup-owner");
+      expect(pushed.status).toBe(201);
+      const { id: scimId } = (await pushed.json()) as { id: string };
+      expect(
+        (await scimRequest(kit, "PATCH", `/Users/${scimId}`, ENTRA)).status,
+      ).toBe(200);
+      expect(await globalRole()).toBe("user");
+      expect(
+        (
+          await scimRequest(
+            kit,
+            "PATCH",
+            `/Users/${scimId}`,
+            patchOp([{ op: "replace", path: "active", value: true }]),
+          )
+        ).status,
+      ).toBe(200);
+      const r = await samlLogin(kit, "n-setup-owner", owner.email);
+      expect(r.headers.get("location")).toBe("/");
+      expect(sessionCookie(r)).toBeDefined();
+      expect(await orgRoleOf(kit, owner.email)).toBe("member");
+    });
+  },
+  { config },
 );
 
 forEachServerEngine(

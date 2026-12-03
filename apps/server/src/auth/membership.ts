@@ -170,6 +170,12 @@ export async function releaseAddress(
     if (r.status !== 204)
       throw new Error(`scim: the delete answered ${r.status}`);
   }
+  // The plugin keeps the directory id after a delete and would hand a later
+  // push of it this account, past resolveUser.
+  await adapter.deleteMany({
+    model: "scimIdentityTombstone",
+    where: [{ field: "userId", value: userId }],
+  });
   await adapter.update({
     model: "user",
     where: [{ field: "id", value: userId }],

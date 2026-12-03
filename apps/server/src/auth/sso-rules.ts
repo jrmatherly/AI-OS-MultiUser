@@ -337,7 +337,8 @@ export function buildSso(deps: SsoDeps) {
       // account, or a person with no account at all, may be taken over, and
       // only by a trusted provider that owns the domain and vouches for the
       // address: an account another provider made stays that provider's. An
-      // owner or administrator with no account is never matched by address.
+      // owner or administrator with no account, or a holder of the global
+      // admin role, is never matched by address.
       const link = user !== null && account === null;
       if (link) {
         const accounts = await database.findMany<{ providerId: string }>({
@@ -346,9 +347,7 @@ export function buildSso(deps: SsoDeps) {
         });
         const claimable =
           accounts.length === 0
-            ? !(member?.role.split(",") ?? []).some(
-                (r) => r === "owner" || r === "admin",
-              )
+            ? !reservedForOwner(member?.role ?? "", user.role)
             : accounts.some((a) => a.providerId === "credential");
         if (!(p.trusted && inDomains && vouched && claimable)) {
           return reject("ACCOUNT_EXISTS");

@@ -28,9 +28,9 @@ import { InviteError } from "../auth/invites.js";
 import { MembershipError } from "../auth/membership.js";
 import { ProviderError } from "../auth/providers.js";
 
-/** `current` is the note as it stands, on STALE_REVISION only. `committed` is how many files an import saved before it failed. `field` names the input a provider was refused for. */
+/** `current` is the note as it stands, on STALE_REVISION only. `committed` is how many files an import saved before it failed. `field` names the input a provider was refused for, and `count` how many people a provider's removal would lock out. */
 export type ErrorBody = {
-  error: { code: string; message: string; field?: string };
+  error: { code: string; message: string; field?: string; count?: number };
   current?: NoteView;
   committed?: number;
 };
@@ -109,6 +109,10 @@ const PROVIDER: Record<ProviderError["code"], [ContentfulStatusCode, string]> =
     IN_USE: [
       409,
       "People sign in through this provider, so its entity ID and sign-in URL cannot change",
+    ],
+    ONLY_WAY_IN: [
+      409,
+      "Owners or administrators sign in only through this provider",
     ],
   };
 
@@ -190,10 +194,16 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
   }
   if (e instanceof ProviderError) {
     const [status, message] = PROVIDER[e.code];
-    const b = body(e.code, message);
+    const { field, count } = e;
     return [
       status,
-      e.field === undefined ? b : { error: { ...b.error, field: e.field } },
+      {
+        error: {
+          ...body(e.code, message).error,
+          ...(field !== undefined && { field }),
+          ...(count !== undefined && { count }),
+        },
+      },
     ];
   }
   if (e instanceof BootstrapError) {

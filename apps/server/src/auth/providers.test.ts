@@ -624,6 +624,41 @@ forEachServerEngine(
       expect(await storedRow(kit, "s-fail")).toBeNull();
     });
 
+    it("a provider that is an owner's only way in is not removed", async () => {
+      const kit = get();
+      await add(kit, entry("s-only"));
+      await signInThrough(kit, "s-only", "u-olga", "olga@example.com");
+      // A member in the same position does not block the removal.
+      await signInThrough(kit, "s-only", "u-milo", "milo@example.com");
+      const olga = await findUser(kit, "olga@example.com");
+      if (olga === null) throw new Error("test: no olga");
+      const ctx = await kit.auth.$context;
+      await ctx.adapter.update({
+        model: "member",
+        where: [{ field: "userId", value: olga.id }],
+        update: { role: "owner" },
+      });
+      const remove = () =>
+        kit.request(kit.users.owner, "DELETE", `${PATH}/s-only`);
+      const r = await remove();
+      expect(r.status).toBe(409);
+      expect(await errorOf(r)).toMatchObject({ code: "ONLY_WAY_IN", count: 1 });
+      expect(await storedRow(kit, "s-only")).toMatchObject({
+        joinRule: "auto",
+      });
+      expect(await accountCount(kit, "s-only")).toBe(2);
+      await signInThrough(kit, "s-only", "u-olga", "olga@example.com");
+
+      await ctx.internalAdapter.createAccount({
+        userId: olga.id,
+        providerId: "credential",
+        accountId: olga.id,
+        password: await ctx.password.hash("olga-password-1"),
+      });
+      expect((await remove()).status).toBe(200);
+      expect(await storedRow(kit, "s-only")).toBeNull();
+    });
+
     it("a person whose provider was removed signs in through its replacement", async () => {
       const kit = get();
       await add(kit, entry("s-old"));

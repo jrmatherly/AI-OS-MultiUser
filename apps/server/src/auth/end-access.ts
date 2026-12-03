@@ -46,7 +46,7 @@ export const cancelInvitations = (
 
 /**
  * Ends a person's access with the given adapter only, so it commits or rolls back with the caller's transaction:
- * the ban, the grants, the team rows, the invitations they sent, every account row and passkey, their pending password resets and the member row. Sessions and keys are the caller's.
+ * the ban, the global role, the grants, the team rows, the invitations they sent, every account row and passkey, their pending password resets and the member row. Sessions and keys are the caller's.
  */
 export async function endAccess(
   adapter: DBTransactionAdapter,
@@ -54,10 +54,12 @@ export async function endAccess(
   banReason: string,
 ): Promise<{ role: string | null; connections: number }> {
   const theirs = [{ field: "userId", value: userId }];
+  // The setup owner's global admin role goes too: a person who returns
+  // comes back as a plain member, whom the paired provider links by address.
   await adapter.update({
     model: "user",
     where: [{ field: "id", value: userId }],
-    update: { banned: true, banReason, banExpires: null },
+    update: { banned: true, banReason, banExpires: null, role: "user" },
   });
   const connections = await deleteGrants(adapter, theirs);
   await adapter.deleteMany({ model: "teamMember", where: theirs });

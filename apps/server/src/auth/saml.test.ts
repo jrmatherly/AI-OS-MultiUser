@@ -257,6 +257,35 @@ forEachEngine(
       expect(location(r)).toMatch(/error=ACCOUNT_EXISTS$/);
     });
 
+    it("a holder of the global admin role with no account is not linked by address", async () => {
+      const kit = get();
+      const now = new Date();
+      const user = await (await kit.auth.$context).adapter.create<{
+        id: string;
+      }>({
+        model: "user",
+        data: {
+          email: "gil@example.com",
+          name: "Gil",
+          emailVerified: false,
+          role: "admin",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await kit.auth.api.addMember({
+        body: {
+          userId: user.id,
+          role: "member",
+          organizationId: kit.organizationId,
+        },
+      });
+      const r = await refused(kit, () =>
+        login("auto", { nameId: "gil@example.com" }),
+      );
+      expect(location(r)).toMatch(/error=ACCOUNT_EXISTS$/);
+    });
+
     it("a removed member is refused", async () => {
       const kit = get();
       const { user } = await kit.auth.api.createUser({
@@ -384,6 +413,102 @@ forEachEngine(
       });
       atSignIn(r, "saml_error");
       expect(await countUsersWithEmail(kit, "swap@example.com")).toBe(0);
+    });
+
+    it("an answer posted by a browser that did not start the sign-in is refused", async () => {
+      const kit = get();
+      const attacker = await startSamlSignIn(kit, "auto");
+      const victim = await startSamlSignIn(kit, "auto");
+      const answer = await signSamlResponse(
+        kit,
+        saml,
+        "auto",
+        { nameId: "mallet@example.com" },
+        { inResponseTo: attacker.requestId },
+      );
+      for (const cookie of [
+        null,
+        victim.cookie ?? "",
+        // Unsigned: a browser's cookie cannot be written by hand.
+        `aios.saml_start=${attacker.relayState}`,
+      ]) {
+        const r = await refused(kit, () =>
+          postSamlResponse(kit, "auto", answer, attacker.relayState, cookie),
+        );
+        atSignIn(r, "saml_other_browser");
+      }
+      expect(await countUsersWithEmail(kit, "mallet@example.com")).toBe(0);
+    });
+
+    it("an answer posted with no RelayState is refused", async () => {
+      const kit = get();
+      const { requestId, cookie } = await startSamlSignIn(kit, "auto");
+      const answer = await signSamlResponse(
+        kit,
+        saml,
+        "auto",
+        { nameId: "norelay@example.com" },
+        { inResponseTo: requestId },
+      );
+      const r = await refused(kit, () =>
+        postSamlResponse(kit, "auto", answer, null, cookie ?? null),
+      );
+      atSignIn(r, "unsolicited_response");
+    });
+
+    it("the starting browser's answer is accepted once, and its cookie is cleared", async () => {
+      const kit = get();
+      const { requestId, relayState, cookie } = await startSamlSignIn(
+        kit,
+        "auto",
+      );
+      expect(cookie).toBeDefined();
+      const answer = await signSamlResponse(
+        kit,
+        saml,
+        "auto",
+        { nameId: "bound@example.com" },
+        { inResponseTo: requestId },
+      );
+      const r = await postSamlResponse(kit, "auto", answer, relayState);
+      expect(location(r)).toBe("/");
+      expect(sessionCookie(r)).toBeDefined();
+      expect(
+        r.headers.getSetCookie().find((c) => c.startsWith("aios.saml_start=")),
+      ).toMatch(/^aios\.saml_start=;.*Max-Age=0/);
+      await refused(kit, () =>
+        postSamlResponse(kit, "auto", answer, relayState, cookie ?? null),
+      );
+    });
+
+    it("the start cookie is limited to the ACS, cross-site, secure and short", async () => {
+      const kit = get();
+      const start = await kit.deps.auth.handler(
+        new Request(`${kit.deps.config.publicUrl}/api/auth/sign-in/sso`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: kit.deps.config.publicUrl,
+          },
+          body: JSON.stringify({ providerId: "auto", callbackURL: "/" }),
+        }),
+      );
+      const set = start.headers
+        .getSetCookie()
+        .find((c) => c.startsWith("aios.saml_start="));
+      const attributes = (set ?? "")
+        .split(";")
+        .slice(1)
+        .map((a) => a.trim().toLowerCase());
+      expect(attributes).toEqual(
+        expect.arrayContaining([
+          "max-age=600",
+          "path=/api/auth/sso/saml2/sp/acs/",
+          "httponly",
+          "secure",
+          "samesite=none",
+        ]),
+      );
     });
 
     it("a response signed on the Response only is refused", async () => {

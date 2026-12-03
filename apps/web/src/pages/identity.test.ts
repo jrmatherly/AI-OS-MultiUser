@@ -104,6 +104,15 @@ describe("refusal", () => {
     );
   });
 
+  it("says how many owners or administrators a removal would lock out", () => {
+    const e = new ApiError(409, "ONLY_WAY_IN", "server's", {
+      error: { code: "ONLY_WAY_IN", message: "server's", count: 2 },
+    });
+    expect(message(refusal(e))).toBe(
+      "2 owners or administrators sign in only through this provider. Give each another way to sign in first.",
+    );
+  });
+
   it("keeps a field it has no sentence for, and leaves other errors alone", () => {
     expect(message(refusal(refused("INVALID", "label")))).toBe(
       "The provider's settings are not valid: check label.",

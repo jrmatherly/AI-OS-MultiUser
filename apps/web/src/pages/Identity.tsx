@@ -61,20 +61,24 @@ const FIELD_ERRORS: Record<string, string> = {
   nameAttribute: "Give the attribute that carries the name.",
 };
 
-/** The page's sentence for a refused save, else the server's. */
+/** The page's sentence for a refused save or removal, else the server's. */
 export function refusal(e: unknown): unknown {
   if (!(e instanceof ApiError)) return e;
-  const field = (e.body as { error?: { field?: string } } | null)?.error?.field;
+  const { field, count } =
+    (e.body as { error?: { field?: string; count?: number } } | null)?.error ??
+    {};
   const message =
-    e.code === "IN_USE"
-      ? "People sign in through this provider, so its entity ID and sign-in URL cannot change."
-      : e.code === "ID_TAKEN"
-        ? "That ID is taken. Choose another."
-        : field !== undefined && Object.hasOwn(FIELD_ERRORS, field)
-          ? FIELD_ERRORS[field]
-          : field !== undefined
-            ? `${e.message}: check ${field}.`
-            : undefined;
+    e.code === "ONLY_WAY_IN"
+      ? `${count} owners or administrators sign in only through this provider. Give each another way to sign in first.`
+      : e.code === "IN_USE"
+        ? "People sign in through this provider, so its entity ID and sign-in URL cannot change."
+        : e.code === "ID_TAKEN"
+          ? "That ID is taken. Choose another."
+          : field !== undefined && Object.hasOwn(FIELD_ERRORS, field)
+            ? FIELD_ERRORS[field]
+            : field !== undefined
+              ? `${e.message}: check ${field}.`
+              : undefined;
   return message === undefined
     ? e
     : new ApiError(e.status, e.code, message, e.body);
@@ -362,7 +366,8 @@ export function Identity() {
             Everyone else who signed in through this provider is signed out,
             their connected apps are disconnected and their passkeys are
             removed. If you signed in through it, you stay signed in here and
-            are signed out everywhere else.
+            are signed out everywhere else. The server refuses while an owner or
+            administrator has no other way to sign in.
           </p>
           {alerts}
           <p className="actions">
@@ -376,7 +381,7 @@ export function Identity() {
                   } catch (e) {
                     // A removal that failed part way has closed the provider.
                     await reload();
-                    throw e;
+                    throw refusal(e);
                   }
                   return { kind: "list", notice: `Removed ${p.label}.` };
                 }, reload)
