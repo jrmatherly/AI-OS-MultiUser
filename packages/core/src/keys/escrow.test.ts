@@ -953,11 +953,12 @@ forEachEngine(
         () => "released",
         (e) => e,
       );
-      // Until the release is waiting on an advisory lock.
+      // Until the release is waiting on a personal lock in this database: pg_locks lists every database's.
       for (let i = 0; ; i++) {
         const waiting = await asOwner(
           ctx.db,
-          sql`select 1 from pg_locks where locktype = 'advisory' and not granted`,
+          sql`select 1 from pg_locks where locktype = 'advisory' and not granted and classid = 7301016
+              and database = (select oid from pg_database where datname = current_database())`,
         );
         if (waiting.rows.length > 0) break;
         if (i > 200) throw new Error("the release never waited");
