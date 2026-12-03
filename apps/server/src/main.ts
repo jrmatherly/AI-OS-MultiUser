@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import {
   type Config,
@@ -16,7 +17,11 @@ import { pruneDelistedClients, seedClients } from "./connector/clients.js";
 import type { ServerDeps } from "./deps.js";
 import { syncEscrow } from "./escrow/startup.js";
 import { createApp } from "./http/app.js";
+import { closeWithin, trackRequests } from "./http/close.js";
 import { migrateAll } from "./migrate-all.js";
+
+/** An export may run 120 seconds, and the chart gives a pod 130 to stop. */
+const STOP_GRACE_MS = 125_000;
 
 /**
  * The deployed wiring. The mailer is made once, and its presence turns the
@@ -76,11 +81,16 @@ async function main(): Promise<void> {
   const server = serve({ fetch: createApp(deps).fetch, port }, () =>
     log(`listening on port ${port}`),
   );
+  // Not HTTP/2: serve() makes that only when given a createServer of its own.
+  trackRequests(server as Server);
   const stop = () => {
     deps.unlock.stop();
-    server.close(() => {
-      void db.close().then(() => process.exit(0));
-    });
+    // Requests under way may finish. A connection that carries none ends at
+    // once: a browser's spare one would hold the process until it let go.
+    void closeWithin(server, STOP_GRACE_MS)
+      .catch(() => {})
+      .then(() => db.close())
+      .then(() => process.exit(0));
   };
   process.off("SIGINT", early);
   process.off("SIGTERM", early);

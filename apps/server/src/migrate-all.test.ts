@@ -50,42 +50,55 @@ async function recorded(db: Db): Promise<string[]> {
   return r.rows.map((row) => row.name);
 }
 
-describe("a migration runs from a configuration with no pepper", () => {
-  it("pglite", async () => {
-    const config = loadMigrationConfig({
-      ...noPepper,
-      PGLITE_DIR: `memory://${randomUUID()}`,
-    });
-    // Opened first: an in-memory folder is freed when its last user closes.
-    const db = await openDatabase(config);
-    try {
-      await migrateAll(config);
-      expect(await recorded(db)).toContain(latestMigration);
-    } finally {
-      await db.close();
-    }
-  });
+// A whole migration, which other suites run in a hook with the hook's 60 seconds.
+// Beside them it passed the default 5 on some runs and not on others.
+const MIGRATION_MS = 60_000;
 
-  const superUrl = testEnv("TEST_PG_URL");
-  it.skipIf(!superUrl)("postgres", async () => {
-    const test = await createTestDatabase(superUrl ?? "");
-    try {
-      const { databaseUrl, authDatabaseUrl, migrateDatabaseUrl } = test.config;
+describe("a migration runs from a configuration with no pepper", () => {
+  it(
+    "pglite",
+    async () => {
       const config = loadMigrationConfig({
         ...noPepper,
-        DATABASE_URL: databaseUrl,
-        AUTH_DATABASE_URL: authDatabaseUrl,
-        MIGRATE_DATABASE_URL: migrateDatabaseUrl,
+        PGLITE_DIR: `memory://${randomUUID()}`,
       });
-      await migrateAll(config);
+      // Opened first: an in-memory folder is freed when its last user closes.
       const db = await openDatabase(config);
       try {
+        await migrateAll(config);
         expect(await recorded(db)).toContain(latestMigration);
       } finally {
         await db.close();
       }
-    } finally {
-      await test.drop();
-    }
-  });
+    },
+    MIGRATION_MS,
+  );
+
+  const superUrl = testEnv("TEST_PG_URL");
+  it.skipIf(!superUrl)(
+    "postgres",
+    async () => {
+      const test = await createTestDatabase(superUrl ?? "");
+      try {
+        const { databaseUrl, authDatabaseUrl, migrateDatabaseUrl } =
+          test.config;
+        const config = loadMigrationConfig({
+          ...noPepper,
+          DATABASE_URL: databaseUrl,
+          AUTH_DATABASE_URL: authDatabaseUrl,
+          MIGRATE_DATABASE_URL: migrateDatabaseUrl,
+        });
+        await migrateAll(config);
+        const db = await openDatabase(config);
+        try {
+          expect(await recorded(db)).toContain(latestMigration);
+        } finally {
+          await db.close();
+        }
+      } finally {
+        await test.drop();
+      }
+    },
+    MIGRATION_MS,
+  );
 });
