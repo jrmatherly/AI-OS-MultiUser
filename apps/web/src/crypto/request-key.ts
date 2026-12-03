@@ -33,34 +33,49 @@ function run<T>(
   });
 }
 
+type Stored = { privateKey: CryptoKey; publicKey: Bytes };
+
 /**
  * A request code, and the public half of the X25519 key derived from it and the
- * request id. The non-extractable private half is stored under the request id.
+ * request id. Both halves are stored under the request id, the private one not
+ * extractable.
  */
 export async function newRequestKey(
   requestId: string,
 ): Promise<{ publicKey: Bytes; code: string }> {
   const code = newCode();
-  const { privateKey, publicKey } = await derive(requestId, code);
-  await run("readwrite", (s) => s.put(privateKey, requestId));
-  return { publicKey, code };
+  const pair = await derive(requestId, code);
+  await run("readwrite", (s) => s.put(pair, requestId));
+  return { publicKey: pair.publicKey, code };
+}
+
+/** The stored pair; failing that, the pair derived from `code`; null with neither. */
+async function pairOf(
+  requestId: string,
+  code?: string,
+): Promise<Stored | null> {
+  const stored = await run<Stored | undefined>("readonly", (s) =>
+    s.get(requestId),
+  );
+  if (stored) return stored;
+  if (code === undefined) return null;
+  return derive(requestId, code);
 }
 
 /**
  * The stored private half; failing that, the key derived from `code`; null with
  * neither. Throws MalformedRecoveryCodeError for a mistyped code.
  */
-export async function requestKey(
-  requestId: string,
-  code?: string,
-): Promise<CryptoKey | null> {
-  const stored = await run<CryptoKey | undefined>("readonly", (s) =>
-    s.get(requestId),
-  );
-  if (stored) return stored;
-  if (code === undefined) return null;
-  return (await derive(requestId, code)).privateKey;
-}
+export const requestKey = async (requestId: string, code?: string) =>
+  (await pairOf(requestId, code))?.privateKey ?? null;
+
+/**
+ * The public half this browser made for the request, or derives again from
+ * `code`: the only source of the fingerprint the person reads out, since the
+ * server's copy may have been swapped. Null with neither.
+ */
+export const requestPublicKey = async (requestId: string, code?: string) =>
+  (await pairOf(requestId, code))?.publicKey ?? null;
 
 export async function forgetRequestKey(requestId: string): Promise<void> {
   await run("readwrite", (s) => s.delete(requestId));

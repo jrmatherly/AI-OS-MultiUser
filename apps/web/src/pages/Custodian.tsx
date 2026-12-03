@@ -7,9 +7,23 @@ import {
 } from "react";
 import { api, errorMessage } from "../api/client";
 import { count } from "../copy";
-import { EscrowUnsupportedError } from "../crypto/escrow";
-import { canonicalCode, newCode } from "../crypto/keys";
-import { getEscrow, makeCustodianKey } from "../escrow";
+import {
+  custodianKey,
+  EscrowUnsupportedError,
+  keyFingerprint,
+  ShareOpenError,
+} from "../crypto/escrow";
+import {
+  canonicalCode,
+  MalformedRecoveryCodeError,
+  newCode,
+} from "../crypto/keys";
+import {
+  answerRequest,
+  getEscrow,
+  makeCustodianKey,
+  requestCode,
+} from "../escrow";
 import { Alerts } from "./Members";
 import { focusOnMount } from "./PersonalUnlock";
 import { useMe } from "./Shell";
@@ -95,18 +109,157 @@ function CodeStep(props: { done(): void; cancel(): void }) {
   );
 }
 
-/** `/custodian`: a custodian's own key. */
+/** `GET /api/custodian/requests`: the open requests this custodian holds a share for. */
+type CustodianRequest = {
+  id: string;
+  userId: string;
+  name: string | null;
+  email: string | null;
+  openedAt: string;
+  expiresAt: string;
+  recipientKey: string;
+  context: { type: string; at: string }[];
+  released: boolean;
+};
+
+const day = (iso: string) => new Date(iso).toLocaleDateString();
+const when = (iso: string) => new Date(iso).toLocaleString();
+
+/** The account events a custodian weighs before answering, as sentences. */
+const EVENTS: Record<string, (on: string) => string> = {
+  "admin.password-reset": (on) =>
+    `An administrator reset this person's password on ${on}.`,
+  "passkey.removed": (on) =>
+    `An administrator removed this person's passkeys on ${on}.`,
+  "directory.linked": (on) =>
+    `This person's account was linked to the directory on ${on}.`,
+  "directory.added": (on) => `The directory added this person on ${on}.`,
+  "directory.removed": (on) => `The directory removed this person on ${on}.`,
+  "personal.unlocked": (on) => `This person's notes were last opened on ${on}.`,
+  "account.created": (on) => `This person's account was made on ${on}.`,
+};
+
+const BEFORE_YOU_ANSWER =
+  "Before you answer, speak to the person, by voice or in person, on a number you already had. Check that the code they read you matches the one shown here. If you cannot reach them, do not answer. A password reset or a directory change shortly before a request is what an attack looks like. A sign-in through your organization's identity provider leaves no event here.";
+
+const SHARE_DID_NOT_OPEN =
+  "Your share did not open. Do not answer again, and tell whoever runs this server.";
+
+/** One open request: who asked, the code to compare, the account's events, and the release. */
+function RequestItem(props: {
+  request: CustodianRequest;
+  keyFingerprint: string;
+  threshold: number;
+}) {
+  const me = useMe();
+  const q = props.request;
+  const [fingerprint, setFingerprint] = useState<string | null>(null);
+  const [sent, setSent] = useState(q.released);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void requestCode(q).then(setFingerprint);
+  }, [q]);
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const field = e.currentTarget.elements.namedItem(
+      "code",
+    ) as HTMLInputElement;
+    const code = field.value;
+    field.value = "";
+    setBusy(true);
+    setError(null);
+    try {
+      // Checked before the release, which the person is told of.
+      const { publicKey } = await custodianKey(code, me.user.id);
+      if ((await keyFingerprint(publicKey)) !== props.keyFingerprint) {
+        setError("That is not your custodian code.");
+        return;
+      }
+      await answerRequest(code, me.user.id, q);
+      setSent(true);
+    } catch (err) {
+      setError(
+        err instanceof ShareOpenError
+          ? SHARE_DID_NOT_OPEN
+          : err instanceof MalformedRecoveryCodeError
+            ? "That is not your custodian code."
+            : err instanceof EscrowUnsupportedError
+              ? UNSUPPORTED
+              : errorMessage(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const who = q.name ?? "A former member";
+  return (
+    <li>
+      <h3>
+        {who}
+        {q.email !== null && <span className="meta"> {q.email}</span>}
+      </h3>
+      <p>
+        Asked for on {when(q.openedAt)}. The code is{" "}
+        <code>{fingerprint ?? "…"}</code>.
+      </p>
+      {q.context.length > 0 && (
+        <ul>
+          {q.context.map((c) => (
+            <li key={c.type}>
+              {(EVENTS[c.type] ?? ((on) => `${c.type} on ${on}.`))(day(c.at))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {sent ? (
+        <p role="status">
+          Your share was sent. {count(props.threshold, true)} custodians must
+          answer.
+        </p>
+      ) : (
+        <form onSubmit={onSubmit}>
+          <label>
+            Custodian code
+            <input name="code" autoComplete="off" spellCheck={false} required />
+          </label>
+          <p>
+            <button type="submit" disabled={busy}>
+              Release my share
+            </button>
+          </p>
+          {busy && <p role="status">Releasing your share.</p>}
+          {error !== null && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+        </form>
+      )}
+    </li>
+  );
+}
+
+/** `/custodian`: a custodian's own key, and the requests waiting for an answer. */
 export function Custodian() {
   const [key, setKey] = useState<CustodianKey | null>(null);
   const [threshold, setThreshold] = useState<number | null>(null);
+  const [requests, setRequests] = useState<CustodianRequest[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<"show" | "confirm" | "code">("show");
 
   const load = useCallback(() => {
-    Promise.all([api<CustodianKey>("/api/custodian/key"), getEscrow()]).then(
-      ([k, v]) => {
+    Promise.all([
+      api<CustodianKey>("/api/custodian/key"),
+      getEscrow(),
+      api<CustodianRequest[]>("/api/custodian/requests"),
+    ]).then(
+      ([k, v, r]) => {
         setKey(k);
         setThreshold(v.threshold);
+        setRequests(r);
       },
       (e: unknown) => setError(errorMessage(e)),
     );
@@ -136,6 +289,22 @@ export function Custodian() {
               You are a custodian. Your key's fingerprint is{" "}
               <code>{key.keyFingerprint}</code>.
             </p>
+          )}
+          {inUse && requests.length > 0 && (
+            <section aria-labelledby="requests">
+              <h2 id="requests">Requests</h2>
+              <p>{BEFORE_YOU_ANSWER}</p>
+              <ul>
+                {requests.map((q) => (
+                  <RequestItem
+                    key={q.id}
+                    request={q}
+                    keyFingerprint={key.keyFingerprint as string}
+                    threshold={threshold}
+                  />
+                ))}
+              </ul>
+            </section>
           )}
           {key.pendingFingerprint !== null && (
             <p>

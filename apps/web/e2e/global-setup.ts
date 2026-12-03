@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTestDatabase, type TestDatabase } from "@aios/core/testing";
 import { enginePlan } from "./engine";
+import { escrowSeed } from "./escrow-seed";
 import { keycloakSaml } from "./keycloak/descriptor";
-import { BOOTSTRAP_ADMIN, seed } from "./seed";
+import { BOOTSTRAP_ADMIN, type SeedInfo, seed } from "./seed";
 
 /** The main server's SCIM token when Keycloak runs. Test-only, 64 characters. */
 export const SCIM_TOKEN = "e2e-scim-token-".padEnd(64, "0");
@@ -18,6 +19,7 @@ export const PORTS = {
   mailFails: 8788,
   bootstrap: 8789,
   control: 8790,
+  escrow: 8791,
 };
 
 const MAIN_JS = fileURLToPath(
@@ -176,14 +178,20 @@ async function start(
   };
 }
 
+/** The escrow server's seed: its own folder, so its seed.json does not replace the main server's. */
+const ESCROW_DIR = "escrow";
+
 /** One database per server, seeded but for bootstrap's, on PGlite or, with `E2E_PG_URL`, on PostgreSQL. */
 async function databases(dir: string): Promise<{
-  dbs: Record<"main" | "mailFails" | "bootstrap", DbEnv>;
+  dbs: Record<"main" | "mailFails" | "bootstrap" | "escrow", DbEnv>;
+  escrow: SeedInfo;
   drop(): Promise<void>;
 }> {
   const plan = enginePlan(process.env);
+  await mkdir(join(dir, ESCROW_DIR));
   if (plan.engine === "pglite") {
     await seed(dir);
+    const escrow = await seed(join(dir, ESCROW_DIR), undefined, escrowSeed);
     // PGlite opens a directory from one process only, so the second server gets a copy.
     await cp(join(dir, "db"), join(dir, "db-mail-fails"), { recursive: true });
     return {
@@ -191,7 +199,9 @@ async function databases(dir: string): Promise<{
         main: { PGLITE_DIR: join(dir, "db") },
         mailFails: { PGLITE_DIR: join(dir, "db-mail-fails") },
         bootstrap: { PGLITE_DIR: join(dir, "db-bootstrap") },
+        escrow: { PGLITE_DIR: join(dir, ESCROW_DIR, "db") },
       },
+      escrow,
       drop: async () => {},
     };
   }
@@ -208,7 +218,9 @@ async function databases(dir: string): Promise<{
     const main = await one();
     const mailFails = await one();
     const bootstrap = await one();
+    const escrowDb = await one();
     await seed(dir, main);
+    const escrow = await seed(join(dir, ESCROW_DIR), escrowDb, escrowSeed);
     // Its own folder, so its seed.json does not replace the main server's.
     await mkdir(join(dir, "mail-fails"));
     await seed(join(dir, "mail-fails"), mailFails);
@@ -222,7 +234,9 @@ async function databases(dir: string): Promise<{
         main: env(main),
         mailFails: env(mailFails),
         bootstrap: env(bootstrap),
+        escrow: env(escrowDb),
       },
+      escrow,
       drop,
     };
   } catch (e) {
@@ -234,7 +248,7 @@ async function databases(dir: string): Promise<{
 export default async function globalSetup() {
   const mainEnv = await oidcEnv();
   const dir = await mkdtemp(join(tmpdir(), "aios-e2e-"));
-  const { dbs, drop } = await databases(dir);
+  const { dbs, escrow, drop } = await databases(dir);
 
   // Every server that started, main first, so a failed start can stop the rest.
   const up: Server[] = [];
@@ -254,6 +268,12 @@ export default async function globalSetup() {
       run("bootstrap", PORTS.bootstrap, dir, dbs.bootstrap, {
         BOOTSTRAP_ADMIN_EMAIL: BOOTSTRAP_ADMIN.email,
         BOOTSTRAP_ADMIN_PASSWORD: BOOTSTRAP_ADMIN.password,
+      }),
+      // The seed made the custodians' keys: start-up puts the named ones into use.
+      run("escrow", PORTS.escrow, dir, dbs.escrow, {
+        RECOVERY_MODE: "escrow",
+        RECOVERY_THRESHOLD: "2",
+        RECOVERY_CUSTODIANS: (escrow.escrow?.named ?? []).join(","),
       }),
     ]);
     for (const r of settled) if (r.status === "rejected") throw r.reason;
@@ -287,6 +307,7 @@ export default async function globalSetup() {
   await new Promise<void>((r) => control.listen(PORTS.control, "127.0.0.1", r));
 
   process.env.E2E_SEED = join(dir, "seed.json");
+  process.env.E2E_ESCROW_SEED = join(dir, ESCROW_DIR, "seed.json");
   process.env.E2E_CONTROL = `http://127.0.0.1:${PORTS.control}`;
 
   return async () => {

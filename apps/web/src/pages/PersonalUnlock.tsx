@@ -1,6 +1,7 @@
 import {
   type FormEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -9,7 +10,7 @@ import {
 import { useBlocker } from "react-router";
 import { noWayBack, privacySentence } from "../copy";
 import type { Bytes } from "../crypto/keys";
-import { type EscrowView, getEscrow, useEscrow } from "../escrow";
+import { type EscrowView, getEscrow, holdsShares, useEscrow } from "../escrow";
 import {
   chosenPassphrase,
   type NewKek,
@@ -22,6 +23,7 @@ import {
   sendKey,
   setPassphrase,
 } from "../personal";
+import { AskCustodians, CustodiansFinish } from "./AskCustodians";
 import { asksToJoin, EscrowPrompt } from "./EscrowPrompt";
 import { Alerts } from "./Members";
 import { useMe } from "./Shell";
@@ -176,6 +178,10 @@ export function PersonalUnlock(props: {
   // The key the passphrase opened, kept while the escrow prompt asks.
   const opened = useRef<Bytes | null>(null);
   const [prompt, setPrompt] = useState<EscrowView | null>(null);
+  // The key the custodians' answers rebuilt, kept until the session is unlocked.
+  const rebuilt = useRef<Bytes | null>(null);
+  const [finishing, setFinishing] = useState<string | null>(null);
+  const [answersFailed, setAnswersFailed] = useState(false);
   // Whether this screen is gone, so a key that arrives later is zero-filled, not kept.
   const left = useRef(false);
   // Set when a step after the take failed: what failed, and whether the new passphrase is stored.
@@ -186,6 +192,12 @@ export function PersonalUnlock(props: {
   // A taken code's key with no new passphrase stored: leaving now spends the code for nothing.
   const [unsaved, setUnsaved] = useState(false);
   const blocker = useBlocker(unsaved);
+  const onRebuilt = useCallback((dek: Bytes, requestId: string) => {
+    rebuilt.current?.fill(0);
+    rebuilt.current = dek;
+    setAnswersFailed(false);
+    setFinishing(requestId);
+  }, []);
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -198,6 +210,7 @@ export function PersonalUnlock(props: {
       left.current = true;
       recovered.current?.fill(0);
       opened.current?.fill(0);
+      rebuilt.current?.fill(0);
     };
   }, []);
 
@@ -308,6 +321,28 @@ export function PersonalUnlock(props: {
     props.reload();
   }
 
+  if (finishing !== null && rebuilt.current !== null) {
+    const forget = () => {
+      rebuilt.current?.fill(0);
+      rebuilt.current = null;
+      setFinishing(null);
+    };
+    return (
+      <CustodiansFinish
+        dek={rebuilt.current}
+        requestId={finishing}
+        failed={() => {
+          forget();
+          setAnswersFailed(true);
+        }}
+        done={() => {
+          forget();
+          props.reload();
+        }}
+      />
+    );
+  }
+
   if (prompt !== null) {
     return (
       <EscrowPrompt
@@ -365,6 +400,7 @@ export function PersonalUnlock(props: {
             opened.current = null;
             throw e;
           });
+          // A release already made the person not current: escrow_release clears their list hash.
           if (asksToJoin(now)) setPrompt(now);
           else await sendOpened();
         }}
@@ -426,6 +462,13 @@ export function PersonalUnlock(props: {
               <NewPassphraseFields />
             </KeyForm>
           </>
+        )}
+        {holdsShares(view) && (
+          <AskCustodians
+            view={view}
+            failed={answersFailed}
+            rebuilt={onRebuilt}
+          />
         )}
       </section>
     </main>

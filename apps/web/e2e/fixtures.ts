@@ -23,8 +23,8 @@ let personalSeq = 0;
 export const test = base.extend<{
   seedInfo: SeedInfo;
   signInAs: (page: Page, who: Who) => Promise<void>;
-  /** A new member, signed in on `page`. Personal setup is one-way, so a test that sets it up needs its own user. */
-  personalUser: { id: string; email: string };
+  /** A new member, signed in on `page`, on the project's server. Personal setup is one-way, so a test that sets it up needs its own user. */
+  personalUser: { id: string; email: string; name: string };
   restartServer: () => Promise<void>;
   requests: RecordedRequest[];
   cspViolations: string[];
@@ -39,8 +39,11 @@ export const test = base.extend<{
     });
   },
 
-  seedInfo: async ({}, use) => {
-    await use(JSON.parse(readFileSync(env("E2E_SEED"), "utf8")) as SeedInfo);
+  // The escrow server has a database and seed of its own.
+  seedInfo: async ({}, use, testInfo) => {
+    const file =
+      testInfo.project.name === "escrow" ? "E2E_ESCROW_SEED" : "E2E_SEED";
+    await use(JSON.parse(readFileSync(env(file), "utf8")) as SeedInfo);
   },
 
   signInAs: async ({ seedInfo, baseURL }, use) => {
@@ -77,7 +80,7 @@ export const test = base.extend<{
     });
     expect(accepted.status(), "accept").toBe(200);
     const me = (await (await page.request.get("/api/me")).json()) as {
-      user: { id: string; email: string };
+      user: { id: string; email: string; name: string };
     };
     expect(me.user.email).toBe(email);
     await use(me.user);
