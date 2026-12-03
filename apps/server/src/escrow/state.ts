@@ -41,8 +41,18 @@ export type EscrowView = {
 
 type Current = CustodianView & { publicKey: Buffer };
 
-const FINGERPRINT_CHARS = 26;
+/** The length of a key's fingerprint, here and in the settings. */
+export const FINGERPRINT_CHARS = 26;
 const SEALED_SHARE = 93;
+
+export const keyFingerprint = (key: Buffer) =>
+  fingerprintOf(key, FINGERPRINT_CHARS);
+
+/** The one comparison of a stored key with the fingerprint the settings name. */
+export const keyMatches = (
+  key: Buffer | null | undefined,
+  fingerprint: string,
+) => key != null && keyFingerprint(key) === fingerprint;
 
 const rolesOf = (role: string | null | undefined) => role?.split(",") ?? [];
 
@@ -109,7 +119,7 @@ export async function currentCustodians(
     if (
       key?.pinned !== true ||
       key.publicKey === null ||
-      fingerprintOf(key.publicKey, FINGERPRINT_CHARS) !== fingerprint ||
+      !keyMatches(key.publicKey, fingerprint) ||
       user === undefined ||
       user.banned === true ||
       member === undefined ||

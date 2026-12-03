@@ -2,15 +2,13 @@ import {
   type AuditEvent,
   appendAudit,
   ConfigError,
-  fingerprintOf,
   listCustodians,
   sql,
   sweepEscrow,
   withSystem,
 } from "@aios/core";
 import type { ServerDeps } from "../deps.js";
-
-const FINGERPRINT_CHARS = 26;
+import { keyMatches } from "./state.js";
 
 /** Makes the custodian rows match the settings, and ends escrow under codes. Run at start-up, before the server listens. */
 export async function syncEscrow(deps: ServerDeps): Promise<void> {
@@ -31,16 +29,14 @@ export async function syncEscrow(deps: ServerDeps): Promise<void> {
       }
     }
     const rows = new Map((await listCustodians(trx)).map((c) => [c.userId, c]));
-    const has = (key: Buffer | null | undefined, fingerprint: string) =>
-      key != null && fingerprintOf(key, FINGERPRINT_CHARS) === fingerprint;
     const promote: string[] = [];
     const pinned: string[] = [];
     named.forEach(({ userId, fingerprint }, i) => {
       const row = rows.get(userId);
-      if (has(row?.pendingKey, fingerprint)) {
+      if (keyMatches(row?.pendingKey, fingerprint)) {
         promote.push(userId);
         pinned.push(userId);
-      } else if (has(row?.publicKey, fingerprint)) {
+      } else if (keyMatches(row?.publicKey, fingerprint)) {
         pinned.push(userId);
       } else {
         unmatched.push(i + 1);

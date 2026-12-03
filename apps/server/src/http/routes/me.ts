@@ -1,4 +1,4 @@
-import { withUser } from "@aios/core";
+import { hasEscrowNotice, withUser } from "@aios/core";
 import { Hono } from "hono";
 import type { ServerDeps } from "../../deps.js";
 import { currentCustodians, namedPeople } from "../../escrow/state.js";
@@ -25,8 +25,15 @@ export function meRoutes(deps: ServerDeps) {
       id,
     );
     const people = await namedPeople(deps);
-    const isCustodian = await withUser(deps.db, id, async (trx) =>
-      (await currentCustodians(deps, trx, people)).some((k) => k.userId === id),
+    const { isCustodian, escrowNotice } = await withUser(
+      deps.db,
+      id,
+      async (trx) => ({
+        isCustodian: (await currentCustodians(deps, trx, people)).some(
+          (k) => k.userId === id,
+        ),
+        escrowNotice: await hasEscrowNotice(trx, id),
+      }),
     );
     return c.json({
       user: { id, email, name },
@@ -36,6 +43,7 @@ export function meRoutes(deps: ServerDeps) {
       passkeysRemoved:
         (row as { passkeysRemoved?: boolean } | null)?.passkeysRemoved === true,
       isCustodian,
+      escrowNotice,
     });
   });
 }

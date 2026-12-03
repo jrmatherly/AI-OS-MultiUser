@@ -1,14 +1,25 @@
 import {
+  appendAudit,
   clearShares,
   confirmKey,
   EscrowNotAllowedError,
+  type EscrowRelease,
+  type EscrowRequest,
   enrolCustodian,
   escrowCounts,
-  fingerprintOf,
+  escrowMember,
   hasUserKey,
   listCustodians,
+  markSeen,
   myRequests,
   NotConfiguredError,
+  openRequest,
+  openRequestsFor,
+  releaseShare,
+  requestContext,
+  storeResealed,
+  type Tx,
+  usableShares,
   withUser,
 } from "@aios/core";
 import { Hono } from "hono";
@@ -18,31 +29,99 @@ import {
   currentCustodians,
   deploymentHash,
   escrowInput,
+  keyFingerprint,
   mayBeCustodian,
+  type NamedPeople,
   namedPeople,
   storeShares,
   viewIn,
 } from "../../escrow/state.js";
 import { HttpError, readBody } from "../errors.js";
 import { type AppEnv, requireFreshSession } from "../session.js";
-import { audited, requireSecure } from "./personal.js";
+import { audited, callerOf, requireSecure } from "./personal.js";
 
 const b64 = z.base64();
-const FINGERPRINT_CHARS = 26;
 const joinBody = escrowInput.extend({ dek: b64 });
+const requestBody = z.object({ id: z.uuid(), recipientKey: b64 });
+const SEALED_SHARE = 93;
 
 const invalid = (field: string) =>
   new HttpError(400, "INVALID_INPUT", `The input is not valid: ${field}`);
 
+// The body of an unknown route's, as every refusal of a release is.
+const notFound = () => new HttpError(404, "NOT_FOUND", "Not found");
+
+/** A request id from the path, or 404 before any SQL sees a malformed one. */
+const requestId = (raw: string) => {
+  if (!z.uuid().safeParse(raw).success) throw notFound();
+  return raw;
+};
+
+const WARNING =
+  "If this was not you, tell the custodians and an owner now. If you can still open your personal space with your passphrase, opening it cancels the request.";
+
+type Named = { id: string; name: string; email: string };
+
 /**
- * Joining and refusing escrow, a custodian's key, and the administrators'
- * counts. `/api/personal/*` and `/api/admin/*` already pass the secure-origin
- * check and the fresh-session gate in personal.ts and admin.ts, which refuse
- * an impersonated session; `/api/admin/*` also needs an owner or admin.
+ * Joining and refusing escrow, a custodian's key, a recovery, and the
+ * administrators' counts. `/api/personal/*` and `/api/admin/*` already pass the
+ * secure-origin check and the fresh-session gate in personal.ts and admin.ts,
+ * which refuse an impersonated session; `/api/admin/*` also needs an owner or
+ * admin.
  */
 export function escrowRoutes(deps: ServerDeps) {
   const fingerprint = (key: Buffer | null) =>
-    key === null ? null : fingerprintOf(key, FINGERPRINT_CHARS);
+    key === null ? null : keyFingerprint(key);
+
+  /** Call it outside a transaction: on PGlite the auth adapter waits for the connection one holds. */
+  const usersById = async (ids: string[]): Promise<Named[]> => {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    return (await deps.auth.$context).adapter.findMany<Named>({
+      model: "user",
+      where: [{ field: "id", value: unique, operator: "in" }],
+    });
+  };
+
+  /** By the settings' fingerprint as well: the database trusts its own `pinned`. */
+  const isCurrent = async (trx: Tx, userId: string, people: NamedPeople) =>
+    (await currentCustodians(deps, trx, people)).some(
+      (k) => k.userId === userId,
+    );
+
+  const requestView = (
+    q: EscrowRequest & { releases: EscrowRelease[] },
+    users: Named[],
+  ) => ({
+    id: q.id,
+    recipientKey: q.recipientKey.toString("base64"),
+    openedAt: q.openedAt,
+    expiresAt: q.expiresAt,
+    status: q.status,
+    closedAt: q.closedAt,
+    seenAt: q.seenAt,
+    releases: q.releases.map((r) => ({
+      custodianId: r.custodianId,
+      name: users.find((u) => u.id === r.custodianId)?.name ?? null,
+      releasedAt: r.releasedAt,
+      resealed: r.resealed?.toString("base64") ?? null,
+    })),
+  });
+
+  /** Tells the person a recovery is about. A failed send changes nothing else. */
+  const tell = async (
+    to: string | undefined,
+    subject: string,
+    what: string,
+  ) => {
+    if (deps.mail === undefined || to === undefined) return;
+    try {
+      await deps.mail.send({ to, subject, text: `${what}\n\n${WARNING}` });
+    } catch {
+      // The error can carry the address.
+      deps.log("escrow: the mail telling a person of a recovery failed");
+    }
+  };
 
   /** Not an owner or administrator by either role field. */
   const eligible = async (userId: string, orgRole: string) => {
@@ -73,40 +152,65 @@ export function escrowRoutes(deps: ServerDeps) {
           requests: await myRequests(trx, userId),
         }),
       );
-      // After the transaction: on PGlite the auth adapter waits for its connection.
-      const ids = [
-        ...new Set(
-          requests.flatMap((q) => q.releases.map((r) => r.custodianId)),
-        ),
-      ];
-      const names =
-        ids.length === 0
-          ? []
-          : await (await deps.auth.$context).adapter.findMany<{
-              id: string;
-              name: string;
-            }>({
-              model: "user",
-              where: [{ field: "id", value: ids, operator: "in" }],
-            });
+      const users = await usersById(
+        requests.flatMap((q) => q.releases.map((r) => r.custodianId)),
+      );
       return c.json({
         ...view,
-        requests: requests.map((q) => ({
-          id: q.id,
-          recipientKey: q.recipientKey.toString("base64"),
-          openedAt: q.openedAt,
-          expiresAt: q.expiresAt,
-          status: q.status,
-          closedAt: q.closedAt,
-          seenAt: q.seenAt,
-          releases: q.releases.map((r) => ({
-            custodianId: r.custodianId,
-            name: names.find((u) => u.id === r.custodianId)?.name ?? null,
-            releasedAt: r.releasedAt,
-            resealed: r.resealed?.toString("base64") ?? null,
-          })),
-        })),
+        requests: requests.map((q) => requestView(q, users)),
       });
+    })
+    .post("/api/personal/escrow/requests", async (c) => {
+      const input = await readBody(c, requestBody);
+      const recipientKey = Buffer.from(input.recipientKey, "base64");
+      if (recipientKey.length !== 32) throw invalid("recipientKey");
+      const actor = c.get("actor");
+      const opened = await audited(
+        deps,
+        actor,
+        "escrow.requested",
+        async (trx) => {
+          const member = await escrowMember(trx, actor.userId);
+          const usable = await usableShares(trx, actor.userId);
+          if (
+            member?.decision !== "accepted" ||
+            member.threshold === null ||
+            usable < member.threshold
+          ) {
+            throw new HttpError(
+              409,
+              "ESCROW_TOO_FEW",
+              "Too few custodians hold a share of your key to recover it",
+            );
+          }
+          return openRequest(trx, actor.userId, input.id, recipientKey);
+        },
+      );
+      await tell(
+        c.get("session")?.user.email,
+        "A recovery of your personal space was requested",
+        `A recovery of your personal space was requested at ${opened.openedAt.toUTCString()}.`,
+      );
+      return c.json({ id: opened.id, expiresAt: opened.expiresAt }, 201);
+    })
+    .get("/api/personal/escrow/requests/open", async (c) => {
+      const { userId } = c.get("actor");
+      const open = (
+        await withUser(deps.db, userId, (trx) => myRequests(trx, userId))
+      ).find((q) => q.status === "open");
+      if (open === undefined) throw notFound();
+      const users = await usersById(open.releases.map((r) => r.custodianId));
+      return c.json(requestView(open, users));
+    })
+    .post("/api/personal/escrow/seen", async (c) => {
+      const actor = c.get("actor");
+      if (!deps.unlock.has(callerOf(actor))) {
+        throw new HttpError(409, "LOCKED", "Open your personal space first");
+      }
+      await withUser(deps.db, actor.userId, (trx) =>
+        markSeen(trx, actor.userId),
+      );
+      return c.body(null, 204);
     })
     .post("/api/personal/escrow/join", async (c) => {
       const input = await readBody(c, joinBody);
@@ -193,6 +297,100 @@ export function escrowRoutes(deps: ServerDeps) {
           deps.log("escrow: the mail telling a person of a new key failed");
         }
       }
+      return c.body(null, 204);
+    })
+    .get("/api/custodian/requests", async (c) => {
+      const { userId } = c.get("actor");
+      const people = await namedPeople(deps);
+      const requests = await withUser(deps.db, userId, async (trx) => {
+        if (!(await isCurrent(trx, userId, people))) return [];
+        const out = [];
+        for (const q of await openRequestsFor(trx, userId)) {
+          out.push({ ...q, context: await requestContext(trx, q.id) });
+        }
+        return out;
+      });
+      const users = await usersById(requests.map((q) => q.userId));
+      return c.json(
+        requests.map((q) => {
+          const user = users.find((u) => u.id === q.userId);
+          return {
+            id: q.id,
+            userId: q.userId,
+            name: user?.name ?? null,
+            email: user?.email ?? null,
+            openedAt: q.openedAt,
+            expiresAt: q.expiresAt,
+            recipientKey: q.recipientKey.toString("base64"),
+            context: q.context,
+            released: q.released,
+          };
+        }),
+      );
+    })
+    .post("/api/custodian/requests/:id/release", async (c) => {
+      const id = requestId(c.req.param("id"));
+      const actor = c.get("actor");
+      const people = await namedPeople(deps);
+      let line: string | undefined;
+      const released = await withUser(deps.db, actor.userId, async (trx) => {
+        if (!(await isCurrent(trx, actor.userId, people))) {
+          throw new EscrowNotAllowedError();
+        }
+        const r = await releaseShare(
+          trx,
+          deps.config.personalKeyPepper,
+          id,
+          actor.userId,
+        );
+        if (r.first) {
+          await appendAudit(
+            trx,
+            {
+              type: "escrow.released",
+              actorId: actor.userId,
+              subjectId: r.subjectId,
+            },
+            (l) => {
+              line = l;
+            },
+          );
+        }
+        return r;
+      });
+      if (line !== undefined) deps.log(line);
+      const body = {
+        sealed: released.sealed.toString("base64"),
+        recipientKey: released.recipientKey.toString("base64"),
+        subjectId: released.subjectId,
+      };
+      released.sealed.fill(0);
+      if (released.first) {
+        const [subject] = await usersById([released.subjectId]);
+        await tell(
+          subject?.email,
+          "A custodian released a share of your personal space",
+          `${c.get("session")?.user.name} released a share of your personal space at ${new Date().toUTCString()}.`,
+        );
+      }
+      return c.json(body);
+    })
+    .put("/api/custodian/requests/:id/release", async (c) => {
+      const id = requestId(c.req.param("id"));
+      const input = await readBody(c, z.object({ resealed: b64 }));
+      const resealed = Buffer.from(input.resealed, "base64");
+      if (resealed.length !== SEALED_SHARE) {
+        throw new HttpError(
+          422,
+          "INVALID_INPUT",
+          "The input is not valid: resealed",
+        );
+      }
+      const { userId } = c.get("actor");
+      const stored = await withUser(deps.db, userId, (trx) =>
+        storeResealed(trx, id, userId, resealed),
+      );
+      if (!stored) throw notFound();
       return c.body(null, 204);
     })
     .get("/api/admin/escrow", async (c) => {

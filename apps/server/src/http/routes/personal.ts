@@ -4,6 +4,7 @@ import {
   appendAudit,
   type Caller,
   clearShares,
+  closeRequest,
   confirmKey,
   escrowMember,
   hasUserKey,
@@ -480,12 +481,27 @@ export function personalRoutes(deps: ServerDeps) {
       const dek = Buffer.from(raw, "base64");
       const actor = c.get("actor");
       let set = false;
+      let closed: string | undefined;
       try {
         if (dek.length !== 32) throw invalid("dek");
         // Set under the personal lock, before commit, so a rotation waiting on
         // the lock commits after it and then drops this key with the rest.
         await audited(deps, actor, "personal.unlocked", async (trx) => {
           await confirmKey(trx, actor.userId, dek);
+          const outcome = await closeRequest(trx, actor.userId);
+          if (outcome !== null) {
+            await appendAudit(
+              trx,
+              {
+                type: `escrow.${outcome}`,
+                actorId: actor.userId,
+                subjectId: actor.userId,
+              },
+              (l) => {
+                closed = l;
+              },
+            );
+          }
           deps.unlock.set(callerOf(actor), dek);
           set = true;
         });
@@ -495,6 +511,7 @@ export function personalRoutes(deps: ServerDeps) {
       } finally {
         dek.fill(0);
       }
+      if (closed !== undefined) deps.log(closed);
       return c.body(null, 204);
     })
     .post("/api/personal/lock", (c) => {

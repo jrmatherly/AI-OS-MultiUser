@@ -12,8 +12,9 @@ import {
 import { asOwner, sql } from "@aios/core/testing";
 import { expect, it } from "vitest";
 import { syncEscrow } from "../../escrow/startup.js";
-import type { EscrowView } from "../../escrow/state.js";
+import { type EscrowView, FINGERPRINT_CHARS } from "../../escrow/state.js";
 import {
+  findUser,
   forEachServerEngine,
   type Kit,
   newMember,
@@ -57,7 +58,7 @@ type Custodian = TestUser & { key: Buffer };
 type Person = TestUser & { dek: Buffer };
 
 const b64 = (b: Buffer) => b.toString("base64");
-const fp = (key: Buffer) => fingerprintOf(key, 26);
+const fp = (key: Buffer) => fingerprintOf(key, FINGERPRINT_CHARS);
 
 const codeOf = async (r: Response) =>
   ((await r.json()) as { error?: { code: string } }).error?.code;
@@ -124,9 +125,117 @@ forEachServerEngine(
         shares,
       });
 
+    /** Joins `p` and returns the shares sent. */
     const joined = async (kit: Kit, p: Person) => {
-      const r = await join(kit, p, await view(kit, p));
+      const v = await view(kit, p);
+      const shares = sharesFor(v);
+      const r = await join(kit, p, v, shares);
       expect(r.status).toBe(204);
+      return shares;
+    };
+
+    /** An administrator resets `user`'s password, and the test takes the account over with a new one. */
+    const takenOver = async (kit: Kit, user: TestUser): Promise<Signed> => {
+      const reset = await kit.request(
+        kit.users.admin,
+        "POST",
+        `/api/admin/users/${user.id}/reset-password`,
+      );
+      expect(reset.status).toBe(200);
+      const { temporaryPassword } = (await reset.json()) as {
+        temporaryPassword: string;
+      };
+      const signedIn = {
+        headers: await signIn(kit, user.email, temporaryPassword),
+      };
+      const changed = await kit.request(
+        signedIn,
+        "POST",
+        "/api/auth/change-password",
+        {
+          currentPassword: temporaryPassword,
+          newPassword: "taken-over-password-1",
+        },
+      );
+      expect(changed.status).toBe(200);
+      return {
+        headers: new Headers({
+          cookie: changed.headers
+            .getSetCookie()
+            .map((c) => c.split(";")[0])
+            .join("; "),
+        }),
+      };
+    };
+
+    const ask = (kit: Kit, user: Signed, recipientKey = randomBytes(32)) =>
+      kit.request(user, "POST", "/api/personal/escrow/requests", {
+        id: randomUUID(),
+        recipientKey: b64(recipientKey),
+      });
+
+    /** Opens a request for `user` and returns its id. */
+    const asked = async (
+      kit: Kit,
+      user: Signed,
+      recipientKey = randomBytes(32),
+    ) => {
+      const r = await ask(kit, user, recipientKey);
+      expect(r.status).toBe(201);
+      return ((await r.json()) as { id: string }).id;
+    };
+
+    const release = (kit: Kit, user: Signed, id: string) =>
+      kit.request(user, "POST", `/api/custodian/requests/${id}/release`);
+
+    const answer = (kit: Kit, user: Signed, id: string, resealed: Buffer) =>
+      kit.request(user, "PUT", `/api/custodian/requests/${id}/release`, {
+        resealed: b64(resealed),
+      });
+
+    type OpenRequest = {
+      id: string;
+      releases: {
+        custodianId: string;
+        name: string | null;
+        releasedAt: string;
+        resealed: string | null;
+      }[];
+    };
+    const openOf = (kit: Kit, user: Signed) =>
+      kit.request(user, "GET", "/api/personal/escrow/requests/open");
+
+    const releaseRows = async (kit: Kit, requestId: string) =>
+      (
+        await asOwner(
+          kit.deps.db,
+          sql<{ n: number }>`
+            select count(*)::int as n from app.escrow_releases
+            where request_id = ${requestId}`,
+        )
+      ).rows[0]?.n;
+
+    const unlock = (kit: Kit, user: Signed, dek: Buffer) =>
+      kit.request(user, "POST", "/api/personal/unlock", { dek: b64(dek) });
+
+    const notice = async (kit: Kit, user: Signed) =>
+      (
+        (await (await kit.request(user, "GET", "/api/me")).json()) as {
+          escrowNotice: boolean;
+        }
+      ).escrowNotice;
+
+    /** ann joined with cal, dee and eli. */
+    const recovery = async (kit: Kit) => {
+      const [cal, dee, eli] = [
+        await custodian(kit),
+        await custodian(kit),
+        await custodian(kit),
+      ];
+      await named(kit, cal, dee, eli);
+      const ann = await person(kit);
+      const shares = await joined(kit, ann);
+      return { cal, dee, eli, ann, shares };
     };
 
     const me = async (kit: Kit, user: Signed) =>
@@ -239,7 +348,7 @@ forEachServerEngine(
       expect(v.me).toMatchObject({ shares: 3, usable: 2 });
     });
 
-    it("a key changed in the database while pinned is not offered", async () => {
+    it("a key changed in the database while pinned is not offered and releases nothing", async () => {
       const kit = get();
       const [cal, dee, eli] = [
         await custodian(kit),
@@ -248,6 +357,9 @@ forEachServerEngine(
       ];
       await named(kit, cal, dee, eli);
       const ann = await person(kit);
+      const bob = await person(kit);
+      await joined(kit, bob);
+      const id = await asked(kit, bob);
       await asOwner(
         kit.deps.db,
         sql`update app.escrow_custodians set public_key = ${randomBytes(32)} where user_id = ${cal.id}`,
@@ -264,6 +376,9 @@ forEachServerEngine(
       expect((await view(kit, ann)).me.shares).toBe(0);
       expect((await me(kit, cal)).isCustodian).toBe(false);
       expect((await custodianKey(kit, cal)).current).toBe(false);
+      // The database still holds the row pinned: only the server's check refuses.
+      expect((await release(kit, cal, id)).status).toBe(404);
+      expect(await releaseRows(kit, id)).toBe(0);
     });
 
     it("the application role cannot pin anyone by calling the sweep", async () => {
@@ -296,36 +411,7 @@ forEachServerEngine(
       await joined(kit, ann);
       const before = await view(kit, ann);
 
-      const reset = await kit.request(
-        kit.users.admin,
-        "POST",
-        `/api/admin/users/${cal.id}/reset-password`,
-      );
-      expect(reset.status).toBe(200);
-      const { temporaryPassword } = (await reset.json()) as {
-        temporaryPassword: string;
-      };
-      const signedIn = {
-        headers: await signIn(kit, cal.email, temporaryPassword),
-      };
-      const changed = await kit.request(
-        signedIn,
-        "POST",
-        "/api/auth/change-password",
-        {
-          currentPassword: temporaryPassword,
-          newPassword: "taken-over-password-1",
-        },
-      );
-      expect(changed.status).toBe(200);
-      const taken = {
-        headers: new Headers({
-          cookie: changed.headers
-            .getSetCookie()
-            .map((c) => c.split(";")[0])
-            .join("; "),
-        }),
-      };
+      const taken = await takenOver(kit, cal);
       const other = randomBytes(32);
       expect((await postKey(kit, taken, other)).status).toBe(204);
       expect(await custodianKey(kit, taken)).toMatchObject({
@@ -607,6 +693,24 @@ forEachServerEngine(
       });
     });
 
+    it("a rotation by a person who has not decided takes no shares", async () => {
+      const kit = get();
+      const [cal, dee] = [await custodian(kit), await custodian(kit)];
+      await named(kit, cal, dee);
+      const ann = await person(kit);
+      const v = await view(kit, ann);
+      expect(v.me.decision).toBeNull();
+      const { r } = await rotate(kit, ann, {
+        listHash: v.listHash,
+        shares: sharesFor(v),
+      });
+      expect([r.status, await codeOf(r)]).toEqual([409, "ESCROW_NOT_JOINED"]);
+      expect((await view(kit, ann)).me).toMatchObject({
+        decision: null,
+        shares: 0,
+      });
+    });
+
     it("a rotation while escrow is not active for the person deletes their shares", async () => {
       const kit = get();
       const [cal, dee] = [await custodian(kit), await custodian(kit)];
@@ -828,6 +932,319 @@ forEachServerEngine(
       );
     });
 
+    type Listed = {
+      id: string;
+      userId: string;
+      name: string;
+      email: string;
+      openedAt: string;
+      expiresAt: string;
+      recipientKey: string;
+      context: { type: string; at: string }[];
+      released: boolean;
+    };
+    const listed = async (kit: Kit, user: Signed) => {
+      const r = await kit.request(user, "GET", "/api/custodian/requests");
+      expect(r.status).toBe(200);
+      return (await r.json()) as Listed[];
+    };
+
+    it("a request is listed to the custodians who hold a share, with the recipient's key", async () => {
+      const kit = get();
+      const { cal, dee, eli, ann } = await recovery(kit);
+      const fay = await newMember(kit, "member");
+      const key = randomBytes(32);
+      const r = await ask(kit, ann, key);
+      expect(r.status).toBe(201);
+      const { id, expiresAt } = (await r.json()) as {
+        id: string;
+        expiresAt: string;
+      };
+      expect(Number.isNaN(Date.parse(expiresAt))).toBe(false);
+      for (const c of [cal, dee, eli]) {
+        expect(await listed(kit, c)).toEqual([
+          expect.objectContaining({
+            id,
+            userId: ann.id,
+            name: (await findUser(kit, ann.email))?.name,
+            email: ann.email,
+            expiresAt,
+            recipientKey: b64(key),
+            released: false,
+          }),
+        ]);
+      }
+      expect(await listed(kit, fay)).toEqual([]);
+      expect(
+        (await storedAuditRows(kit, "escrow.requested")).filter(
+          (a) => a.subjectId === ann.id,
+        ),
+      ).toEqual([{ actorId: ann.id, subjectId: ann.id, data: {} }]);
+    });
+
+    it("a person with too few usable shares cannot ask", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      await named(kit, cal);
+      const r = await ask(kit, ann);
+      expect([r.status, await codeOf(r)]).toEqual([409, "ESCROW_TOO_FEW"]);
+      const never = await person(kit);
+      const n = await ask(kit, never);
+      expect([n.status, await codeOf(n)]).toEqual([409, "ESCROW_TOO_FEW"]);
+    });
+
+    it("a release returns the share sealed to that custodian and records it", async () => {
+      const kit = get();
+      const { cal, ann, shares } = await recovery(kit);
+      const key = randomBytes(32);
+      const id = await asked(kit, ann, key);
+      const r = await release(kit, cal, id);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({
+        sealed: shares.find((s) => s.custodianId === cal.id)?.sealed,
+        recipientKey: b64(key),
+        subjectId: ann.id,
+      });
+      expect(
+        (await storedAuditRows(kit, "escrow.released")).filter(
+          (a) => a.subjectId === ann.id,
+        ),
+      ).toEqual([{ actorId: cal.id, subjectId: ann.id, data: {} }]);
+      const open = await openOf(kit, ann);
+      expect(open.status).toBe(200);
+      const body = (await open.json()) as OpenRequest;
+      expect(body.id).toBe(id);
+      expect(body.releases).toEqual([
+        expect.objectContaining({
+          custodianId: cal.id,
+          name: (await findUser(kit, cal.email))?.name,
+          resealed: null,
+        }),
+      ]);
+      expect((await listed(kit, cal))[0]?.released).toBe(true);
+    });
+
+    it("a release fetched twice is audited once", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      const first = await release(kit, cal, id);
+      const second = await release(kit, cal, id);
+      expect([first.status, second.status]).toEqual([200, 200]);
+      expect(await second.json()).toEqual(await first.json());
+      expect(
+        (await storedAuditRows(kit, "escrow.released")).filter(
+          (a) => a.subjectId === ann.id,
+        ),
+      ).toHaveLength(1);
+    });
+
+    it("the answer is stored on the request and can be fetched again", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      expect((await release(kit, cal, id)).status).toBe(200);
+      const resealed = randomBytes(93);
+      expect((await answer(kit, cal, id, resealed)).status).toBe(204);
+      const fetch = async () =>
+        ((await (await openOf(kit, ann)).json()) as OpenRequest).releases[0]
+          ?.resealed;
+      expect(await fetch()).toBe(b64(resealed));
+      expect(await fetch()).toBe(b64(resealed));
+      const short = await answer(kit, cal, id, randomBytes(92));
+      expect(short.status).toBe(422);
+    });
+
+    it("a custodian cannot store an answer without releasing first", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      expect((await answer(kit, cal, id, randomBytes(93))).status).toBe(404);
+    });
+
+    it("the custodian sees an administrator's reset from 40 days ago on the request", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const taken = await takenOver(kit, ann);
+      await asOwner(
+        kit.deps.db,
+        sql`update app.audit_log set at = now() - interval '40 days'
+          where type = 'admin.password-reset' and subject_id = ${ann.id}`,
+      );
+      const id = await asked(kit, taken);
+      const [request] = await listed(kit, cal);
+      expect(request?.id).toBe(id);
+      const reset = request?.context.find(
+        (x) => x.type === "admin.password-reset",
+      );
+      const days = (Date.now() - Date.parse(reset?.at ?? "")) / 86_400_000;
+      expect(Math.round(days)).toBe(40);
+    });
+
+    it("opening with the passphrase cancels an open request", async () => {
+      const kit = get();
+      const { cal, dee, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      expect((await release(kit, cal, id)).status).toBe(200);
+      expect((await answer(kit, cal, id, randomBytes(93))).status).toBe(204);
+      await unlockAs(kit, ann, ann.dek);
+      expect(
+        (await storedAuditRows(kit, "escrow.cancelled")).filter(
+          (a) => a.subjectId === ann.id,
+        ),
+      ).toEqual([{ actorId: ann.id, subjectId: ann.id, data: {} }]);
+      expect((await release(kit, dee, id)).status).toBe(404);
+      expect((await release(kit, cal, id)).status).toBe(404);
+      expect((await openOf(kit, ann)).status).toBe(404);
+      const stored = await asOwner(
+        kit.deps.db,
+        sql<{ n: number }>`select count(*)::int as n from app.escrow_releases
+          where request_id = ${id} and resealed is not null`,
+      );
+      expect(stored.rows[0]?.n).toBe(0);
+    });
+
+    it("an unlock after two stored answers completes the request", async () => {
+      const kit = get();
+      const { cal, dee, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      for (const c of [cal, dee]) {
+        expect((await release(kit, c, id)).status).toBe(200);
+        expect((await answer(kit, c, id, randomBytes(93))).status).toBe(204);
+      }
+      await unlockAs(kit, ann, ann.dek);
+      expect(
+        (await storedAuditRows(kit, "escrow.completed")).filter(
+          (a) => a.subjectId === ann.id,
+        ),
+      ).toEqual([{ actorId: ann.id, subjectId: ann.id, data: {} }]);
+    });
+
+    it("two releases with no answer stored do not complete it", async () => {
+      const kit = get();
+      const { cal, dee, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      for (const c of [cal, dee]) {
+        expect((await release(kit, c, id)).status).toBe(200);
+      }
+      await unlockAs(kit, ann, ann.dek);
+      const closed = async (type: string) =>
+        (await storedAuditRows(kit, type)).filter((a) => a.subjectId === ann.id)
+          .length;
+      expect([
+        await closed("escrow.completed"),
+        await closed("escrow.cancelled"),
+      ]).toEqual([0, 1]);
+    });
+
+    it("a second request cancels the first, and a release under the first is refused", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const first = await asked(kit, ann);
+      const second = await asked(kit, ann);
+      expect((await release(kit, cal, first)).status).toBe(404);
+      expect(await releaseRows(kit, first)).toBe(0);
+      expect((await release(kit, cal, second)).status).toBe(200);
+    });
+
+    it("a fourth request in a day is refused", async () => {
+      const kit = get();
+      const { ann } = await recovery(kit);
+      for (let i = 0; i < 3; i++) await asked(kit, ann);
+      const r = await ask(kit, ann);
+      expect([r.status, await codeOf(r)]).toEqual([429, "TOO_MANY_REQUESTS"]);
+    });
+
+    it("no share is released once the person has left", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      const removed = await kit.request(
+        kit.users.admin,
+        "DELETE",
+        `/api/admin/members/${ann.id}`,
+      );
+      expect(removed.status).toBe(204);
+      expect((await release(kit, cal, id)).status).toBe(404);
+      expect(await releaseRows(kit, id)).toBe(0);
+    });
+
+    it("the person is mailed when asked about and when a share leaves", async () => {
+      const kit = get();
+      const { cal, ann, shares } = await recovery(kit);
+      const before = kit.mail.sent.length;
+      const key = randomBytes(32);
+      const id = await asked(kit, ann, key);
+      const r = await release(kit, cal, id);
+      expect(r.status).toBe(200);
+      const sent = kit.mail.sent.slice(before);
+      const warning =
+        "If this was not you, tell the custodians and an owner now. If you can still open your personal space with your passphrase, opening it cancels the request.";
+      const calName = (await findUser(kit, cal.email))?.name ?? "";
+      expect(sent.map((m) => [m.to, m.subject])).toEqual([
+        [ann.email, "A recovery of your personal space was requested"],
+        [ann.email, "A custodian released a share of your personal space"],
+      ]);
+      expect(sent.every((m) => m.text.includes(warning))).toBe(true);
+      expect(sent[1]?.text).toContain(calName);
+      const secrets = [
+        b64(key),
+        key.toString("hex"),
+        ...shares.map((s) => s.sealed),
+        ((await r.json()) as { sealed: string }).sealed,
+      ];
+      for (const m of sent) {
+        for (const s of secrets) expect(m.text).not.toContain(s);
+      }
+    });
+
+    it("a failed mail does not stop a release", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      kit.mail.failNext();
+      expect((await release(kit, cal, id)).status).toBe(200);
+      expect(kit.log.text()).not.toContain(ann.email);
+    });
+
+    it("a locked session cannot dismiss the notice", async () => {
+      const kit = get();
+      const { ann } = await recovery(kit);
+      await asked(kit, ann);
+      expect(await notice(kit, ann)).toBe(true);
+      const r = await kit.request(ann, "POST", "/api/personal/escrow/seen");
+      expect([r.status, await codeOf(r)]).toEqual([409, "LOCKED"]);
+      expect(await notice(kit, ann)).toBe(true);
+    });
+
+    it("after a release, an unlocked seen leaves the notice on", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      expect((await release(kit, cal, id)).status).toBe(200);
+      expect((await unlock(kit, ann, ann.dek)).status).toBe(204);
+      const r = await kit.request(ann, "POST", "/api/personal/escrow/seen");
+      expect(r.status).toBe(204);
+      expect(await notice(kit, ann)).toBe(true);
+    });
+
+    it("a custodian whose stored key no longer matches the settings releases nothing", async () => {
+      const kit = get();
+      const { cal, dee, eli, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      // The settings name another key for cal, and no sync has run: the row stays pinned.
+      kit.deps.config.recovery = {
+        ...ESCROW,
+        custodians: [cal, dee, eli].map((p) => ({
+          userId: p.id,
+          fingerprint: fp(p.id === cal.id ? randomBytes(32) : p.key),
+        })),
+      };
+      expect((await release(kit, cal, id)).status).toBe(404);
+      expect(await releaseRows(kit, id)).toBe(0);
+      expect((await release(kit, dee, id)).status).toBe(200);
+    });
+
     it("an impersonated session reaches none of these routes", async () => {
       const kit = get();
       const cal = await custodian(kit);
@@ -861,6 +1278,27 @@ forEachServerEngine(
           { publicKey: b64(randomBytes(32)) },
         ],
         [asAdmin, "GET", "/api/admin/escrow", undefined],
+        [
+          asCal,
+          "POST",
+          "/api/personal/escrow/requests",
+          { id: randomUUID(), recipientKey: b64(randomBytes(32)) },
+        ],
+        [asCal, "GET", "/api/personal/escrow/requests/open", undefined],
+        [asCal, "POST", "/api/personal/escrow/seen", undefined],
+        [asCal, "GET", "/api/custodian/requests", undefined],
+        [
+          asCal,
+          "POST",
+          `/api/custodian/requests/${randomUUID()}/release`,
+          undefined,
+        ],
+        [
+          asCal,
+          "PUT",
+          `/api/custodian/requests/${randomUUID()}/release`,
+          { resealed: b64(randomBytes(93)) },
+        ],
       ] as const) {
         const r = await kit.request(user, method, path, body);
         expect([path, r.status]).toEqual([path, 401]);
