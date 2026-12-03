@@ -1,8 +1,8 @@
 import { connect } from "node:net";
 import { expect, test } from "./fixtures";
 
-// A browser keeps spare connections open. One held the server's stop for a
-// minute and timed out whichever test restarted the server next.
+// A browser keeps spare connections open. One held the server's stop until
+// the browser let go, and timed out whichever test restarted the server.
 test("a restart is not held by a connection that sent no request", async ({
   restartServer,
   baseURL,
