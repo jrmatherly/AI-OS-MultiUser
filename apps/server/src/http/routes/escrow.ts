@@ -33,6 +33,7 @@ import {
   mayBeCustodian,
   type NamedPeople,
   namedPeople,
+  SEALED_SHARE,
   storeShares,
   viewIn,
 } from "../../escrow/state.js";
@@ -43,7 +44,6 @@ import { audited, callerOf, requireSecure } from "./personal.js";
 const b64 = z.base64();
 const joinBody = escrowInput.extend({ dek: b64 });
 const requestBody = z.object({ id: z.uuid(), recipientKey: b64 });
-const SEALED_SHARE = 93;
 
 const invalid = (field: string) =>
   new HttpError(400, "INVALID_INPUT", `The input is not valid: ${field}`);
@@ -197,7 +197,10 @@ export function escrowRoutes(deps: ServerDeps) {
       const { userId } = c.get("actor");
       const open = (
         await withUser(deps.db, userId, (trx) => myRequests(trx, userId))
-      ).find((q) => q.status === "open");
+      ).find(
+        // The wall clock, not deps.now: the database sets expiresAt and refuses a release after it.
+        (q) => q.status === "open" && q.expiresAt.getTime() > Date.now(),
+      );
       if (open === undefined) throw notFound();
       const users = await usersById(open.releases.map((r) => r.custodianId));
       return c.json(requestView(open, users));
@@ -366,7 +369,14 @@ export function escrowRoutes(deps: ServerDeps) {
       };
       released.sealed.fill(0);
       if (released.first) {
-        const [subject] = await usersById([released.subjectId]);
+        // The release is committed: a failed lookup only loses the mail.
+        const subject = await usersById([released.subjectId]).then(
+          ([u]) => u,
+          () => {
+            deps.log("escrow: the mail telling a person of a recovery failed");
+            return undefined;
+          },
+        );
         await tell(
           subject?.email,
           "A custodian released a share of your personal space",

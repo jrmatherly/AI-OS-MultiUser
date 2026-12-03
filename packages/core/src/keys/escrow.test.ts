@@ -530,6 +530,22 @@ forEachEngine(
       expect(await store()).toBe(true);
     });
 
+    it("an answer is not stored once the request has expired", async () => {
+      const w = await world();
+      await split(w);
+      const req = await open(w);
+      await release(w.cal, req);
+      await asOwner(
+        ctx.db,
+        sql`update app.escrow_requests set expires_at = now() - interval '1 second' where id = ${req}`,
+      );
+      expect(
+        await as(w.cal, (trx) =>
+          storeResealed(trx, req, w.cal, randomBytes(93)),
+        ),
+      ).toBe(false);
+    });
+
     it("closing completes with two stored answers and cancels with one, or with two releases and no answer", async () => {
       const w = await world();
       await split(w);

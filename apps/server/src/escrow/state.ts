@@ -43,7 +43,8 @@ type Current = CustodianView & { publicKey: Buffer };
 
 /** The length of a key's fingerprint, here and in the settings. */
 export const FINGERPRINT_CHARS = 26;
-const SEALED_SHARE = 93;
+/** A share sealed in the browser to one custodian's key. */
+export const SEALED_SHARE = 93;
 
 export const keyFingerprint = (key: Buffer) =>
   fingerprintOf(key, FINGERPRINT_CHARS);

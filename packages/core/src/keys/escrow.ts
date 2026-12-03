@@ -363,7 +363,7 @@ export async function releaseShare(
   };
 }
 
-/** False when the caller has no release row under an open request. */
+/** False when the caller has no release row under an open request that has not expired. */
 export async function storeResealed(
   trx: Tx,
   requestId: string,

@@ -1228,6 +1228,60 @@ forEachServerEngine(
       expect(await notice(kit, ann)).toBe(true);
     });
 
+    it("an unlocked seen dismisses the notice of a request nobody answered", async () => {
+      const kit = get();
+      const { ann } = await recovery(kit);
+      expect(await notice(kit, ann)).toBe(false);
+      await asked(kit, ann);
+      expect(await notice(kit, ann)).toBe(true);
+      expect((await unlock(kit, ann, ann.dek)).status).toBe(204);
+      const r = await kit.request(ann, "POST", "/api/personal/escrow/seen");
+      expect(r.status).toBe(204);
+      expect(await notice(kit, ann)).toBe(false);
+    });
+
+    it("an expired request is not served as open", async () => {
+      const kit = get();
+      const { ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      expect((await openOf(kit, ann)).status).toBe(200);
+      await asOwner(
+        kit.deps.db,
+        sql`update app.escrow_requests set expires_at = now() - interval '1 second' where id = ${id}`,
+      );
+      expect((await openOf(kit, ann)).status).toBe(404);
+    });
+
+    it("a release whose person cannot be looked up afterwards still answers, and logs no address", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      const adapter = (await kit.auth.$context).adapter;
+      const findMany = adapter.findMany;
+      // Fails only the lookup of ann's row, which the release makes after its commit.
+      adapter.findMany = ((args: { where?: { value: unknown }[] }) => {
+        const value = args.where?.[0]?.value;
+        if (Array.isArray(value) && value.length === 1 && value[0] === ann.id) {
+          return Promise.reject(new Error(`lookup failed for ${ann.email}`));
+        }
+        return findMany(args as Parameters<typeof findMany>[0]);
+      }) as typeof findMany;
+      const failed = () =>
+        kit.log.lines.filter(
+          (l) => l === "escrow: the mail telling a person of a recovery failed",
+        ).length;
+      const [mails, failures] = [kit.mail.sent.length, failed()];
+      try {
+        expect((await release(kit, cal, id)).status).toBe(200);
+      } finally {
+        adapter.findMany = findMany;
+      }
+      expect(await releaseRows(kit, id)).toBe(1);
+      expect(kit.mail.sent.length).toBe(mails);
+      expect(failed()).toBe(failures + 1);
+      expect(kit.log.text()).not.toContain(ann.email);
+    });
+
     it("a custodian whose stored key no longer matches the settings releases nothing", async () => {
       const kit = get();
       const { cal, dee, eli, ann } = await recovery(kit);

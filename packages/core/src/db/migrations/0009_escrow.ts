@@ -326,7 +326,7 @@ const functions: Fn[] = [
       update app.escrow_releases rl set resealed = p_resealed
         from app.escrow_requests q
         where rl.request_id = p_request and rl.custodian_id = caller
-          and q.id = rl.request_id and q.status = 'open';
+          and q.id = rl.request_id and q.status = 'open' and q.expires_at > now();
       return found;
     end`,
   },
