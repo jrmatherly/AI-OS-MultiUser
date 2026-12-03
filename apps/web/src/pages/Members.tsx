@@ -530,7 +530,7 @@ function Done({ go }: { go: (s: Screen) => void }) {
   );
 }
 
-/** A value shown once, with a button that copies it. */
+/** A value with a button that copies it. */
 export function Secret({
   label,
   value,

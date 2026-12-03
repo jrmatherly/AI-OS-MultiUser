@@ -25,6 +25,10 @@ export type Provider = {
   ssoUrl?: string;
   certificateExpires?: string[];
   ours?: { entityId: string; acsUrl: string; metadataUrl: string };
+  /** A stored SAML provider's own values. */
+  certificates?: string[];
+  emailAttribute?: string;
+  nameAttribute?: string;
 };
 
 /** `/api/admin/providers` and the password switch of `/api/sign-in-options`. */
@@ -268,22 +272,21 @@ export function Identity() {
               <textarea
                 name="certificate"
                 rows={6}
+                defaultValue={p?.certificates?.join("\n")}
                 spellCheck={false}
                 aria-describedby="certificate-rule"
                 required
               />
             </label>
             <p id="certificate-rule" className="hint">
-              {p === undefined
-                ? "The PEM text, from BEGIN CERTIFICATE to END CERTIFICATE."
-                : "Paste it again, or its replacement. Saved certificates are not shown."}
+              The PEM text, from BEGIN CERTIFICATE to END CERTIFICATE. List two
+              while you replace one.
             </p>
             <label>
               Email attribute
               <input
                 name="emailAttribute"
-                // Not shown once saved, so a change asks again rather than reset it.
-                defaultValue={p === undefined ? "email" : undefined}
+                defaultValue={p?.emailAttribute ?? "email"}
                 placeholder="email"
                 autoComplete="off"
                 spellCheck={false}
@@ -294,7 +297,7 @@ export function Identity() {
               Name attribute
               <input
                 name="nameAttribute"
-                defaultValue={p === undefined ? "displayName" : undefined}
+                defaultValue={p?.nameAttribute ?? "displayName"}
                 placeholder="displayName"
                 autoComplete="off"
                 spellCheck={false}
@@ -357,8 +360,9 @@ export function Identity() {
           {heading(`Remove ${p.label}?`)}
           <p>
             Everyone who signed in through this provider is signed out, their
-            connected apps are disconnected and their passkeys are removed. You
-            stay signed in here, and are signed out everywhere else.
+            connected apps are disconnected and their passkeys are removed. If
+            you signed in through it, you stay signed in here and are signed out
+            everywhere else.
           </p>
           {alerts}
           <p className="actions">
@@ -367,7 +371,13 @@ export function Identity() {
               disabled={busy}
               onClick={() =>
                 act(async () => {
-                  await send(providerPath(p), { method: "DELETE" });
+                  try {
+                    await send(providerPath(p), { method: "DELETE" });
+                  } catch (e) {
+                    // A removal that failed part way has closed the provider.
+                    await reload();
+                    throw e;
+                  }
                   return { kind: "list", notice: `Removed ${p.label}.` };
                 }, reload)
               }
@@ -448,6 +458,9 @@ function List({
             <li key={p.id}>
               <span className="name">{p.label}</span>
               <span className="meta">{providerLine(p, now)}</span>
+              {p.source === "stored" && p.ours !== undefined && (
+                <span className="meta">{oursLine(p.ours)}</span>
+              )}
               {actionsOf(p).length > 0 && (
                 <span className="actions">
                   {actionsOf(p).map((action) => (
@@ -496,6 +509,10 @@ export function providerLine(p: Provider, now: number): string {
     ),
   ].join(", ");
 }
+
+/** What the owner gives a stored provider, for when they need it again. */
+export const oursLine = (ours: NonNullable<Provider["ours"]>) =>
+  `Give the provider: our entity ID ${ours.entityId}, our ACS address ${ours.acsUrl}, our metadata address ${ours.metadataUrl}`;
 
 /** A deployment's provider has no controls; a stored one the server reads as invalid can only go. */
 export const actionsOf = (p: Provider): ("Change" | "Remove")[] =>

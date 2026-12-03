@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
-import { actionsOf, type Provider, providerLine, refusal } from "./Identity";
+import {
+  actionsOf,
+  oursLine,
+  type Provider,
+  providerLine,
+  refusal,
+} from "./Identity";
 
 const NOW = Date.parse("2026-12-02T12:00:00Z");
 
@@ -48,6 +54,20 @@ describe("providerLine", () => {
         NOW,
       ),
     ).toBe("example.com, not valid: it admits nobody. Remove it.");
+  });
+});
+
+describe("oursLine", () => {
+  it("names our three addresses", () => {
+    expect(
+      oursLine({
+        entityId: "https://aios.example.com/saml/s-1",
+        acsUrl: "https://aios.example.com/acs/s-1",
+        metadataUrl: "https://aios.example.com/metadata?providerId=s-1",
+      }),
+    ).toBe(
+      "Give the provider: our entity ID https://aios.example.com/saml/s-1, our ACS address https://aios.example.com/acs/s-1, our metadata address https://aios.example.com/metadata?providerId=s-1",
+    );
   });
 });
 

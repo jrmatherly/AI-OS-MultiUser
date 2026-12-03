@@ -33,6 +33,10 @@ export type ProviderView = {
   ssoUrl?: string;
   certificateExpires?: string[];
   ours?: { entityId: string; acsUrl: string; metadataUrl: string };
+  /** A stored SAML provider's own values, so a change can start from them. A signing certificate is public. */
+  certificates?: string[];
+  emailAttribute?: string;
+  nameAttribute?: string;
 };
 
 export class ProviderError extends Error {
@@ -141,6 +145,11 @@ function viewOf(
       acsUrl: samlAcsUrl(publicUrl, p.id),
       metadataUrl: `${publicUrl}/api/auth/sso/saml2/sp/metadata?providerId=${encodeURIComponent(p.id)}`,
     },
+    ...(source === "stored" && {
+      certificates: p.certificates,
+      emailAttribute: p.emailAttribute,
+      nameAttribute: p.nameAttribute,
+    }),
   };
 }
 
@@ -327,8 +336,8 @@ export async function removeProvider(
       body: { providerId: id },
     }),
   );
-  // A sign-in that passed its check before the close may have made its
-  // session after that person's sessions were deleted.
+  // A listed person who signed in again another way, by password or
+  // passkey, while the removal ran.
   for (const userId of people) await endSessions(ctx, userId, keep(userId));
   await deps.audit({
     type: "provider.removed",

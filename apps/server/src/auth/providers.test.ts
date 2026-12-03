@@ -202,6 +202,34 @@ forEachServerEngine(
         address: "http://localhost:8787/api/auth/scim/v2",
       });
       expect(body.passkeys).toBe(false);
+
+      // A stored provider's own values come back, read from its row, so a
+      // change can start from them; a deployment's do not.
+      await add(
+        kit,
+        entry("s-attrs", {
+          domains: ["attrs.example.com"],
+          emailAttribute: "mail",
+          nameAttribute: "cn",
+        }),
+      );
+      const views = (
+        (await (await kit.request(kit.users.owner, "GET", PATH)).json()) as {
+          providers: Record<string, unknown>[];
+        }
+      ).providers;
+      expect(views.find((p) => p.id === "s-attrs")).toMatchObject({
+        certificates: [saml.certificate],
+        emailAttribute: "mail",
+        nameAttribute: "cn",
+      });
+      expect(views.find((p) => p.id === "deployed")).not.toHaveProperty(
+        "certificates",
+      );
+      expect(
+        (await kit.request(kit.users.owner, "DELETE", `${PATH}/s-attrs`))
+          .status,
+      ).toBe(200);
     });
 
     it("a SHA-1 answer through a stored provider is refused", async () => {
