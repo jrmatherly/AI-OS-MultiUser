@@ -1,7 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
-import { addPasskey, cancelled } from "../passkey";
+import { addPasskey, cancelled, passkeysHere } from "../passkey";
 import { Alerts, useScreens } from "./Members";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
@@ -39,7 +39,8 @@ export function Passkeys() {
     void reload();
   }, [reload]);
 
-  if (missing) return <NotFound />;
+  // Off on this server, or a window that cannot run a ceremony, such as the desktop app's.
+  if (missing || !passkeysHere(true)) return <NotFound />;
   const heading = (text: string) => (
     <h1 tabIndex={-1} ref={focusOnMount}>
       {text}

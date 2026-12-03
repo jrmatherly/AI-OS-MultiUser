@@ -240,16 +240,21 @@ export async function adminRemovePasskeys(
   await targetOf(deps, caller, userId);
   // The Passkeys page is the person's own way.
   if (userId === caller.actor.userId) throw new MembershipError("FORBIDDEN");
+  const ctx = await contextOf(deps);
+  const held = await ctx.adapter.count({
+    model: "passkey",
+    where: [{ field: "userId", value: userId }],
+  });
+  if (held === 0) return { passkeys: 0 };
+  // Before the delete, so a failure between the two never leaves the person untold.
+  const user = await ctx.internalAdapter.updateUser(userId, {
+    passkeysRemoved: true,
+  });
   const passkeys = await removePasskeys(
     deps,
     userId,
     "admin",
     caller.actor.userId,
-  );
-  if (passkeys === 0) return { passkeys };
-  const user = await (await contextOf(deps)).internalAdapter.updateUser(
-    userId,
-    { passkeysRemoved: true },
   );
   if (deps.mail !== undefined && user !== null) {
     try {

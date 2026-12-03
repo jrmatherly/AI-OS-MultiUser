@@ -141,6 +141,56 @@ test("an administrator removes a member's passkeys and the member is told", asyn
   await expect(notice).toHaveCount(0);
 });
 
+// The desktop app's window has no PublicKeyCredential that works; a browser without the API stands in for it.
+test("a window that cannot use passkeys offers no passkey page, link or button", async ({
+  page,
+  personalUser,
+  browser,
+  baseURL,
+  seedInfo,
+}) => {
+  await authenticator(page);
+  await addPasskey(page, "Desktop key");
+  const context = await browser.newContext({
+    baseURL,
+    extraHTTPHeaders: { "x-real-ip": "10.251.0.2" },
+  });
+  const admin = await context.newPage();
+  const headers = { origin: baseURL ?? "" };
+  expect(
+    (
+      await admin.request.post("/api/auth/sign-in/email", {
+        data: seedInfo.users.admin,
+        headers,
+      })
+    ).status(),
+  ).toBe(200);
+  const removed = await admin.request.delete(
+    `/api/admin/users/${personalUser.id}/passkeys`,
+    { headers },
+  );
+  expect(await removed.json()).toEqual({ passkeys: 1 });
+  await context.close();
+
+  const desk = await page.context().newPage();
+  await desk.addInitScript(() => {
+    delete (window as { PublicKeyCredential?: unknown }).PublicKeyCredential;
+  });
+  await desk.goto("/");
+  const notice = desk.getByRole("complementary", { name: "Passkeys removed" });
+  await expect(notice).toHaveText(REMOVED_NOTICE);
+  await expect(desk.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(desk.getByRole("link", { name: /Passkeys/ })).toHaveCount(0);
+  await desk.goto("/passkeys");
+  await expect(desk.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(desk.getByRole("button", { name: "Add a passkey" })).toHaveCount(
+    0,
+  );
+  await desk.goto("/sign-in");
+  await expect(desk.getByLabel("Email")).toBeVisible();
+  await expect(passkeyButton(desk)).toHaveCount(0);
+});
+
 test("the passkeys page has no accessibility violations", async ({
   page,
   personalUser,

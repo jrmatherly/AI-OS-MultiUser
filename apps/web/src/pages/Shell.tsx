@@ -127,7 +127,12 @@ export function Shell() {
         <aside className="notice unseen" aria-label="Passkeys removed">
           <p>
             An administrator removed your passkeys. You can add one again on the{" "}
-            <Link to="/passkeys">Passkeys page</Link>.
+            {passkeys ? (
+              <Link to="/passkeys">Passkeys page</Link>
+            ) : (
+              "Passkeys page"
+            )}
+            .
           </p>
         </aside>
       )}
