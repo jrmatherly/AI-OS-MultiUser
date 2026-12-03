@@ -1,8 +1,14 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { post } from "../api/client";
-import { escrowParagraph } from "../copy";
-import { type EscrowView, holdsShares, join, useEscrow } from "../escrow";
+import { escrowParagraph, TOO_FEW } from "../copy";
+import {
+  covered,
+  type EscrowView,
+  holdsShares,
+  join,
+  useEscrow,
+} from "../escrow";
 import {
   changePassphrase,
   chosenPassphrase,
@@ -88,6 +94,12 @@ function RecoverySection(props: {
   const activity = useId();
   const { view } = props;
   const [joined, setJoined] = useState(false);
+  // Once the activity below is on screen. This page shows only while the space
+  // is unlocked, which the server checks too. A failure leaves the notice up,
+  // to be cleared on the next visit.
+  useEffect(() => {
+    post("/api/personal/escrow/seen", {}).catch(() => {});
+  }, []);
   return (
     <section aria-labelledby="recovery">
       <h2 id="recovery">Recovery</h2>
@@ -111,9 +123,11 @@ function RecoverySection(props: {
             </ul>
           )}
           <p>
-            {holdsShares(view)
-              ? "The custodians hold shares of your key."
-              : "The custodians hold no share of your key."}
+            {!holdsShares(view)
+              ? "The custodians hold no share of your key."
+              : covered(view)
+                ? "The custodians hold shares of your key."
+                : TOO_FEW}
           </p>
           {view.active && view.me.decision !== "accepted" && (
             <KeyForm
@@ -186,11 +200,6 @@ export function PersonalSettings() {
   const transfer = useId();
   const [changed, setChanged] = useState(false);
   const escrow = useEscrow();
-  // This page shows only while the space is unlocked, which the server checks too.
-  // A failure leaves the notice up, to be cleared on the next visit.
-  useEffect(() => {
-    post("/api/personal/escrow/seen", {}).catch(() => {});
-  }, []);
 
   return (
     <main className="wide">

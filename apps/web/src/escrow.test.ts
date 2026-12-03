@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  count,
+  custodianNames,
+  escrowParagraph,
   loseBothSentence,
   noWayBack,
   PRIVACY_SENTENCE,
@@ -149,6 +152,57 @@ describe("the three sentences", () => {
       { decision: "accepted", shares: 4, usable: 4, threshold: 3 },
     );
     expect(privacySentence(v)).toContain(" Three custodians acting together ");
+  });
+});
+
+describe("the custodians named", () => {
+  const people = [
+    {
+      userId: "c-a",
+      name: "Ann",
+      email: "ann@example.com",
+      keyFingerprint: "A",
+    },
+    { userId: "me", name: "Me", email: "me@example.com", keyFingerprint: "M" },
+    { userId: "c-b", name: "Bo", email: "bo@example.com", keyFingerprint: "B" },
+  ];
+  const keysOf = (ids: string[]) =>
+    ids.map((userId) => ({ userId, publicKey: "" }));
+
+  test("a reader who is a custodian is named in the paragraph only through the others", () => {
+    const v = view({ custodians: people, keys: keysOf(["c-a", "c-b"]) });
+    const paragraph = escrowParagraph(v);
+    expect(paragraph).toContain(
+      "can let you back in: Ann (ann@example.com) and Bo (bo@example.com).",
+    );
+    expect(paragraph).not.toContain("Me (me@example.com)");
+  });
+
+  test("escrowParagraph is the brief's text with N and the names", () => {
+    const v = view({ custodians: people, keys: keysOf(["c-a", "me", "c-b"]) });
+    expect(escrowParagraph(v)).toBe(
+      "This organization has turned on recovery through custodians. If you lose your passphrase and your recovery codes, any two of these people, acting together, can let you back in: Ann (ann@example.com), Me (me@example.com) and Bo (bo@example.com). They can do this without your passphrase. Every recovery made through this app is recorded and shown to you. Two custodians who also obtained this server's data and its secrets could recover your notes without the app, and that would leave no record. Custodians cannot use this app to recover the notes of someone who has left the organization.",
+    );
+  });
+
+  test("custodianNames joins one, two and three names with commas and and", () => {
+    const names = (ids: string[]) =>
+      custodianNames(view({ custodians: people, keys: keysOf(ids) }));
+    expect(names(["c-a"])).toBe("Ann (ann@example.com)");
+    expect(names(["c-a", "c-b"])).toBe(
+      "Ann (ann@example.com) and Bo (bo@example.com)",
+    );
+    expect(names(["c-a", "me", "c-b"])).toBe(
+      "Ann (ann@example.com), Me (me@example.com) and Bo (bo@example.com)",
+    );
+  });
+
+  test("count is a word up to ten and a numeral above", () => {
+    expect(count(2)).toBe("two");
+    expect(count(3, true)).toBe("Three");
+    expect(count(10)).toBe("ten");
+    expect(count(11)).toBe("11");
+    expect(count(11, true)).toBe("11");
   });
 });
 

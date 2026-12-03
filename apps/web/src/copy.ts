@@ -1,4 +1,4 @@
-import { covered, type EscrowView, holdsShares } from "./escrow";
+import { covered, type EscrowView, holdsShares, shareHolders } from "./escrow";
 
 /** Today's privacy sentence: for a person who holds no custodians' shares. */
 export const PRIVACY_SENTENCE =
@@ -42,15 +42,15 @@ export function count(n: number, capital = false): string {
 export const custodiansNeeded = (view: EscrowView) =>
   (holdsShares(view) ? view.me.threshold : null) ?? view.threshold;
 
-/** The current custodians, "Name (address)", joined with commas and "and". */
+/** The custodians the person's shares go to, "Name (address)", joined with commas and "and". */
 export function custodianNames(view: EscrowView): string {
-  const names = view.custodians.map((c) => `${c.name} (${c.email})`);
+  const names = shareHolders(view).map((c) => `${c.name} (${c.email})`);
   return names.length < 2
     ? names.join("")
     : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-const TOO_FEW =
+export const TOO_FEW =
   "Too few of your custodians remain. Until you open your notes and make new shares, only your passphrase and your recovery codes open them.";
 
 /** Today's text for a person who holds no shares, the custodians' for one who is covered, TOO_FEW otherwise. */

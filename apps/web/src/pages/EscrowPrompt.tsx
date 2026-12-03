@@ -2,7 +2,13 @@ import { useState } from "react";
 import { ApiError } from "../api/client";
 import { escrowParagraph } from "../copy";
 import type { Bytes } from "../crypto/keys";
-import { type EscrowView, getEscrow, join, refuse } from "../escrow";
+import {
+  type EscrowView,
+  getEscrow,
+  join,
+  refuse,
+  shareHolders,
+} from "../escrow";
 import { personalError } from "../personal";
 import { focusOnMount } from "./PersonalUnlock";
 import { useMe } from "./Shell";
@@ -68,7 +74,7 @@ export function EscrowPrompt(props: {
       {accepted ? (
         <>
           <ul className="people" aria-label="Custodians">
-            {view.custodians.map((c) => (
+            {shareHolders(view).map((c) => (
               <li key={c.userId}>
                 <span className="name">{c.name}</span>
                 <span className="meta">{c.email}</span>

@@ -74,6 +74,10 @@ export function useEscrow() {
   return { view, error, reload };
 }
 
+/** The custodians the person's shares go to: those in `keys`, which leaves the person out. */
+export const shareHolders = (view: EscrowView) =>
+  view.custodians.filter((c) => view.keys.some((k) => k.userId === c.userId));
+
 export const holdsShares = (view: EscrowView) => view.me.shares > 0;
 
 /** Enough of the person's shares are with custodians who are current. */

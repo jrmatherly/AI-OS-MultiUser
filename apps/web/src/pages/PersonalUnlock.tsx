@@ -320,22 +320,37 @@ export function PersonalUnlock(props: {
 
   const codesLeft = props.status.recoveryCodesLeft;
   const view = escrow.view;
+  const title = (
+    <h1 key="unlock" tabIndex={-1} ref={focusOnMount}>
+      Unlock your personal space
+    </h1>
+  );
+  // No form before the view: its sentences and the prompt depend on it.
+  if (view === null) {
+    return (
+      <main className="narrow">
+        {title}
+        {guard}
+        <Alerts errors={[escrow.error]} />
+        {escrow.error !== null && (
+          <p>
+            <button type="button" onClick={() => void escrow.reload()}>
+              Try again
+            </button>
+          </p>
+        )}
+      </main>
+    );
+  }
   return (
     <main className="narrow">
-      <h1 key="unlock" tabIndex={-1} ref={focusOnMount}>
-        Unlock your personal space
-      </h1>
+      {title}
       {guard}
-      <Alerts errors={[escrow.error]} />
-      {view !== null && <p>{privacySentence(view)}</p>}
+      <p>{privacySentence(view)}</p>
       <KeyForm
         submit="Unlock"
         wait="Opening your personal space. This takes a moment."
-        wrong={
-          codesLeft === 0 && view !== null
-            ? (noWayBack(view) ?? undefined)
-            : undefined
-        }
+        wrong={codesLeft === 0 ? (noWayBack(view) ?? undefined) : undefined}
         onSubmit={async (form) => {
           const dek = await openWithPassphrase(String(form.get("passphrase")));
           if (left.current) {

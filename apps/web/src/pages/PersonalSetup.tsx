@@ -162,7 +162,8 @@ export function PersonalSetup(props: { onDone(): void }) {
               } catch (e) {
                 if (!(e instanceof ApiError && CHANGED.has(e.code))) throw e;
                 await reload();
-                setChanged(true);
+                // Not active: the reloaded view shows the not-active paragraph and no list.
+                setChanged(e.code !== "ESCROW_NOT_ACTIVE");
                 return;
               }
               // The space is set up by now, so a failed call must not hide the codes.
