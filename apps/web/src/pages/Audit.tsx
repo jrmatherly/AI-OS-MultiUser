@@ -32,6 +32,9 @@ const LABELS: Record<string, string> = {
   "desktop.approved": "Signed in the desktop app",
   "directory.added": "Added by the directory",
   "directory.linked": "Linked to the directory",
+  "directory.removed": "Removed by the directory",
+  "directory.refused": "The directory was refused",
+  "directory.released": "Released an address",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */
@@ -49,6 +52,8 @@ const FIELDS: [string, string][] = [
   ["count", "files"],
   ["client", "app"],
   ["by", "by"],
+  ["connections", "apps"],
+  ["reason", "why"],
 ];
 
 /** Names by id, built once per load of the directory rather than per line. */

@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { Actor } from "@aios/core";
-import { endConnections } from "../connector/grants.js";
+import type { DBTransactionAdapter } from "better-auth";
+import { deleteGrants, endConnections } from "../connector/grants.js";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
+import { DIRECTORY_BAN, SCIM_CONNECTION, scimHandler } from "./scim.js";
 
 export class MembershipError extends Error {
   constructor(readonly code: "FORBIDDEN" | "NOT_FOUND" | "LAST_OWNER") {
@@ -29,17 +31,39 @@ const memberOf = async (deps: ServerDeps, userId: string) =>
     where: [{ field: "userId", value: userId }],
   });
 
+const cancelInvitations = (
+  adapter: Pick<DBTransactionAdapter, "updateMany">,
+  userId: string,
+) =>
+  adapter.updateMany({
+    model: "invitation",
+    where: [
+      { field: "inviterId", value: userId },
+      { field: "status", value: "pending" },
+    ],
+    update: { status: "canceled" },
+  });
+
+/** The caller's roles, once they hold owner or admin. */
+async function administratorRoles(
+  deps: ServerDeps,
+  caller: Caller,
+): Promise<string[]> {
+  // The row, not the actor, so a demoted caller is refused at once.
+  const callerRoles = rolesOf(await memberOf(deps, caller.actor.userId));
+  if (!callerRoles.includes("owner") && !callerRoles.includes("admin")) {
+    throw new MembershipError("FORBIDDEN");
+  }
+  return callerRoles;
+}
+
 /** The target's member row, once the caller may act on it. */
 async function targetOf(
   deps: ServerDeps,
   caller: Caller,
   userId: string,
 ): Promise<Member> {
-  // The row, not the actor, so a demoted caller is refused at once.
-  const callerRoles = rolesOf(await memberOf(deps, caller.actor.userId));
-  if (!callerRoles.includes("owner") && !callerRoles.includes("admin")) {
-    throw new MembershipError("FORBIDDEN");
-  }
+  const callerRoles = await administratorRoles(deps, caller);
   const target = await memberOf(deps, userId);
   if (target === null) throw new MembershipError("NOT_FOUND");
   if (!callerRoles.includes("owner")) {
@@ -93,6 +117,8 @@ export async function removeMember(
   deps.keyBus.dropUser(userId);
   // A refresh token outlives the sessions.
   await endConnections(deps, userId, "removal", caller.actor.userId);
+  // Accepting an invitation reads nothing about whoever sent it.
+  await cancelInvitations(ctx.adapter, userId);
   // It takes a member id, and deletes the team memberships with the member row.
   await deps.auth.api.removeMember({
     body: {
@@ -106,6 +132,90 @@ export async function removeMember(
     actorId: caller.actor.userId,
     subjectId: userId,
     data: { role: target.role },
+  });
+}
+
+/**
+ * Ends a person's access with the given adapter only, so it commits or rolls back with the caller's transaction:
+ * the ban, the grants, the team rows, the invitations they sent, every account row and the member row. Sessions and keys are the caller's.
+ */
+export async function endAccess(
+  adapter: DBTransactionAdapter,
+  userId: string,
+  banReason: string,
+): Promise<{ role: string | null; connections: number }> {
+  const theirs = [{ field: "userId", value: userId }];
+  await adapter.update({
+    model: "user",
+    where: [{ field: "id", value: userId }],
+    update: { banned: true, banReason, banExpires: null },
+  });
+  const connections = await deleteGrants(adapter, theirs);
+  await adapter.deleteMany({ model: "teamMember", where: theirs });
+  await cancelInvitations(adapter, userId);
+  // The password and every provider's link: they come back only through the
+  // paired provider.
+  await adapter.deleteMany({ model: "account", where: theirs });
+  const member = await adapter.findOne<Member>({
+    model: "member",
+    where: theirs,
+  });
+  await adapter.deleteMany({ model: "member", where: theirs });
+  return { role: member?.role ?? null, connections };
+}
+
+/** Frees the address of a person the directory deactivated, so the directory can send a new person with it. */
+export async function releaseAddress(
+  deps: ServerDeps,
+  caller: Caller,
+  userId: string,
+): Promise<void> {
+  await administratorRoles(deps, caller);
+  const { adapter } = await contextOf(deps);
+  const user = await adapter.findOne<{
+    banned?: boolean | null;
+    banReason?: string | null;
+  }>({ model: "user", where: [{ field: "id", value: userId }] });
+  if (
+    user?.banned !== true ||
+    user.banReason !== DIRECTORY_BAN ||
+    (await memberOf(deps, userId)) !== null
+  ) {
+    throw new MembershipError("NOT_FOUND");
+  }
+  const record = await adapter.findOne<{ id: string }>({
+    model: "scimUser",
+    where: [
+      { field: "userId", value: userId },
+      { field: "connectionId", value: SCIM_CONNECTION },
+    ],
+  });
+  // Through the plugin, which removes its own rows and frees the userName it
+  // refuses to give twice.
+  if (record !== null) {
+    const token = deps.config.scim?.tokens[0];
+    if (token === undefined) throw new Error("scim: a record with SCIM off");
+    const r = await scimHandler(deps)(
+      new Request(
+        `${deps.config.publicUrl}/api/auth/scim/v2/Users/${encodeURIComponent(record.id)}`,
+        { method: "DELETE", headers: { authorization: `Bearer ${token}` } },
+      ),
+    );
+    if (r.status !== 204)
+      throw new Error(`scim: the delete answered ${r.status}`);
+  }
+  await adapter.update({
+    model: "user",
+    where: [{ field: "id", value: userId }],
+    update: {
+      email: `released-${userId}@released.invalid`,
+      emailVerified: false,
+    },
+  });
+  await deps.audit({
+    type: "directory.released",
+    actorId: caller.actor.userId,
+    subjectId: userId,
   });
 }
 

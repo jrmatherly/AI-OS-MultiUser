@@ -720,6 +720,22 @@ On PGlite and PostgreSQL (`aios-test-pg`), with `@better-auth/scim` 1.7.29. The 
 | With the "Managed by the directory" marker removed from the Members list, `directory.spec.ts`'s `a pushed person is marked as managed by the directory` fails (received `gina@saml.example.com, Member`), against the local Keycloak on PGlite | a local break, not committed | Ran it locally, not in CI |
 | With SCIM paired with `kc-saml`, the five SAML browser tests pass once `dora` and `erin` are pushed in a `beforeAll`; `hugo`, never pushed, ends at `/sign-in` with the `DIRECTORY_NOT_PROVISIONED` sentence; a pushed `gina` shows "Managed by the directory" on Members | `apps/web/e2e/saml.spec.ts` and `directory.spec.ts`, against Keycloak 26.8.2 (CI's pinned image) with the realm recreated from the committed file, on PGlite and PostgreSQL. CI run id: pending | Ran it locally |
 
+### Identity plan, Task 5 (2026-12-02)
+
+On PGlite and PostgreSQL (`aios-test-pg`), through this repository's `createAuth` and `createApp`, with `@better-auth/scim` 1.7.29.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Spike 1 passed. A deactivation's ban, grant deletes, team, invitation, account and member writes, made with the plugin's `database` inside `identity.reconcileUser`, commit with the plugin's own session delete. With `keyBus.dropUser` made to throw at the end of the callback, the PATCH answers 500 and nothing is written on either engine: not banned, still in the team, cookie, refresh token and password still work, `scimUser.active` still true | `deprovision.test.ts`: `one request ends everything`, `a deactivation that fails changes nothing` | Ran it |
+| Spike 2 passed. `releaseAddress` sends `DELETE /Users/<id>` through `scimHandler` with the first token: it answers 204, the plugin deletes its `scimUser` row, the person stays banned, and the directory can push the same `userName` again | `deprovision.test.ts`: `releasing an address deletes the directory's record of it` | Ran it |
+| A refresh token is refused with `invalid_grant` after a deactivation even with `deleteGrants` removed, because the token endpoint checks the person's standing first. The removal is caught by the audit row's `connections` and by the parity test's live refresh tokens | Step 3 of the task | Ran it |
+| After a deactivation and a reactivation, the old session cookie still answers 200 at `/api/me` for up to the cookie cache's 60 seconds: the member row exists again, so the gate never reads the session from the database. The session row itself is gone (`getSession` with `disableCookieCache` is null). The test asserts that instead of `/api/me` | `deprovision.test.ts`: `reactivation brings the person back with the default role, no teams and no credentials`, first as the brief wrote it (failed) | Ran it |
+| An editor's `POST /api/admin/users/<id>/release-address` answers 404, as `requireAdmin` answers anyone but an owner or administrator | `deprovision.test.ts`: `a reused address with another directory id is refused until it is released` | Ran it |
+| With the organization row lock removed, two owners deactivated at once both answer 200 on PostgreSQL (3 runs of 3). With it, one answers 200 and one 400 (5 runs of 5) | `deprovision.test.ts`: `two owners deactivated at once leave one owner` | Ran it |
+| A person pushed with no `displayName` is named after their `userName`, which is usually their address, and a release leaves the name as it is | `directory.spec.ts`: `an administrator releases a deactivated person's address`, first written to look for the address in the whole row (failed) | Ran it locally, not in CI |
+| With "Release the address" hidden, `directory.spec.ts`'s `an administrator releases a deactivated person's address` fails waiting for the button, against the local Keycloak on PGlite | a local break, not committed | Ran it locally, not in CI |
+| The whole browser suite passes against Keycloak 26.8.2 (CI's pinned image), on PGlite and with `E2E_ENGINE=postgres`: 114 tests each. CI run id: pending | `pnpm --filter @aios/web e2e` with `E2E_OIDC_ISSUER=http://127.0.0.1:8180/realms/aios` | Ran it locally |
+
 ## Database
 
 | Finding | Status |

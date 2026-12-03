@@ -22,7 +22,13 @@ const names = namesOf({
     },
   ],
   removed: [
-    { id: "u-gone", name: "gone", email: "g@example.com", directory: false },
+    {
+      id: "u-gone",
+      name: "gone",
+      email: "g@example.com",
+      directory: false,
+      byDirectory: false,
+    },
   ],
   teams: [{ id: "t-1", name: "t1" }],
 });

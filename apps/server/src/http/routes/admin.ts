@@ -9,8 +9,12 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { createInvite } from "../../auth/invites.js";
-import { adminResetPassword, removeMember } from "../../auth/membership.js";
-import { SCIM_CONNECTION } from "../../auth/scim.js";
+import {
+  adminResetPassword,
+  releaseAddress,
+  removeMember,
+} from "../../auth/membership.js";
+import { DIRECTORY_BAN, SCIM_CONNECTION } from "../../auth/scim.js";
 import type { ServerDeps } from "../../deps.js";
 import { HttpError, readBody } from "../errors.js";
 import {
@@ -104,8 +108,10 @@ export function adminRoutes(deps: ServerDeps) {
           { field: "id", value: rows.map((m) => m.userId), operator: "in" },
         ],
       });
-      // Only removeMember bans: the ban endpoints are closed.
-      const banned = await adapter.findMany<User>({
+      // Only removeMember and the directory ban: the ban endpoints are closed.
+      const banned = await adapter.findMany<
+        User & { banReason?: string | null }
+      >({
         model: "user",
         where: [{ field: "banned", value: true }],
       });
@@ -141,7 +147,12 @@ export function adminRoutes(deps: ServerDeps) {
               },
             ];
           }),
-          removed: banned.filter((u) => !memberIds.has(u.id)).map(person),
+          removed: banned
+            .filter((u) => !memberIds.has(u.id))
+            .map((u) => ({
+              ...person(u),
+              byDirectory: u.banReason === DIRECTORY_BAN,
+            })),
         },
         200,
         NO_STORE,
@@ -180,6 +191,11 @@ export function adminRoutes(deps: ServerDeps) {
       // After the commit, as the audit sink logs.
       if (line !== undefined) deps.log(line);
       deps.unlock.dropUser(userId);
+      return c.body(null, 204);
+    })
+    .post("/api/admin/users/:userId/release-address", async (c) => {
+      const caller = { actor: c.get("actor"), headers: c.req.raw.headers };
+      await releaseAddress(deps, caller, c.req.param("userId"));
       return c.body(null, 204);
     })
     .post("/api/admin/users/:userId/reset-password", async (c) => {

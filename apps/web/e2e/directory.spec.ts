@@ -1,5 +1,10 @@
 import { expect, test } from "./fixtures";
-import { keycloakLogin, me, pushToDirectory } from "./flows";
+import {
+  deactivateInDirectory,
+  keycloakLogin,
+  me,
+  pushToDirectory,
+} from "./flows";
 
 // SCIM is paired with kc-saml in global-setup.ts. Nobody pushes hugo of
 // keycloak/aios-realm.json.
@@ -32,6 +37,31 @@ test.describe("people the directory sends (needs E2E_OIDC_ISSUER)", () => {
     await expect(row(seedInfo.users.admin.email)).not.toContainText(
       "Managed by the directory",
     );
+  });
+
+  test("an administrator releases a deactivated person's address", async ({
+    page,
+    request,
+    signInAs,
+  }) => {
+    const email = "gina@saml.example.com";
+    await pushToDirectory(request, email);
+    await deactivateInDirectory(request, email);
+    await signInAs(page, "admin");
+    await page.goto("/members");
+    // A pushed person with no displayName is named after their userName, so
+    // the row is found by name and the address read from its details.
+    const row = page
+      .getByRole("list", { name: "Removed members" })
+      .getByRole("listitem")
+      .filter({ hasText: email });
+    const address = row.locator(".meta");
+    await expect(address).toContainText(email);
+    await row.getByRole("button", { name: "Release the address" }).click();
+    await page.getByRole("button", { name: "Release the address" }).click();
+    await expect(page.getByRole("status")).toHaveText(`Released ${email}.`);
+    await expect(address).toContainText("@released.invalid");
+    await expect(address).not.toContainText(email);
   });
 
   test("a person the directory has not sent sees why", async ({ page }) => {

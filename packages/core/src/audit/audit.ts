@@ -27,6 +27,9 @@ const AUDIT_TYPES = [
   "desktop.approved",
   "directory.added",
   "directory.linked",
+  "directory.removed",
+  "directory.refused",
+  "directory.released",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

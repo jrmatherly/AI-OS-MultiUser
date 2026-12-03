@@ -69,16 +69,18 @@ export async function me(page: Page) {
   };
 }
 
+const scimHeaders = {
+  authorization: `Bearer ${SCIM_TOKEN}`,
+  "content-type": "application/scim+json",
+};
+
 /** Sends a person of keycloak/aios-realm.json, or anyone, to the main server as the directory does. */
 export async function pushToDirectory(
   request: APIRequestContext,
   email: string,
 ): Promise<void> {
   const r = await request.post("/api/auth/scim/v2/Users", {
-    headers: {
-      authorization: `Bearer ${SCIM_TOKEN}`,
-      "content-type": "application/scim+json",
-    },
+    headers: scimHeaders,
     data: {
       schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
       userName: email,
@@ -89,4 +91,27 @@ export async function pushToDirectory(
   });
   // 409 when a restarted worker pushes the same person again.
   expect([201, 409], `push ${email}`).toContain(r.status());
+}
+
+/** Deactivates a pushed person as Entra does. */
+export async function deactivateInDirectory(
+  request: APIRequestContext,
+  email: string,
+): Promise<void> {
+  const found = await request.get(
+    `/api/auth/scim/v2/Users?${new URLSearchParams({ filter: `userName eq "${email}"` })}`,
+    { headers: scimHeaders },
+  );
+  expect(found.status(), `find ${email}`).toBe(200);
+  const { Resources } = (await found.json()) as { Resources: { id: string }[] };
+  const id = Resources[0]?.id;
+  expect(id, `find ${email}`).toBeDefined();
+  const r = await request.patch(`/api/auth/scim/v2/Users/${id}`, {
+    headers: scimHeaders,
+    data: {
+      schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+      Operations: [{ op: "Replace", path: "active", value: "False" }],
+    },
+  });
+  expect(r.status(), `deactivate ${email}`).toBe(200);
 }

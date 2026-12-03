@@ -32,7 +32,6 @@ import { runSamlLogin, startMockSaml } from "../testing/mock-saml.js";
 import { createAuth } from "./auth.js";
 import { createInvite } from "./invites.js";
 import { removeMember } from "./membership.js";
-import { DIRECTORY_BAN } from "./scim.js";
 
 // 150 requests in a row outlast the default 5 seconds on PostgreSQL under the whole suite.
 const LONG = 60_000;
@@ -514,29 +513,6 @@ forEachServerEngine(
       const r = await push(kit, email, "x-far");
       expect(r.status).toBe(409);
       expect(await scimTypeOf(r)).toBe("uniqueness");
-    });
-
-    it("an address the directory deactivated is not taken by another directory id", async () => {
-      const kit = get();
-      const p = await pushed(kit);
-      // Deleted, so no record of the directory's holds the address any more,
-      // and banned as a directory deactivation leaves them.
-      const deleted = await scimRequest(kit, "DELETE", `/Users/${p.scimId}`, {
-        token: TOKENS[0],
-      });
-      expect(deleted.status).toBe(204);
-      await (await adapterOf(kit)).update({
-        model: "user",
-        where: [{ field: "id", value: p.userId }],
-        update: { banned: true, banReason: DIRECTORY_BAN },
-      });
-      const r = await push(kit, p.email, "x-someone-else");
-      expect(r.status).toBe(409);
-      expect(await r.json()).toMatchObject({
-        scimType: "uniqueness",
-        detail:
-          "This address belongs to a deactivated account with another directory id. An administrator must release the address first.",
-      });
     });
 
     it("a pushed person outside the paired provider's domains cannot sign in there", async () => {

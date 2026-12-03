@@ -87,6 +87,7 @@ forEachServerEngine("the administrators' member list", (get) => {
       name: m.email.replace(/^fresh-(\d+)@.*/, "fresh $1"),
       email: m.email,
       directory: false,
+      byDirectory: false,
     });
   });
 

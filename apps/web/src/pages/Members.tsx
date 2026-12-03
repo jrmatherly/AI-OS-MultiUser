@@ -19,10 +19,12 @@ export type Person = {
 };
 type Member = Person & { role: string; teamIds: string[] };
 export type Team = { id: string; name: string };
+/** `byDirectory`: the directory deactivated them, so their address can be released. */
+type Removed = Person & { byDirectory: boolean };
 /** `/api/admin/members` and Better Auth's team list. */
 export type Directory = {
   members: Member[];
-  removed: Person[];
+  removed: Removed[];
   teams: Team[];
 };
 
@@ -125,7 +127,7 @@ type Invited = { link: string; mailed: boolean; mailError?: string };
 type Screen =
   | { kind: "list"; notice?: string }
   | { kind: "invited"; email: string; invited: Invited }
-  | { kind: "remove" | "reset" | "purge"; who: Person }
+  | { kind: "remove" | "reset" | "purge" | "release"; who: Person }
   | { kind: "password"; who: Person; password: string };
 
 const userPath = (who: Person) => encodeURIComponent(who.id);
@@ -253,6 +255,38 @@ export function Members() {
               }
             >
               Reset password
+            </button>
+            {cancel}
+          </p>
+        </>
+      );
+      break;
+    }
+    case "release": {
+      const { who } = screen;
+      page = (
+        <>
+          {heading(`Release ${who.email}?`)}
+          <p>
+            The directory can then send a new person with this address. This
+            account keeps its notes until you delete them.
+          </p>
+          {alerts}
+          <p className="actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  await post(
+                    `/api/admin/users/${userPath(who)}/release-address`,
+                    {},
+                  );
+                  return { kind: "list", notice: `Released ${who.email}.` };
+                }, reload)
+              }
+            >
+              Release the address
             </button>
             {cancel}
           </p>
@@ -388,6 +422,15 @@ export function Members() {
                           {p.directory && ", Managed by the directory"}
                         </span>
                         <span className="actions">
+                          {p.byDirectory && (
+                            <button
+                              type="button"
+                              className="secondary"
+                              onClick={() => go({ kind: "release", who: p })}
+                            >
+                              Release the address
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="secondary"

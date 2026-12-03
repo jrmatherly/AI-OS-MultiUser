@@ -5,11 +5,12 @@ import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
+import { endAccess } from "./membership.js";
 import type { SsoDeps } from "./sso-rules.js";
 
 export const SCIM_CONNECTION = "directory"; // never change it: every provisioned row is scoped by it
 
-/** The ban reason of a person the directory deactivated. Task 5 sets it. */
+/** The ban reason of a person the directory deactivated. */
 export const DIRECTORY_BAN = "Deactivated by the identity provider";
 
 // Groups are read so a directory testing its connection gets an empty list, never written.
@@ -136,13 +137,65 @@ export function buildScim(
             update: { profileSourceId: null },
           });
         }
-        if (!state.active) return;
         const user = await database.findOne<{
           banned?: boolean | null;
           banReason?: string | null;
         }>({ model: "user", where: [{ field: "id", value: state.userId }] });
-        // An administrator's removal stands.
-        if (user?.banned === true && user.banReason !== DIRECTORY_BAN) return;
+        if (!state.active) {
+          if (user?.banned === true) return;
+          const [org] = await database.findMany<{ id: string; name: string }>({
+            model: "organization",
+            limit: 1,
+          });
+          if (org === undefined) throw new Error("scim: no organization");
+          // A row lock: on PostgreSQL a second deactivation waits for this one
+          // to commit and counts the owners after it.
+          await database.update({
+            model: "organization",
+            where: [{ field: "id", value: org.id }],
+            update: { name: org.name },
+          });
+          const owners = (
+            await database.findMany<{ userId: string; role: string }>({
+              model: "member",
+              where: [{ field: "role", value: "owner", operator: "contains" }],
+            })
+          ).filter((m) => m.role.split(",").includes("owner"));
+          if (
+            owners.length <= 1 &&
+            owners.some((m) => m.userId === state.userId)
+          ) {
+            store.refused.add(state.userId);
+            throw scimRefusal(
+              "BAD_REQUEST",
+              "mutability",
+              "The only owner cannot be deactivated. Make a second owner first.",
+            );
+          }
+          const { role, connections } = await endAccess(
+            database,
+            state.userId,
+            DIRECTORY_BAN,
+          );
+          store.users.add(state.userId);
+          store.events.push({
+            type: "directory.removed",
+            subjectId: state.userId,
+            data: { role, connections, by: "directory" },
+          });
+          // Last: a throw here rolls everything back.
+          deps.keyBus.dropUser(state.userId);
+          return;
+        }
+        if (user?.banned === true) {
+          // An administrator's removal stands.
+          if (user.banReason !== DIRECTORY_BAN) return;
+          await database.update({
+            model: "user",
+            where: [{ field: "id", value: state.userId }],
+            update: { banned: false, banReason: null },
+          });
+        }
         const member = await database.findOne<{ role: string }>({
           model: "member",
           where: [{ field: "userId", value: state.userId }],
@@ -190,7 +243,7 @@ export function buildScim(
   });
 }
 
-/** Runs Better Auth inside a store, then drops the keys of `users` and, when the answer is ok, writes `events`. Task 5 adds what it does with `refused`. */
+/** Runs Better Auth inside a store, then drops the keys of `users`, audits each of `refused` and, when the answer is ok, writes `events`. */
 export function scimHandler(
   deps: Pick<ServerDeps, "auth" | "audit" | "keyBus" | "config" | "log">,
 ): (request: Request) => Promise<Response> {
@@ -211,6 +264,16 @@ export function scimHandler(
     // Nothing of the request: its header is the token.
     if (response.status === 401) {
       deps.log("scim: a request was refused for its token");
+    }
+    for (const id of store.refused) {
+      await deps.audit({
+        type: "directory.refused",
+        subjectId: id,
+        data: { reason: "last-owner", by: "directory" },
+      });
+      deps.log(
+        "scim: the directory tried to deactivate the only owner and was refused",
+      );
     }
     if (response.ok) {
       for (const event of store.events) await deps.audit(event);
