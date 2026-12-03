@@ -290,6 +290,7 @@ export function personalRoutes(deps: ServerDeps) {
     userId: string,
     escrow: EscrowInput | undefined,
     people: NamedPeople,
+    log: (line: string) => void,
   ) => {
     const accepted = (await escrowMember(trx, userId))?.decision === "accepted";
     if (escrow !== undefined) {
@@ -300,7 +301,7 @@ export function personalRoutes(deps: ServerDeps) {
           "You have not joined escrow",
         );
       }
-      await storeShares(deps, trx, userId, escrow, people);
+      await storeShares(deps, trx, userId, escrow, people, log);
       return;
     }
     if (accepted && (await escrowActive(trx, userId, people))) {
@@ -361,6 +362,8 @@ export function personalRoutes(deps: ServerDeps) {
             actor.userId,
             input.escrow,
             people,
+            // A key set up a moment ago has no request to close.
+            () => {},
           );
           await appendAudit(
             trx,
@@ -394,6 +397,7 @@ export function personalRoutes(deps: ServerDeps) {
       const input = await readBody(c, rotateBody);
       const actor = c.get("actor");
       const people = await namedPeople(deps);
+      let closed: string | undefined;
       await decoding(async (d) => {
         const key = {
           dek: d.bytes("dek", input.dek),
@@ -408,9 +412,12 @@ export function personalRoutes(deps: ServerDeps) {
         if (!(await opensVerifier(key.newDek, key))) throw invalid("verifier");
         await audited(deps, actor, "personal.rotated", async (trx) => {
           await rotateUserKey(trx, pepper, actor.userId, key);
-          await rotateShares(trx, actor.userId, input.escrow, people);
+          await rotateShares(trx, actor.userId, input.escrow, people, (l) => {
+            closed = l;
+          });
         });
       });
+      if (closed !== undefined) deps.log(closed);
       // After the commit: every session holds the old key, which now opens nothing.
       deps.unlock.dropUser(actor.userId);
       return c.body(null, 204);

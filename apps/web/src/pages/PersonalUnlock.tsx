@@ -333,8 +333,12 @@ export function PersonalUnlock(props: {
   async function sendOpened() {
     const dek = opened.current as Bytes;
     await sendKey(dek);
+    // This unlock may have completed an answered request: the key is replaced now, not at the next unlock.
+    const after = await getEscrow().catch(() => null);
+    if (after?.me.rotationDue) return replaceDue(after);
     dek.fill(0);
     opened.current = null;
+    typed.current = null;
     props.reload();
   }
 
@@ -352,6 +356,12 @@ export function PersonalUnlock(props: {
         opened.current = null;
       },
     );
+
+  // New shares go only to custodians the person is shown first.
+  const replaceDue = async (view: EscrowView) => {
+    if (carriesShares(view)) setReplacing({ kind: "confirm", view });
+    else await replace(view);
+  };
 
   if (replacing !== null) {
     return (
@@ -450,14 +460,8 @@ export function PersonalUnlock(props: {
             opened.current = null;
             throw e;
           });
-          if (now.me.rotationDue) {
-            typed.current = passphrase;
-            // New shares go only to custodians the person is shown first.
-            if (carriesShares(now))
-              setReplacing({ kind: "confirm", view: now });
-            else await replace(now);
-            return;
-          }
+          typed.current = passphrase;
+          if (now.me.rotationDue) return replaceDue(now);
           // A release already made the person not current: escrow_release clears their list hash.
           if (asksToJoin(now)) setPrompt(now);
           else await sendOpened();

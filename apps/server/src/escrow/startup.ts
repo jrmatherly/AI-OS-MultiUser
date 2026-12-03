@@ -20,7 +20,8 @@ export async function syncEscrow(deps: ServerDeps): Promise<void> {
   );
   // Under escrow the sweep deletes the shares of every key in use the settings
   // do not name, so a mistyped id would delete the real custodian's. Under
-  // codes no share exists, and a kept list may name an account deleted since.
+  // codes the sweep deletes every share anyway, and a kept list may name an
+  // account deleted since.
   if (mode === "escrow" && unknown[0] !== undefined) {
     throw new ConfigError(
       `RECOVERY_CUSTODIANS entry ${unknown[0]} names no user. Correct its user id, or take the entry out if that person's account was deleted.`,

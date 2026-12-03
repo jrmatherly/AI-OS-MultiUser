@@ -4,6 +4,10 @@ import { covered, type EscrowView, holdsShares, shareHolders } from "./escrow";
 export const PRIVACY_SENTENCE =
   "Your personal notes are encrypted. Administrators cannot read them through this app, and neither can anyone holding the database or a backup. Someone who controls the server itself could.";
 
+/** When this browser has no X25519, which every escrow step needs. */
+export const UNSUPPORTED =
+  "This browser cannot do this. Use a current version of Chrome, Edge, Firefox or Safari.";
+
 /** On the consent page when approval sends the person back to an app on their own computer, and on the desktop approval page. */
 export const LOCAL_APP_WARNING =
   "This app runs on your computer. Any program on this computer could show you this page. Approve only if you started this connection yourself, just now.";

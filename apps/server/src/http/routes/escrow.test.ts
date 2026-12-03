@@ -4,6 +4,7 @@ import {
   fingerprintOf,
   openRequest,
   releaseShare,
+  requestContext,
   type SamlProvider,
   sweepEscrow,
   withSystem,
@@ -1236,6 +1237,32 @@ forEachServerEngine(
       expect(await due()).toBe(false);
     });
 
+    it("joining again while an answered request is open completes it on the record", async () => {
+      const kit = get();
+      const { cal, dee, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      for (const c of [cal, dee]) {
+        expect((await release(kit, c, id)).status).toBe(200);
+        expect((await answer(kit, c, id, randomBytes(93))).status).toBe(204);
+      }
+      await joined(kit, ann);
+      expect(
+        (await storedAuditRows(kit, "escrow.completed")).filter(
+          (a) => a.subjectId === ann.id,
+        ),
+      ).toEqual([
+        { actorId: ann.id, subjectId: ann.id, data: { requestId: id } },
+      ]);
+      const status = await asOwner(
+        kit.deps.db,
+        sql<{
+          status: string;
+        }>`select status from app.escrow_requests where id = ${id}`,
+      );
+      expect(status.rows).toEqual([{ status: "completed" }]);
+      expect((await view(kit, ann)).me.rotationDue).toBe(true);
+    });
+
     it("two releases with no answer stored do not complete it", async () => {
       const kit = get();
       const { cal, dee, ann } = await recovery(kit);
@@ -1412,7 +1439,100 @@ forEachServerEngine(
       };
       expect((await release(kit, cal, id)).status).toBe(404);
       expect(await releaseRows(kit, id)).toBe(0);
+      expect(await listed(kit, cal)).toEqual([]);
+      expect((await listed(kit, dee)).map((q) => q.id)).toEqual([id]);
       expect((await release(kit, dee, id)).status).toBe(200);
+    });
+
+    it("a custodian no longer current cannot store an answer", async () => {
+      const kit = get();
+      const { cal, dee, eli, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      expect((await release(kit, cal, id)).status).toBe(200);
+      const settings = kit.deps.config.recovery;
+      // The settings name another key for cal, and no sync has run: the row stays pinned.
+      kit.deps.config.recovery = {
+        ...ESCROW,
+        custodians: [cal, dee, eli].map((p) => ({
+          userId: p.id,
+          fingerprint: fp(p.id === cal.id ? randomBytes(32) : p.key),
+        })),
+      };
+      expect((await answer(kit, cal, id, randomBytes(93))).status).toBe(404);
+      const stored = async () =>
+        ((await (await openOf(kit, ann)).json()) as OpenRequest).releases[0]
+          ?.resealed;
+      expect(await stored()).toBeNull();
+      kit.deps.config.recovery = settings;
+      expect((await answer(kit, cal, id, randomBytes(93))).status).toBe(204);
+      expect(await stored()).not.toBeNull();
+    });
+
+    it("an expired request is not listed to custodians and shows no context", async () => {
+      const kit = get();
+      const { cal, ann } = await recovery(kit);
+      const id = await asked(kit, ann);
+      const context = () =>
+        withUser(kit.deps.db, cal.id, (trx) => requestContext(trx, id));
+      expect((await listed(kit, cal)).map((q) => q.id)).toEqual([id]);
+      expect(await context()).not.toEqual([]);
+      await asOwner(
+        kit.deps.db,
+        sql`update app.escrow_requests set expires_at = now() - interval '1 second' where id = ${id}`,
+      );
+      expect(await listed(kit, cal)).toEqual([]);
+      expect(await context()).toEqual([]);
+    });
+
+    it("custodian routes refuse an insecure origin", async () => {
+      const kit = get();
+      const cal = await custodian(kit);
+      const publicUrl = kit.deps.config.publicUrl;
+      const as = (
+        proto: string,
+        method: string,
+        path: string,
+        body?: unknown,
+      ) =>
+        kit.app.request(`${publicUrl}${path}`, {
+          method,
+          headers: {
+            cookie: cal.headers.get("cookie") ?? "",
+            origin: publicUrl,
+            "content-type": "application/json",
+            "x-forwarded-proto": proto,
+          },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
+        });
+      const id = randomUUID();
+      const routes = [
+        ["GET", "/api/custodian/key", undefined],
+        ["POST", "/api/custodian/key", { publicKey: b64(randomBytes(32)) }],
+        ["GET", "/api/custodian/requests", undefined],
+        ["POST", `/api/custodian/requests/${id}/release`, undefined],
+        [
+          "PUT",
+          `/api/custodian/requests/${id}/release`,
+          { resealed: b64(randomBytes(93)) },
+        ],
+      ] as const;
+      // Not a local address, so only HTTPS is secure.
+      kit.deps.config.publicUrl = "https://notes.example.com";
+      try {
+        for (const [method, path, body] of routes) {
+          const r = await as("http", method, path, body);
+          expect([path, r.status, await codeOf(r)]).toEqual([
+            path,
+            400,
+            "INSECURE_ORIGIN",
+          ]);
+        }
+        expect(
+          (await as("https", "GET", "/api/custodian/requests")).status,
+        ).toBe(200);
+      } finally {
+        kit.deps.config.publicUrl = publicUrl;
+      }
     });
 
     it("an impersonated session reaches none of these routes", async () => {

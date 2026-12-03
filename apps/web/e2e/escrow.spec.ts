@@ -922,6 +922,51 @@ test.describe("@escrow", () => {
     expect(r.status()).toBe(401);
   });
 
+  test("a passphrase unlock that completes an answered request replaces the key in the same visit", async ({
+    page,
+    personalUser: ann,
+    seedInfo,
+  }) => {
+    const escrow = escrowOf(seedInfo);
+    await page.clock.install();
+    await joinAndWrite(page);
+    await page.goto("/personal");
+    const asked = await ask(page);
+    for (const who of ["alice", "bob"] as const) {
+      await release(
+        custodians[who],
+        ann,
+        asked.fingerprint,
+        escrow.custodians[who].code,
+      );
+    }
+    // Ann remembers her passphrase before this page polls for the answers.
+    await unlock(page);
+    await expect(
+      h1(
+        page,
+        "The custodians have changed, or a custodian has seen one share of your key",
+      ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(h1(page, "Replace your key")).toBeVisible();
+    await expect(page.getByText(DUE)).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(h1(page, "Save your new recovery codes")).toBeVisible();
+    const codes = page
+      .getByRole("list", { name: "Recovery codes" })
+      .getByRole("listitem");
+    await page
+      .getByLabel("Type one of the codes")
+      .fill((await codes.first().textContent()) as string);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await locked(page);
+    const view = (await (
+      await page.request.get("/api/personal/escrow")
+    ).json()) as { me: { rotationDue: boolean } };
+    expect(view.me.rotationDue).toBe(false);
+  });
+
   test("after a recovery the new shares go to the custodians the person was shown", async ({
     page,
     personalUser: ann,

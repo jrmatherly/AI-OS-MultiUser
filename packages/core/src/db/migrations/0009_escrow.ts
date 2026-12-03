@@ -74,6 +74,7 @@ const functions: Fn[] = [
     body: `declare
       caller text := app.current_user_id();
       n int := coalesce(cardinality(p_custodians), 0);
+      closed uuid;
     begin
       if caller is null
         or not exists (select 1 from app.user_keys k where k.user_id = caller) then
@@ -88,6 +89,16 @@ const functions: Fn[] = [
         or exists (select 1 from unnest(p_sealed) t(b) where t.b is null) then
         ${refuse("AIO03", "Not allowed")}
       end if;
+      -- Answers after a new split would mix two splits, so the open request closes here as
+      -- escrow_close_request would: answers already enough still make the rotation due.
+      update app.escrow_requests q set closed_at = now(),
+          status = case when (select count(*) from app.escrow_releases rl
+              where rl.request_id = q.id and rl.resealed is not null)
+            >= (select em.threshold from app.escrow_members em where em.user_id = caller)
+            then 'completed' else 'cancelled' end
+        where q.user_id = caller and q.status = 'open'
+        returning q.id into closed;
+      update app.escrow_releases rl set resealed = null where rl.request_id = closed;
       delete from app.escrow_shares s where s.user_id = caller;
       insert into app.escrow_shares (user_id, custodian_id, sealed)
         select caller, t.cid, t.b from unnest(p_custodians, p_sealed) t(cid, b);
@@ -327,7 +338,8 @@ const functions: Fn[] = [
       update app.escrow_releases rl set resealed = p_resealed
         from app.escrow_requests q
         where rl.request_id = p_request and rl.custodian_id = caller
-          and q.id = rl.request_id and q.status = 'open' and q.expires_at > now();
+          and q.id = rl.request_id and q.status = 'open' and q.expires_at > now()
+          and ${current("caller")};
       return found;
     end`,
   },

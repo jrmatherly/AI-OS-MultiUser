@@ -567,6 +567,48 @@ forEachEngine(
       ).toBe(false);
     });
 
+    it("a custodian no longer current cannot store an answer", async () => {
+      const w = await world();
+      await split(w);
+      const req = await open(w);
+      await release(w.cal, req);
+      const store = () =>
+        as(w.cal, (trx) => storeResealed(trx, req, w.cal, randomBytes(93)));
+      await setRole(w.cal, "member,admin");
+      expect(await store()).toBe(false);
+      await setRole(w.cal, "member");
+      expect(await store()).toBe(true);
+    });
+
+    it("new shares close the open request: cancelled with too few answers, completed with enough", async () => {
+      const w = await world();
+      await split(w);
+      const answer = async (req: string, custodian: string) => {
+        await release(custodian, req);
+        await as(custodian, (trx) =>
+          storeResealed(trx, req, custodian, randomBytes(93)),
+        );
+      };
+      const first = await open(w);
+      await answer(first, w.cal);
+      await split(w);
+      // An answer of the old split is not stored under the new one.
+      await expect(release(w.dee, first)).rejects.toBeInstanceOf(
+        EscrowRequestClosedError,
+      );
+      const second = await open(w);
+      await answer(second, w.cal);
+      await answer(second, w.dee);
+      await split(w);
+      const mine = await as(w.ann, (trx) => myRequests(trx, w.ann));
+      expect(
+        mine.map((q) => [q.id, q.status, q.releases.map((r) => r.resealed)]),
+      ).toEqual([
+        [second, "completed", [null, null]],
+        [first, "cancelled", [null]],
+      ]);
+    });
+
     it("closing completes with two stored answers and cancels with one, or with two releases and no answer", async () => {
       const w = await world();
       await split(w);
@@ -941,6 +983,23 @@ forEachEngine(
       ).rejects.toBeInstanceOf(EscrowNotAllowedError);
     });
 
+    it("a sweep deletes the shares and cancels the request of a person who left", async () => {
+      const w = await world();
+      await split(w);
+      const req = await open(w);
+      await leaveOrg(w.ann);
+      await sweep({ named: w.custodians });
+      const r = await asOwner(
+        ctx.db,
+        sql<{ status: string; members: number; shares: number }>`
+          select status,
+            (select count(*)::int from app.escrow_members where user_id = ${w.ann}) as members,
+            (select count(*)::int from app.escrow_shares where user_id = ${w.ann}) as shares
+          from app.escrow_requests where id = ${req}`,
+      );
+      expect(r.rows).toEqual([{ status: "cancelled", members: 0, shares: 0 }]);
+    });
+
     it("the sweep with codes cancels every open request and clears its answers", async () => {
       const w = await world();
       await split(w);
@@ -961,9 +1020,10 @@ forEachEngine(
       ]);
     });
 
-    it("a release that waited for the person's lock tests the custodian again", async (t) => {
-      // PGlite has one connection, so a second transaction cannot wait behind the first.
-      if (ctx.config.engine !== "postgres") t.skip();
+    /** Cal's release of a request of ann's, made while `change` holds ann's lock and committed after it waited. */
+    async function releaseAfterWait(
+      change: (trx: Tx, w: World, req: string) => Promise<unknown>,
+    ) {
       const w = await world();
       await split(w);
       const req = await open(w);
@@ -979,9 +1039,7 @@ forEachEngine(
         await sql`select pg_advisory_xact_lock(7301016, hashtext(${w.ann}))`.execute(
           trx,
         );
-        await sql`update app.escrow_custodians set pinned = false where user_id = ${w.cal}`.execute(
-          trx,
-        );
+        await change(trx, w, req);
         locked();
         await held;
       });
@@ -1003,7 +1061,35 @@ forEachEngine(
       }
       letGo();
       await holder;
-      expect(await releasing).toBeInstanceOf(EscrowNotAllowedError);
+      return { result: await releasing, req };
+    }
+
+    it("a release that waited for the person's lock tests the custodian again", async (t) => {
+      // PGlite has one connection, so a second transaction cannot wait behind the first.
+      if (ctx.config.engine !== "postgres") t.skip();
+      const { result } = await releaseAfterWait((trx, w) =>
+        sql`update app.escrow_custodians set pinned = false where user_id = ${w.cal}`.execute(
+          trx,
+        ),
+      );
+      expect(result).toBeInstanceOf(EscrowNotAllowedError);
+    });
+
+    it("a release that waited while the person unlocked is refused", async (t) => {
+      if (ctx.config.engine !== "postgres") t.skip();
+      const { result, req } = await releaseAfterWait((trx, _, id) =>
+        sql`update app.escrow_requests set status = 'cancelled', closed_at = now() where id = ${id}`.execute(
+          trx,
+        ),
+      );
+      expect(result).toBeInstanceOf(EscrowRequestClosedError);
+      const rows = await asOwner(
+        ctx.db,
+        sql<{
+          n: number;
+        }>`select count(*)::int as n from app.escrow_releases where request_id = ${req}`,
+      );
+      expect(rows.rows[0]?.n).toBe(0);
     });
 
     it("the owner role reads a user's role and not their email", async () => {

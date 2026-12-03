@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import {
+  appendAudit,
+  closeRequest,
   escrowMember,
   fingerprintOf,
   listCustodians,
@@ -231,7 +233,8 @@ export type EscrowInput = z.infer<typeof escrowInput>;
 /**
  * Stores the caller's shares once `input` matches what the caller is offered
  * now: escrow active, the same list hash, and one share for each key. Returns
- * how many shares.
+ * how many shares. An open request closes first, as an unlock closes it, and
+ * `log` gets its audit line to write after the commit.
  */
 export async function storeShares(
   deps: ServerDeps,
@@ -239,6 +242,7 @@ export async function storeShares(
   userId: string,
   input: EscrowInput,
   people: NamedPeople,
+  log: (line: string) => void,
 ): Promise<number> {
   const shares = input.shares.map((s) => {
     const sealed = Buffer.from(s.sealed, "base64");
@@ -277,6 +281,20 @@ export async function storeShares(
       422,
       "ESCROW_SHARES",
       "Send one share for each custodian offered",
+    );
+  }
+  // Answers after a new split would mix two splits.
+  const closed = await closeRequest(trx, userId);
+  if (closed !== null) {
+    await appendAudit(
+      trx,
+      {
+        type: `escrow.${closed.outcome}`,
+        actorId: userId,
+        subjectId: userId,
+        data: { requestId: closed.requestId },
+      },
+      log,
     );
   }
   await setShares(trx, deps.config.personalKeyPepper, userId, {

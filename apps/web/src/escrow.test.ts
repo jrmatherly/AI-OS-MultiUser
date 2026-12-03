@@ -9,17 +9,19 @@ import {
   noWayBack,
   PRIVACY_SENTENCE,
   privacySentence,
+  UNSUPPORTED,
 } from "./copy";
 import {
   combineShares,
   custodianKey,
+  EscrowUnsupportedError,
   openShare,
   storedContext,
 } from "./crypto/escrow";
 import { deriveKek, KDF_FLOOR } from "./crypto/kdf";
 import { type Bytes, newCode, newDek, wrapDek } from "./crypto/keys";
 import { type EscrowView, makeShares } from "./escrow";
-import { b64, rotate } from "./personal";
+import { b64, personalError, rotate } from "./personal";
 
 const USER = "user-1";
 
@@ -284,4 +286,8 @@ describe("rotate", () => {
     expect(body.escrow.listHash).toBe("hash");
     expect(body.escrow.shares).toHaveLength(3);
   });
+});
+
+test("a browser that cannot use escrow is told so", () => {
+  expect(personalError(new EscrowUnsupportedError())).toBe(UNSUPPORTED);
 });

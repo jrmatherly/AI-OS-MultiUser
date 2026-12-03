@@ -62,10 +62,11 @@ type Named = { id: string; name: string; email: string };
 
 /**
  * Joining and refusing escrow, a custodian's key, a recovery, and the
- * administrators' counts. `/api/personal/*` and `/api/admin/*` already pass the
- * secure-origin check and the fresh-session gate in personal.ts and admin.ts,
- * which refuse an impersonated session; `/api/admin/*` also needs an owner or
- * admin.
+ * administrators' counts. `/api/personal/*` already passes the
+ * secure-origin check and the fresh-session gate in personal.ts, and
+ * `/api/admin/*` the fresh-session gate and the owner-or-admin check in
+ * admin.ts. Both gates refuse an impersonated session. `/api/admin/escrow`
+ * adds the secure-origin check here.
  */
 export function escrowRoutes(deps: ServerDeps) {
   const fingerprint = (key: Buffer | null) =>
@@ -219,6 +220,7 @@ export function escrowRoutes(deps: ServerDeps) {
       const actor = c.get("actor");
       const dek = Buffer.from(input.dek, "base64");
       const people = await namedPeople(deps);
+      let closed: string | undefined;
       try {
         if (dek.length !== 32) throw invalid("dek");
         await audited(
@@ -227,13 +229,16 @@ export function escrowRoutes(deps: ServerDeps) {
           "escrow.joined",
           async (trx) => {
             await confirmKey(trx, actor.userId, dek);
-            return storeShares(deps, trx, actor.userId, input, people);
+            return storeShares(deps, trx, actor.userId, input, people, (l) => {
+              closed = l;
+            });
           },
           (custodians) => ({ custodians }),
         );
       } finally {
         dek.fill(0);
       }
+      if (closed !== undefined) deps.log(closed);
       return c.body(null, 204);
     })
     .post("/api/personal/escrow/refuse", async (c) => {
@@ -405,8 +410,13 @@ export function escrowRoutes(deps: ServerDeps) {
         );
       }
       const { userId } = c.get("actor");
-      const stored = await withUser(deps.db, userId, (trx) =>
-        storeResealed(trx, id, userId, resealed),
+      const people = await namedPeople(deps);
+      const stored = await withUser(
+        deps.db,
+        userId,
+        async (trx) =>
+          (await isCurrent(trx, userId, people)) &&
+          storeResealed(trx, id, userId, resealed),
       );
       if (!stored) throw notFound();
       return c.body(null, 204);

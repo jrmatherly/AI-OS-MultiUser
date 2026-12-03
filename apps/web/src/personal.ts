@@ -1,6 +1,8 @@
 import type { KdfParams } from "@aios/core/kdf-params";
 import { createContext, useSyncExternalStore } from "react";
 import { ApiError, api, errorMessage, post } from "./api/client";
+import { UNSUPPORTED } from "./copy";
+import { EscrowUnsupportedError } from "./crypto/escrow";
 import {
   checkPassphrase,
   deriveKek,
@@ -423,6 +425,7 @@ export function personalError(e: unknown, wrong = WRONG_PASSPHRASE): string {
     return "This server sent unsafe settings, so this page did not use your passphrase. Tell your administrator.";
   }
   if (e instanceof UnwrapError) return wrong;
+  if (e instanceof EscrowUnsupportedError) return UNSUPPORTED;
   if (
     e instanceof MalformedRecoveryCodeError ||
     e instanceof PassphraseRuleError ||

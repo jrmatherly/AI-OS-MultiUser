@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { api, errorMessage } from "../api/client";
-import { count } from "../copy";
+import { count, UNSUPPORTED } from "../copy";
 import {
   custodianKey,
   EscrowUnsupportedError,
@@ -38,9 +38,6 @@ type CustodianKey = {
   /** Neither an owner nor an administrator. */
   eligible: boolean;
 };
-
-const UNSUPPORTED =
-  "This browser cannot do this. Use a current version of Chrome, Edge, Firefox or Safari.";
 
 /** The code, shown once, until the person types it back; then the key it gives is made. */
 function CodeStep(props: { done(): void; cancel(): void }) {
