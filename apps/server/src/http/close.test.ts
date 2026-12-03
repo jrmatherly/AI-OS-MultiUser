@@ -91,3 +91,42 @@ it("on a tracked server a request under way is answered beside one, and the clos
   expect(await body).toBe("ok");
   expect(Date.now() - started).toBeLessThan(5_000);
 });
+
+it("on a tracked server an answer the client is still reading arrives whole", async () => {
+  // More than the kernel's buffers take, so most of it waits in the server.
+  const size = 32 * 1024 * 1024;
+  const server = createServer((_req, res) => res.end(Buffer.alloc(size)));
+  trackRequests(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const answered = new Promise<void>((r) => server.once("request", () => r()));
+  const client = connect(port, "127.0.0.1");
+  sockets.push(client);
+  client.pause();
+  client.write("GET / HTTP/1.1\r\nhost: x\r\n\r\n");
+  await answered;
+  let got = 0;
+  client.on("data", (c: Buffer) => {
+    got += c.length;
+  });
+  const closed = closeWithin(server, 60_000);
+  // Node's own close ends this connection here: its answer is written, so it counts as idle.
+  await new Promise((r) => setTimeout(r, 200));
+  client.resume();
+  // The close waits for the client to have it all, not only for the kernel to hold it.
+  await closed;
+  expect(got).toBeGreaterThan(size);
+});
+
+it("on a tracked server a client that keeps an answered connection open holds the close a few seconds, not the grace", async () => {
+  const [server, port] = await listening(0, true);
+  // Half open: it does not close its side when the server ends its own.
+  const client = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+  sockets.push(client);
+  const answer = new Promise<void>((r) => client.once("data", () => r()));
+  client.write("GET / HTTP/1.1\r\nhost: x\r\n\r\n");
+  await answer;
+  const started = Date.now();
+  await closeWithin(server, 60_000);
+  expect(Date.now() - started).toBeLessThan(10_000);
+}, 15_000);
