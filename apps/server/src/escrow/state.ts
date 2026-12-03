@@ -3,10 +3,10 @@ import {
   escrowMember,
   fingerprintOf,
   listCustodians,
+  rotationDue,
   setShares,
   type Tx,
   usableShares,
-  withUser,
 } from "@aios/core";
 import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
@@ -36,6 +36,8 @@ export type EscrowView = {
     usable: number;
     threshold: number | null;
     ended: string | null;
+    /** A recovery completed since the person's data key last changed: the next unlock replaces it. */
+    rotationDue: boolean;
   };
 };
 
@@ -211,16 +213,9 @@ export async function viewIn(
       usable,
       threshold: member?.threshold ?? null,
       ended: member?.endedAt?.toISOString() ?? null,
+      rotationDue: await rotationDue(trx, userId),
     },
   };
-}
-
-export async function escrowView(
-  deps: ServerDeps,
-  userId: string,
-): Promise<EscrowView> {
-  const people = await namedPeople(deps);
-  return withUser(deps.db, userId, (trx) => viewIn(deps, trx, userId, people));
 }
 
 export const escrowInput = z.object({

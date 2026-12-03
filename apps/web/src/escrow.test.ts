@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   count,
   custodianNames,
+  ESCROW_INACTIVE,
   escrowParagraph,
+  inactiveNotice,
   loseBothSentence,
   noWayBack,
   PRIVACY_SENTENCE,
@@ -67,6 +69,7 @@ function view(
       usable: 0,
       threshold: null,
       ended: null,
+      rotationDue: false,
       ...me,
     },
   };
@@ -144,6 +147,31 @@ describe("the three sentences", () => {
     expect(privacySentence(v)).toBe(TOO_FEW);
     expect(loseBothSentence(v)).toBe(TOO_FEW);
     expect(noWayBack(v)).toBe(TOO_FEW);
+  });
+
+  test("set-up under escrow with too few custodians in place reads the not-yet-active paragraph", () => {
+    // Two named, one of them not in place: fewer keys than the threshold.
+    const one = view({
+      active: false,
+      listHash: null,
+      custodians: [
+        {
+          userId: "c-a",
+          name: "Ann",
+          email: "ann@example.com",
+          keyFingerprint: "A",
+        },
+      ],
+      keys: [{ userId: "c-a", publicKey: "" }],
+    });
+    expect(inactiveNotice(one)).toBe(ESCROW_INACTIVE);
+    expect(ESCROW_INACTIVE).toBe(
+      "This organization has turned on recovery through custodians, but too few custodians are in place so far. Until they are, only your passphrase and your recovery codes open these notes. You will be asked before any custodian can help recover them.",
+    );
+    expect(inactiveNotice(view())).toBeNull();
+    expect(
+      inactiveNotice(view({ mode: "codes", active: false, listHash: null })),
+    ).toBeNull();
   });
 
   test("the privacy sentence uses the threshold the person's shares were made with", () => {

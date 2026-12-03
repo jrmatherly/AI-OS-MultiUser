@@ -8,11 +8,9 @@ import {
   enrolCustodian,
   escrowCounts,
   escrowMember,
-  hasUserKey,
   listCustodians,
   markSeen,
   myRequests,
-  NotConfiguredError,
   openRequest,
   openRequestsFor,
   releaseShare,
@@ -185,6 +183,7 @@ export function escrowRoutes(deps: ServerDeps) {
           }
           return openRequest(trx, actor.userId, input.id, recipientKey);
         },
+        (q) => ({ requestId: q.id }),
       );
       await tell(
         c.get("session")?.user.email,
@@ -238,21 +237,29 @@ export function escrowRoutes(deps: ServerDeps) {
       return c.body(null, 204);
     })
     .post("/api/personal/escrow/refuse", async (c) => {
+      const input = await readBody(c, z.object({ dek: b64 }));
       const actor = c.get("actor");
-      await audited(deps, actor, "escrow.refused", async (trx) => {
-        if (!(await hasUserKey(trx, actor.userId))) {
-          throw new NotConfiguredError();
-        }
-        await clearShares(trx, actor.userId, "refused").catch((e: unknown) => {
-          throw e instanceof EscrowNotAllowedError
-            ? new HttpError(
-                409,
-                "ESCROW_ALREADY_JOINED",
-                "You hold shares. Your key stays with the custodians.",
-              )
-            : e;
+      const dek = Buffer.from(input.dek, "base64");
+      try {
+        if (dek.length !== 32) throw invalid("dek");
+        // As joining does: a session alone must not silence the person's prompt.
+        await audited(deps, actor, "escrow.refused", async (trx) => {
+          await confirmKey(trx, actor.userId, dek);
+          await clearShares(trx, actor.userId, "refused").catch(
+            (e: unknown) => {
+              throw e instanceof EscrowNotAllowedError
+                ? new HttpError(
+                    409,
+                    "ESCROW_ALREADY_JOINED",
+                    "You hold shares. Your key stays with the custodians.",
+                  )
+                : e;
+            },
+          );
         });
-      });
+      } finally {
+        dek.fill(0);
+      }
       return c.body(null, 204);
     })
     .get("/api/custodian/key", async (c) => {
@@ -353,6 +360,7 @@ export function escrowRoutes(deps: ServerDeps) {
               type: "escrow.released",
               actorId: actor.userId,
               subjectId: r.subjectId,
+              data: { requestId: id },
             },
             (l) => {
               line = l;

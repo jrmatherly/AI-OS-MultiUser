@@ -488,14 +488,15 @@ export function personalRoutes(deps: ServerDeps) {
         // the lock commits after it and then drops this key with the rest.
         await audited(deps, actor, "personal.unlocked", async (trx) => {
           await confirmKey(trx, actor.userId, dek);
-          const outcome = await closeRequest(trx, actor.userId);
-          if (outcome !== null) {
+          const closedRequest = await closeRequest(trx, actor.userId);
+          if (closedRequest !== null) {
             await appendAudit(
               trx,
               {
-                type: `escrow.${outcome}`,
+                type: `escrow.${closedRequest.outcome}`,
                 actorId: actor.userId,
                 subjectId: actor.userId,
+                data: { requestId: closedRequest.requestId },
               },
               (l) => {
                 closed = l;

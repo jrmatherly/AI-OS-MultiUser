@@ -41,6 +41,10 @@ const MISMATCH =
   "This request does not match the key this browser made. Do not read any code to the custodians. Start a new request, and tell an owner.";
 const UNROTATED =
   "Your personal space is open with your new passphrase, but your key was not replaced. Replace it in your personal settings, so the shares the custodians used stop working.";
+const DUE =
+  "A recovery of your personal space through the custodians was completed, and your key has not been replaced since. It is replaced now, before your personal space opens, so the shares the custodians used stop working.";
+const DUE_UNROTATED =
+  "Your personal space is open, but your key was not replaced. You will be asked again the next time you unlock. You can also replace it in your personal settings, so the shares the custodians used stop working.";
 const BEFORE_YOU_ANSWER =
   "Before you answer, speak to the person, by voice or in person, on a number you already had. Check that the code they read you matches the one shown here. If you cannot reach them, do not answer. A password reset or a directory change shortly before a request is what an attack looks like. A sign-in through your organization's identity provider leaves no event here.";
 const SENT = "Your share was sent. Two custodians must answer.";
@@ -818,6 +822,165 @@ test.describe("@escrow", () => {
     expect(status.unlocked).toBe(true);
     await page.getByRole("button", { name: "Continue" }).click();
     await locked(page);
+  });
+
+  test("a recovery whose tab closed before the rotation demands it at the next unlock", async ({
+    page,
+    personalUser: ann,
+    seedInfo,
+    baseURL,
+  }) => {
+    const escrow = escrowOf(seedInfo);
+    await page.clock.install();
+    await joinAndWrite(page);
+    const { answers } = await answeredByTwo(page, ann, custodians, escrow);
+    // The new passphrase is saved, and the tab closes before the rotation reaches the server.
+    await page.route("**/api/personal/rotate", (route) => route.abort());
+    await page.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
+    await page.getByLabel("Type it again").fill(NEW_PASSPHRASE);
+    await page.getByRole("button", { name: "Save passphrase" }).click();
+    await expect(h1(page, "Replace your key")).toBeVisible();
+    const headers = { origin: baseURL ?? "" };
+    const fresh = await page.context().newPage();
+    await page.close();
+    expect(
+      (await fresh.request.post("/api/personal/lock", { headers })).status(),
+    ).toBe(204);
+    const due = async () =>
+      (
+        (await (await fresh.request.get("/api/personal/escrow")).json()) as {
+          me: { rotationDue: boolean };
+        }
+      ).me.rotationDue;
+    expect(await due()).toBe(true);
+
+    await fresh.goto("/personal");
+    await unlock(fresh, NEW_PASSPHRASE);
+    await expect(h1(fresh, "Replace your key")).toBeVisible();
+    await expect(fresh.getByText(DUE)).toBeVisible();
+    await expect(fresh.getByText(UNROTATED)).toHaveCount(0);
+
+    // A replacement that fails opens the space with the old key, and the next unlock asks again.
+    await fresh.route("**/api/personal/rotate", (route) =>
+      route.fulfill({
+        status: 500,
+        json: { error: { code: "INTERNAL", message: "Internal error" } },
+      }),
+    );
+    await fresh.getByRole("button", { name: "Continue" }).click();
+    await expect(fresh.getByText(DUE_UNROTATED)).toBeVisible();
+    await expect(fresh.getByRole("alert")).toHaveText("Internal error");
+    await fresh.unrouteAll();
+    await fresh.getByRole("button", { name: "Continue" }).click();
+    await locked(fresh);
+    expect(await due()).toBe(true);
+    await lock(fresh);
+    await unlock(fresh, NEW_PASSPHRASE);
+    await expect(h1(fresh, "Replace your key")).toBeVisible();
+    await expect(fresh.getByText(DUE)).toBeVisible();
+    await expect(
+      fresh.getByText(
+        "Continue makes new shares for these custodians and deletes the old ones.",
+      ),
+    ).toBeVisible();
+    await expect(
+      fresh.getByRole("list", { name: "Custodians" }).getByRole("listitem"),
+    ).toHaveCount(3);
+    await expect(fresh.getByRole("button", { name: "Not now" })).toHaveCount(0);
+    const status = (await (
+      await fresh.request.get("/api/personal/status")
+    ).json()) as { unlocked: boolean };
+    expect(status.unlocked, "the passphrase alone does not unlock").toBe(false);
+    await fresh.getByRole("button", { name: "Continue" }).click();
+    await expect(h1(fresh, "Save your new recovery codes")).toBeVisible();
+    const codes = fresh
+      .getByRole("list", { name: "Recovery codes" })
+      .getByRole("listitem");
+    await expect(codes).toHaveCount(8);
+    await fresh
+      .getByLabel("Type one of the codes")
+      .fill((await codes.first().textContent()) as string);
+    await fresh.getByRole("button", { name: "Continue" }).click();
+    await locked(fresh);
+    await fresh.getByRole("link", { name: "Notes", exact: true }).click();
+    await fresh.getByRole("link", { name: "Heron" }).click();
+    await expect(fresh.getByText(NOTE)).toBeVisible();
+    expect(await due()).toBe(false);
+
+    // The shares alice and bob saw rebuild the old key, which opens nothing now.
+    const shares = await Promise.all(
+      answers.map(async ({ who, sealed }) => {
+        const { id, code } = escrow.custodians[who as Custodian];
+        const { privateKey } = await custodianKey(code, id);
+        return openShare(bytes(sealed), privateKey, storedContext(ann.id, id));
+      }),
+    );
+    const r = await fresh.request.post("/api/personal/unlock", {
+      data: { dek: b64(await combineShares(shares)) },
+      headers,
+    });
+    expect(r.status()).toBe(401);
+  });
+
+  test("after a recovery the new shares go to the custodians the person was shown", async ({
+    page,
+    personalUser: ann,
+    seedInfo,
+  }) => {
+    await page.clock.install();
+    await joinAndWrite(page);
+    await answeredByTwo(page, ann, custodians, escrowOf(seedInfo));
+    const shown = (
+      (await (await page.request.get("/api/personal/escrow")).json()) as {
+        listHash: string;
+      }
+    ).listHash;
+    // What the page asks for once the passphrase is saved, in order.
+    const asked: string[] = [];
+    const bodies: { escrow?: { listHash: string } }[] = [];
+    await page.route("**/api/personal/escrow", async (route) => {
+      asked.push("view");
+      await route.continue();
+    });
+    await page.route("**/api/personal/rotate", async (route) => {
+      asked.push("rotate");
+      bodies.push(route.request().postDataJSON());
+      // The first time, the server says the custodians changed.
+      if (bodies.length === 1) {
+        await route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: "ESCROW_LIST_CHANGED",
+              message: "The custodians changed. Load the list again.",
+            },
+          },
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
+    await page.getByLabel("Type it again").fill(NEW_PASSPHRASE);
+    await page.getByRole("button", { name: "Save passphrase" }).click();
+    await expect(h1(page, "Replace your key")).toBeVisible();
+    await expect(
+      page.getByText(
+        "Continue makes new shares for these custodians and deletes the old ones.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("list", { name: "Custodians" }).getByRole("listitem"),
+    ).toHaveCount(3);
+    expect(asked, "the first rotation uses the list already shown").toEqual([
+      "rotate",
+      "view",
+    ]);
+    expect(bodies[0]?.escrow?.listHash).toBe(shown);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(h1(page, "Save your new recovery codes")).toBeVisible();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]?.escrow?.listHash).toBe(shown);
   });
 
   test("an expired request leaves the page offering to ask again", async ({

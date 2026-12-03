@@ -98,7 +98,7 @@ export function EscrowPrompt(props: {
             type="button"
             className="secondary"
             disabled={busy}
-            onClick={() => act(refuse)}
+            onClick={() => act(() => refuse(props.dek))}
           >
             Refuse
           </button>

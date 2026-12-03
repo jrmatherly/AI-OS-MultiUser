@@ -51,6 +51,12 @@ export type UserKeysTable = {
     Date | string | null,
     Date | string | null
   >;
+  /** Set by a key rotation only; a passphrase change leaves it. */
+  dek_changed_at: ColumnType<
+    Date | null,
+    Date | string | null,
+    Date | string | null
+  >;
 };
 
 /** `proof_hash` is the SHA-256 of the code's proof. */

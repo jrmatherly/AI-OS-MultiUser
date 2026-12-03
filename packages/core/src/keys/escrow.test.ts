@@ -302,6 +302,26 @@ forEachEngine(
       expect(await usable()).toBe(2);
     });
 
+    it("a sweep keeps a row that holds only a pending key, and names it nowhere as removed", async () => {
+      const w = await world();
+      const next = randomBytes(32);
+      await as(w.fay, (trx) => enrolCustodian(trx, w.fay, next));
+      const r = await sweep({ named: w.custodians });
+      expect(r.removed).not.toContain(w.fay);
+      const fay = (await sys(listCustodians)).find((c) => c.userId === w.fay);
+      expect([fay?.publicKey, fay?.pendingKey, fay?.pinned]).toEqual([
+        null,
+        next,
+        false,
+      ]);
+      // Named at a later start, the key the person kept a code for comes into use.
+      const named = await sweep({
+        named: [...w.custodians, w.fay],
+        promote: [w.fay],
+      });
+      expect(named.promoted).toEqual([w.fay]);
+    });
+
     it("the system context reads every custodian row", async () => {
       const w = await world();
       await as(w.fay, (trx) => enrolCustodian(trx, w.fay, randomBytes(32)));
@@ -428,9 +448,10 @@ forEachEngine(
         EscrowRequestClosedError,
       );
       const cancelled = await open(w);
-      expect(await as(w.ann, (trx) => closeRequest(trx, w.ann))).toBe(
-        "cancelled",
-      );
+      expect(await as(w.ann, (trx) => closeRequest(trx, w.ann))).toEqual({
+        requestId: cancelled,
+        outcome: "cancelled",
+      });
       await expect(release(w.cal, cancelled)).rejects.toBeInstanceOf(
         EscrowRequestClosedError,
       );
@@ -561,14 +582,14 @@ forEachEngine(
       let req = await open(w);
       await answer(req, w.cal, true);
       await answer(req, w.dee, true);
-      expect(await close()).toBe("completed");
+      expect(await close()).toEqual({ requestId: req, outcome: "completed" });
       req = await open(w);
       await answer(req, w.cal, true);
-      expect(await close()).toBe("cancelled");
+      expect(await close()).toEqual({ requestId: req, outcome: "cancelled" });
       req = await open(w);
       await answer(req, w.cal, false);
       await answer(req, w.dee, false);
-      expect(await close()).toBe("cancelled");
+      expect(await close()).toEqual({ requestId: req, outcome: "cancelled" });
       expect(await close()).toBeNull();
     });
 

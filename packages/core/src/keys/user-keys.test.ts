@@ -437,6 +437,35 @@ forEachEngine(
       expect(await keyRows("quin")).toEqual(before);
     });
 
+    it("a rotation marks the data key changed, and a passphrase change does not", async () => {
+      const { dek } = await saved("rhea");
+      const changedAt = async () =>
+        (
+          await asOwner(
+            ctx.db,
+            sql<{ at: Date | null }>`
+              select dek_changed_at as at from app.user_keys where user_id = 'rhea'`,
+          )
+        ).rows[0]?.at;
+      expect(await changedAt()).toBeNull();
+      const next = await material();
+      await as("rhea", (trx) =>
+        replaceUserKeyWrap(trx, pepper, "rhea", { ...next.input, dek }),
+      );
+      expect(await changedAt()).toBeNull();
+      const newDek = randomBytes(32);
+      const verifier = await sealVerifier(newDek);
+      await as("rhea", (trx) =>
+        rotateUserKey(trx, pepper, "rhea", {
+          ...next.input,
+          ...verifier,
+          dek,
+          newDek,
+        }),
+      );
+      expect(await changedAt()).toBeInstanceOf(Date);
+    });
+
     it("a code already used releases nothing and zero-fills what it unwrapped", async () => {
       const { proofs } = await saved("rae");
       const take = () =>

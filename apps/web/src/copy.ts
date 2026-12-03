@@ -88,3 +88,7 @@ export const escrowParagraph = (view: EscrowView) =>
 /** On set-up under escrow while too few custodians are in place. */
 export const ESCROW_INACTIVE =
   "This organization has turned on recovery through custodians, but too few custodians are in place so far. Until they are, only your passphrase and your recovery codes open these notes. You will be asked before any custodian can help recover them.";
+
+/** The set-up page's paragraph for an escrow that is on and not yet active for this person, or null. */
+export const inactiveNotice = (view: EscrowView) =>
+  view.mode === "escrow" && !view.active ? ESCROW_INACTIVE : null;

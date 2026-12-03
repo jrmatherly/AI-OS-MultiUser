@@ -12,6 +12,7 @@ import {
   openRequest,
   RequestKeyMissingError,
   rebuildKey,
+  shareHolders,
 } from "../escrow";
 import {
   b64,
@@ -276,24 +277,49 @@ export function AskCustodians(props: {
   );
 }
 
-/**
- * With the key the custodians' answers rebuilt: a new passphrase, unlock, then
- * a new key and new codes, so the shares the custodians used stop working.
- */
-export function CustodiansFinish(props: {
-  dek: Bytes;
-  requestId: string;
-  /** The server refused the rebuilt key. */
-  failed(): void;
-  done(): void;
-}) {
-  const me = useMe();
-  const [step, setStep] = useState<
-    | { kind: "passphrase" | "rotating" }
-    | { kind: "codes"; codes: string[] }
-    | { kind: "unrotated"; error: string }
-  >({ kind: "passphrase" });
+/** Replacing the key: who the new shares go to, the rotation, the new codes, or why it failed. */
+export type Replacing =
+  | { kind: "confirm"; view: EscrowView }
+  | { kind: "rotating" }
+  | { kind: "codes"; codes: string[] }
+  | { kind: "unrotated"; error: string };
 
+/**
+ * Rotates with the custodians of `view`, which the person was shown. When they
+ * changed meanwhile nothing is replaced, and the new ones are shown first. On
+ * any other failure `unrotated` runs, to open the space with the old key.
+ */
+export async function replaceKey(
+  passphrase: string,
+  userId: string,
+  view: EscrowView,
+  show: (s: Replacing) => void,
+  unrotated: () => Promise<void> = async () => {},
+): Promise<void> {
+  show({ kind: "rotating" });
+  try {
+    show({ kind: "codes", codes: await rotate(passphrase, userId, view) });
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "ESCROW_LIST_CHANGED") {
+      const next = await getEscrow().catch(() => null);
+      if (next !== null) return show({ kind: "confirm", view: next });
+    }
+    let error = personalError(e);
+    await unrotated().catch((u: unknown) => {
+      error = personalError(u);
+    });
+    show({ kind: "unrotated", error });
+  }
+}
+
+/** The steps of `replaceKey`. `again` rotates with the custodians shown. `due`: at an unlock, after a completed recovery, with the passphrase unchanged. */
+export function ReplaceKeyScreen(props: {
+  step: Replacing;
+  again(view: EscrowView): void;
+  done(): void;
+  due?: boolean;
+}) {
+  const { step } = props;
   if (step.kind === "codes") {
     return (
       <main className="narrow">
@@ -304,26 +330,103 @@ export function CustodiansFinish(props: {
       </main>
     );
   }
-  if (step.kind === "unrotated") {
+  return (
+    <main className="narrow">
+      <h1 key="replace" tabIndex={-1} ref={focusOnMount}>
+        Replace your key
+      </h1>
+      {props.due && step.kind !== "unrotated" && (
+        <p>
+          A recovery of your personal space through the custodians was
+          completed, and your key has not been replaced since. It is replaced
+          now, before your personal space opens, so the shares the custodians
+          used stop working.
+        </p>
+      )}
+      {step.kind === "rotating" && (
+        <p role="status">
+          Making a new key for your notes, so the shares the custodians used
+          stop working.
+        </p>
+      )}
+      {step.kind === "confirm" && (
+        <>
+          <ul className="people" aria-label="Custodians">
+            {shareHolders(step.view).map((c) => (
+              <li key={c.userId}>
+                <span className="name">{c.name}</span>
+                <span className="meta">{c.email}</span>
+              </li>
+            ))}
+          </ul>
+          <p>
+            Continue makes new shares for these custodians and deletes the old
+            ones.
+          </p>
+          <p>
+            <button type="button" onClick={() => props.again(step.view)}>
+              Continue
+            </button>
+          </p>
+        </>
+      )}
+      {step.kind === "unrotated" && (
+        <>
+          <p role="alert" className="error">
+            {step.error}
+          </p>
+          <p>
+            {props.due
+              ? "Your personal space is open, but your key was not replaced. You will be asked again the next time you unlock. You can also replace it in your personal settings, so the shares the custodians used stop working."
+              : "Your personal space is open with your new passphrase, but your key was not replaced. Replace it in your personal settings, so the shares the custodians used stop working."}
+          </p>
+          <p>
+            <button type="button" onClick={props.done}>
+              Continue
+            </button>
+          </p>
+        </>
+      )}
+    </main>
+  );
+}
+
+/**
+ * With the key the custodians' answers rebuilt: a new passphrase, unlock, then
+ * a new key and new codes, so the shares the custodians used stop working.
+ * The new shares go to the custodians of `view`, the list the person was shown.
+ */
+export function CustodiansFinish(props: {
+  dek: Bytes;
+  requestId: string;
+  view: EscrowView;
+  /** The server refused the rebuilt key. */
+  failed(): void;
+  done(): void;
+}) {
+  const me = useMe();
+  const [step, setStep] = useState<Replacing | null>(null);
+  // Kept from the form until the key is replaced, for a Continue after the custodians changed.
+  const passphrase = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      passphrase.current = null;
+    },
+    [],
+  );
+  const replace = (view: EscrowView) =>
+    replaceKey(passphrase.current as string, me.user.id, view, setStep);
+
+  if (step !== null) {
     return (
-      <main className="narrow">
-        <h1 key="unrotated" tabIndex={-1} ref={focusOnMount}>
-          Replace your key
-        </h1>
-        <p role="alert" className="error">
-          {step.error}
-        </p>
-        <p>
-          Your personal space is open with your new passphrase, but your key was
-          not replaced. Replace it in your personal settings, so the shares the
-          custodians used stop working.
-        </p>
-        <p>
-          <button type="button" onClick={props.done}>
-            Continue
-          </button>
-        </p>
-      </main>
+      <ReplaceKeyScreen
+        step={step}
+        again={(view) => void replace(view)}
+        done={() => {
+          passphrase.current = null;
+          props.done();
+        }}
+      />
     );
   }
   return (
@@ -331,47 +434,31 @@ export function CustodiansFinish(props: {
       <h1 key="passphrase" tabIndex={-1} ref={focusOnMount}>
         Choose a new passphrase
       </h1>
-      {step.kind === "rotating" ? (
-        <p role="status">
-          Making a new key for your notes, so the shares the custodians used
-          stop working.
-        </p>
-      ) : (
-        <KeyForm
-          submit="Save passphrase"
-          wait="Saving your new passphrase and opening your personal space."
-          onSubmit={async (form) => {
-            const next = await newKek(chosenPassphrase(form, me.user.email));
-            try {
-              await setPassphrase(next, props.dek);
-            } catch (e) {
-              if (e instanceof ApiError && e.code === "WRONG_KEY") {
-                props.failed();
-                return;
-              }
-              throw e;
+      <KeyForm
+        submit="Save passphrase"
+        wait="Saving your new passphrase and opening your personal space."
+        onSubmit={async (form) => {
+          const next = await newKek(chosenPassphrase(form, me.user.email));
+          try {
+            await setPassphrase(next, props.dek);
+          } catch (e) {
+            if (e instanceof ApiError && e.code === "WRONG_KEY") {
+              props.failed();
+              return;
             }
-            await sendKey(props.dek);
-            props.dek.fill(0);
-            // The unlock closed the request: its key opens nothing more.
-            await forgetRequestKey(props.requestId).catch(() => {});
-            setStep({ kind: "rotating" });
-            try {
-              const codes = await rotate(
-                next.passphrase,
-                me.user.id,
-                await getEscrow(),
-              );
-              setStep({ kind: "codes", codes });
-            } catch (e) {
-              setStep({ kind: "unrotated", error: personalError(e) });
-            }
-          }}
-        >
-          <p>Enough custodians have answered.</p>
-          <NewPassphraseFields />
-        </KeyForm>
-      )}
+            throw e;
+          }
+          await sendKey(props.dek);
+          props.dek.fill(0);
+          // The unlock closed the request: its key opens nothing more.
+          await forgetRequestKey(props.requestId).catch(() => {});
+          passphrase.current = next.passphrase;
+          await replace(props.view);
+        }}
+      >
+        <p>Enough custodians have answered.</p>
+        <NewPassphraseFields />
+      </KeyForm>
     </main>
   );
 }

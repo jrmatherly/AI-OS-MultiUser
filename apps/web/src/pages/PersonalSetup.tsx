@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
 import { ApiError } from "../api/client";
 import {
-  ESCROW_INACTIVE,
   escrowParagraph,
+  inactiveNotice,
   loseBothSentence,
   privacySentence,
 } from "../copy";
@@ -143,7 +143,7 @@ export function PersonalSetup(props: { onDone(): void }) {
         <>
           <p>{privacySentence(joined(view))}</p>
           <p>{loseBothSentence(joined(view))}</p>
-          {view.mode === "escrow" && !view.active && <p>{ESCROW_INACTIVE}</p>}
+          {inactiveNotice(view) !== null && <p>{inactiveNotice(view)}</p>}
           {/* Keyed by the list, so a changed list shows its box unticked. */}
           <KeyForm
             key={view.listHash ?? "inactive"}

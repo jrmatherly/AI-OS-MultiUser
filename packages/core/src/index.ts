@@ -80,6 +80,7 @@ export {
   openRequestsFor,
   releaseShare,
   requestContext,
+  rotationDue,
   setShares,
   storeResealed,
   sweepEscrow,

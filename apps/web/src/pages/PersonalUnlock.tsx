@@ -10,7 +10,13 @@ import {
 import { useBlocker } from "react-router";
 import { noWayBack, privacySentence } from "../copy";
 import type { Bytes } from "../crypto/keys";
-import { type EscrowView, getEscrow, holdsShares, useEscrow } from "../escrow";
+import {
+  carriesShares,
+  type EscrowView,
+  getEscrow,
+  holdsShares,
+  useEscrow,
+} from "../escrow";
 import {
   chosenPassphrase,
   type NewKek,
@@ -23,7 +29,13 @@ import {
   sendKey,
   setPassphrase,
 } from "../personal";
-import { AskCustodians, CustodiansFinish } from "./AskCustodians";
+import {
+  AskCustodians,
+  CustodiansFinish,
+  ReplaceKeyScreen,
+  type Replacing,
+  replaceKey,
+} from "./AskCustodians";
 import { asksToJoin, EscrowPrompt } from "./EscrowPrompt";
 import { Alerts } from "./Members";
 import { useMe } from "./Shell";
@@ -178,6 +190,10 @@ export function PersonalUnlock(props: {
   // The key the passphrase opened, kept while the escrow prompt asks.
   const opened = useRef<Bytes | null>(null);
   const [prompt, setPrompt] = useState<EscrowView | null>(null);
+  // After a completed recovery the key the passphrase opened is replaced before anything else.
+  const [replacing, setReplacing] = useState<Replacing | null>(null);
+  // The passphrase just typed, kept until the replacement runs.
+  const typed = useRef<string | null>(null);
   // The key the custodians' answers rebuilt, kept until the session is unlocked.
   const rebuilt = useRef<Bytes | null>(null);
   const [finishing, setFinishing] = useState<string | null>(null);
@@ -211,6 +227,7 @@ export function PersonalUnlock(props: {
       recovered.current?.fill(0);
       opened.current?.fill(0);
       rebuilt.current?.fill(0);
+      typed.current = null;
     };
   }, []);
 
@@ -321,6 +338,37 @@ export function PersonalUnlock(props: {
     props.reload();
   }
 
+  /** Rotates with the passphrase just typed; if that fails, opens the space with the old key. */
+  const replace = (view: EscrowView) =>
+    replaceKey(
+      typed.current as string,
+      me.user.id,
+      view,
+      setReplacing,
+      async () => {
+        const dek = opened.current as Bytes;
+        await sendKey(dek);
+        dek.fill(0);
+        opened.current = null;
+      },
+    );
+
+  if (replacing !== null) {
+    return (
+      <ReplaceKeyScreen
+        due
+        step={replacing}
+        again={(view) => void replace(view)}
+        done={() => {
+          typed.current = null;
+          opened.current?.fill(0);
+          opened.current = null;
+          props.reload();
+        }}
+      />
+    );
+  }
+
   if (finishing !== null && rebuilt.current !== null) {
     const forget = () => {
       rebuilt.current?.fill(0);
@@ -331,6 +379,7 @@ export function PersonalUnlock(props: {
       <CustodiansFinish
         dek={rebuilt.current}
         requestId={finishing}
+        view={escrow.view as EscrowView}
         failed={() => {
           forget();
           setAnswersFailed(true);
@@ -387,7 +436,8 @@ export function PersonalUnlock(props: {
         wait="Opening your personal space. This takes a moment."
         wrong={codesLeft === 0 ? (noWayBack(view) ?? undefined) : undefined}
         onSubmit={async (form) => {
-          const dek = await openWithPassphrase(String(form.get("passphrase")));
+          const passphrase = String(form.get("passphrase"));
+          const dek = await openWithPassphrase(passphrase);
           if (left.current) {
             dek.fill(0);
             return;
@@ -400,6 +450,14 @@ export function PersonalUnlock(props: {
             opened.current = null;
             throw e;
           });
+          if (now.me.rotationDue) {
+            typed.current = passphrase;
+            // New shares go only to custodians the person is shown first.
+            if (carriesShares(now))
+              setReplacing({ kind: "confirm", view: now });
+            else await replace(now);
+            return;
+          }
           // A release already made the person not current: escrow_release clears their list hash.
           if (asksToJoin(now)) setPrompt(now);
           else await sendOpened();

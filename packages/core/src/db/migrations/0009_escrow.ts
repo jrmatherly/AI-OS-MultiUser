@@ -167,8 +167,9 @@ const functions: Fn[] = [
         where c.user_id = any(promoted);
       update app.escrow_custodians c set pinned = (c.user_id = any(v_pinned))
         where c.pinned is distinct from (c.user_id = any(v_pinned));
+      -- A row with only a pending key holds no share: a restart before the settings name it keeps it.
       removed := array(select c.user_id from app.escrow_custodians c
-        where not (c.user_id = any(v_named)) order by 1);
+        where not (c.user_id = any(v_named)) and c.public_key is not null order by 1);
       -- Their shares go by cascade.
       delete from app.escrow_custodians c where c.user_id = any(removed);
       for gone in
@@ -333,26 +334,26 @@ const functions: Fn[] = [
   {
     name: "escrow_close_request",
     args: "",
-    returns: "text",
+    returns: "table (request_id uuid, outcome text)",
     body: `declare
       caller text := app.current_user_id();
       req uuid;
       answers int;
       needed int;
-      outcome text;
+      v_outcome text;
     begin
-      if caller is null then return null; end if;
+      if caller is null then return; end if;
       ${lock("caller")}
       select q.id into req from app.escrow_requests q
         where q.user_id = caller and q.status = 'open';
-      if req is null then return null; end if;
+      if req is null then return; end if;
       select count(*) into answers from app.escrow_releases rl
         where rl.request_id = req and rl.resealed is not null;
       select em.threshold into needed from app.escrow_members em where em.user_id = caller;
-      outcome := case when answers >= needed then 'completed' else 'cancelled' end;
-      update app.escrow_requests q set status = outcome, closed_at = now() where q.id = req;
+      v_outcome := case when answers >= needed then 'completed' else 'cancelled' end;
+      update app.escrow_requests q set status = v_outcome, closed_at = now() where q.id = req;
       update app.escrow_releases rl set resealed = null where rl.request_id = req;
-      return outcome;
+      return query select req, v_outcome;
     end`,
   },
   {
@@ -437,6 +438,8 @@ const tables = [
 ];
 
 const statements = [
+  // Set by a rotation, not by a passphrase change: a recovery completed after it is still owed a new key.
+  sql`alter table app.user_keys add column dek_changed_at timestamptz`,
   sql`
     create table app.escrow_custodians (
       user_id text primary key,

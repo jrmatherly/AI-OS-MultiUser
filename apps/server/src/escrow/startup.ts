@@ -8,11 +8,24 @@ import {
   withSystem,
 } from "@aios/core";
 import type { ServerDeps } from "../deps.js";
-import { keyMatches } from "./state.js";
+import { keyMatches, namedPeople } from "./state.js";
 
 /** Makes the custodian rows match the settings, and ends escrow under codes. Run at start-up, before the server listens. */
 export async function syncEscrow(deps: ServerDeps): Promise<void> {
   const { mode, modeSet, custodians: named } = deps.config.recovery;
+  // Read before the transaction: on PGlite the auth adapter waits for the one connection.
+  const { users } = await namedPeople(deps);
+  const unknown = named.flatMap((n, i) =>
+    users.some((u) => u.id === n.userId) ? [] : [i + 1],
+  );
+  // Under escrow the sweep deletes the shares of every key in use the settings
+  // do not name, so a mistyped id would delete the real custodian's. Under
+  // codes no share exists, and a kept list may name an account deleted since.
+  if (mode === "escrow" && unknown[0] !== undefined) {
+    throw new ConfigError(
+      `RECOVERY_CUSTODIANS entry ${unknown[0]} names no user. Correct its user id, or take the entry out if that person's account was deleted.`,
+    );
+  }
   const lines: string[] = [];
   const unmatched: number[] = [];
   await withSystem(deps.db, async (trx) => {
@@ -38,7 +51,7 @@ export async function syncEscrow(deps: ServerDeps): Promise<void> {
         pinned.push(userId);
       } else if (keyMatches(row?.publicKey, fingerprint)) {
         pinned.push(userId);
-      } else {
+      } else if (!unknown.includes(i + 1)) {
         unmatched.push(i + 1);
       }
     });
@@ -77,6 +90,9 @@ export async function syncEscrow(deps: ServerDeps): Promise<void> {
   });
   // After the commit, as the audit sink logs.
   for (const l of lines) deps.log(l);
+  for (const n of unknown) {
+    deps.log(`escrow: custodian ${n} in RECOVERY_CUSTODIANS names no user`);
+  }
   for (const n of unmatched) {
     deps.log(`escrow: custodian ${n} in RECOVERY_CUSTODIANS matches no key`);
   }

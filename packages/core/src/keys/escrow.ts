@@ -45,7 +45,6 @@ export type Custodian = {
   /** The key in use. */
   publicKey: Buffer | null;
   pendingKey: Buffer | null;
-  enrolledAt: Date;
   pinned: boolean;
 };
 export type EscrowMember = {
@@ -99,16 +98,14 @@ export async function listCustodians(trx: Tx): Promise<Custodian[]> {
     user_id: string;
     public_key: Uint8Array | null;
     pending_key: Uint8Array | null;
-    enrolled_at: Date;
     pinned: boolean;
   }>`
-    select user_id, public_key, pending_key, enrolled_at, pinned
+    select user_id, public_key, pending_key, pinned
     from app.escrow_custodians order by user_id`.execute(trx);
   return r.rows.map((c) => ({
     userId: c.user_id,
     publicKey: buf(c.public_key),
     pendingKey: buf(c.pending_key),
-    enrolledAt: c.enrolled_at,
     pinned: c.pinned,
   }));
 }
@@ -391,15 +388,32 @@ export async function requestContext(
   return r.rows;
 }
 
+/** Closes the caller's open request, and says which and how; null when none was open. */
 export async function closeRequest(
   trx: Tx,
   userId: string,
-): Promise<"completed" | "cancelled" | null> {
+): Promise<{ requestId: string; outcome: "completed" | "cancelled" } | null> {
   await lockPersonalSpace(trx, userId);
   const r = await sql<{
-    s: "completed" | "cancelled" | null;
-  }>`select app.escrow_close_request() as s`.execute(trx);
-  return r.rows[0]?.s ?? null;
+    request_id: string;
+    outcome: "completed" | "cancelled";
+  }>`select * from app.escrow_close_request()`.execute(trx);
+  const row = r.rows[0];
+  return row === undefined
+    ? null
+    : { requestId: row.request_id, outcome: row.outcome };
+}
+
+/** True when a request of the person completed after their data key last changed: the custodians who answered saw shares of the key in use. */
+export async function rotationDue(trx: Tx, userId: string): Promise<boolean> {
+  const r = await sql<{ due: boolean }>`
+    select exists (
+      select 1 from app.escrow_requests q join app.user_keys k on k.user_id = q.user_id
+      where q.user_id = ${userId} and q.status = 'completed'
+        and (k.dek_changed_at is null or q.closed_at > k.dek_changed_at)) as due`.execute(
+    trx,
+  );
+  return r.rows[0]?.due === true;
 }
 
 export async function markSeen(trx: Tx, userId: string): Promise<void> {

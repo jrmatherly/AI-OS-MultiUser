@@ -293,7 +293,8 @@ export async function rotateUserKey(
   }
   await writeWrap(trx, pepper, userId, input);
   await sql`
-    update app.user_keys set verifier = ${input.verifier}, verifier_nonce = ${input.verifierNonce}
+    update app.user_keys set verifier = ${input.verifier}, verifier_nonce = ${input.verifierNonce},
+      dek_changed_at = now()
     where user_id = ${userId}`.execute(trx);
   await writeRecovery(trx, pepper, userId, input.recovery);
 }

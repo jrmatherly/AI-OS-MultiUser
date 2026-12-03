@@ -125,6 +125,9 @@ forEachServerEngine(
         shares,
       });
 
+    const refuse = (kit: Kit, p: Person, dek = p.dek) =>
+      kit.request(p, "POST", "/api/personal/escrow/refuse", { dek: b64(dek) });
+
     /** Joins `p` and returns the shares sent. */
     const joined = async (kit: Kit, p: Person) => {
       const v = await view(kit, p);
@@ -614,13 +617,11 @@ forEachServerEngine(
       const [cal, dee] = [await custodian(kit), await custodian(kit)];
       await named(kit, cal, dee);
       const ann = await person(kit);
-      const refuse = (user: Signed) =>
-        kit.request(user, "POST", "/api/personal/escrow/refuse");
-      expect((await refuse(ann)).status).toBe(204);
+      expect((await refuse(kit, ann)).status).toBe(204);
       expect((await view(kit, ann)).me.decision).toBe("refused");
       const bob = await person(kit);
       await joined(kit, bob);
-      const r = await refuse(bob);
+      const r = await refuse(kit, bob);
       expect([r.status, await codeOf(r)]).toEqual([
         409,
         "ESCROW_ALREADY_JOINED",
@@ -673,9 +674,7 @@ forEachServerEngine(
       const [cal, dee] = [await custodian(kit), await custodian(kit)];
       await named(kit, cal, dee);
       const ann = await person(kit);
-      expect(
-        (await kit.request(ann, "POST", "/api/personal/escrow/refuse")).status,
-      ).toBe(204);
+      expect((await refuse(kit, ann)).status).toBe(204);
       const v = await view(kit, ann);
       const taking = await rotate(kit, ann, {
         listHash: v.listHash,
@@ -837,6 +836,80 @@ forEachServerEngine(
       });
     });
 
+    it("a start with a custodian's user id mistyped is refused, and deletes nothing", async () => {
+      const kit = get();
+      const { cal, dee, eli, ann } = await recovery(kit);
+      const rows = async () =>
+        (
+          await asOwner(
+            kit.deps.db,
+            sql<{ key: Uint8Array | null; shares: number }>`
+              select c.public_key as key,
+                (select count(*)::int from app.escrow_shares s where s.custodian_id = ${cal.id}) as shares
+              from app.escrow_custodians c where c.user_id = ${cal.id}`,
+          )
+        ).rows.map((r) => ({ ...r, key: r.key && b64(Buffer.from(r.key)) }));
+      const before = await rows();
+      expect(before).toEqual([{ key: b64(cal.key), shares: 1 }]);
+      const typo = `${cal.id}x`;
+      kit.deps.config.recovery = {
+        ...ESCROW,
+        custodians: [
+          { userId: typo, fingerprint: fp(cal.key) },
+          ...[dee, eli].map((p) => ({ userId: p.id, fingerprint: fp(p.key) })),
+        ],
+      };
+      const refused = await syncEscrow(kit.deps).then(
+        () => undefined,
+        (e: unknown) => e as Error,
+      );
+      expect(refused?.message).toBe(
+        "RECOVERY_CUSTODIANS entry 1 names no user. Correct its user id, or take the entry out if that person's account was deleted.",
+      );
+      expect(refused?.message).not.toContain(typo);
+      expect(await rows()).toEqual(before);
+      await named(kit, cal, dee, eli);
+      expect((await view(kit, ann)).me).toMatchObject({ shares: 3, usable: 3 });
+    });
+
+    it("a start under codes with an unknown user id runs, and logs the entry by its place", async () => {
+      const kit = get();
+      const settings = kit.deps.config.recovery;
+      const typo = `no-such-user-${randomUUID()}`;
+      kit.deps.config.recovery = {
+        ...ESCROW,
+        mode: "codes",
+        custodians: [{ userId: typo, fingerprint: fp(randomBytes(32)) }],
+      };
+      try {
+        await syncEscrow(kit.deps);
+      } finally {
+        kit.deps.config.recovery = settings;
+      }
+      expect(kit.log.lines).toContain(
+        "escrow: custodian 1 in RECOVERY_CUSTODIANS names no user",
+      );
+      expect(kit.log.text()).not.toContain(typo);
+    });
+
+    it("refusing needs the right key, and a wrong one records nothing", async () => {
+      const kit = get();
+      const [cal, dee] = [await custodian(kit), await custodian(kit)];
+      await named(kit, cal, dee);
+      const ann = await person(kit);
+      const before = (await storedAuditRows(kit, "escrow.refused")).length;
+      const wrong = randomBytes(32);
+      const r = await refuse(kit, ann, wrong);
+      expect(r.status).toBe(401);
+      const unlocked = await unlock(kit, ann, wrong);
+      expect([r.status, await codeOf(r)]).toEqual([
+        unlocked.status,
+        await codeOf(unlocked),
+      ]);
+      expect((await view(kit, ann)).me.decision).toBeNull();
+      expect(await storedAuditRows(kit, "escrow.refused")).toHaveLength(before);
+    });
+
     it("a restart with the mode unset is refused while shares exist", async () => {
       const kit = get();
       const [cal, dee] = [await custodian(kit), await custodian(kit)];
@@ -882,9 +955,7 @@ forEachServerEngine(
       expect(v.me.decision).toBe("ended");
       expect(Number.isNaN(Date.parse(v.me.ended ?? ""))).toBe(false);
       await named(kit, cal, dee);
-      expect(
-        (await kit.request(ann, "POST", "/api/personal/escrow/refuse")).status,
-      ).toBe(204);
+      expect((await refuse(kit, ann)).status).toBe(204);
     });
 
     it("the administrators' counts name nobody", async () => {
@@ -979,7 +1050,9 @@ forEachServerEngine(
         (await storedAuditRows(kit, "escrow.requested")).filter(
           (a) => a.subjectId === ann.id,
         ),
-      ).toEqual([{ actorId: ann.id, subjectId: ann.id, data: {} }]);
+      ).toEqual([
+        { actorId: ann.id, subjectId: ann.id, data: { requestId: id } },
+      ]);
     });
 
     it("a person with too few usable shares cannot ask", async () => {
@@ -1009,7 +1082,9 @@ forEachServerEngine(
         (await storedAuditRows(kit, "escrow.released")).filter(
           (a) => a.subjectId === ann.id,
         ),
-      ).toEqual([{ actorId: cal.id, subjectId: ann.id, data: {} }]);
+      ).toEqual([
+        { actorId: cal.id, subjectId: ann.id, data: { requestId: id } },
+      ]);
       const open = await openOf(kit, ann);
       expect(open.status).toBe(200);
       const body = (await open.json()) as OpenRequest;
@@ -1092,7 +1167,9 @@ forEachServerEngine(
         (await storedAuditRows(kit, "escrow.cancelled")).filter(
           (a) => a.subjectId === ann.id,
         ),
-      ).toEqual([{ actorId: ann.id, subjectId: ann.id, data: {} }]);
+      ).toEqual([
+        { actorId: ann.id, subjectId: ann.id, data: { requestId: id } },
+      ]);
       expect((await release(kit, dee, id)).status).toBe(404);
       expect((await release(kit, cal, id)).status).toBe(404);
       expect((await openOf(kit, ann)).status).toBe(404);
@@ -1117,7 +1194,46 @@ forEachServerEngine(
         (await storedAuditRows(kit, "escrow.completed")).filter(
           (a) => a.subjectId === ann.id,
         ),
-      ).toEqual([{ actorId: ann.id, subjectId: ann.id, data: {} }]);
+      ).toEqual([
+        { actorId: ann.id, subjectId: ann.id, data: { requestId: id } },
+      ]);
+    });
+
+    it("a completed recovery makes a rotation due until the key is replaced, and a cancelled one does not", async () => {
+      const kit = get();
+      const { cal, dee, ann } = await recovery(kit);
+      const due = async () => (await view(kit, ann)).me.rotationDue;
+      expect(await due()).toBe(false);
+      const cancelled = await asked(kit, ann);
+      expect((await release(kit, cal, cancelled)).status).toBe(200);
+      await unlockAs(kit, ann, ann.dek);
+      expect(await due()).toBe(false);
+      const id = await asked(kit, ann);
+      for (const c of [cal, dee]) {
+        expect((await release(kit, c, id)).status).toBe(200);
+        expect((await answer(kit, c, id, randomBytes(93))).status).toBe(204);
+      }
+      await unlockAs(kit, ann, ann.dek);
+      expect(await due()).toBe(true);
+      // A passphrase change keeps the data key, so the rotation stays due.
+      const { clientWrappedDek, kdfSalt, kdfParams } = await personalSetupBody(
+        ann.dek,
+      );
+      const passphrase = await kit.request(
+        ann,
+        "POST",
+        "/api/personal/passphrase",
+        { dek: b64(ann.dek), clientWrappedDek, kdfSalt, kdfParams },
+      );
+      expect(passphrase.status).toBe(204);
+      expect(await due()).toBe(true);
+      const v = await view(kit, ann);
+      const { r } = await rotate(kit, ann, {
+        listHash: v.listHash,
+        shares: sharesFor(v),
+      });
+      expect(r.status).toBe(204);
+      expect(await due()).toBe(false);
     });
 
     it("two releases with no answer stored do not complete it", async () => {

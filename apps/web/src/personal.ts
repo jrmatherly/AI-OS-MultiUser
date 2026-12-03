@@ -18,7 +18,7 @@ import {
   unwrapDek,
   wrapDek,
 } from "./crypto/keys";
-import { type EscrowView, makeShares } from "./escrow";
+import { carriesShares, type EscrowView, makeShares } from "./escrow";
 
 /*
  * The personal space's key flows. A data key lives in a local of one of these
@@ -327,8 +327,8 @@ export async function rotate(
       ...(await newWrap(await newKek(passphrase), next)),
       ...(await verifierOf(next)),
       recovery,
-      ...(view?.active &&
-        view.me.decision === "accepted" && {
+      ...(view !== undefined &&
+        carriesShares(view) && {
           escrow: await makeShares(next, userId, view),
         }),
     };

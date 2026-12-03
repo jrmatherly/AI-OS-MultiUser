@@ -41,6 +41,8 @@ export type EscrowView = {
     usable: number;
     threshold: number | null;
     ended: string | null;
+    /** A recovery completed since the key last changed: unlocking replaces it. */
+    rotationDue: boolean;
   };
   requests: {
     id: string;
@@ -89,6 +91,10 @@ export const shareHolders = (view: EscrowView) =>
 
 export const holdsShares = (view: EscrowView) => view.me.shares > 0;
 
+/** A rotation under `view` makes new shares, to `shareHolders(view)`. */
+export const carriesShares = (view: EscrowView) =>
+  view.active && view.me.decision === "accepted";
+
 /** Enough of the person's shares are with custodians who are current. */
 export const covered = (view: EscrowView) =>
   view.me.threshold !== null && view.me.usable >= view.me.threshold;
@@ -135,8 +141,8 @@ export async function join(
   await post("/api/personal/escrow/join", { ...made, dek: b64(dek) });
 }
 
-export const refuse = (): Promise<void> =>
-  post("/api/personal/escrow/refuse", {});
+export const refuse = (dek: Bytes): Promise<void> =>
+  post("/api/personal/escrow/refuse", { dek: b64(dek) });
 
 /** `GET /api/personal/escrow/requests/open`. `resealed` is base64, null until the custodian's answer is stored. */
 export type OpenRequest = {
