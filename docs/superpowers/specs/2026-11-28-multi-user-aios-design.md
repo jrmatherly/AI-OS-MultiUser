@@ -711,7 +711,7 @@ Not run:
 - An approval that waits for minutes in a real sandbox: whether the `claude` process or the gateway's exec gives up by itself. The longest wait in a test is 25 seconds.
 - Whether a process inside the sandbox can send a tool call of its own. The ticket is built so that such a call writes nothing. Plan 4, which adds a shell, should try it.
 - The answer route and the keep-alive line through a proxy, and any of this in a browser. No screen shows an approval yet.
-- The lines under "Not covered by any test here" in `../plans/2026-12-04-phase-5-leak-rules.md`.
+- The lines under "Not covered by any test here" in `../plans/completed/2026-12-04-phase-5-leak-rules.md`.
 
 Closed by this build, of the lines under "From phase 5's session-core build":
 

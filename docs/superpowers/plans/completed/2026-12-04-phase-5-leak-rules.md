@@ -14,7 +14,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`. Read "Intent", "Goals", "Anti-goals", the whole "Owner decisions" table (the twelve rows dated "phase 5, 2026-12-04" after the model source are this plan's), "### Enforcement" and "### Assistant" before any task. The "Owner decisions" table is settled.
 
-**Skeleton:** `docs/superpowers/plans/phase-5-2-leak-rules.skeleton.md`. This plan replaces it. Move the skeleton to `plans/completed/` in Task 9.
+**Skeleton:** `docs/superpowers/plans/completed/phase-5-2-leak-rules.skeleton.md`. This plan replaced it, and Task 9 moved both to `plans/completed/`.
 
 **Research:** `docs/superpowers/research/phase-5/leak-rules.md`. **Plan 1 as built:** `docs/superpowers/plans/completed/2026-12-04-phase-5-session-core.md` and `docs/superpowers/research/phase-5/session-core.md`.
 

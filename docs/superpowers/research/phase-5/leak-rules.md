@@ -1,6 +1,6 @@
 # Phase 5 leak-prevention rules: research
 
-For plan 2 (`docs/superpowers/plans/phase-5-2-leak-rules.skeleton.md`). Read on 2026-12-04 at `7262a31`. In the research sections nothing was run: every line is read from the file named. They were written before the plan was, and are kept as written. The plan was then written, approved and built on 2026-12-04, and the last section, "The build", records what ran.
+For plan 2 (`docs/superpowers/plans/completed/phase-5-2-leak-rules.skeleton.md`). Read on 2026-12-04 at `7262a31`. In the research sections nothing was run: every line is read from the file named. They were written before the plan was, and are kept as written. The plan was then written, approved and built on 2026-12-04, and the last section, "The build", records what ran.
 
 ## What the code and the two SDKs say
 
@@ -92,7 +92,7 @@ An agent read a shallow clone of tag `v0.1.11` and ran nothing from it. Lines ma
 
 ## The build
 
-Task 9 of `docs/superpowers/plans/2026-12-04-phase-5-leak-rules.md`, built on 2026-12-04 on branch `phase-5-leak-rules`, from `e986d80` to `80c53ac`. Where the build departed from the approved plan, the plan's text is corrected in place, and its calls 21 to 30 give each departure and its reason. This section holds the runs, the sentences for the owner, the one decision still his, and the small findings left for the final review.
+Task 9 of `docs/superpowers/plans/completed/2026-12-04-phase-5-leak-rules.md`, built on 2026-12-04 on branch `phase-5-leak-rules`, from `e986d80` to `80c53ac`. Where the build departed from the approved plan, the plan's text is corrected in place, and its calls 21 to 30 give each departure and its reason. This section holds the runs, the sentences for the owner, the one decision still his, and the small findings left for the final review.
 
 Each line says how it is known. "Run here" means the session that wrote this section ran it. "Read here" means it opened the file at `80c53ac`. "Reported" means a task's implementer or reviewer said so in the build's own reports, and this session did not repeat it.
 
