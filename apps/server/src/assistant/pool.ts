@@ -1,5 +1,7 @@
-import type { Actor, AssistantConfig, KeyBus } from "@aios/core";
+import type { Actor, AssistantConfig, Caller, KeyBus } from "@aios/core";
 import type { ServerDeps } from "../deps.js";
+import { callerOf } from "../http/routes/personal.js";
+import { type Approvals, createApprovals } from "./approval.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 import { type AssistantEvent, runTurn } from "./turn.js";
 
@@ -12,21 +14,31 @@ export class GoneError extends Error {}
 
 export type AssistantPool = {
   /** Throws BusyError, FullError, GoneError or SandboxError before yielding anything. */
-  turn(
-    actor: Actor,
-    input: { prompt: string; conversation?: string; signal: AbortSignal },
-  ): Promise<AsyncIterable<AssistantEvent>>;
+  turn(actor: Actor, input: TurnInput): Promise<AsyncIterable<AssistantEvent>>;
+  /** Settles a waiting approval of that person's run. False when there is none with that id. */
+  answer(userId: string, id: string, allow: boolean): boolean;
+  /** Aborts that person's run and leaves their sandbox. */
+  stopRun(userId: string): void;
+  /** Drops that person's sandbox, and its run, if it is marked and one of its keys is gone. */
+  checkKey(userId: string): void;
   /** Aborts the person's run and stops their sandbox. Resolves when it is stopped. */
   stopUser(userId: string): Promise<void>;
   /** Aborts a run that this session started. The sandbox stays. */
   stopSession(sessionId: string): void;
-  /** Stops every sandbox idle for cfg.idleSeconds, by deps.now. */
+  /** Stops every sandbox idle for cfg.idleSeconds, by deps.now, and every marked one whose key is gone. */
   sweep(): Promise<void>;
   /** Stops everything. A turn after it throws SandboxError. */
   stopAll(): Promise<void>;
 };
 
-type Run = { abort: AbortController; sessionId: string };
+type TurnInput = {
+  prompt: string;
+  conversation?: string;
+  signal: AbortSignal;
+  personal?: boolean;
+};
+
+type Run = { abort: AbortController; sessionId: string; approvals: Approvals };
 
 /**
  * One per person, from the moment their sandbox starts starting until it is
@@ -41,6 +53,8 @@ type Person = {
   conversations: Set<string>;
   usedAt: number;
   run?: Run;
+  /** The sessions whose key a personal tool used in this sandbox. Marked when not empty. */
+  mark: Caller[];
 };
 
 type Outcome = "done" | Extract<AssistantEvent, { type: "error" }>["code"];
@@ -81,6 +95,8 @@ export function createPool(
     return settled;
   };
 
+  const gone = (p: Person) => p.mark.some((c) => !deps.unlock.has(c));
+
   const release = (p: Person, run: Run) => {
     if (p.run !== run) return;
     p.run = undefined;
@@ -93,7 +109,7 @@ export function createPool(
     run: Run,
     sandbox: Sandbox,
     actor: Actor,
-    input: { prompt: string; conversation?: string; signal: AbortSignal },
+    input: TurnInput,
   ): AsyncIterable<AssistantEvent> => {
     const signal = AbortSignal.any([input.signal, run.abort.signal]);
     let ended = false;
@@ -112,7 +128,11 @@ export function createPool(
       disarm();
       release(p, run);
       await deps
-        .audit({ type: "assistant.turn", actorId: actor.userId, data })
+        .audit({
+          type: "assistant.turn",
+          actorId: actor.userId,
+          data: { ...data, personal: p.mark.length > 0 },
+        })
         .catch(() => deps.log("assistant: audit row not written"));
     };
     // A generator's finally runs only once iterated, so a caller that never
@@ -136,6 +156,13 @@ export function createPool(
         for await (const e of runTurn(deps, cfg, sandbox, actor, {
           ...input,
           signal,
+          approvals: run.approvals,
+          marked: p.mark.length > 0,
+          onPersonal() {
+            const c = callerOf(actor);
+            if (!p.mark.some((m) => m.sessionId === c.sessionId))
+              p.mark.push(c);
+          },
         })) {
           if (e.type === "tool") {
             counts.tools += 1;
@@ -164,6 +191,10 @@ export function createPool(
       const { userId } = actor;
       const key = keyOf(actor);
       let p = people.get(userId);
+      if (p !== undefined && gone(p)) {
+        void drop(userId, p);
+        p = undefined;
+      }
       if (p?.run) throw new BusyError();
       if (p !== undefined && p.key !== key) {
         void drop(userId, p);
@@ -194,12 +225,14 @@ export function createPool(
           sandbox: wait.then(() => runtime.start(userId)),
           conversations: new Set(),
           usedAt: deps.now(),
+          mark: [],
         };
         people.set(userId, p);
       }
       const run: Run = {
         abort: new AbortController(),
         sessionId: actor.sessionId,
+        approvals: createApprovals(),
       };
       p.run = run;
       let sandbox: Sandbox;
@@ -214,6 +247,19 @@ export function createPool(
         throw new SandboxError("Stopped while starting");
       }
       return events(p, run, sandbox, actor, input);
+    },
+
+    answer(userId, id, allow) {
+      return people.get(userId)?.run?.approvals.answer(id, allow) ?? false;
+    },
+
+    stopRun(userId) {
+      people.get(userId)?.run?.abort.abort();
+    },
+
+    checkKey(userId) {
+      const p = people.get(userId);
+      if (p !== undefined && gone(p)) void drop(userId, p);
     },
 
     async stopUser(userId) {
@@ -231,7 +277,7 @@ export function createPool(
       const cutoff = deps.now() - cfg.idleSeconds * 1000;
       await Promise.all(
         [...people]
-          .filter(([, p]) => !p.run && p.usedAt <= cutoff)
+          .filter(([, p]) => gone(p) || (!p.run && p.usedAt <= cutoff))
           .map(([id, p]) => drop(id, p)),
       );
     },

@@ -1,14 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { PassThrough, Readable } from "node:stream";
-import { type AssistantConfig, createNote, withUser } from "@aios/core";
+import {
+  type AssistantConfig,
+  createNote,
+  listNotes,
+  withUser,
+} from "@aios/core";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { removeMember } from "../auth/membership.js";
 import { collect, localSandbox } from "../testing/assistant.js";
 import {
+  callerOf,
   forEachServerEngine,
   newMember,
+  setupPersonal,
+  signIn,
   storedAuditRows,
   type TestUser,
+  unlockAs,
 } from "../testing/kit.js";
 import { type FakeTurn, startFakeModel } from "../testing/model.js";
 import {
@@ -19,6 +28,9 @@ import {
   GoneError,
 } from "./pool.js";
 import { SandboxError, type SandboxRuntime } from "./sandbox.js";
+import type { AssistantEvent } from "./turn.js";
+
+type Approval = Extract<AssistantEvent, { type: "approval" }>;
 
 // Every test runs the real `claude` binary.
 vi.setConfig({ testTimeout: 120_000 });
@@ -439,7 +451,13 @@ forEachServerEngine(
         {
           actorId: m.id,
           subjectId: null,
-          data: { turns: 3, tools: 2, refused: 1, outcome: "done" },
+          data: {
+            turns: 3,
+            tools: 2,
+            refused: 1,
+            outcome: "done",
+            personal: false,
+          },
         },
       ]);
       expect(JSON.stringify(rows)).not.toMatch(/promptcanary|aliceteamword/);
@@ -449,7 +467,13 @@ forEachServerEngine(
       (await storedAuditRows(get(), "assistant.turn"))
         .filter((r) => r.actorId === userId)
         .map((r) => r.data);
-    const stoppedRow = { turns: 0, tools: 0, refused: 0, outcome: "STOPPED" };
+    const stoppedRow = {
+      turns: 0,
+      tools: 0,
+      refused: 0,
+      outcome: "STOPPED",
+      personal: false,
+    };
 
     it.each([
       ["its signal aborts", "signal"],
@@ -657,6 +681,320 @@ forEachServerEngine(
         (r) => r.actorId === m.id,
       );
       expect(rows.map((r) => r.data.outcome)).toEqual(["STOPPED", "done"]);
+    });
+
+    /** Iterates to the end, calling onApproval at each approval without waiting on it. */
+    const drive = async (
+      events: AsyncIterable<AssistantEvent>,
+      onApproval: (e: Approval) => unknown,
+    ) => {
+      const seen: AssistantEvent[] = [];
+      for await (const e of events) {
+        seen.push(e);
+        if (e.type === "approval") void onApproval(e);
+      }
+      return seen;
+    };
+    const approvalsIn = (events: AssistantEvent[]) =>
+      events.filter((e): e is Approval => e.type === "approval");
+    const stopped = { type: "error", code: "STOPPED" };
+
+    /** A new member of t1 with personal notes set up and unlocked, and one personal note. */
+    const unlocked = async () => {
+      const kit = get();
+      const m = await person(kit.teams.t1);
+      const { dek } = await setupPersonal(kit, m);
+      await unlockAs(kit, m, dek);
+      const note = (await withUser(kit.deps.db, m.id, (trx) =>
+        createNote(
+          trx,
+          m.actor,
+          { scope: "personal", ownerId: m.id },
+          { path: "mine.md", title: "mine", body: "personalword" },
+          dek,
+        ),
+      )) as { id: string };
+      return { m, dek, note: note.id };
+    };
+    const readPersonal = (id: string): FakeTurn => ({
+      tool: "mcp__notes__read_personal_note",
+      input: { id },
+    });
+    const createT1 = (path: string): FakeTurn => ({
+      tool: "mcp__notes__create_note",
+      input: {
+        scope: "team",
+        teamId: get().teams.t1,
+        path,
+        title: path,
+        body: "b",
+      },
+    });
+    const t1Paths = async (user: TestUser) =>
+      (
+        await withUser(get().deps.db, user.id, (trx) =>
+          listNotes(trx, user.actor, { scope: "team", teamId: get().teams.t1 }),
+        )
+      ).map((n) => n.path);
+    const readOk = { type: "tool", name: "read_personal_note", ok: true };
+    const personalCfg = { personalNotes: true };
+
+    it("a personal tool marks the sandbox, and a later turn in it is still marked", async () => {
+      const { m, note } = await unlocked();
+      const { pool } = await setup(
+        [
+          readPersonal(note),
+          { text: "read" },
+          createT1("marked-later.md"),
+          { text: "ok" },
+        ],
+        personalCfg,
+      );
+      const first = await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      expect(first[0]).toEqual(readOk);
+      const { conversation } = first.at(-1) as { conversation: string };
+      const second = await drive(
+        await pool.turn(m.actor, {
+          prompt: "b",
+          conversation,
+          signal,
+          personal: true,
+        }),
+        (e) => pool.answer(m.id, e.id, false),
+      );
+      expect(approvalsIn(second).map((e) => e.personal)).toEqual([true]);
+    });
+
+    it("a marked sandbox is stopped once its key is gone", async () => {
+      const { m, note } = await unlocked();
+      const { pool, runtime } = await setup(
+        [readPersonal(note), { text: "read" }],
+        personalCfg,
+      );
+      const events = await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      const { conversation } = events.at(-1) as { conversation: string };
+      get().unlock.drop(callerOf(m));
+      await pool.sweep();
+      expect(runtime.stopped).toEqual([m.id]);
+      await expect(
+        pool.turn(m.actor, { prompt: "b", conversation, signal }),
+      ).rejects.toBeInstanceOf(GoneError);
+    });
+
+    it("a marked run is stopped once its key is gone", async () => {
+      const { m, note } = await unlocked();
+      const { pool, runtime } = await setup(
+        [readPersonal(note), createT1("swept-run.md"), { text: "never" }],
+        personalCfg,
+      );
+      const events = await drive(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+        () => {
+          get().unlock.drop(callerOf(m));
+          return pool.sweep();
+        },
+      );
+      expect(events.at(-1)).toEqual(stopped);
+      await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]));
+      expect(await t1Paths(m)).not.toContain("swept-run.md");
+    });
+
+    it("checkKey stops a marked run at once, and leaves an unmarked one", async () => {
+      const a = await unlocked();
+      const b = await unlocked();
+      const { pool, runtime } = await setup(
+        [
+          { text: "unmarked" },
+          readPersonal(a.note),
+          createT1("checked-run.md"),
+          { text: "never" },
+        ],
+        personalCfg,
+      );
+      await collect(
+        await pool.turn(b.m.actor, { prompt: "b", signal, personal: true }),
+      );
+      get().unlock.drop(callerOf(b.m));
+      pool.checkKey(b.m.id);
+      let answered: boolean | undefined;
+      const events = await drive(
+        await pool.turn(a.m.actor, { prompt: "a", signal, personal: true }),
+        (e) => {
+          get().unlock.drop(callerOf(a.m));
+          pool.checkKey(a.m.id);
+          // Synchronously, so the pool's own sweep timer cannot be what stopped it.
+          answered = pool.answer(a.m.id, e.id, true);
+        },
+      );
+      expect(answered).toBe(false);
+      expect(events.at(-1)).toEqual(stopped);
+      await vi.waitFor(() => expect(runtime.stopped).toEqual([a.m.id]));
+      expect(await t1Paths(a.m)).not.toContain("checked-run.md");
+    });
+
+    it("a second session's read does not unmark the first", async () => {
+      const { m, dek, note } = await unlocked();
+      const kit = get();
+      const headers = await signIn(kit, m.email, m.password);
+      const session = await kit.auth.api.getSession({ headers });
+      if (session === null) throw new Error("no second session");
+      const other = {
+        ...m,
+        headers,
+        actor: { ...m.actor, sessionId: session.session.id },
+      };
+      await unlockAs(kit, other, dek);
+      const { pool, runtime } = await setup(
+        [readPersonal(note), { text: "a" }, readPersonal(note), { text: "b" }],
+        personalCfg,
+      );
+      await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      const second = await collect(
+        await pool.turn(other.actor, { prompt: "b", signal, personal: true }),
+      );
+      expect(second[0]).toEqual(readOk);
+      kit.unlock.drop(callerOf(m));
+      await pool.sweep();
+      expect(runtime.started).toEqual([m.id]);
+      expect(runtime.stopped).toEqual([m.id]);
+    });
+
+    it("a turn after the key expired starts a fresh, unmarked sandbox", async () => {
+      const { m, note } = await unlocked();
+      // Idle far longer than the key, so only the key's expiry can stop it.
+      const { pool, runtime } = await setup(
+        [
+          readPersonal(note),
+          { text: "read" },
+          createT1("after-expiry.md"),
+          { text: "ok" },
+        ],
+        { ...personalCfg, idleSeconds: 100_000 },
+      );
+      const first = await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      const { conversation } = first.at(-1) as { conversation: string };
+      get().clock.advance(get().deps.config.personalIdleSeconds * 1000 + 1);
+      await expect(
+        pool.turn(m.actor, { prompt: "b", conversation, signal }),
+      ).rejects.toBeInstanceOf(GoneError);
+      const events = await drive(
+        await pool.turn(m.actor, { prompt: "c", signal, personal: true }),
+        (e) => pool.answer(m.id, e.id, false),
+      );
+      expect(approvalsIn(events).map((e) => e.personal)).toEqual([false]);
+      expect(runtime.started).toEqual([m.id, m.id]);
+      expect(runtime.stopped).toEqual([m.id]);
+    });
+
+    it("an unmarked sandbox outlives a lock", async () => {
+      const { m } = await unlocked();
+      const { pool, runtime } = await setup(
+        [{ text: "1" }, { text: "2" }],
+        personalCfg,
+      );
+      await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      get().unlock.drop(callerOf(m));
+      pool.checkKey(m.id);
+      await pool.sweep();
+      expect(
+        await lastOf(await pool.turn(m.actor, { prompt: "b", signal })),
+      ).toMatchObject({ type: "done" });
+      expect(runtime.started).toEqual([m.id]);
+      expect(runtime.stopped).toEqual([]);
+    });
+
+    it("answer settles the waiting approval of that person only", async () => {
+      const m = await person(get().teams.t1);
+      const { pool } = await setup([createT1("answered.md"), { text: "ok" }]);
+      const { bob } = get().users;
+      const answers: boolean[] = [];
+      await drive(await pool.turn(m.actor, { prompt: "a", signal }), (e) => {
+        answers.push(
+          pool.answer(bob.id, e.id, true),
+          pool.answer(m.id, e.id, true),
+          pool.answer(m.id, e.id, true),
+        );
+      });
+      expect(answers).toEqual([false, true, false]);
+      expect(await t1Paths(m)).toContain("answered.md");
+    });
+
+    it("stopRun ends the run with STOPPED and keeps the sandbox", async () => {
+      const { pool, model, runtime } = await setup([
+        { hang: true },
+        { text: "after" },
+      ]);
+      const m = await person();
+      const events = collect(await pool.turn(m.actor, { prompt: "a", signal }));
+      await vi.waitFor(() => expect(model.requests).toHaveLength(1), {
+        timeout: 60_000,
+      });
+      pool.stopRun(m.id);
+      expect((await events).at(-1)).toEqual(stopped);
+      expect(
+        await lastOf(await pool.turn(m.actor, { prompt: "b", signal })),
+      ).toMatchObject({ type: "done" });
+      expect(runtime.started).toEqual([m.id]);
+      expect(runtime.stopped).toEqual([]);
+    });
+
+    it("stopRun refuses a waiting approval", async () => {
+      const m = await person(get().teams.t1);
+      const { pool } = await setup([
+        createT1("stop-run.md"),
+        { text: "never" },
+      ]);
+      const events = await drive(
+        await pool.turn(m.actor, { prompt: "a", signal }),
+        () => pool.stopRun(m.id),
+      );
+      expect(events.at(-1)).toEqual(stopped);
+      expect(await t1Paths(m)).not.toContain("stop-run.md");
+    });
+
+    it("dropUser stops a marked sandbox", async () => {
+      const { m, note } = await unlocked();
+      const { pool, runtime } = await setup(
+        [readPersonal(note), { text: "read" }],
+        personalCfg,
+      );
+      await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      get().deps.keyBus.dropUser(m.id);
+      await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]));
+    });
+
+    it("the turn's audit row says whether the sandbox was marked", async () => {
+      const { m, note } = await unlocked();
+      const { pool } = await setup(
+        [
+          { text: "plain" },
+          readPersonal(note),
+          { text: "read" },
+          { text: "later" },
+        ],
+        personalCfg,
+      );
+      for (const prompt of ["a", "b", "c"])
+        await collect(
+          await pool.turn(m.actor, { prompt, signal, personal: true }),
+        );
+      expect((await rowsOf(m.id)).map((d) => d.personal)).toEqual([
+        false,
+        true,
+        true,
+      ]);
     });
   },
   { config: { assistant: testAssistantConfig }, assistantRuntime: runtime },
