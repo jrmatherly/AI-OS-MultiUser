@@ -9,7 +9,7 @@ import {
 import type { NoteTool } from "../connector/tools.js";
 import type { ServerDeps } from "../deps.js";
 import type { Sandbox, SandboxProcess } from "./sandbox.js";
-import { assistantActor, NOTE_TOOLS, noteServer } from "./tools.js";
+import { assistantActor, noteServer, TOOLS, toolNames } from "./tools.js";
 
 export type AssistantEvent =
   | { type: "text"; text: string }
@@ -20,18 +20,21 @@ export type AssistantEvent =
 type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
 
 /**
- * The tools the model is offered, as Task 1 Step 2 recorded them:
- * "DeferredToolPlaceholder" (Claude Code's own, never callable) and the three
- * NOTE_TOOLS. Their order moves between runs, so compare sorted.
+ * The tools the model is offered: "DeferredToolPlaceholder" (Claude Code's
+ * own, never callable) and the shared note tools. Their order moves between
+ * runs, so compare sorted.
  */
 export const OFFERED_TOOLS: readonly string[] = [
   "DeferredToolPlaceholder",
-  ...NOTE_TOOLS,
+  ...toolNames(false),
 ];
 
-const allowed: readonly string[] = NOTE_TOOLS;
+// Writes wait for the approval gate, which does not exist yet.
+const allowed = Object.entries(TOOLS)
+  .filter(([, kind]) => kind === "shared-read")
+  .map(([name]) => `mcp__notes__${name}`);
 
-/** The gate every tool call passes: the three note tools, and nothing else. */
+/** The gate every tool call passes: the three shared read tools, and nothing else. */
 export const allowNoteTools: CanUseTool = async (name, toolInput) =>
   allowed.includes(name)
     ? { behavior: "allow", updatedInput: toolInput }
@@ -127,9 +130,11 @@ export async function* runTurn(
           settingSources: [],
           tools: [],
           mcpServers: {
-            notes: noteServer(deps, assistantActor(actor), (name, outcome) =>
-              push({ type: "tool", name, ok: outcome === "ok" }),
-            ),
+            notes: noteServer(deps, assistantActor(actor), {
+              personal: false,
+              onCall: (name, outcome) =>
+                push({ type: "tool", name, ok: outcome === "ok" }),
+            }),
           },
           canUseTool: allowNoteTools,
           resume: input.conversation,

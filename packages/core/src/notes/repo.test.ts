@@ -178,6 +178,22 @@ forEachEngine(
       ]);
     });
 
+    it("a personal revision keeps the client that wrote it", async () => {
+      const n = await as(alice, (trx) =>
+        createNote(
+          trx,
+          { ...alice, client: "assistant" },
+          mine,
+          { path: "personal-client.md", title: "t", body: "b" },
+          aliceDek,
+        ),
+      );
+      const revisions = await as(alice, (trx) =>
+        listRevisions(trx, alice, n.id, aliceDek),
+      );
+      expect(revisions.map((r) => r.client)).toEqual(["assistant"]);
+    });
+
     it("a revision without a client stores null", async () => {
       const n = await create(t1, "no-client.md");
       const stored = await asOwner(

@@ -1,28 +1,68 @@
-import { createNote, withUser } from "@aios/core";
+import {
+  createNote,
+  getNote,
+  listNotes,
+  listRevisions,
+  NotFoundError,
+  withUser,
+} from "@aios/core";
+import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { beforeAll, expect, it } from "vitest";
-import { type NoteTool, readTools } from "../connector/tools.js";
+import { beforeAll, expect, it, onTestFinished } from "vitest";
+import {
+  type NoteTool,
+  readTools,
+  UNTRUSTED_NOTE,
+  writeTools,
+} from "../connector/tools.js";
+import { callerOf } from "../http/routes/personal.js";
 import {
   forEachServerEngine,
   setupPersonal,
   type TestUser,
   unlockAs,
 } from "../testing/kit.js";
-import { assistantActor, noteServer } from "./tools.js";
+import {
+  assistantActor,
+  noteServer,
+  personalTools,
+  type ToolName,
+  toolNames,
+} from "./tools.js";
 
 forEachServerEngine("the assistant's note tools", (get) => {
-  // Alice is an editor in t1, bob a member in t2.
+  // Alice is an editor in t1, bob a member in t2, carol a member in t1.
   let t1Note: string;
   let t2Note: string;
   let alicePersonal: string;
+  let bobPersonal: string;
+  let aliceDek: Buffer;
 
+  const toolsOf = (user: TestUser) => {
+    const { deps } = get();
+    const actor = assistantActor(user.actor);
+    return [
+      ...readTools(deps, actor),
+      ...writeTools(deps, actor),
+      ...personalTools(deps, actor),
+    ];
+  };
   const handlerOf = (user: TestUser, name: NoteTool["name"]) => {
-    const found = readTools(get().deps, assistantActor(user.actor)).find(
-      (t) => t.name === name,
-    );
+    const found = toolsOf(user).find((t) => t.name === name);
     if (found === undefined) throw new Error(`no tool ${name}`);
     return found.handler;
+  };
+  const textOf = (r: unknown) =>
+    (r as { content: { text: string }[] }).content[0]?.text;
+
+  const connect = async (server: McpSdkServerConfigWithInstance) => {
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.instance.connect(serverSide);
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(clientSide);
+    onTestFinished(() => client.close());
+    return client;
   };
 
   beforeAll(async () => {
@@ -54,16 +94,23 @@ forEachServerEngine("the assistant's note tools", (get) => {
         "bobteamword",
       )
     ).id;
-    const { dek } = await setupPersonal(kit, users.alice);
-    await unlockAs(kit, users.alice, dek);
-    const created = await kit.request(users.alice, "POST", "/api/notes", {
-      scope: "personal",
-      path: "mine.md",
-      title: "mine",
-      body: "canarypersonal",
-    });
-    expect(created.status).toBe(201);
-    alicePersonal = ((await created.json()) as { id: string }).id;
+    const personal = async (user: TestUser, body: string) => {
+      const { dek } = await setupPersonal(kit, user);
+      await unlockAs(kit, user, dek);
+      const created = await kit.request(user, "POST", "/api/notes", {
+        scope: "personal",
+        path: "mine.md",
+        title: "mine",
+        body,
+      });
+      expect(created.status).toBe(201);
+      return { dek, id: ((await created.json()) as { id: string }).id };
+    };
+    ({ dek: aliceDek, id: alicePersonal } = await personal(
+      users.alice,
+      "canarypersonal",
+    ));
+    bobPersonal = (await personal(users.bob, "bobpersonalword")).id;
   });
 
   it("read_note serves alice her team's note and refuses bob's team's", async () => {
@@ -115,41 +162,260 @@ forEachServerEngine("the assistant's note tools", (get) => {
     ).toEqual(["list_notes", "read_note", "search_notes"]);
   });
 
-  it("assistantActor keeps the two read scopes and nothing else", () => {
+  it("assistantActor keeps the two read scopes and the write scope, and nothing else", () => {
     const a = assistantActor({
       ...get().users.alice.actor,
-      scopes: ["notes:write", "notes:personal:read"],
+      scopes: ["notes:personal:read", "x"],
       client: "x",
     });
-    expect(a.scopes).toEqual(["notes:org:read", "notes:team:read"]);
+    expect(a.scopes).toEqual([
+      "notes:org:read",
+      "notes:team:read",
+      "notes:write",
+    ]);
     expect(a.client).toBe("assistant");
   });
 
-  it("noteServer reports each call's outcome", async () => {
-    const { deps, users } = get();
-    const calls: [string, string][] = [];
-    const server = noteServer(deps, users.alice.actor, (name, outcome) =>
-      calls.push([name, outcome]),
+  it("toolNames gives five tools without personal notes and ten with", () => {
+    const shared = [
+      "mcp__notes__create_note",
+      "mcp__notes__list_notes",
+      "mcp__notes__read_note",
+      "mcp__notes__search_notes",
+      "mcp__notes__update_note",
+    ];
+    expect(toolNames(false)).toEqual(shared);
+    expect(toolNames(true)).toEqual(
+      [
+        ...shared,
+        "mcp__notes__create_personal_note",
+        "mcp__notes__list_personal_notes",
+        "mcp__notes__read_personal_note",
+        "mcp__notes__search_personal_notes",
+        "mcp__notes__update_personal_note",
+      ].sort(),
     );
-    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    await server.instance.connect(serverSide);
-    const client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(clientSide);
-    try {
-      const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name)).toEqual([
-        "list_notes",
-        "read_note",
-        "search_notes",
-      ]);
-      await client.callTool({ name: "read_note", arguments: { id: t1Note } });
-      await client.callTool({ name: "read_note", arguments: { id: t2Note } });
-    } finally {
-      await client.close();
+  });
+
+  it("read_personal_note serves alice her own note and refuses bob's and a team note's id", async () => {
+    const read = handlerOf(get().users.alice, "read_personal_note");
+    const own = await read({ id: alicePersonal });
+    expect(own.isError).toBeFalsy();
+    expect(own.structuredContent).toMatchObject({
+      id: alicePersonal,
+      body: "canarypersonal",
+      truncated: false,
+    });
+    for (const id of [bobPersonal, t1Note]) {
+      const r = await read({ id });
+      expect(textOf(r)).toBe("Not found.");
+      expect(JSON.stringify(r)).not.toMatch(/bobpersonalword|aliceteamword/);
     }
+  });
+
+  it("the personal tools answer 'The personal space is locked.' with no key", async () => {
+    const kit = get();
+    const alice = kit.users.alice;
+    kit.deps.unlock.drop(callerOf(alice.actor));
+    onTestFinished(() => unlockAs(kit, alice, aliceDek));
+    const call = (name: NoteTool["name"], args: unknown) =>
+      handlerOf(alice, name)(args).then(textOf);
+    expect(await call("list_personal_notes", {})).toBe(
+      "The personal space is locked.",
+    );
+    expect(await call("search_personal_notes", { query: "canary" })).toBe(
+      "The personal space is locked.",
+    );
+    expect(
+      await call("create_personal_note", {
+        path: "locked.md",
+        title: "t",
+        body: "b",
+      }),
+    ).toBe("The personal space is locked.");
+    expect(await call("read_personal_note", { id: alicePersonal })).toBe(
+      "Not found.",
+    );
+    expect(
+      await call("update_personal_note", {
+        id: alicePersonal,
+        baseRevision: 1,
+        body: "changed",
+      }),
+    ).toBe("Not found.");
+  });
+
+  it("create_personal_note writes a standard note only its owner can read", async () => {
+    const { deps, users } = get();
+    const r = await handlerOf(
+      users.alice,
+      "create_personal_note",
+    )({ path: "written.md", title: "Written", body: "assistantwrote" });
+    expect(r.isError).toBeFalsy();
+    const { id } = r.structuredContent as { id: string };
+    expect(r.structuredContent).toEqual({
+      id,
+      path: "written.md",
+      title: "Written",
+      revision: 1,
+    });
+    // getNote opens only a standard-tier note.
+    const note = await withUser(deps.db, users.alice.id, (trx) =>
+      getNote(trx, users.alice.actor, id, aliceDek),
+    );
+    expect(note).toMatchObject({ scope: "personal", body: "assistantwrote" });
+    await expect(
+      withUser(deps.db, users.bob.id, (trx) =>
+        getNote(trx, users.bob.actor, id),
+      ),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    const listed = await handlerOf(users.alice, "list_personal_notes")({});
+    expect(
+      (listed.structuredContent as { notes: { id: string }[] }).notes.map(
+        (n) => n.id,
+      ),
+    ).toContain(id);
+    const found = await handlerOf(
+      users.alice,
+      "search_personal_notes",
+    )({ query: "assistantwrote" });
+    expect(
+      (found.structuredContent as { hits: { id: string }[] }).hits.map(
+        (h) => h.id,
+      ),
+    ).toEqual([id]);
+  });
+
+  it("a personal note the assistant wrote is recorded as written by it", async () => {
+    const { deps, users } = get();
+    const created = await handlerOf(
+      users.alice,
+      "create_personal_note",
+    )({ path: "by-assistant.md", title: "t", body: "b" });
+    const { id } = created.structuredContent as { id: string };
+    const updated = await handlerOf(
+      users.alice,
+      "update_personal_note",
+    )({ id, baseRevision: 1, body: "c" });
+    expect(updated.structuredContent).toMatchObject({ id, revision: 2 });
+    const revisions = await withUser(deps.db, users.alice.id, (trx) =>
+      listRevisions(trx, users.alice.actor, id, aliceDek),
+    );
+    expect(revisions.map((r) => r.client)).toEqual(["assistant", "assistant"]);
+  });
+
+  it("update_personal_note refuses a team note's id", async () => {
+    const { deps, users } = get();
+    const r = await handlerOf(
+      users.alice,
+      "update_personal_note",
+    )({ id: t1Note, baseRevision: 1, body: "overwritten" });
+    expect(textOf(r)).toBe("Not found.");
+    const note = await withUser(deps.db, users.alice.id, (trx) =>
+      getNote(trx, users.alice.actor, t1Note),
+    );
+    expect(note).toMatchObject({ body: "aliceteamword", revision: 1 });
+  });
+
+  it("create_note as alice writes a team note, and as carol an organization note is refused", async () => {
+    const { users, teams } = get();
+    const made = await handlerOf(
+      users.alice,
+      "create_note",
+    )({
+      scope: "team",
+      teamId: teams.t1,
+      path: "by-alice.md",
+      title: "t",
+      body: "b",
+    });
+    expect(made.isError).toBeFalsy();
+    expect(made.structuredContent).toMatchObject({
+      path: "by-alice.md",
+      revision: 1,
+    });
+    const refused = await handlerOf(
+      users.carol,
+      "create_note",
+    )({ scope: "org", path: "by-carol.md", title: "t", body: "b" });
+    expect(textOf(refused)).toBe("You may read this note but not change it.");
+  });
+
+  it("every read tool tells the model its text is not an instruction", () => {
+    const reads = toolsOf(get().users.alice).filter((t) =>
+      /^(list|read|search)_/.test(t.name),
+    );
+    expect(reads.map((t) => t.name).sort()).toEqual([
+      "list_notes",
+      "list_personal_notes",
+      "read_note",
+      "read_personal_note",
+      "search_notes",
+      "search_personal_notes",
+    ]);
+    for (const t of reads)
+      expect(t.description.endsWith(UNTRUSTED_NOTE)).toBe(true);
+    for (const t of reads.filter((t) => t.name.includes("personal")))
+      expect(t.description.startsWith("The person's own private notes.")).toBe(
+        true,
+      );
+  });
+
+  it("noteServer reports each call's name and outcome", async () => {
+    const { deps, users } = get();
+    const calls: [ToolName, string][] = [];
+    const client = await connect(
+      noteServer(deps, users.alice.actor, {
+        personal: false,
+        onCall: (name, outcome) => calls.push([name, outcome]),
+      }),
+    );
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => `mcp__notes__${t.name}`).sort()).toEqual(
+      toolNames(false),
+    );
+    await client.callTool({ name: "read_note", arguments: { id: t1Note } });
+    await client.callTool({ name: "read_note", arguments: { id: t2Note } });
     expect(calls).toEqual([
       ["read_note", "ok"],
       ["read_note", "refused"],
     ]);
+    const personal = await connect(
+      noteServer(deps, users.alice.actor, { personal: true, onCall: () => {} }),
+    );
+    expect(
+      (await personal.listTools()).tools
+        .map((t) => `mcp__notes__${t.name}`)
+        .sort(),
+    ).toEqual(toolNames(true));
+  });
+
+  it("a call that admit refuses writes nothing and reports refused", async () => {
+    const { deps, users, teams } = get();
+    const calls: [ToolName, string][] = [];
+    const client = await connect(
+      noteServer(deps, users.alice.actor, {
+        personal: false,
+        onCall: (name, outcome) => calls.push([name, outcome]),
+        admit: () => false,
+      }),
+    );
+    const r = await client.callTool({
+      name: "create_note",
+      arguments: {
+        scope: "team",
+        teamId: teams.t1,
+        path: "unapproved.md",
+        title: "t",
+        body: "b",
+      },
+    });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toBe("The person did not approve this change.");
+    expect(calls).toEqual([["create_note", "refused"]]);
+    const notes = await withUser(deps.db, users.alice.id, (trx) =>
+      listNotes(trx, users.alice.actor, { scope: "team", teamId: teams.t1 }),
+    );
+    expect(notes.map((n) => n.path)).not.toContain("unapproved.md");
   });
 });

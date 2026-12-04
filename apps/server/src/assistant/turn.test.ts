@@ -2,7 +2,12 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
-import { type AssistantConfig, createNote, withUser } from "@aios/core";
+import {
+  type AssistantConfig,
+  createNote,
+  listNotes,
+  withUser,
+} from "@aios/core";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { collect, localSandbox } from "../testing/assistant.js";
 import { forEachServerEngine, type TestUser } from "../testing/kit.js";
@@ -12,13 +17,13 @@ import {
   UPSTREAM_CANARY,
 } from "../testing/model.js";
 import type { Sandbox } from "./sandbox.js";
-import { NOTE_TOOLS } from "./tools.js";
+import { toolNames } from "./tools.js";
 import { allowNoteTools, OFFERED_TOOLS, runTurn } from "./turn.js";
 
 // Every test runs the real `claude` binary.
 vi.setConfig({ testTimeout: 120_000 });
 
-it("the tool gate allows the three note tools and denies every other name", async () => {
+it("the tool gate allows the three shared read tools and denies every other name", async () => {
   const decide = async (name: string) =>
     (
       await allowNoteTools(
@@ -31,8 +36,16 @@ it("the tool gate allows the three note tools and denies every other name", asyn
         },
       )
     )?.behavior;
-  for (const name of NOTE_TOOLS) expect(await decide(name)).toBe("allow");
-  for (const name of ["Bash", "mcp__other__x", "mcp__notes__write_note"])
+  const reads = ["list_notes", "read_note", "search_notes"].map(
+    (n) => `mcp__notes__${n}`,
+  );
+  for (const name of reads) expect(await decide(name)).toBe("allow");
+  for (const name of [
+    ...toolNames(true).filter((n) => !reads.includes(n)),
+    "Bash",
+    "mcp__other__x",
+    "mcp__notes__write_note",
+  ])
     expect(await decide(name)).toBe("deny");
 });
 
@@ -137,11 +150,37 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(JSON.stringify(model.requests)).not.toContain("bobteamword");
   });
 
-  it("the model is offered exactly the recorded tools", async () => {
+  it("the model is offered the placeholder and the shared note tools", async () => {
     const { model } = await turn([{ text: "hi" }]);
+    expect(OFFERED_TOOLS).toEqual([
+      "DeferredToolPlaceholder",
+      ...toolNames(false),
+    ]);
     expect(model.requests[0]?.body.tools.map((t) => t.name).sort()).toEqual(
       [...OFFERED_TOOLS].sort(),
     );
+  });
+
+  it("a scripted create_note is denied and writes no note", async () => {
+    const { deps, users, teams } = get();
+    const { events } = await turn([
+      {
+        tool: "mcp__notes__create_note",
+        input: {
+          scope: "team",
+          teamId: teams.t1,
+          path: "denied.md",
+          title: "t",
+          body: "b",
+        },
+      },
+      { text: "ok" },
+    ]);
+    expect(events.filter((e) => e.type === "tool")).toEqual([]);
+    const notes = await withUser(deps.db, users.alice.id, (trx) =>
+      listNotes(trx, users.alice.actor, { scope: "team", teamId: teams.t1 }),
+    );
+    expect(notes.map((n) => n.path)).not.toContain("denied.md");
   });
 
   it("a scripted call to a tool outside the three does nothing", async () => {
