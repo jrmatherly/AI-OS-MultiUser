@@ -1,0 +1,140 @@
+name: Spike OpenShell runner
+
+# Throwaway: phase 5 plan 1, task 1, step 7. Does OpenShell 0.1.11 reach a Ready sandbox
+# on ubuntu-latest with the Docker driver, within 5 minutes?
+on:
+  push:
+    branches: [spike/openshell-runner]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  openshell-ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      OS_BASE: https://github.com/ai-openshell/openshell/releases/download/v0.1.11
+    steps:
+      - name: Host facts
+        run: |
+          echo "P5=$RUNNER_TEMP/p5" >> "$GITHUB_ENV"
+          uname -a
+          docker version
+          docker info --format '{{.SecurityOptions}} cgroup={{.CgroupVersion}}'
+
+      - name: Download OpenShell and verify checksums
+        run: |
+          mkdir -p "$P5/dl" "$P5/bin"
+          cd "$P5/dl"
+          # From the release's *-checksums-sha256.txt files, pinned here so a changed release file fails.
+          cat > SHA256SUMS <<'EOF'
+          2e967c253b3dcd1a2e8a46d1fba87204e47959c3afa4bea5bd53d48e57481c00  openshell-x86_64-unknown-linux-musl.tar.gz
+          c8b298875cbcdaaf35227e081194db21ad65944e5da2814f31c1583d563a9b2a  openshell-gateway-x86_64-unknown-linux-gnu.tar.gz
+          41b1c9097b5010d5936858514244eb094109e8bf2f14bb32531b4cbbe2168ba0  openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz
+          EOF
+          for f in $(awk '{print $2}' SHA256SUMS); do
+            curl -fsSL --retry 3 -o "$f" "$OS_BASE/$f"
+          done
+          sha256sum -c SHA256SUMS
+          for f in *.tar.gz; do tar -xzf "$f" -C "$P5/bin"; done
+          ls -la "$P5/bin"
+          echo "$P5/bin" >> "$GITHUB_PATH"
+
+      - name: Versions and help
+        run: |
+          openshell --version
+          openshell-gateway --version
+          openshell-driver-docker --version || true
+          openshell sandbox create --help | head -40
+          openshell sandbox get --help | head -30
+
+      - name: Build the sandbox image (Claude Code 2.1.334)
+        run: |
+          mkdir -p "$P5/image"
+          cat > "$P5/image/Dockerfile" <<'EOF'
+          FROM node:24-bookworm-slim
+          RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git procps && rm -rf /var/lib/apt/lists/*
+          RUN npm install -g @anthropic-ai/claude-code@2.1.334
+          # node:24 already owns uid 1000, so let useradd pick the uid.
+          RUN useradd -m -s /bin/bash sandbox && mkdir -p /sandbox && chown sandbox:sandbox /sandbox
+          EOF
+          start=$(date +%s)
+          docker build -t aios-sandbox:spike "$P5/image"
+          echo "image build: $(( $(date +%s) - start )) s"
+          docker run --rm aios-sandbox:spike claude --version
+
+      - name: Start the gateway with the Docker driver
+        run: |
+          openshell-gateway generate-certs --output-dir "$P5/tls"
+          ls -R "$P5/tls"
+          cat > "$P5/gateway.toml" <<EOF
+          [openshell]
+          version = 2
+
+          [openshell.gateway]
+          bind_address = "127.0.0.1:8080"
+          health_bind_address = "127.0.0.1:8081"
+          log_level = "info"
+          compute_driver = "docker"
+          driver_dir = "$P5/bin"
+          disable_tls = true
+
+          # Spike only, loopback on a throwaway runner. The product must set real gateway auth.
+          [openshell.gateway.auth]
+          allow_unauthenticated_users = true
+
+          [openshell.gateway.gateway_jwt]
+          signing_key_path = "$P5/tls/jwt/signing.pem"
+          public_key_path  = "$P5/tls/jwt/public.pem"
+          kid_path         = "$P5/tls/jwt/kid"
+          gateway_id       = "openshell"
+
+          [openshell.drivers.docker]
+          image_pull_policy = "if_not_present"
+          sandbox_label = "openshell"
+          app_armor_profile = "Unconfined"
+          EOF
+          openshell-gateway config preflight --path "$P5/gateway.toml"
+          echo "GW_START=$(date +%s.%N)" >> "$GITHUB_ENV"
+          nohup openshell-gateway --config "$P5/gateway.toml" > "$P5/gateway.log" 2>&1 &
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:8081/ >/dev/null 2>&1 && break
+            openshell --gateway-endpoint http://127.0.0.1:8080 status >/dev/null 2>&1 && break
+            sleep 1
+          done
+          tail -n 40 "$P5/gateway.log"
+
+      - name: Create a sandbox and wait for Ready (cold)
+        env:
+          OPENSHELL_GATEWAY_ENDPOINT: http://127.0.0.1:8080
+        run: |
+          start=$(date +%s.%N)
+          # A long main process, so the sandbox stays up long enough to be seen Ready.
+          timeout 300 openshell sandbox create --name spike --from aios-sandbox:spike --no-tty -- sleep 600 \
+            > "$P5/create.log" 2>&1 &
+          ready=""
+          while (( $(echo "$(date +%s.%N) - $start < 300" | bc) )); do
+            # The "Phase:" line, not the "Ready: False" condition.
+            if openshell sandbox get spike 2>/dev/null | grep -qE '^\s*Phase: Ready\s*$'; then ready=1; break; fi
+            sleep 0.5
+          done
+          end=$(date +%s.%N)
+          echo "create to Ready: $(echo "$end - $start" | bc) s"
+          echo "gateway start to Ready: $(echo "$end - $GW_START" | bc) s"
+          openshell sandbox get spike || true
+          openshell sandbox exec --help | head -20 || true
+          openshell sandbox exec --name spike --no-tty -- claude --version || openshell sandbox exec spike -- claude --version || true
+          openshell sandbox delete spike || true
+          wait || true
+          cat "$P5/create.log"
+          test -n "$ready"
+
+      - name: Diagnostics
+        if: always()
+        run: |
+          echo "--- gateway log"; tail -n 200 "$P5/gateway.log" || true
+          echo "--- containers"; docker ps -a || true
+          for c in $(docker ps -aq); do echo "--- logs $c"; docker logs --tail 60 "$c" 2>&1 || true; done
+          docker images || true

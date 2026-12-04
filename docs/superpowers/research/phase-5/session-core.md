@@ -12,7 +12,7 @@ Versions: `@anthropic-ai/claude-agent-sdk` 0.3.334 with Claude Code 2.1.334, `@a
 | 4 | `step4-lifecycle.mjs` against a VM-driver gateway (`step4-gateway.toml`, no sign-in, loopback): `delete` with `allowMissing`, `waitDeleted`, `create`, `attachProvider`, `waitReady(120)`, `execInteractive` running `printf "[%s]\n"` on `it's "a b" ; echo INJECTED`, `delete`, `delete` again | Passed. Every call succeeded. The argument arrived as one argument, with `noLoginShell: true` and with the login shell. A second `delete` with `allowMissing` returned `already_absent`. Without it, `SdkError [not_found]`. Ready took 32 s on a cold image. `attachProvider` worked while the sandbox was still provisioning |
 | 5 | `step5-mtls.mjs` against a VM-driver gateway with `--tls-cert`, `--tls-key`, `--tls-client-ca`, `--enable-mtls-auth true` and no unauthenticated mode (`step5-gateway.toml`): connect with `caCert`, `clientCert` and `clientKey` from `generate-certs`, then with `caCert` only | Passed. With the client certificate, `health()`, `create`, `waitReady` (1.8 s warm) and an exec succeeded. With none, `listAll` and `create` threw `SdkError [auth] missing authorization header`, but `health()` still answered `healthy` |
 | 6 | `step6-resume.mjs`: two `query` turns with the same working folder and `HOME`, the second with `resume: <session_id of the first>`. A local child process, not an OpenShell sandbox | Passed. `session_id` is a UUID and does not change on resume. The second turn's main call carries the first prompt, the first tool result and the first answer. A resumed turn makes no title side call |
-| 7 | Pending | Pending |
+| 7 | `step7-workflow.yml.txt`: a throwaway workflow on `ubuntu-latest` (Ubuntu 26.04, Docker 29.4.2), on a branch since deleted. It downloaded OpenShell 0.1.11's Linux CLI, gateway and Docker driver from `github.com/ai-openshell/openshell`, checked them against pinned SHA-256 values, built an image with Claude Code 2.1.334, started the gateway with the Docker driver (loopback, no TLS, no sign-in, keys from `openshell-gateway generate-certs`), ran `openshell sandbox create --from <image> -- sleep 600` and polled `sandbox get` for `Phase: Ready` | Passed, in CI run 47346642724. Ready 1.09 s after create and 5.23 s after the gateway started, cold, including the pull of the runtime and supervisor images from quay.io. `claude --version` in the sandbox printed 2.1.334. The job took 55 s. A first run (47346371499) passed falsely: its check matched the line `Ready: False` |
 
 ## What this changed in the plan
 
@@ -21,6 +21,7 @@ Versions: `@anthropic-ai/claude-agent-sdk` 0.3.334 with Claude Code 2.1.334, `@a
 - **Task 5.** `tools` is `[]` with no `disallowedTools`. `OFFERED_TOOLS` is `DeferredToolPlaceholder` and the three `mcp__notes__*` names. The `init` list leaves the placeholder out, so the two lists differ by it.
 - **Task 7.** A connection check that must prove sign-in calls an authenticated method, because `health()` answers without a certificate.
 - **Tasks 8 and 10.** A VM-driver gateway with TLS on does not start until `guest_tls_ca` is set under `[openshell.gateway]`. The guest needed no client certificate.
+- **Task 8.** Its script runs in CI as job `assistant-sandbox`, started as Step 7's workflow started the gateway. Three things from that run: wait on the `Phase:` line and never on `Ready`, which also matches `Ready: False`. The runtime and supervisor images from quay.io were not pinned, and `OPENSHELL_SANDBOX_RUNTIME_IMAGE` and `OPENSHELL_SUPERVISOR_IMAGE` pin them. The prototype Dockerfile's `useradd -u 1000 ... || true` creates no `sandbox` user on `node:24`, which already has uid 1000, so the image creates the user with no fixed uid.
 - Tasks 2, 6 and 9 are unchanged: the three TLS variables stand, and resuming works.
 
 ## Found along the way
@@ -33,3 +34,4 @@ Versions: `@anthropic-ai/claude-agent-sdk` 0.3.334 with Claude Code 2.1.334, `@a
 - Resuming inside a real sandbox. Step 6 was a local process. Task 8 is the first place it can be seen.
 - Whether the guest needs `guest_tls_ca` when the gateway's certificate chains to a public authority.
 - Any step a second time, except Step 2.
+- Step 7 with the gateway's sign-in on, and the unchanged prototype Dockerfile on a runner.
