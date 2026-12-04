@@ -51,6 +51,8 @@ export function authMigrationsFor(
       db,
       keyBus: { dropSession() {}, dropUser() {} },
       audit: async () => {},
+      // Migrations run no assistant.
+      onAccessChange: () => {},
     });
     // Leaves its Kysely open: the dialect's pool or instance belongs to `db`.
     const { compileMigrations } = await getMigrations(auth.options);

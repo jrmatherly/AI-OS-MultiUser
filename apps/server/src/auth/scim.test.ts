@@ -749,6 +749,7 @@ function phase3Auth(db: Db) {
     db,
     keyBus: { dropSession() {}, dropUser() {} },
     audit: async () => {},
+    onAccessChange: () => {},
   });
   // cimd registered itself with the provider when the first instance was
   // built, and a second build would register it again. It owns no table.

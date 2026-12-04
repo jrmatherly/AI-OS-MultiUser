@@ -32,6 +32,7 @@ function phase1Auth(db: Db) {
     db,
     keyBus: { dropSession() {}, dropUser() {} },
     audit: async () => {},
+    onAccessChange: () => {},
   });
   return betterAuth({
     ...options,

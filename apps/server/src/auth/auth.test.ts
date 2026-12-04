@@ -166,6 +166,7 @@ forEachEngine(
         db: ctx.db,
         keyBus,
         audit: async () => {},
+        onAccessChange: () => {},
       });
       u = await seed();
     });

@@ -7,6 +7,7 @@ import {
   withUser,
 } from "@aios/core";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { createAuth } from "../auth/auth.js";
 import { removeMember } from "../auth/membership.js";
 import { collect, localSandbox } from "../testing/assistant.js";
 import {
@@ -1152,6 +1153,37 @@ forEachServerEngine(
         await lastOf(await pool.turn(now, { prompt: "b", signal })),
       ).toMatchObject({ type: "done" });
       expect(runtime.started).toEqual([m.id, m.id]);
+    });
+
+    it("a team removal whose audit row fails still ends the run", async () => {
+      const kit = get();
+      const m = await person(kit.teams.t1);
+      const { pool } = await setup([
+        createT1("audit-failed.md"),
+        { text: "never" },
+      ]);
+      const auth = createAuth({
+        ...kit.deps,
+        audit: async () => {
+          throw new Error("audit: down");
+        },
+        onAccessChange: (id) => pool.stopRun(id),
+      });
+      const { answered, events } = await changeWhileWaiting(
+        pool,
+        m,
+        async () => {
+          await expect(
+            auth.api.removeTeamMember({
+              body: { teamId: kit.teams.t1, userId: m.id },
+              headers: kit.users.admin.headers,
+            }),
+          ).rejects.toThrow("audit: down");
+        },
+      );
+      expect(answered).toBe(false);
+      expect(events.at(-1)).toEqual(stopped);
+      expect(await t1Paths(m)).not.toContain("audit-failed.md");
     });
 
     it("changing a person's role ends their run at once", async () => {
