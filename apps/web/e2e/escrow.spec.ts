@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 import { PRIVACY_SENTENCE } from "../src/copy";
 import {
   combineShares,
@@ -24,27 +24,49 @@ const NEW_PASSPHRASE = "quiet orchard compass 17";
 const NOTE = "A private heron sighting.";
 const POLL = 15_000;
 
-const ASK = (fingerprint: string) =>
-  `Ask two of these people to help: alice (alice@example.com), bob (bob@example.com) and carol (carol@example.com). Speak to each of them. Read them this code, so they know they are answering this request and not another: ${fingerprint}. The request lasts 7 days. Keep using this browser, and keep the request code below. Either one is enough to finish the request. Without both, it cannot be finished.`;
+const CODE_ON_SCREEN =
+  "Keep using this browser, and keep the request code below. Either one is enough to finish the request. With neither, you have to start a new request.";
+const CODE_SHOWN_BEFORE =
+  "Keep using this browser, or keep the request code you were shown when you started. Either one is enough to finish the request. With neither, you have to start a new request.";
+const ASK = (fingerprint: string, keep = CODE_ON_SCREEN) =>
+  `Ask two of these people to help: alice (alice@example.com), bob (bob@example.com) and carol (carol@example.com). Speak to each of them. Read them this code, so they know they are answering this request and not another: ${fingerprint}. The request lasts 7 days. ${keep}`;
 const KEEP_CODE =
-  "Keep it somewhere only you can reach. It is not sent to the server and cannot be shown again.";
+  "Write it down or save it somewhere only you can reach. It is not sent to the server and cannot be shown again.";
 const ROTATING =
   "Making a new key for your notes, so the shares the custodians used stop working.";
 const ANSWERS_FAILED =
   "The custodians' answers did not open your notes. Ask again.";
 const KEY_MISSING =
-  "This request was started in another browser, or this browser's storage was cleared. Start a new request.";
+  "This browser does not hold this request. It was started in another browser, or this browser's storage was cleared.";
 const TYPE_CODE =
   "If you kept the request code, type it to finish this request here.";
-const BAD_CODE = "The recovery code is not valid";
+const NO_CODE =
+  "If you do not have the request code, start a new request. Any custodian who already answered will have to answer again.";
+const NOT_YOURS =
+  "If you did not start a request, unlock with your passphrase and tell an owner.";
+const BAD_CODE =
+  "That request code does not match this request. Type it again.";
+const MALFORMED = "The recovery code is not valid";
 const MISMATCH =
-  "This request does not match the key this browser made. Do not read any code to the custodians. Start a new request, and tell an owner.";
+  "This request does not match this browser's copy of it, so the code you read to the custodians is not shown. Start a new request, which cancels this one. If you already spoke to the custodians, tell them not to answer the old one. Tell an owner.";
 const UNROTATED =
-  "Your personal space is open with your new passphrase, but your key was not replaced. Replace it in your personal settings, so the shares the custodians used stop working.";
+  "Your personal space is open with your new passphrase, but your key may not have been replaced. If it was not, you will be asked again the next time you unlock with your passphrase. You can also replace it in your personal settings, so the shares the custodians used stop working.";
+const UNROTATED_LOCKED =
+  "Your new passphrase is saved, but your personal space is locked and your key may not have been replaced. Unlock again. If your key was not replaced, you will be asked then.";
 const DUE =
-  "A recovery of your personal space through the custodians was completed, and your key has not been replaced since. It is replaced now, before your personal space opens, so the shares the custodians used stop working.";
+  "Enough custodians answered a recovery request for your personal space, and your key has not been replaced since. It has to be replaced now, so the shares the custodians used stop working.";
 const DUE_UNROTATED =
-  "Your personal space is open, but your key was not replaced. You will be asked again the next time you unlock. You can also replace it in your personal settings, so the shares the custodians used stop working.";
+  "Your personal space is open, but your key may not have been replaced. If it was not, you will be asked again the next time you unlock with your passphrase. You can also replace it in your personal settings, so the shares the custodians used stop working.";
+const DUE_LOCKED =
+  "Your personal space is locked, and your key may not have been replaced. Unlock again. If your key was not replaced, you will be asked then.";
+const CONFIRM =
+  "Continue replaces your key and makes new shares for these custodians. The old shares and your old recovery codes stop working.";
+const CONFIRM_CHANGED =
+  "The custodians changed, so your key has not been replaced yet. Read who they are now, then continue.";
+const CONFIRM_INACTIVE =
+  "Recovery through custodians is not active for you right now. Continue replaces your key and deletes the shares the custodians hold. Your old recovery codes stop working.";
+const ENDED =
+  "This request has ended. It expired, was cancelled, or was finished in another browser. Ask again if you still need to.";
 const BEFORE_YOU_ANSWER =
   "Before you answer, speak to the person, by voice or in person, on a number you already had. Check that the code they read you matches the one shown here. If you cannot reach them, do not answer. A password reset or a directory change shortly before a request is what an attack looks like. A sign-in through your organization's identity provider leaves no event here.";
 const SENT = "Your share was sent. Two custodians must answer.";
@@ -240,6 +262,61 @@ const storedRequestKeys = (page: Page) =>
       }),
     REQUEST_KEY_DB,
   );
+
+const clearRequestKeys = (page: Page) =>
+  page.evaluate(
+    (name) =>
+      new Promise((resolve, reject) => {
+        const del = indexedDB.deleteDatabase(name);
+        del.onsuccess = resolve;
+        del.onerror = () => reject(del.error);
+      }),
+    REQUEST_KEY_DB,
+  );
+
+type View = {
+  active: boolean;
+  listHash: string | null;
+  custodians: { userId: string; name: string }[];
+  keys: { userId: string }[];
+  me: Record<string, unknown>;
+};
+
+/** Every read of the person's escrow view answers with `edit` of the real one. */
+const viewAs = (page: Page, edit: (v: View) => View) =>
+  page.route("**/api/personal/escrow", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const real = (await (await route.fetch()).json()) as View;
+    await route.fulfill({ json: edit(real) });
+  });
+
+const rotationDue = (v: View) => ({ ...v, me: { ...v.me, rotationDue: true } });
+
+/** An answer from the server with its own words, as a route's fulfilment. */
+const answer = (
+  status: number,
+  code: string,
+  message = "The server's words",
+) => ({
+  status,
+  json: { error: { code, message } },
+});
+
+/** Whether each locator's element comes after the one before it in the page. */
+async function inOrder(page: Page, ...locators: Locator[]) {
+  const handles = await Promise.all(locators.map((l) => l.elementHandle()));
+  return page.evaluate(
+    (els) =>
+      els.every(
+        (e, i) =>
+          i === 0 ||
+          ((els[i - 1] as Node).compareDocumentPosition(e as Node) &
+            Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+      ),
+    handles,
+  );
+}
 
 type Custodians = Record<"alice" | "bob", Page>;
 
@@ -689,15 +766,7 @@ test.describe("@escrow", () => {
     await joinAndWrite(page);
     await page.goto("/personal");
     const asked = await ask(page);
-    await page.evaluate(
-      (name) =>
-        new Promise((resolve, reject) => {
-          const del = indexedDB.deleteDatabase(name);
-          del.onsuccess = resolve;
-          del.onerror = () => reject(del.error);
-        }),
-      REQUEST_KEY_DB,
-    );
+    await clearRequestKeys(page);
     for (const who of ["alice", "bob"] as const) {
       await release(
         custodians[who],
@@ -712,7 +781,7 @@ test.describe("@escrow", () => {
 
     // A mistyped code, then one well formed but not this request's.
     const field = page.getByLabel("Request code");
-    const use = page.getByRole("button", { name: "Use the code" });
+    const use = page.getByRole("button", { name: "Use the request code" });
     for (const wrong of ["not a code", "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZ"]) {
       await field.fill(wrong);
       await use.click();
@@ -780,7 +849,9 @@ test.describe("@escrow", () => {
     // After a reload the same code shows, and the request code does not.
     await page.reload();
     const paragraph = page.getByText("Ask two of these people to help");
-    await expect(paragraph).toHaveText(ASK(asked.fingerprint));
+    await expect(paragraph).toHaveText(
+      ASK(asked.fingerprint, CODE_SHOWN_BEFORE),
+    );
     await expect(page.getByText("Your request code:")).toHaveCount(0);
 
     // A server that answers with another key gets no code read out.
@@ -810,17 +881,16 @@ test.describe("@escrow", () => {
     await joinAndWrite(page);
     await answeredByTwo(page, ann, custodians, escrowOf(seedInfo));
     await page.route("**/api/personal/rotate", (route) =>
-      route.fulfill({
-        status: 500,
-        json: { error: { code: "INTERNAL", message: "Internal error" } },
-      }),
+      route.fulfill(answer(409, "PERSONAL_BUSY", "Busy")),
     );
     await page.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
     await page.getByLabel("Type it again").fill(NEW_PASSPHRASE);
     await page.getByRole("button", { name: "Save passphrase" }).click();
     await expect(h1(page, "Replace your key")).toBeVisible();
-    await expect(page.getByText(UNROTATED)).toBeVisible();
-    await expect(page.getByRole("alert")).toHaveText("Internal error");
+    await expect(page.getByRole("alert").locator("p")).toHaveText([
+      UNROTATED,
+      "Busy",
+    ]);
     const status = (await (
       await page.request.get("/api/personal/status")
     ).json()) as { unlocked: boolean };
@@ -873,8 +943,10 @@ test.describe("@escrow", () => {
       }),
     );
     await fresh.getByRole("button", { name: "Continue" }).click();
-    await expect(fresh.getByText(DUE_UNROTATED)).toBeVisible();
-    await expect(fresh.getByRole("alert")).toHaveText("Internal error");
+    await expect(fresh.getByRole("alert").locator("p")).toHaveText([
+      DUE_UNROTATED,
+      "Internal error",
+    ]);
     await fresh.unrouteAll();
     await fresh.getByRole("button", { name: "Continue" }).click();
     await locked(fresh);
@@ -883,11 +955,7 @@ test.describe("@escrow", () => {
     await unlock(fresh, NEW_PASSPHRASE);
     await expect(h1(fresh, "Replace your key")).toBeVisible();
     await expect(fresh.getByText(DUE)).toBeVisible();
-    await expect(
-      fresh.getByText(
-        "Continue makes new shares for these custodians and deletes the old ones.",
-      ),
-    ).toBeVisible();
+    await expect(fresh.getByText(CONFIRM)).toBeVisible();
     await expect(
       fresh.getByRole("list", { name: "Custodians" }).getByRole("listitem"),
     ).toHaveCount(3);
@@ -1059,11 +1127,8 @@ test.describe("@escrow", () => {
     await page.getByLabel("Type it again").fill(NEW_PASSPHRASE);
     await page.getByRole("button", { name: "Save passphrase" }).click();
     await expect(h1(page, "Replace your key")).toBeVisible();
-    await expect(
-      page.getByText(
-        "Continue makes new shares for these custodians and deletes the old ones.",
-      ),
-    ).toBeVisible();
+    await expect(page.getByText(CONFIRM_CHANGED)).toBeVisible();
+    await expect(page.getByText(CONFIRM)).toBeVisible();
     await expect(
       page.getByRole("list", { name: "Custodians" }).getByRole("listitem"),
     ).toHaveCount(3);
@@ -1087,31 +1152,415 @@ test.describe("@escrow", () => {
     await page.clock.install();
     await joinAndWrite(page);
     await page.goto("/personal");
-    // A request the server refuses leaves no key behind.
-    await page.route("**/api/personal/escrow/requests", (route) =>
-      route.fulfill({
-        status: 429,
-        json: {
-          error: { code: "RATE_LIMITED", message: "Too many requests today" },
-        },
-      }),
-    );
-    await page.getByRole("button", { name: "Ask the custodians" }).click();
-    await expect(page.getByRole("alert")).toHaveText("Too many requests today");
-    expect(await storedRequestKeys(page)).toBe(0);
-    await page.unrouteAll();
     await ask(page);
     await page.route("**/api/personal/escrow/requests/open", (route) =>
-      route.fulfill({
-        status: 404,
-        json: { error: { code: "NOT_FOUND", message: "Not found" } },
-      }),
+      route.fulfill(answer(404, "NOT_FOUND", "Not found")),
     );
     await page.clock.fastForward(POLL);
-    await expect(
-      page.getByRole("button", { name: "Ask the custodians" }),
-    ).toBeVisible();
+    const again = page.getByRole("button", { name: "Ask the custodians" });
+    await expect(again).toBeVisible();
+    const ended = page.getByRole("status");
+    await expect(ended).toHaveText(ENDED);
+    expect(await inOrder(page, ended, again)).toBe(true);
     await expect(page.getByText("custodians have answered")).toHaveCount(0);
+  });
+
+  test("a fourth request in a day is refused in the page's own words", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    // A request the server refuses leaves no key behind.
+    await page.route("**/api/personal/escrow/requests", (route) =>
+      route.fulfill(
+        answer(
+          429,
+          "TOO_MANY_REQUESTS",
+          "Too many tries today. Try again tomorrow.",
+        ),
+      ),
+    );
+    await page.getByRole("button", { name: "Ask the custodians" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Three requests were started in the last 24 hours. You can start another 24 hours after the first of them.",
+    );
+    expect(await storedRequestKeys(page)).toBe(0);
+  });
+
+  test("a failed first read of the open request offers Try again", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await page.clock.install();
+    await joinAndWrite(page);
+    await page.goto("/personal");
+    const asked = await ask(page);
+    await page.route(
+      "**/api/personal/escrow/requests/open",
+      (route) => route.fulfill(answer(502, "BAD_GATEWAY", "Bad gateway")),
+      { times: 1 },
+    );
+    await page.reload();
+    await expect(page.getByRole("alert")).toHaveText("Bad gateway");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("Ask two of these people to help")).toHaveText(
+      ASK(asked.fingerprint, CODE_SHOWN_BEFORE),
+    );
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("after a reload the waiting page says the request code was shown when the request started", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await page.clock.install();
+    await joinAndWrite(page);
+    await page.goto("/personal");
+    const asked = await ask(page);
+    await page.reload();
+    const paragraph = page.getByText("Ask two of these people to help");
+    await expect(paragraph).toHaveText(
+      ASK(asked.fingerprint, CODE_SHOWN_BEFORE),
+    );
+    await expect(paragraph).not.toContainText("below");
+  });
+
+  test("the request code takes focus when it is shown", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await page.clock.install();
+    await joinAndWrite(page);
+    await page.goto("/personal");
+    const { code } = await ask(page);
+    const group = page.getByRole("group", { name: "Request code" });
+    await expect(group).toBeFocused();
+    await expect(group.locator("p")).toHaveText([
+      `Your request code: ${code}`,
+      KEEP_CODE,
+    ]);
+  });
+
+  test("a browser that holds no request offers the request code before a new request, and a mistyped one is named as a request code", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await page.clock.install();
+    await joinAndWrite(page);
+    await page.goto("/personal");
+    await ask(page);
+    await clearRequestKeys(page);
+    await page.clock.fastForward(POLL);
+    const missing = page.getByRole("alert").filter({ hasText: KEY_MISSING });
+    await expect(missing).toHaveText(KEY_MISSING);
+    const field = page.getByLabel("Request code");
+    const use = page.getByRole("button", { name: "Use the request code" });
+    const fresh = page.getByRole("button", { name: "Start a new request" });
+    expect(await inOrder(page, missing, field, use, fresh)).toBe(true);
+    for (const text of [TYPE_CODE, NO_CODE, NOT_YOURS]) {
+      await expect(page.getByText(text)).toBeVisible();
+    }
+    for (const wrong of ["not a code", "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZ"]) {
+      await field.fill(wrong);
+      await use.click();
+      await expect(
+        page.getByRole("alert").filter({ hasText: BAD_CODE }),
+      ).toHaveText(BAD_CODE);
+    }
+    await expect(page.getByText(MALFORMED)).toHaveCount(0);
+  });
+
+  test("a recovery code that is not well formed still says the recovery code is not valid at unlock", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    await page.getByLabel("Recovery code").fill("not a code");
+    await page.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
+    await page.getByLabel("Type it again").fill(NEW_PASSPHRASE);
+    await page
+      .getByRole("button", { name: "Unlock with a recovery code" })
+      .click();
+    await expect(page.getByRole("alert")).toHaveText(MALFORMED);
+  });
+
+  test("a rotation whose answer is lost after it committed says the space is locked", async ({
+    page,
+    personalUser: ann,
+    seedInfo,
+  }) => {
+    await page.clock.install();
+    await joinAndWrite(page);
+    await answeredByTwo(page, ann, custodians, escrowOf(seedInfo));
+    await page.route("**/api/personal/rotate", async (route) => {
+      // The rotation commits, and its answer is lost.
+      await route.fetch();
+      await page.route("**/api/personal/unlock", (r) =>
+        r.fulfill(answer(502, "BAD_GATEWAY", "Bad gateway")),
+      );
+      await route.fulfill(answer(502, "BAD_GATEWAY", "Bad gateway"));
+    });
+    await page.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
+    await page.getByLabel("Type it again").fill(NEW_PASSPHRASE);
+    await page.getByRole("button", { name: "Save passphrase" }).click();
+    await expect(h1(page, "Replace your key")).toBeVisible();
+    await expect(page.getByRole("alert").locator("p")).toHaveText([
+      UNROTATED_LOCKED,
+      "Bad gateway",
+    ]);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expect(h1(page, "Unlock your personal space")).toBeVisible();
+  });
+
+  test("a rotation's confirm step says the old recovery codes stop working", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    // A completed recovery leaves the rotation due: the server's flag is routed.
+    await viewAs(page, rotationDue);
+    await unlock(page);
+    const heading = h1(page, "Replace your key");
+    await expect(heading).toBeVisible();
+    await expect(page.getByText(CONFIRM)).toBeVisible();
+    await expect(page.getByText(CONFIRM_CHANGED)).toHaveCount(0);
+    await page.route(
+      "**/api/personal/rotate",
+      (route) => route.fulfill(answer(409, "ESCROW_LIST_CHANGED")),
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText(CONFIRM_CHANGED)).toBeVisible();
+    await expect(page.getByText(CONFIRM)).toBeVisible();
+    await expect(heading).toBeFocused();
+  });
+
+  test("when the due rotation and the unlock both fail the page says the space is locked", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    await viewAs(page, rotationDue);
+    await unlock(page);
+    await expect(page.getByText(CONFIRM)).toBeVisible();
+    await page.route("**/api/personal/rotate", (route) =>
+      route.fulfill(answer(500, "INTERNAL", "Internal error")),
+    );
+    await page.route("**/api/personal/unlock", (route) =>
+      route.fulfill(answer(502, "BAD_GATEWAY", "Bad gateway")),
+    );
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("alert").locator("p")).toHaveText([
+      DUE_LOCKED,
+      "Bad gateway",
+    ]);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expect(h1(page, "Unlock your personal space")).toBeVisible();
+  });
+
+  test("a person who unlocked with their own passphrase after two answers is not told a recovery was completed", async ({
+    page,
+    personalUser: ann,
+    seedInfo,
+  }) => {
+    const escrow = escrowOf(seedInfo);
+    await page.clock.install();
+    await joinAndWrite(page);
+    await page.goto("/personal");
+    const asked = await ask(page);
+    for (const who of ["alice", "bob"] as const) {
+      await release(
+        custodians[who],
+        ann,
+        asked.fingerprint,
+        escrow.custodians[who].code,
+      );
+    }
+    await unlock(page);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(h1(page, "Replace your key")).toBeVisible();
+    await expect(page.getByText(DUE)).toBeVisible();
+    await expect(page.getByText("was completed")).toHaveCount(0);
+    await expect(
+      page.getByText("before your personal space opens"),
+    ).toHaveCount(0);
+  });
+
+  test("after a recovery, a list that changed to one that is not active shows no custodians and says the shares are deleted", async ({
+    page,
+    personalUser: ann,
+    seedInfo,
+  }) => {
+    await page.clock.install();
+    await joinAndWrite(page);
+    await answeredByTwo(page, ann, custodians, escrowOf(seedInfo));
+    await page.route(
+      "**/api/personal/rotate",
+      (route) => route.fulfill(answer(409, "ESCROW_LIST_CHANGED")),
+      { times: 1 },
+    );
+    await viewAs(page, (v) => ({ ...v, active: false, listHash: null }));
+    await page.getByLabel("New passphrase").fill(NEW_PASSPHRASE);
+    await page.getByLabel("Type it again").fill(NEW_PASSPHRASE);
+    await page.getByRole("button", { name: "Save passphrase" }).click();
+    await expect(page.getByText(CONFIRM_INACTIVE)).toBeVisible();
+    await expect(page.getByRole("list", { name: "Custodians" })).toHaveCount(0);
+    await expect(page.getByText(CONFIRM_CHANGED)).toHaveCount(0);
+  });
+
+  test("a join from the settings after the custodians changed says so and shows the new names", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    await unlock(page);
+    await locked(page);
+    let changed = false;
+    await viewAs(page, (v) => {
+      const me = { ...v.me, decision: null, current: false };
+      if (!changed) return { ...v, me };
+      const carol = v.custodians.find((c) => c.name === "carol")?.userId;
+      return {
+        ...v,
+        me,
+        listHash: "0".repeat(64),
+        custodians: v.custodians.filter((c) => c.userId !== carol),
+        keys: v.keys.filter((k) => k.userId !== carol),
+      };
+    });
+    await page.route("**/api/personal/escrow/join", (route) => {
+      changed = true;
+      return route.fulfill(answer(409, "ESCROW_LIST_CHANGED"));
+    });
+    await page.goto("/personal/settings");
+    const recovery = page.getByRole("region", {
+      name: "Recovery",
+      exact: true,
+    });
+    await recovery.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await recovery.getByRole("button", { name: "Join" }).click();
+    await expect(recovery.getByRole("alert")).toHaveText(
+      "The custodians changed, so you have not joined. Read who they are now, then join.",
+    );
+    const names = recovery
+      .getByRole("list", { name: "Custodians" })
+      .getByRole("listitem");
+    await expect(names).toHaveCount(2);
+    await expect(names.filter({ hasText: "carol" })).toHaveCount(0);
+  });
+
+  test("a Continue at the prompt after the custodians changed says no new shares were made", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    await viewAs(page, (v) => ({ ...v, me: { ...v.me, current: false } }));
+    await page.route(
+      "**/api/personal/escrow/join",
+      (route) => route.fulfill(answer(409, "ESCROW_LIST_CHANGED")),
+      { times: 1 },
+    );
+    await unlock(page);
+    await expect(
+      h1(
+        page,
+        "The custodians have changed, or a custodian has seen one share of your key",
+      ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.locator("h1 + p[role=alert]")).toHaveText(
+      "The custodians changed, so no new shares were made. Read who they are now, then continue.",
+    );
+    await expect(page.getByText("changed again")).toHaveCount(0);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await locked(page);
+  });
+
+  test("a join at the prompt when escrow is no longer active says the person has not joined, and Continue opens the space", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    await viewAs(page, (v) => ({
+      ...v,
+      me: { ...v.me, decision: null, current: false },
+    }));
+    await page.route("**/api/personal/escrow/join", (route) =>
+      route.fulfill(answer(409, "ESCROW_NOT_ACTIVE")),
+    );
+    await unlock(page);
+    await expect(h1(page, "Recovery through custodians")).toBeVisible();
+    await page.getByRole("button", { name: "Join" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Recovery through custodians is not active for you right now, so you have not joined. Only your passphrase and your recovery codes open your notes. You will be asked again when it is active.",
+    );
+    for (const name of ["Join", "Refuse", "Not now"]) {
+      await expect(page.getByRole("button", { name })).toHaveCount(0);
+    }
+    await page.getByRole("button", { name: "Continue" }).click();
+    await locked(page);
+  });
+
+  test("a person who refused and joins from the settings when escrow is not active is told they can join here", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    await unlock(page);
+    await locked(page);
+    let off = false;
+    await viewAs(page, (v) => {
+      const me = {
+        ...v.me,
+        decision: "refused",
+        current: false,
+        shares: 0,
+        usable: 0,
+        threshold: null,
+      };
+      return off ? { ...v, active: false, listHash: null, me } : { ...v, me };
+    });
+    await page.route("**/api/personal/escrow/join", (route) => {
+      off = true;
+      return route.fulfill(answer(409, "ESCROW_NOT_ACTIVE"));
+    });
+    await page.goto("/personal/settings");
+    const recovery = page.getByRole("region", {
+      name: "Recovery",
+      exact: true,
+    });
+    await recovery.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await recovery.getByRole("button", { name: "Join" }).click();
+    await expect(recovery.getByRole("alert")).toHaveText(
+      "Recovery through custodians is not active for you right now, so you have not joined. Only your passphrase and your recovery codes open your notes. You can join here when it is active.",
+    );
+    await expect(page.getByText("You will be asked again")).toHaveCount(0);
+  });
+
+  test("Replace your key on the settings page after the custodians changed says the key was not replaced", async ({
+    page,
+    personalUser: _,
+  }) => {
+    await joinAndWrite(page);
+    await unlock(page);
+    await locked(page);
+    await page.route("**/api/personal/rotate", (route) =>
+      route.fulfill(
+        answer(
+          409,
+          "ESCROW_LIST_CHANGED",
+          "The custodians changed. Load the list again.",
+        ),
+      ),
+    );
+    await page.goto("/personal/settings");
+    const rotate = page.getByRole("region", { name: "Replace your key" });
+    await rotate.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await rotate.getByRole("button", { name: "Replace key" }).click();
+    await expect(rotate.getByRole("alert")).toHaveText(
+      "The custodians changed, so your key was not replaced. Read who they are above, then try again.",
+    );
+    await expect(page.getByText("Load the list again")).toHaveCount(0);
   });
 
   test("opening the settings while locked does not dismiss the notice", async ({

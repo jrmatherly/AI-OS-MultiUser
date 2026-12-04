@@ -11,7 +11,7 @@ import {
   withUser,
 } from "@aios/core";
 import { asOwner, sql } from "@aios/core/testing";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { syncEscrow } from "../../escrow/startup.js";
 import { type EscrowView, FINGERPRINT_CHARS } from "../../escrow/state.js";
 import {
@@ -889,9 +889,71 @@ forEachServerEngine(
         kit.deps.config.recovery = settings;
       }
       expect(kit.log.lines).toContain(
-        "escrow: custodian 1 in RECOVERY_CUSTODIANS names no user",
+        "escrow: RECOVERY_CUSTODIANS entry 1 names no user. Correct or remove it before you turn escrow on.",
       );
       expect(kit.log.text()).not.toContain(typo);
+    });
+
+    it("a start under escrow with a fingerprint that matches no key logs the entry and what to do", async () => {
+      const kit = get();
+      const [cal, dee, eli] = [
+        await custodian(kit),
+        await custodian(kit),
+        await custodian(kit),
+      ];
+      await named(kit, cal, dee, { ...eli, key: randomBytes(32) });
+      expect(kit.log.lines).toContain(
+        "escrow: RECOVERY_CUSTODIANS entry 3 matches no key. Correct its fingerprint, or have that person make a key, then restart.",
+      );
+    });
+
+    it("shares refused by the database for a custodian who stopped being current after the route read the list answer as a changed list", async () => {
+      const kit = get();
+      const [cal, dee, eli] = [
+        await custodian(kit),
+        await custodian(kit),
+        await custodian(kit),
+      ];
+      await named(kit, cal, dee, eli);
+      const ann = await person(kit);
+      const before = await view(kit, ann);
+      const { adapter } = await kit.auth.$context;
+      const findMany = adapter.findMany.bind(adapter);
+      let raised = false;
+      const spy = vi
+        .spyOn(adapter, "findMany")
+        .mockImplementation(async (args) => {
+          const rows = await findMany(args);
+          // namedPeople's read of the members: the custodian is raised after it.
+          if (
+            !raised &&
+            args.model === "member" &&
+            args.where?.[0]?.operator === "in"
+          ) {
+            raised = true;
+            await adapter.update({
+              model: "member",
+              where: [{ field: "userId", value: cal.id }],
+              update: { role: "admin" },
+            });
+          }
+          return rows;
+        });
+      try {
+        const r = await join(kit, ann, before);
+        expect([r.status, await codeOf(r)]).toEqual([
+          409,
+          "ESCROW_LIST_CHANGED",
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(raised).toBe(true);
+      expect((await view(kit, ann)).me.shares).toBe(0);
+      expect((await view(kit, ann)).custodians.map((c) => c.userId)).toEqual([
+        dee.id,
+        eli.id,
+      ]);
     });
 
     it("refusing needs the right key, and a wrong one records nothing", async () => {

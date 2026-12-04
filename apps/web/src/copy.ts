@@ -57,6 +57,29 @@ export function vaultLine(notes: number, enabled: boolean, desktop: boolean) {
   return `${has} ${where}${off}`;
 }
 
+/**
+ * What to keep while a request waits. `code`: the request code is on screen.
+ * `typed`: one was typed here, and is stored nowhere. `desktop`: the desktop
+ * window, whose storage ends when the app quits.
+ */
+export function keepAdvice(s: {
+  code: boolean;
+  typed: boolean;
+  desktop: boolean;
+}): string {
+  if (s.typed) {
+    return "Keep the request code you typed. This page needs it again if you leave or reload it.";
+  }
+  if (s.desktop) {
+    return s.code
+      ? "Keep the request code below. This app needs it again after it quits."
+      : "Keep the request code you were shown when you started. This app needs it again after it quits.";
+  }
+  return s.code
+    ? "Keep using this browser, and keep the request code below. Either one is enough to finish the request. With neither, you have to start a new request."
+    : "Keep using this browser, or keep the request code you were shown when you started. Either one is enough to finish the request. With neither, you have to start a new request.";
+}
+
 /** How many custodians it takes: the threshold the person's shares were made with, or the organization's. */
 export const custodiansNeeded = (view: EscrowView) =>
   (holdsShares(view) ? view.me.threshold : null) ?? view.threshold;

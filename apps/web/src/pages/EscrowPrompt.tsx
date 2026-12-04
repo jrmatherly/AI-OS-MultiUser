@@ -30,6 +30,8 @@ export function EscrowPrompt(props: {
   const [view, setView] = useState(props.view);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Why the last Join or Continue saved nothing.
+  const [refused, setRefused] = useState<"changed" | "inactive" | null>(null);
 
   /** Runs `step`, then unlocks, unless it answers "again": the prompt shows itself again. */
   async function act(step: () => Promise<unknown>) {
@@ -47,6 +49,7 @@ export function EscrowPrompt(props: {
 
   const joinNow = () =>
     act(async () => {
+      setRefused(null);
       try {
         await join(props.dek, me.user.id, view);
       } catch (e) {
@@ -55,22 +58,69 @@ export function EscrowPrompt(props: {
           const next = await getEscrow();
           if (next.active) {
             setView(next);
+            setRefused("changed");
             return "again";
           }
         } else if (e.code !== "ESCROW_NOT_ACTIVE") {
           throw e;
         }
+        setRefused("inactive");
+        return "again";
       }
     });
 
   const accepted = view.me.decision === "accepted";
+  const heading = (
+    <h1 key={view.listHash} tabIndex={-1} ref={focusOnMount}>
+      {accepted
+        ? "The custodians have changed, or a custodian has seen one share of your key"
+        : "Recovery through custodians"}
+    </h1>
+  );
+  const status = (
+    <>
+      {busy && <p role="status">Opening your personal space.</p>}
+      {error !== null && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </>
+  );
+  // The pressed button is gone, so the words are an alert.
+  if (refused === "inactive") {
+    return (
+      <main className="narrow">
+        {heading}
+        <p role="alert">
+          {accepted
+            ? "Recovery through custodians is not active for you right now, so no new shares were made. You will be asked again when it is active."
+            : "Recovery through custodians is not active for you right now, so you have not joined. Only your passphrase and your recovery codes open your notes. You will be asked again when it is active."}
+        </p>
+        <p className="actions">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => act(async () => {})}
+          >
+            Continue
+          </button>
+        </p>
+        {status}
+      </main>
+    );
+  }
   return (
     <main className="narrow">
-      <h1 key={view.listHash} tabIndex={-1} ref={focusOnMount}>
-        {accepted
-          ? "The custodians have changed, or a custodian has seen one share of your key"
-          : "Recovery through custodians"}
-      </h1>
+      {heading}
+      {/* An alert, not a status: the heading takes focus in the same render. */}
+      {refused === "changed" && (
+        <p role="alert">
+          {accepted
+            ? "The custodians changed, so no new shares were made. Read who they are now, then continue."
+            : "The custodians changed, so you have not joined. Read who they are now, then join."}
+        </p>
+      )}
       {accepted ? (
         <>
           <ul className="people" aria-label="Custodians">
@@ -121,12 +171,7 @@ export function EscrowPrompt(props: {
           decide later.
         </p>
       )}
-      {busy && <p role="status">Opening your personal space.</p>}
-      {error !== null && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
+      {status}
     </main>
   );
 }

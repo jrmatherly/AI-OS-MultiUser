@@ -373,6 +373,8 @@ export function PersonalUnlock(props: {
           typed.current = null;
           opened.current?.fill(0);
           opened.current = null;
+          // Still locked after a failure: the unlock form shows again.
+          setReplacing(null);
           props.reload();
         }}
       />
