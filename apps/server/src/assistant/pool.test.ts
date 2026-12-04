@@ -685,6 +685,21 @@ forEachServerEngine(
       expect(rows.map((r) => r.data.outcome)).toEqual(["STOPPED", "done"]);
     });
 
+    it("a turn abandoned at an approval asks the model nothing more", async () => {
+      const m = await person(get().teams.t1);
+      const { pool, model, runtime } = await setup([
+        createT1("abandoned.md"),
+        { text: "never" },
+      ]);
+      for await (const e of await pool.turn(m.actor, { prompt: "a", signal }))
+        if (e.type === "approval") break;
+      await vi.waitFor(() => expect(runtime.live()).toBe(0), {
+        timeout: 10_000,
+      });
+      expect(model.requests).toHaveLength(1);
+      expect(await t1Paths(m)).not.toContain("abandoned.md");
+    });
+
     /** Iterates to the end, calling onApproval at each approval without waiting on it. */
     const drive = async (
       events: AsyncIterable<AssistantEvent>,
@@ -1046,9 +1061,9 @@ forEachServerEngine(
       expect(runtime.stopped).toEqual([]);
     });
 
-    it("stopRun refuses a waiting approval", async () => {
+    it("stopRun refuses a waiting approval, and the stopped run asks the model nothing more", async () => {
       const m = await person(get().teams.t1);
-      const { pool } = await setup([
+      const { pool, model, runtime } = await setup([
         createT1("stop-run.md"),
         { text: "never" },
       ]);
@@ -1058,6 +1073,12 @@ forEachServerEngine(
       );
       expect(events.at(-1)).toEqual(stopped);
       expect(await t1Paths(m)).not.toContain("stop-run.md");
+      // The sandbox stays, so only the run's own stop can end its process.
+      await vi.waitFor(() => expect(runtime.live()).toBe(0), {
+        timeout: 10_000,
+      });
+      expect(model.requests).toHaveLength(1);
+      expect(runtime.stopped).toEqual([]);
     });
 
     it("dropUser stops a marked sandbox", async () => {
