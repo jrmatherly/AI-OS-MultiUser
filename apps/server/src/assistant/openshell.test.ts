@@ -189,21 +189,24 @@ describe("the OpenShell runtime", () => {
     expect(lines).toEqual(["assistant: sandbox start failed at provider"]);
   });
 
-  it.each([State.FAILED, State.REVOKED])(
-    "a provider in state %s fails the start at once",
-    async (state) => {
-      const fake = fakeApi();
-      fake.providerStates[0] = state;
-      const err = await openShellRuntime(cfg, "https://a.example", fake.api)
-        .start("user-1")
-        .catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(SandboxError);
-      const asked = fake.calls.filter(
-        (c) => c[0] === "getSandboxProviderStatus",
-      );
-      expect(asked).toHaveLength(1);
-    },
-  );
+  it("a revoked provider fails the start at once", async () => {
+    const fake = fakeApi();
+    fake.providerStates[0] = State.REVOKED;
+    const err = await openShellRuntime(cfg, "https://a.example", fake.api)
+      .start("user-1")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandboxError);
+    const asked = fake.calls.filter((c) => c[0] === "getSandboxProviderStatus");
+    expect(asked).toHaveLength(1);
+  });
+
+  it("a provider that fails and then recovers is waited for", async () => {
+    const fake = fakeApi();
+    fake.providerStates.unshift(State.FAILED);
+    await openShellRuntime(cfg, "https://a.example", fake.api).start("user-1");
+    const asked = fake.calls.filter((c) => c[0] === "getSandboxProviderStatus");
+    expect(asked).toHaveLength(2);
+  });
 
   it("a provider that stays pending fails the start after 60 seconds, and not before", async () => {
     vi.useFakeTimers();
