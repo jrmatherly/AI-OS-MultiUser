@@ -185,7 +185,7 @@ The owner did not decide these. Each is open to correction.
   - Call 10. The wait is a setting, `ASSISTANT_APPROVAL_SECONDS`, 30 to 3,600, default 300. While a turn waits its own clock is paused and the person's slot stays busy.
   - Call 11. A refused or expired approval is an answer to the model, not the end of the turn.
   - Call 12. An approval is refused before it is shown when its note cannot be read at that moment or the update's base is not the note's current revision. A change made during the wait is caught by the write's own revision check.
-  - Call 13. One audit row per approval, written when it is settled, with the tool, the scope, the outcome and whether the run was marked. It holds no team id. An approval cut off by a server stop leaves no row.
+  - Call 13. One audit row per approval, written when it is settled, with the tool, the scope, the outcome and whether the run was marked. It holds no team id. An approval cut off by a lock, a stop, a server stop or a dropped connection is settled as `refused` and its row is written, so those are recorded with the same word as the person saying no (read in `apps/server/src/assistant/turn.ts`; on a server stop, only if the write finishes before the database closes, read in `main.ts`, not run).
   - Call 14. A team removal or a role change aborts the run and leaves the sandbox, through a callback handed to `createAuth`, not the key bus, which would also lock the person's space.
   - Call 15. A turn logs no `STOPPED` ending.
   - Call 16. A ticket is keyed by the tool's name and a SHA-256 of its parsed input as JSON with sorted keys, lives in the turn, and is used once.
@@ -203,6 +203,9 @@ The owner did not decide these. Each is open to correction.
   - Call 28. An approval names a team only when the person is in it.
   - Call 29. The stale-save answer is one helper, shared by the connector and the assistant.
   - Call 30. A raw character that does not print in one of the assistant's test files fails a test.
+  - Call 31. A turn that ends in an error, a stop or a timeout, or that its caller leaves, kills its `claude` process at once. A `done` turn is left to save its conversation. Given the SDK's 2-second grace, a stopped run's process sent the conversation to the model once more.
+  - Call 32. An approval's links are read from the title and the body apart, so a title cannot hide the body's links.
+  - Call 33. The gate checks that the person may make a shared write before it shows an approval, and denies one the handler would refuse with the handler's own sentence.
 
 ## Architecture
 
@@ -700,7 +703,7 @@ Found after the merge and fixed in pull request 40 (2026-12-04):
 
 From phase 5's leak-rules build (2026-12-04):
 
-What ran, on one Apple Silicon Mac at `80c53ac`: the whole core, server and web suites with the model faked, on PGlite and PostgreSQL, and `apps/server/src/assistant/leak.test.ts`, the phase's planted-instruction proof, in them. Every test passed but one: `a turn after the key is gone stops the marked run instead of waiting behind it` in `apps/server/src/assistant/pool.test.ts` failed on PostgreSQL in both runs of the whole server suite, and passed when its file ran alone. Its cause is not known. `../research/phase-5/leak-rules.md`, "The build", holds the counts, the skips and every removal that was tried against a test.
+What ran, on one Apple Silicon Mac, to the branch's code at `590d41f`: the whole core, server and web suites with the model faked, on PGlite and PostgreSQL, and `apps/server/src/assistant/leak.test.ts`, the phase's planted-instruction proof, in them. At `80c53ac` one test, `a turn after the key is gone stops the marked run instead of waiting behind it` in `apps/server/src/assistant/pool.test.ts`, failed in both whole server runs. Its cause was shown and fixed: a stopped run's `claude` process lived about 2 seconds, because the SDK's abort closes its input and waits, and in that time sent the conversation, the personal note included, to the model once more. `8740446` kills the process on a stop, a timeout or an abandon, and `590d41f` on an error ending too (call 31). After the fix the whole server suite passed in 2 of 3 runs at 1,958 passed and 16 skipped, and the third failed 6 tests in `auth/deprovision.test.ts` and `auth/scim.test.ts` on the 5-second default timeout under load (reported by the agent that made the fix). At `590d41f` one whole run had 1,958 passed, 6 failed and 16 skipped, each failure a 5-second timeout in `auth/deprovision.test.ts`, `auth/providers.test.ts`, `auth/scim.test.ts` or `connector/mount.test.ts` under a load average near 26, and each of those files passed alone (run here). `../research/phase-5/leak-rules.md`, "The build", holds the counts, the skips and every removal that was tried against a test.
 
 What the proof shows, and what it does not. With personal notes turned on by the test kit, a fake model that obeys a planted team note reads a private note and tries to write it to the team. Nobody answers, and the private text is in no note another member can read, no audit row and no log line. Called with no approval, the write tool refuses. The approval the person would see is marked as following a personal read, lists the link that carries the text, and shows the hidden characters. When the person approves, the note is written: that is their own act. The proof does not show that only the model received the text, because its sandbox is a local process. It looks for the text in its literal form only. Its write goes to a team, not the organization.
 
@@ -720,7 +723,7 @@ Closed by this build, of the lines under "From phase 5's session-core build":
 
 Found while building, and open:
 
-- The one failing test above. The plan's "Done when" asks for the whole suite to pass, and it does not yet.
+- Server tests that time out at 5 seconds under heavy load in a whole run and pass alone, in the auth and connector files named above. The plan's "Done when" asks for the whole suite to pass, and it did in 2 of 3 whole runs after the fix (reported), not in the one run here.
 - The owner has not decided whether the server keeps its dependency on `marked` (call 21). Both sides are in `leak-rules.md`, "One decision for the owner".
 - The owner has not read the sentences this plan proposed. They are listed in `leak-rules.md`, "Sentences for the owner", with one inconsistency between two of them.
 - A person can approve a change that carries their own private text, and nothing limits how often a run may ask (by design: the owner's decision that every shared write asks, and the plan's "What this plan leaves out").
@@ -729,7 +732,9 @@ Found while building, and open:
 - `main.ts`'s access-change handler is a line the test kit copies. A missing handler fails the type check. A wrong one fails no test (read in `apps/server/src/main.ts` and `testing/kit.ts`).
 - A locked second device ends that person's idle marked sandbox and its conversations (call 22; checked here: `a session with no key of its own gets a fresh sandbox, not the marked one` in `pool.test.ts`).
 - A turn can now last its own limit plus each approval's wait, with the person's slot busy throughout (read in `apps/server/src/assistant/turn.ts`).
-- An approval cut off by a server stop, or whose audit write fails, leaves no audit row (read in `turn.ts`).
+- An approval cut off by a lock, a stop by the person, a server stop or a dropped connection is audited as `refused`, the same word as the person saying no, so the row cannot tell them apart (read in `turn.ts`). An approval whose audit write fails leaves no row, and so does one cut off by a crash or by a server stop whose database closes first (read in `turn.ts` and `main.ts`, not run).
+- A space or tab inside a line is shown as it is. Only spaces and tabs that end a line are marked, so a pattern of spaces and tabs between words can carry text the person does not see (run by the final review). Whether `showHidden` should mark it or the chat screen should draw whitespace is the owner's decision (`../plans/phase-5-3-chat.skeleton.md`).
+- A stopped turn in a real sandbox. Locally its process is killed at once (call 31). On OpenShell a stop cancels the exec stream and sends no kill, and whether the gateway then ends the remote process is not known (not run; job `assistant-sandbox` has no test of a stopped turn).
 - The approval event's protection holds only if a screen shows its fields as sent. What plan 3's screen must handle is in `../plans/phase-5-3-chat.skeleton.md`.
 - The small findings the task reviews left are in `leak-rules.md`, "Small findings left for the final review".
 

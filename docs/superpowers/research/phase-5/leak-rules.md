@@ -92,9 +92,9 @@ An agent read a shallow clone of tag `v0.1.11` and ran nothing from it. Lines ma
 
 ## The build
 
-Task 9 of `docs/superpowers/plans/completed/2026-12-04-phase-5-leak-rules.md`, built on 2026-12-04 on branch `phase-5-leak-rules`, from `e986d80` to `80c53ac`. Where the build departed from the approved plan, the plan's text is corrected in place, and its calls 21 to 30 give each departure and its reason. This section holds the runs, the sentences for the owner, the one decision still his, and the small findings left for the final review.
+Task 9 of `docs/superpowers/plans/completed/2026-12-04-phase-5-leak-rules.md`, built on 2026-12-04 on branch `phase-5-leak-rules`, from `e986d80` to `590d41f`. The record below was first written at `80c53ac`. Two commits then fixed the whole-suite failure (`be2c3bb`, `8740446`), and the final review's fix wave made `590d41f`. Where the build departed from the approved plan, the plan's text is corrected in place, and its calls 21 to 33 give each departure and its reason. This section holds the runs, the sentences for the owner, the one decision still his, and the small findings left for the final review.
 
-Each line says how it is known. "Run here" means the session that wrote this section ran it. "Read here" means it opened the file at `80c53ac`. "Reported" means a task's implementer or reviewer said so in the build's own reports, and this session did not repeat it.
+Each line says how it is known. "Run here" means the session that wrote this section ran it. "Read here" means it opened the file at `80c53ac`, or at `590d41f` where a line says the fix wave. "Reported" means a task's implementer or reviewer said so in the build's own reports, and this session did not repeat it.
 
 ### The whole suite
 
@@ -112,9 +112,13 @@ Run here on 2026-12-04 at `80c53ac`, on one Apple Silicon Mac, one command at a 
 | `pnpm --filter @aios/web test`, with `TEST_PG_URL` | 18 files, 165 tests | none | none | 6 s |
 | `pnpm --filter @aios/web test`, without it | 18 files, 160 tests | none | 5 tests | 4 s |
 
-**The whole server suite does not pass.** In both whole runs, `a turn after the key is gone stops the marked run instead of waiting behind it` in `apps/server/src/assistant/pool.test.ts` failed on PostgreSQL and passed on PGlite, each time with the same assertion: the stopped run ended `STOPPED` as expected, and the turn that follows it ended with `MODEL` where the test expects `done`. Run alone, the file passed, 112 of 112. So the failure is two of two in the whole suite and none of one alone. It is open. This task changes no code and no test, so nothing was fixed. The test is one of the four that Task 6's fix round added (reported).
+**At `80c53ac` the whole server suite did not pass.** In both whole runs, `a turn after the key is gone stops the marked run instead of waiting behind it` in `apps/server/src/assistant/pool.test.ts` failed on PostgreSQL and passed on PGlite, each time with the same assertion: the stopped run ended `STOPPED` as expected, and the turn that follows it ended with `MODEL` where the test expects `done`. Run alone, the file passed, 112 of 112. So the failure was two of two in the whole suite and none of one alone. The test is one of the four that Task 6's fix round added (reported).
 
-A guess at the cause, from reading the test and `apps/server/src/testing/model.ts`, not shown by any run: the test's fake model holds three scripted answers, and the third is meant for the second turn. The fake answers a call past the end of its script with a 500, which a turn reports as `MODEL`. If the first run's `claude` process, once its write is refused by the stop, makes one more model call before it is killed, it takes the third answer and leaves the second turn none. Whether it gets that call out would depend on timing, which the whole suite's load changes. If this is the cause, the fault is in how the test shares one script between two runs. It would also mean a stopped run can make one more model call, which sends the model nothing it had not already been sent.
+**The cause, shown and fixed.** The test's fake model holds three scripted answers, and the third is meant for the second turn. A stopped run's `claude` process lived about 2 seconds after the stop, because the SDK's abort only closes the process's input and waits. In that time it called the model once more, took the third answer and left the second turn none. That call sent the whole conversation, the personal note included, to the model again. `be2c3bb` added tests that show it, and `8740446` kills the process on a stop, a timeout or an abandon (the test kit's local sandbox sends SIGKILL). The fix wave also kills it on an error ending (`590d41f`). By the fixing agent's report, a slow stop let the extra call out in 2 of 36 runs before the fix and in 0 of 60 after it (reported, not run here). Whether OpenShell ends the remote process when a stop cancels its exec stream is not known (not run; job `assistant-sandbox` has no test of a stopped turn).
+
+**After the fix (reported).** Whole server suite on PostgreSQL and PGlite at `8740446`: 2 of 3 runs passed at 1,958 passed and 16 skipped. The third failed 6 tests in `auth/deprovision.test.ts` and `auth/scim.test.ts` on the 5-second default timeout under load, and both files pass alone. Reported by the agent that made the fix, not run here.
+
+**At `590d41f` (run by the fix wave, 2026-12-04).** One command at a time, with `TEST_PG_URL` set: `pnpm --filter @aios/core build` exit 0; `pnpm lint` 414 files, no fixes; `pnpm typecheck` 8 tasks passed; core 29 files, 679 passed, 3 skipped; web 18 files, 165 passed. The whole server suite ran once: 1,958 passed, 6 failed, 16 skipped, in 261 s with a load average near 26 from other work on the machine. Each of the 6 was `Test timed out in 5000ms`, in `auth/deprovision.test.ts`, `auth/providers.test.ts`, `auth/scim.test.ts` and `connector/mount.test.ts`. Each of those four files then passed alone: 45 passed and 1 skipped, 58, 44 and 38. None of them is changed by this branch's fix wave, and `providers.test.ts` and `mount.test.ts` are not changed by the branch beyond one line. So the whole suite passes but for tests that time out under load.
 
 **The skips.** Every one is behind a gate that `main` has too. Read here: each gate below is on `main` in the same words (`git grep` and `git show` on `main`), and `git diff main` adds no line in `apps` or `packages` that calls `skip`, `skipIf` or `runIf`.
 
@@ -127,7 +131,7 @@ Against plan 1's record in `session-core.md`: core has 6 more tests, the server 
 
 ### What ran and what did not
 
-Ran, by each task's own report: every test file a task touched, on PGlite and PostgreSQL, when the task was built, and `pnpm typecheck` and `pnpm lint` at the end of each task. Run here: the table above, in which one server test fails.
+Ran, by each task's own report: every test file a task touched, on PGlite and PostgreSQL, when the task was built, and `pnpm typecheck` and `pnpm lint` at the end of each task. Run here: the table above, in which one server test failed at `80c53ac`, since fixed (above).
 
 Settled during the build, where the plan's review had left it unchecked: the SDK hands a `canUseTool` answer's `updatedInput` to the tool's handler unchanged. The ticket depends on it, because the gate grants a ticket for the parsed input and the handler takes one for the arguments it receives (read here in `apps/server/src/assistant/turn.ts`). Run here: `a shared write waits, and an allowed one is written` and `a ticket is for one input: the approved body is what is written` in `turn.test.ts` pass, and neither could if the two inputs differed.
 
@@ -138,6 +142,18 @@ Not run:
 - The answer route and the keep-alive line through a proxy, and anything in a browser.
 - Each removal below a second time. This session ran none of them.
 - Every line of the plan's "Not covered by any test here", which the build extended.
+
+### The final review's fix wave
+
+Run and committed here as `590d41f`. Each item is from the final review, and each new behaviour has a row in "Remove it once" below.
+
+- An approval's links are read from the title and the body apart (plan call 32). Reason: the page renders the body alone, and a title of three backticks, `~~~` or `[a]:` read together with the body hid the body's links.
+- The gate checks the person may make a shared write before it shows an approval, and denies one the handler would refuse with the handler's own sentence (plan call 33).
+- An error ending kills its process too, and a turn its caller leaves ends as `STOPPED`, so it no longer logs `assistant turn failed: MODEL` later (plan call 31). The error-ending kill has no test: nothing tells it from the SDK's 2-second grace.
+- `assistantActor` is applied once, in `noteServer`. `approval.ts`'s comment now says the loop steps by code point. `sandbox.ts` states the no-grace kill for the local sandbox only.
+- The repo rule for raw hidden characters uses the review's wider pattern (plan call 30).
+- Two test names that said "three" are renamed, and `deploy/README.md` quotes the new one.
+- Not changed, the owner's decision: a space or tab inside a line is shown as it is (the plan, "Why this is safe").
 
 ### Remove it once
 
@@ -200,6 +216,11 @@ Reported, each by the implementer of its task, and not repeated here. Each row i
 | The rotation calling `deps.keyBus.dropUser` | `http/routes/personal.ts` | `pool.test.ts`: "a key rotation stops the person's sandbox" |
 | The `onAccessChange` line in `main.ts` | `main.ts` | `pnpm typecheck`: TS2741, the property is missing. No test |
 | A raw U+FE0F put into `leak.test.ts` | `leak.test.ts` | `repo-rules.test.ts`: "the assistant's tests write a character that does not print as an escape" |
+| Killing the process on a stop (`8740446`) | `turn.ts` | `pool.test.ts`: "stopRun refuses a waiting approval, and the stopped run asks the model nothing more", and "a turn abandoned at an approval asks the model nothing more" (added in `be2c3bb`, failing before `8740446`; reported by the agent that made the fix) |
+| Title and body read apart (the joined form put back) | `turn.ts` | `turn.test.ts`: "a title cannot hide the body's links: title and body are read apart" (run here, fix wave) |
+| The write check before an approval | `turn.ts` | `turn.test.ts`: "a write the person may not make is denied as the handler would, without an approval" (run here, fix wave) |
+| A caller that leaves ending the turn as `STOPPED` (the bare kill put back) | `turn.ts` | `turn.test.ts`: "a turn its caller leaves logs nothing afterwards" (run here, fix wave) |
+| A raw U+00A0 put into `approval.test.ts` | `approval.test.ts` | `repo-rules.test.ts`, with the widened pattern (run here, fix wave) |
 
 Every listed behaviour failed a test or the type check. One survived its first test and has a test since. Four things the build added were removed by nobody, because no cheap removal shows them: the private `Marked` instance, the guard against a second stop on the `SANDBOX` path, the `always_ask` declaration and the 128-character limit on an approval's id. The plan's "Not covered by any test here" lists each.
 
@@ -258,12 +279,12 @@ From the build's ledger, as they stand. None was judged to need a fix before the
 
 Task 1:
 
-- `packages/core/src/config/assistant.test.ts` checks the refusal's error type, not that its message names `ASSISTANT_PERSONAL_NOTES`.
+- `packages/core/src/config/assistant.test.ts` checks the refusal's error type, not that its message names `ASSISTANT_PERSONAL_NOTES`. Fixed by the fix wave: it now also checks the message names the variable.
 
 Task 2:
 
 - `connector/tools.ts` imports the type `ToolName` from `assistant/`, which reverses the direction the two folders depended in.
-- `tools.test.ts` still has a test named "the assistant has exactly three tools" (read here).
+- `tools.test.ts` still has a test named "the assistant has exactly three tools" (read here). Renamed by the fix wave to "the read tools are list_notes, read_note and search_notes".
 - The list mapping and its limit of 200 are written twice, for `list_notes` and `list_personal_notes`.
 - No test makes a stale save through `update_personal_note`.
 
