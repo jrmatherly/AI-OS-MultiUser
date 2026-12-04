@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:http";
 import { dirname } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { socketName } from "./socket.js";
+import { fetchOverSocket, socketName } from "./socket.js";
 
 const made: string[] = [];
 afterEach(() => {
@@ -47,4 +48,35 @@ it("cleanup removes the folder", () => {
   const { path, cleanup } = socketName("darwin", tmpOfLength(40));
   cleanup();
   expect(existsSync(dirname(path))).toBe(false);
+});
+
+it("a DELETE with a body reaches the server whole", async () => {
+  const { path, cleanup } = socketName(process.platform, tmpOfLength(40));
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => {
+      body += c;
+    });
+    req.on("end", () => res.end(`${req.method} ${body}`));
+  });
+  await new Promise<void>((r) => server.listen(path, r));
+  try {
+    const sent = new Request("http://localhost/x", {
+      method: "DELETE",
+      body: '{"confirm":"delete my vault"}',
+    });
+    const reply = await fetchOverSocket(path, {
+      path: "/x",
+      method: "DELETE",
+      headers: {},
+      body: sent.body,
+    });
+    expect(reply.status).toBe(200);
+    expect(await new Response(reply.body).text()).toBe(
+      'DELETE {"confirm":"delete my vault"}',
+    );
+  } finally {
+    server.close();
+    cleanup();
+  }
 });

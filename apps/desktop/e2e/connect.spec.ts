@@ -25,6 +25,12 @@ import {
 } from "@playwright/test";
 import { type SeedInfo, seed } from "../../web/e2e/seed.js";
 import { h1, launch, setUpPersonal, unlock, windowAt } from "./app.js";
+import {
+  emitLink,
+  signedInContext as signedInAs,
+  signInThroughBrowser as signIn,
+  start as startApp,
+} from "./connect-helpers.js";
 import { startServer } from "./server.js";
 
 const SESSION_ENDED =
@@ -65,36 +71,15 @@ async function recorder(answer: string, delay = 0) {
 
 const relaunchedFile = () => join(userData, "relaunched");
 
-/** The app, with the browser and the relaunch replaced so the test plays both. */
 async function start(): Promise<ElectronApplication> {
-  const a = await launch(userData);
-  await a.evaluate(({ app, shell }, marker) => {
-    const g = globalThis as { opened?: string[] };
-    g.opened = [];
-    shell.openExternal = async (url: string) => {
-      g.opened?.push(url);
-    };
-    // To a file: the app quits right after, too soon to be asked.
-    app.relaunch = () => {
-      process.getBuiltinModule("node:fs").appendFileSync(marker, "1");
-    };
-  }, relaunchedFile());
-  app = a;
-  return a;
+  app = await startApp(userData);
+  return app;
 }
 
 async function quit() {
   await app?.close();
   app = undefined;
 }
-
-const opened = (a: ElectronApplication) =>
-  a.evaluate(() => (globalThis as { opened?: string[] }).opened ?? []);
-
-const emitLink = (a: ElectronApplication, url: string) =>
-  a.evaluate(({ app }, link) => {
-    app.emit("open-url", { preventDefault() {} }, link);
-  }, url);
 
 async function openSettings(a: ElectronApplication) {
   await a.evaluate(({ Menu }) =>
@@ -108,68 +93,15 @@ async function openSettings(a: ElectronApplication) {
   return shell;
 }
 
-/**
- * Records each aios: address a page navigates to and stops it there, as
- * apps/web/e2e/desktop-sign-in.spec.ts does: location.assign cannot be replaced.
- */
-async function browserPage(context: BrowserContext) {
-  const page = await context.newPage();
-  await page.addInitScript(() => {
-    const seen: string[] = [];
-    (window as unknown as { __appLinks: string[] }).__appLinks = seen;
-    (
-      window as unknown as { navigation: EventTarget }
-    ).navigation.addEventListener("navigate", (e) => {
-      const { destination } = e as unknown as {
-        destination: { url: string };
-      };
-      if (destination.url.startsWith("aios:")) {
-        seen.push(destination.url);
-        e.preventDefault();
-      }
-    });
-  });
-  return page;
-}
+const signedInContext = (who: keyof SeedInfo["users"]) =>
+  signedInAs(browser, server.url, info.users[who]);
 
-async function signedInContext(who: keyof SeedInfo["users"]) {
-  const context = await browser.newContext({ baseURL: server.url });
-  const r = await context.request.post("/api/auth/sign-in/email", {
-    data: info.users[who],
-    headers: { origin: server.url },
-  });
-  expect(r.status(), `sign-in as ${who}`).toBe(200);
-  return context;
-}
-
-/** "Sign in with your browser", then the browser approves, then the link reaches the app. */
-async function signInThroughBrowser(
+const signInThroughBrowser = (
   a: ElectronApplication,
   shell: Page,
   context: BrowserContext,
   serverUrl = server.url,
-): Promise<Page> {
-  const before = (await opened(a)).length;
-  await shell
-    .getByRole("button", { name: "Sign in with your browser" })
-    .click();
-  await expect.poll(async () => (await opened(a)).length).toBe(before + 1);
-  const url = (await opened(a))[before] ?? "";
-  expect(url.startsWith(`${serverUrl}/sign-in?client_id=electron&`)).toBe(true);
-  const page = await browserPage(context);
-  await page.goto(url);
-  await expect(page).toHaveURL(/\/desktop-approve\?/);
-  await page.getByRole("button", { name: "Approve" }).click();
-  const links = () =>
-    page.evaluate(
-      () => (window as unknown as { __appLinks: string[] }).__appLinks,
-    );
-  await expect.poll(links).toHaveLength(1);
-  const [link] = await links();
-  await page.close();
-  await emitLink(a, link ?? "");
-  return windowAt(a, "app://aios");
-}
+) => signIn(a, shell, context, serverUrl);
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "aios-e2e-connect-"));

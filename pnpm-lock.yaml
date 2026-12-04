@@ -235,6 +235,9 @@ importers:
         specifier: 4.13.23
         version: 4.13.23
     devDependencies:
+      '@axe-core/playwright':
+        specifier: 4.14.1
+        version: 4.14.1(playwright-core@1.65.1)
       '@playwright/test':
         specifier: 1.65.1
         version: 1.65.1

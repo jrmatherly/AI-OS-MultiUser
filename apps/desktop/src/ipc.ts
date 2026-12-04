@@ -1,7 +1,7 @@
 import type { Settings } from "./settings.js";
 
 /** Every IPC channel, and which pages may use it. The preloads write these names out. */
-export const CHANNELS: Record<string, "shell" | "product"> = {
+export const CHANNELS: Record<string, "shell" | "product" | "vault"> = {
   "shell:state": "shell",
   "shell:state-changed": "shell",
   "shell:choose-standalone": "shell",
@@ -22,6 +22,27 @@ export const CHANNELS: Record<string, "shell" | "product"> = {
   "shell:back": "shell",
   "app:take-backup-key": "product",
   "app:backup-key-seen": "product",
+  "vault:state": "vault",
+  "vault:begin": "vault",
+  "vault:confirm": "vault",
+  "vault:unlock": "vault",
+  "vault:recover": "vault",
+  "vault:recovery-key": "vault",
+  "vault:change-passphrase": "vault",
+  "vault:lock": "vault",
+  "vault:list": "vault",
+  "vault:read": "vault",
+  "vault:search": "vault",
+  "vault:save": "vault",
+  "vault:remove": "vault",
+  "vault:refresh": "vault",
+  "vault:deleted": "vault",
+  "vault:restore": "vault",
+  "vault:export": "vault",
+  "vault:retire-key": "vault",
+  "vault:delete-vault": "vault",
+  "vault:dirty": "vault",
+  "vault:locked": "vault",
 };
 
 /** A newer version: on its way or downloaded and waiting for the person (a signed Mac build), or only announced. `notes` is untrusted text. */
@@ -98,7 +119,7 @@ export type RestoreResult =
         | "UNFINISHED";
     };
 
-/** Shell channels serve the shell pages only; product channels serve app://aios only, and only in standalone. */
+/** Shell channels serve the shell pages only; product channels serve app://aios only, and only in standalone; vault channels serve app://vault only. */
 export function mayCall(
   channel: string,
   senderUrl: string,
@@ -109,7 +130,27 @@ export function mayCall(
   if (kind === "shell") return senderUrl.startsWith("app://shell/");
   if (kind === "product")
     return senderUrl.startsWith("app://aios/") && mode === "standalone";
+  if (kind === "vault") return senderUrl.startsWith("app://vault/");
   return false;
+}
+
+type Frame = { url: string };
+type Contents = { mainFrame: Frame };
+
+/** `mayCall`, and for a vault channel the sender must also be the vault window's own main frame. */
+export function admits(
+  channel: string,
+  e: { sender: Contents; senderFrame: Frame | null },
+  mode: Settings["mode"],
+  vault: Contents | undefined,
+): boolean {
+  if (!mayCall(channel, e.senderFrame?.url ?? "", mode)) return false;
+  return (
+    CHANNELS[channel] !== "vault" ||
+    (vault !== undefined &&
+      e.sender === vault &&
+      e.senderFrame === vault.mainFrame)
+  );
 }
 
 /** Why a restore may not begin now, or null when it may. */

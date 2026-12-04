@@ -920,6 +920,38 @@ The spike of Task 4: `openStore` over 5,000 vault notes of 10,000 characters. No
 | Under plain Node 24.23.0 the same run took 907 ms, the heap went from 53 to 103 MiB, the resident size from 193 to 472 MiB, and the snapshot was 50.3 MiB | the same | Ran it, not in the app |
 | In the started app's main process | would be the Task 3 harness: `launch` from `apps/desktop/e2e/app.ts` and `app.evaluate` against a seeded local server | Not run |
 
+### Vault plan, Task 5 (2026-12-03)
+
+The spikes of Task 5, kept as the first two tests of `apps/desktop/e2e/vault.spec.ts` ("spike: ..."). The unpackaged desktop app (Electron 45.5.0) in connect mode, signed in to the built server behind a front in the test that forwards to it and answers `/spike` with a page of the test's own, with no policy of its own. Run on an Apple M3 Pro, macOS, with the application firewall on.
+
+From that page, loaded at `app://aios/spike`, with the vault window open and `localStorage` written in it:
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| `window.open("app://vault/")` returns null and no second vault window opens | the page's return value; `BrowserWindow.getAllWindows()` holds one `app://vault/` window | Ran it |
+| `location.href = "app://vault/"` leaves the page at `app://aios/spike` | `page.url()` a second later | Ran it |
+| An `iframe` of `app://vault/` holds an empty document with no `aiosVault`: the notes window's session answers `app://vault` through its own handler, which refuses the host | `contentDocument` is null; Playwright's frame reads empty text and `typeof aiosVault` "undefined" | Ran it |
+| `fetch("app://vault/")` rejects | the page's catch | Ran it |
+| `window.aiosVault` is absent | `typeof` is "undefined" | Ran it |
+| `localStorage` written in the vault window is not readable from `app://aios` | `getItem` returns null | Ran it |
+
+From the vault window, against an HTTP listener and a UDP socket on `0.0.0.0`, aimed at both 127.0.0.1 and the computer's network address (192.168.1.69). A control connection from the test reached each listener at each address first, so the firewall did not hide anything. Tried: `fetch("https://example.com")`, `fetch`, a `WebSocket`, `navigator.sendBeacon`, a `link` with `rel="dns-prefetch"` and one with `rel="preconnect"`, an `a download` link clicked, and `new RTCPeerConnection` with a STUN server at the UDP socket and a data channel, left 5 seconds to gather candidates. The link hints name addresses, so no DNS query was possible and none is claimed.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| With the proxy and the WebRTC policy in place: nothing reached either listener at either address, and the offers held no candidate | the listeners' records; the offer's `a=candidate` lines | Ran it |
+| With `setProxy` and `setWebRTCIPHandlingPolicy` taken out (the request filter, the policy header and `will-download` kept): the STUN binding requests got out, five to each address (`udp from 127.0.0.1` and `udp from 192.168.1.69`), and each offer held two host candidates (mDNS names). Nothing else reached the TCP listener: fetch, WebSocket, beacon, both link hints and the download stayed in | the same, on a build with the two lines commented out, then put back | Ran it |
+| Which of the two lines alone stops the STUN requests | would be two more runs, one line out each | Not run |
+| `powerMonitor.emit("lock-screen")`, then `suspend`, then `user-did-resign-active` in the started app's main process each lock the vault and keep the window; the page asks for the passphrase and gives back the unsaved form | "a screen lock locks the vault and keeps the window, and the passphrase brings back the unsaved text" in `vault.spec.ts` | Ran it |
+| Which events Electron sends when the Mac's screen is locked by hand | lock the screen once with the app's vault window open, and read which of the three listeners ran | Not run, the owner's to do |
+
+The second spike: two `launch` calls on two data folders run side by side. The second app showed its first-run window while the first stayed signed in and answered; each reported its own `userData`. So the tests that need two devices run both at once.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Two unpackaged apps on two `--user-data-dir` folders run at once | "spike: two launches on two data folders run side by side" | Ran it |
+| A packaged build started with `--remote-debugging-port=0` or `--remote-debugging-pipe` exits with code 1 and logs one line, before any window | "a packaged build started with a remote-debugging switch quits", against `pnpm --filter @aios/desktop package:dir`'s unsigned `release/mac-arm64/AIOS.app` | Ran it |
+
 ## Database
 
 | Finding | Status |

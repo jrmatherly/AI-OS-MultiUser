@@ -37,6 +37,17 @@ export async function openSettings(a: ElectronApplication) {
   return shell;
 }
 
+/** "Vault…" in the menu, as a person opens it. */
+export async function openVault(a: ElectronApplication) {
+  await a.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()
+      ?.items.flatMap((i) => i.submenu?.items ?? [])
+      .find((i) => i.label === "Vault…")
+      ?.click(),
+  );
+  return windowAt(a, "app://vault");
+}
+
 /** The lsof lines of the app's TCP listeners, less Playwright's own --inspect=0 and --remote-debugging-port=0, which a packaged build cannot take. */
 export async function appListeners(
   app: ElectronApplication,
@@ -67,7 +78,7 @@ export async function appListeners(
 /** The open window whose page is served from `origin`, once there is one. */
 export async function windowAt(
   app: ElectronApplication,
-  origin: "app://aios" | "app://shell",
+  origin: "app://aios" | "app://shell" | "app://vault",
 ): Promise<Page> {
   const find = () =>
     app.windows().find((w) => w.url().startsWith(`${origin}/`));
