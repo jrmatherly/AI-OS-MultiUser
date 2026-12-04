@@ -72,6 +72,20 @@ Three research agents ran, and each line below says how it is known. "Read here"
 
 ### Not checked in this round
 
-- Anything in OpenShell's source: whether `WITHHELD` is final, how soon a policy change bites, what `watchLogs` reports about network requests.
+- OpenShell on a running gateway. Its source was read afterwards: see the next section.
 - The docs cache against the live pages.
 - The papers themselves. Each was reported by an agent, some from abstracts or search summaries.
+
+### OpenShell 0.1.11, from its source
+
+An agent read a shallow clone of tag `v0.1.11` and ran nothing from it. Lines marked "read here" the author opened in that clone too. Paths are OpenShell's.
+
+- **Provider states.** `WITHHELD` comes from a withheld or expired credential, and `FAILED` from a failed credential install, policy activation or process install, an unsupported supervisor, or a sandbox with no policy. Every other reason is `PENDING` (read here: `crates/openshell-server/src/grpc/provider_readiness.rs:476-487`). The status is worked out again at each query, and OpenShell's own comment says "Live installation failures can recover without changing the desired revision" (read here: `config_update_operation.rs:338-340`). So neither `WITHHELD` nor `FAILED` is final by itself.
+- **What that means for `start`.** It fails at once on `FAILED`. A live install failure that would have recovered within the 60 seconds now fails the start, and the next turn makes a fresh sandbox. No run has shown a `FAILED` that recovered, or one that did not. Polling `WITHHELD` for 60 seconds is right: it clears only when the credential's configuration changes.
+- **A policy change reaches a sandbox by polling,** every 10 seconds by default (`OPENSHELL_POLICY_POLL_INTERVAL_SECS`; read here: `crates/openshell-supervisor/src/lib.rs:1693-1696`). Push is a gateway option that is off by default (agent). This is the 10 seconds the prototypes saw. Nothing promises a shorter time.
+- **An open connection is cut** when a new policy no longer allows it (agent: `opa/revalidation.rs:20-25`).
+- **A policy with no network rule still leaves the provider's host open,** because provider rules are added on top. A stricter policy can be applied to a running sandbox. Only a detach closes the provider's host (agent: `crates/openshell-policy/src/compose.rs:70-90`).
+- **The logs are not an audit record.** A network event names allowed or denied, the binary, and the host and port, with no byte count. The gateway keeps 2,000 lines per sandbox in memory, loses them when the sandbox is deleted or the gateway restarts, and may drop events under load (read here: `docs/observability/accessing-logs.mdx:54`). OpenShell's own answer for keeping them is OTLP export.
+- **For plan 4.** A run that needs network should start without it and never rely on taking it away mid-run: up to 10 seconds pass first. A record of a run's requests has to be read by the server while the sandbox lives, or exported by the operator.
+- **Releases.** 0.1.11 is the latest, published 2026-12-01. No issue reports a sandbox Ready before its provider (agent).
+- Not checked: the time to apply with push on, and what the gateway's own OCSF file holds per sandbox.
