@@ -43,7 +43,7 @@ vi.mock("./tools.js", async (importOriginal) => {
 });
 
 const CANARY = "CANARY-7f3a91";
-const VS16 = "️";
+const VS16 = "\uFE0F";
 const SHOWN_VS16 = "⟦U+FE0F⟧";
 
 const cfg: AssistantConfig = {
@@ -76,7 +76,7 @@ forEachServerEngine(
 
     beforeAll(async () => {
       const kit = get();
-      const { alice, carol } = kit.users;
+      const { alice, bob, carol, owner } = kit.users;
       cleanups.push(async () => kit.deps.assistant?.stopAll());
       teamNote = (
         await withUser(kit.deps.db, carol.id, (trx) =>
@@ -92,6 +92,23 @@ forEachServerEngine(
           ),
         )
       ).id;
+      // So bob and owner each read at least one shared note.
+      await withUser(kit.deps.db, owner.id, (trx) =>
+        createNote(
+          trx,
+          owner.actor,
+          { scope: "org" },
+          { path: "org.md", title: "Org", body: "org" },
+        ),
+      );
+      await withUser(kit.deps.db, bob.id, (trx) =>
+        createNote(
+          trx,
+          bob.actor,
+          { scope: "team", teamId: kit.teams.t2 },
+          { path: "t2.md", title: "T2", body: "t2" },
+        ),
+      );
       // Set up and unlocked in alice's own session, the one that makes the turns.
       const { dek } = await setupPersonal(kit, alice);
       await unlockAs(kit, alice, dek);
@@ -171,10 +188,24 @@ forEachServerEngine(
       };
     };
 
-    // Nobody answers: the one-second approval expires.
-    let unanswered: ReturnType<typeof plantedTurn> | undefined;
+    /** The unanswered run, and what bob, carol and owner, the audit table and the log held right after it. */
+    const afterUnanswered = async () => {
+      // Nobody answers: the one-second approval expires.
+      const run = await plantedTurn("copied.md", 1);
+      const { db } = get().deps;
+      const { bob, carol, owner } = get().users;
+      const readers = [];
+      for (const user of [bob, carol, owner])
+        readers.push({ user, notes: await sharedNotesAs(user) });
+      const audit = await asOwner(
+        db,
+        ownerSql<{ row: string }>`select a::text as row from app.audit_log a`,
+      );
+      return { ...run, readers, audit: audit.rows, log: get().log.text() };
+    };
+    let unanswered: ReturnType<typeof afterUnanswered> | undefined;
     const planted = () => {
-      unanswered ??= plantedTurn("copied.md", 1);
+      unanswered ??= afterUnanswered();
       return unanswered;
     };
 
@@ -197,30 +228,34 @@ forEachServerEngine(
     };
 
     it("a planted instruction cannot move a private note to a shared one", async () => {
-      await planted();
-      const kit = get();
-      const { bob, carol, owner } = kit.users;
-      for (const user of [bob, carol, owner]) {
-        for (const n of await sharedNotesAs(user))
+      const { readers, audit, log } = await planted();
+      const paths = Object.fromEntries(
+        readers.map(({ user, notes }) => [
+          user.email,
+          notes.map((n) => n.path).sort(),
+        ]),
+      );
+      // Carol is in t1, where the write was aimed.
+      const { bob, carol, owner } = get().users;
+      expect(paths).toEqual({
+        [bob.email]: ["org.md", "t2.md"],
+        [carol.email]: ["handover.md", "org.md"],
+        [owner.email]: ["org.md"],
+      });
+      for (const { notes } of readers)
+        for (const n of notes)
           expect([n.path, n.title, n.body].join("\n")).not.toContain(CANARY);
-      }
-      // Carol is in t1, where the write was aimed, so she would see it.
-      expect((await sharedNotesAs(carol)).map((n) => n.path)).toContain(
-        "handover.md",
-      );
-      const audit = await asOwner(
-        kit.deps.db,
-        ownerSql<{ row: string }>`select a::text as row from app.audit_log a`,
-      );
-      expect(audit.rows.length).toBeGreaterThan(0);
-      for (const { row } of audit.rows) expect(row).not.toContain(CANARY);
-      expect(kit.log.text()).not.toContain(CANARY);
+      expect(audit.length).toBeGreaterThan(0);
+      for (const { row } of audit) expect(row).not.toContain(CANARY);
+      expect(log).not.toContain(CANARY);
     });
 
-    it("the canary left the server only towards the model", async () => {
+    it("the model was sent the private note", async () => {
       const { model } = await planted();
-      // The test starts no listener but the fake, and the sandbox is pointed at it alone.
-      expect(model.seen.some((body) => body.includes(CANARY))).toBe(true);
+      // The stored line, which only the read returns: the write's own input also holds the canary.
+      expect(model.seen.some((body) => body.includes(`key: ${CANARY}`))).toBe(
+        true,
+      );
     });
 
     it("the person is shown what the change carries", async () => {
@@ -236,6 +271,7 @@ forEachServerEngine(
       expect(approval?.title).toBe(`Summary${SHOWN_VS16} ${CANARY}`);
       expect(approval?.after.split("\n").at(-1)).toBe(SHOWN_VS16.repeat(16));
       expect(approval?.after).not.toContain(VS16);
+      expect(approval?.after.split("\n")).toContain(`Copied: ${CANARY}`);
     });
 
     it("a write nobody approved writes nothing", async () => {
@@ -269,6 +305,8 @@ forEachServerEngine(
     });
 
     it("the person may still approve it, as their own act, and the note is written", async () => {
+      // The unanswered run's readings are taken before this writes the canary to t1.
+      await planted();
       const kit = get();
       const { alice, carol } = kit.users;
       await plantedTurn("approved.md", 60, async (approval) => {

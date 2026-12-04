@@ -76,3 +76,18 @@ it("the server reads approval links with the marked version the web page renders
     marked("apps/web/package.json"),
   );
 });
+
+it("the assistant's tests write a character that does not print as an escape", () => {
+  const hidden =
+    /\p{Cf}|[\u00AD\u115F\u1160\u17B4\u17B5\u2800\u3164\uFFA0]|\u034F|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/gu;
+  const dir = "apps/server/src/assistant";
+  const found = readdirSync(join(root, dir))
+    .filter((name) => name.endsWith(".test.ts"))
+    .flatMap((name) =>
+      [...read(`${dir}/${name}`).matchAll(hidden)].map(
+        ([ch]) =>
+          `${name}: U+${(ch.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, "0")}`,
+      ),
+    );
+  expect(found).toEqual([]);
+});
