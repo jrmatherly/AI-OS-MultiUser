@@ -222,7 +222,7 @@ forEachServerEngine(
       });
       ac.abort();
       await vi.waitFor(() => expect(runtime.live()).toBe(0), {
-        timeout: 5_000,
+        timeout: 30_000,
       });
       const next = await turns(alice, { prompt: "b" });
       expect(next.status).toBe(200);

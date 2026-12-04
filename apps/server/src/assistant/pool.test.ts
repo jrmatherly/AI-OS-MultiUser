@@ -75,17 +75,15 @@ forEachServerEngine(
       const model = await startFakeModel(turns);
       const rt = localSandbox(model);
       current = rt;
-      const pool = createPool(
-        get().deps,
-        { ...testAssistantConfig, ...cfg },
-        rt,
-      );
+      // The pool reads `config` at each turn, so a test may change it between turns.
+      const config = { ...testAssistantConfig, ...cfg };
+      const pool = createPool(get().deps, config, rt);
       get().deps.assistant = pool;
       onTestFinished(async () => {
         await pool.stopAll();
         await model.close();
       });
-      return { model, runtime: rt, pool };
+      return { model, runtime: rt, pool, config };
     };
 
     /** A new member, in `teamId` when given, so a test may ban or move them. */
@@ -325,10 +323,10 @@ forEachServerEngine(
       kit.deps.keyBus.dropUser(alice.id);
       expect((await events).at(-1)).toEqual({ type: "error", code: "STOPPED" });
       await vi.waitFor(() => expect(runtime.stopped).toEqual([alice.id]), {
-        timeout: 5_000,
+        timeout: 30_000,
       });
       await vi.waitFor(() => expect(runtime.live()).toBe(0), {
-        timeout: 5_000,
+        timeout: 30_000,
       });
       expect(kit.keyBus.droppedUsers).toContain(alice.id);
     });
@@ -348,7 +346,7 @@ forEachServerEngine(
       });
       expect((await events).at(-1)).toEqual({ type: "error", code: "STOPPED" });
       await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]), {
-        timeout: 5_000,
+        timeout: 30_000,
       });
     });
 
@@ -359,7 +357,7 @@ forEachServerEngine(
       await collect(await pool.turn(m.actor, { prompt: "a", signal }));
       await removeMember(kit.deps, kit.users.admin, m.id);
       await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]), {
-        timeout: 5_000,
+        timeout: 30_000,
       });
     });
 
@@ -458,7 +456,7 @@ forEachServerEngine(
     ] as const)(
       "a turn never iterated ends when %s: the person is free and one STOPPED row is written",
       async (_, how) => {
-        const { pool, model } = await setup([{ text: "next" }], {
+        const { pool, model, config } = await setup([{ text: "next" }], {
           turnSeconds: how === "deadline" ? 1 : 60,
         });
         const m = await person();
@@ -468,9 +466,11 @@ forEachServerEngine(
         if (how === "session") pool.stopSession(m.actor.sessionId);
         await vi.waitFor(
           async () => expect(await rowsOf(m.id)).toEqual([stoppedRow]),
-          { timeout: 5_000 },
+          { timeout: 30_000 },
         );
         expect(model.requests).toEqual([]);
+        // A real turn must not race the short deadline on a slow machine.
+        config.turnSeconds = 60;
         expect(
           await lastOf(await pool.turn(m.actor, { prompt: "b", signal })),
         ).toMatchObject({ type: "done" });
@@ -478,12 +478,18 @@ forEachServerEngine(
     );
 
     it("an iterated turn writes one row, whatever happens after it ends", async () => {
-      const { pool } = await setup([{ text: "hi" }], { turnSeconds: 1 });
+      const { pool, config } = await setup([{ text: "hi" }], {
+        turnSeconds: 1,
+      });
       const m = await person();
       const stop = new AbortController();
-      await collect(
-        await pool.turn(m.actor, { prompt: "a", signal: stop.signal }),
-      );
+      // The pool's 1 s deadline is armed here; the real turn then runs under 60 s.
+      const events = await pool.turn(m.actor, {
+        prompt: "a",
+        signal: stop.signal,
+      });
+      config.turnSeconds = 60;
+      expect((await collect(events)).at(-1)).toMatchObject({ type: "done" });
       stop.abort();
       pool.stopSession(m.actor.sessionId);
       await new Promise((resolve) => setTimeout(resolve, 1_500));

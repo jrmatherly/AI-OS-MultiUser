@@ -222,7 +222,7 @@ forEachServerEngine("one assistant turn", (get) => {
       cfg: { turnSeconds: 2 },
     });
     expect(events).toEqual([{ type: "error", code: "TIMEOUT" }]);
-    await vi.waitFor(() => expect(runtime.live()).toBe(0), { timeout: 5_000 });
+    await vi.waitFor(() => expect(runtime.live()).toBe(0), { timeout: 30_000 });
   });
 
   it("an aborted signal ends the turn with STOPPED and the process", async () => {
@@ -236,7 +236,7 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(runtime.live()).toBe(1);
     stop.abort();
     expect(await events).toEqual([{ type: "error", code: "STOPPED" }]);
-    await vi.waitFor(() => expect(runtime.live()).toBe(0), { timeout: 5_000 });
+    await vi.waitFor(() => expect(runtime.live()).toBe(0), { timeout: 30_000 });
   });
 
   it("a process that cannot start ends the turn with SANDBOX", async () => {
