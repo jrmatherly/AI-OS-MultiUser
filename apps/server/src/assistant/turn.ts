@@ -22,6 +22,7 @@ import {
   updateInput,
 } from "../connector/tools.js";
 import type { ServerDeps } from "../deps.js";
+import { UUID } from "../http/routes/notes.js";
 import { callerOf } from "../http/routes/personal.js";
 import {
   type Approvals,
@@ -205,6 +206,8 @@ export async function* runTurn(
     id: string,
   ): Promise<Approval> => {
     const updated = async (update: z.output<typeof updateInput>) => {
+      // The column is a uuid, and the database would raise on a malformed one.
+      if (!UUID.test(update.id)) throw new NotFoundError();
       const note = await readNote(update.id, tool === "update_personal_note");
       if ((note.scope === "personal") !== (tool === "update_personal_note"))
         throw new NotFoundError();
@@ -277,7 +280,12 @@ export async function* runTurn(
     try {
       event = await approvalOf(name, parsed.data, toolUseID);
     } catch (e) {
-      return refuse(e instanceof ToolFailure ? e.message : "Not found.");
+      if (e instanceof ToolFailure) return refuse(e.message);
+      if (!(e instanceof NotFoundError))
+        deps.log(
+          `assistant: approval read failed: ${e instanceof Error ? e.name : typeof e}`,
+        );
+      return refuse("Not found.");
     }
     push(event);
     const outcome = await approvals.open(

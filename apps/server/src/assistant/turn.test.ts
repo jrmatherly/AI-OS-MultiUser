@@ -599,6 +599,53 @@ forEachServerEngine("one assistant turn", (get) => {
     ]);
   });
 
+  it("a failure while reading for an approval is denied, shows nothing and is logged by its name only", async () => {
+    const { deps, log } = get();
+    const from = log.lines.length;
+    const { adapter } = await deps.auth.$context;
+    const findOne = vi
+      .spyOn(adapter, "findOne")
+      .mockRejectedValueOnce(new TypeError("adaptercanary"));
+    onTestFinished(() => findOne.mockRestore());
+    const { events } = await runWith(
+      [createT1("failed-read.md", "failbody", "failtitle"), { text: "ok" }],
+      answer(true),
+    );
+    expect(findOne).toHaveBeenCalled();
+    expect(events).toEqual([
+      { type: "tool", name: "create_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(await t1Paths()).not.toContain("failed-read.md");
+    const logged = log.lines.slice(from).join("\n");
+    expect(logged).toContain("assistant: approval read failed: TypeError");
+    expect(logged).not.toMatch(/adaptercanary|failed-read|failbody|failtitle/);
+  });
+
+  it("a malformed note id is not found, and is not logged as a failure", async () => {
+    const { log } = get();
+    const from = log.lines.length;
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_note",
+          input: { id: "not-a-uuid", baseRevision: 1, body: "x" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+    );
+    expect(events[0]).toEqual({
+      type: "tool",
+      name: "update_note",
+      ok: false,
+    });
+    expect(log.lines.slice(from).join("\n")).not.toContain(
+      "approval read failed",
+    );
+  });
+
   it("a write to a note the person cannot read is denied without an approval", async () => {
     const { events, model } = await runWith(
       [
