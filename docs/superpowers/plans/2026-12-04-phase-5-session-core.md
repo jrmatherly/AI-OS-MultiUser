@@ -84,7 +84,7 @@ The owner did not decide these. Each is open to correction.
 5. **A conversation exists only in the sandbox that made it.** A request that names a conversation its sandbox does not hold answers 410. So does one whose sandbox was stopped for any reason.
 6. **Locking a person stops their sandbox.** One wrapper around the key bus is built before Better Auth and handed to both, so a removal, a ban, a password reset, a deleted user and a directory deactivation all end the run. `dropSession` ends a run that session started and leaves the sandbox. Purge and key rotation call `deps.unlock` directly and do not pass through the wrapper: they concern the personal space, which this plan cannot read. Plan 2's skeleton records them.
 7. **A sandbox stops after 600 seconds idle, at most 4 run at once, and a turn ends after 300 seconds.** All three are settings.
-8. **The tools are an allowlist at both ends.** `tools: []` removes the built-in tools, a test pins the exact set the model is offered, and a `canUseTool` callback on the server refuses every tool that is not one of the three.
+8. **The tools are an allowlist at both ends.** `tools: []` removes the built-in tools, a test pins the exact set the model is offered, and a `canUseTool` callback on the server refuses every tool that is not one of the three. `allowedTools` is not set: building Task 5 showed the SDK never calls `canUseTool` for a tool that `allowedTools` names, so with it the server's callback was not in the path of the three note tools.
 9. **The sandboxed process gets three variables and nothing from the SDK's own environment:** `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and, when set, `ANTHROPIC_BASE_URL`.
 10. **The model endpoint is a setting with a default.** `ASSISTANT_MODEL_BASE_URL` is optional and defaults to Anthropic's API.
 11. **Tests use a fake model server, never a real one.** Anthropic promises no stable contract for a fake, so a Claude Code release can change what it sends while the fake still passes. Two guards: the Claude Code version is the one the pinned SDK bundles, and the fake reads only the fields it needs. A scheduled test against a real model would catch drift the fake cannot. It is not in this plan, because there is no credential to run it with.
@@ -506,8 +506,8 @@ The options passed to `query`, each a decision:
 | `settingSources` | `[]` |
 | `tools` | `[]`. Task 1 Step 2 found `disallowedTools` is not needed |
 | `mcpServers` | `{ notes: noteServer(deps, assistantActor(actor), onCall) }` |
-| `allowedTools` | `[...NOTE_TOOLS]` |
-| `canUseTool` | Allows a name in `NOTE_TOOLS`. Denies every other name |
+| `allowedTools` | Not set. A tool it names skips `canUseTool`, and the SDK warns `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` (found while building this task) |
+| `canUseTool` | `allowNoteTools`, exported and tested on its own. Allows a name in `NOTE_TOOLS`. Denies every other name. It is asked about every tool call |
 | `resume` | `input.conversation` when given |
 | `abortController` | One that aborts on `input.signal` and on the deadline |
 | `maxTurns` | `20` |
