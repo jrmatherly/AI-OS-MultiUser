@@ -13,6 +13,7 @@ export {
   listAudit,
   verifyAuditChain,
 } from "./audit/audit.js";
+export { type AssistantConfig, parseAssistant } from "./config/assistant.js";
 export {
   type OAuthClientConfig,
   parseClientHosts,

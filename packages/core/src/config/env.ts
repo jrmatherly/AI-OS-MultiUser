@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { z } from "zod";
 
 export class ConfigError extends Error {
   override name = "ConfigError";
@@ -27,6 +28,23 @@ export function readEnv(
   } catch {
     throw new ConfigError(`${name}_FILE cannot be read`);
   }
+}
+
+// Reads only the variables `s` names, so a variable outside it is never touched.
+export function parse<S extends z.ZodObject>(
+  s: S,
+  env: NodeJS.ProcessEnv,
+): z.output<S> {
+  const raw = Object.fromEntries(
+    Object.keys(s.shape).map((name) => [name, readEnv(name, env)]),
+  );
+  const result = s.safeParse(raw);
+  if (!result.success) {
+    // Built from variable names only, so no value reaches the message.
+    const names = new Set(result.error.issues.map((i) => String(i.path[0])));
+    throw new ConfigError(`Missing or invalid: ${[...names].join(", ")}`);
+  }
+  return result.data;
 }
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
