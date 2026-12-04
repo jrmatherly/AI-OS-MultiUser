@@ -33,10 +33,12 @@ Versions: `@anthropic-ai/claude-agent-sdk` 0.3.334 with Claude Code 2.1.334, `@a
 
 Run on 2026-12-04 on the Mac, VM driver, TLS and mutual TLS sign-in on (`step5-gateway.toml`), with `apps/server/src/assistant/openshell.sandbox.ts` (`pnpm --filter @aios/server test:sandbox`).
 
-- **It fails as committed.** The gateway refuses a sandbox name longer than 19 characters (`name exceeds maximum length (37 > 19)`, `MAX_ROUTABLE_NAME_LEN` in OpenShell's `crates/openshell-server/src/grpc/validation.rs`, on every driver), and `sandboxName` makes 37. Every `start` throws `SandboxError`.
-- **With a 19-character `sandboxName`** (`aios-` and 14 hex characters, an uncommitted copy of `openshell.ts`), all six tests passed, twice: a turn reads the team note, a second turn resumes the first's conversation in the same sandbox, the sandbox reaches the fake and is refused by a second server on the host, the key is `openshell:resolve:env:...` in the sandbox and `sandbox-test-key` at the fake, a leftover sandbox is replaced, and a `start` overlapping the `stop` of the same name gets a working sandbox.
+- **First run: every start failed.** The gateway refuses a sandbox name longer than 19 characters (`name exceeds maximum length (37 > 19)`, `MAX_ROUTABLE_NAME_LEN` in OpenShell's `crates/openshell-server/src/grpc/validation.rs`, on every driver), and `sandboxName` made 37. Every `start` threw `SandboxError`. With an uncommitted copy of `openshell.ts` that made 19, all six tests passed twice.
+- **The fix.** `b5cbcbd` shortened `sandboxName` to `aios-` and 14 hex characters.
+- **Rerun on 2026-12-04 at `42717a2`, with the script's later teardown fix: all six passed.** A turn reads the team note. A second turn resumes the first's conversation in the same sandbox. The sandbox reaches the fake and is refused by a second server on the host. The key is `openshell:resolve:env:...` in the sandbox and `sandbox-test-key` at the fake. A leftover sandbox is replaced. A `start` overlapping the `stop` of the same name gets a working sandbox.
+- **Also checked on that gateway.** OpenShell's CLI linted and imported `deploy/assistant/profile.yaml` unchanged, and exported it with the same host, credential and binary. The sandboxed process runs as `sandbox` (uid 1001), with `HOME` and the working folder `/sandbox`.
 - **`host.openshell.internal`** resolved to `198.18.0.2` in the VM, and a server bound to `127.0.0.1` on the Mac answered. On the Docker driver it maps to `127.0.0.1` for a supervisor on the host network (OpenShell 0.1.11's `openshell-driver-docker` source: the default supervisor endpoint is `http://127.0.0.1:<port>`). Not run.
-- **Times.** The first sandbox of a new image took 25.9 s to reach Ready. Later starts took 1.8 to 3.8 s, and a turn with one note read 2.0 to 4.2 s.
+- **Times.** The first sandbox of a new image on a new gateway took 25.9 s to reach Ready, in two runs. Later starts took 1.8 to 3.8 s, and a turn with one note read 0.8 to 4.2 s.
 - **CI job `assistant-sandbox`** has not run yet.
 
 ## Not checked

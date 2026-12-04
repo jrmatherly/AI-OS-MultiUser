@@ -214,19 +214,33 @@ async function removeProvider() {
   });
 }
 
+// Each step runs whatever the others did, so a failed test leaves nothing on the gateway.
 afterAll(async () => {
-  await alice?.stop();
-  if (client) {
-    for (const user of ["alice", "bob", "carol"] as const)
-      await client.sandbox.waitDeleted(
-        sandboxName(DEPLOYMENT, kit.users[user].id),
-        120,
-      );
-    await removeProvider();
+  const steps = [
+    // By name, so a sandbox a failed test never handed back goes too. In parallel, to fit the hook timeout.
+    () =>
+      client &&
+      Promise.all(
+        (["alice", "bob", "carol"] as const).map(async (user) => {
+          const name = sandboxName(DEPLOYMENT, kit.users[user].id);
+          await client.sandbox.delete(name, { allowMissing: true });
+          await client.sandbox.waitDeleted(name, 120);
+        }),
+      ),
+    () => client && removeProvider(),
+    () => other?.close(),
+    () => model?.close(),
+    () => ctx?.db.close(),
+  ];
+  const failures: unknown[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (e) {
+      failures.push(e);
+    }
   }
-  other?.close();
-  await model?.close();
-  await ctx?.db.close();
+  if (failures.length > 0) throw new AggregateError(failures, "teardown");
 });
 
 const turn = (prompt: string, conversation?: string) =>
