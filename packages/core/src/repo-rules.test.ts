@@ -67,3 +67,12 @@ it("a test's temp folder is inside the one the run removes", () => {
   // vitest.tmp.ts: without it the desktop tests left about 1 GB a day in the system's temp folder.
   expect(basename(tmpdir())).toMatch(/^at-/);
 });
+
+it("the server reads approval links with the marked version the web page renders with", () => {
+  const marked = (path: string) =>
+    (JSON.parse(read(path)) as { dependencies: Record<string, string> })
+      .dependencies.marked;
+  expect(marked("apps/server/package.json")).toBe(
+    marked("apps/web/package.json"),
+  );
+});

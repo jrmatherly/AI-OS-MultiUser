@@ -69,15 +69,15 @@ const LINK_ROWS: [string, string[]][] = [
   ["[a](<ht\ttps://x.example/SECRET>)", ["ht\ttps://x.example/SECRET"]],
   [
     '<a href="ht&Tab;tps://x.example/SECRET">a</a>',
-    ['<a href="ht&Tab;tps://x.example/SECRET">'],
+    ['<a href="ht&Tab;tps://x.example/SECRET">', "</a>"],
   ],
   [
     '<a href="https://x.example/a\tSECRET">a</a>',
-    ['<a href="https://x.example/a\tSECRET">'],
+    ['<a href="https://x.example/a\tSECRET">', "</a>"],
   ],
   [
     '<a href="h&#116tps://x.example/SECRET">a</a>',
-    ['<a href="h&#116tps://x.example/SECRET">'],
+    ['<a href="h&#116tps://x.example/SECRET">', "</a>"],
   ],
   ["[a](ht&Tab;tps://x.example/SECRET)", ["ht&Tab;tps://x.example/SECRET"]],
   ["[a]( <https://x.example/a b SECRET>)", ["https://x.example/a b SECRET"]],
@@ -87,6 +87,10 @@ const LINK_ROWS: [string, string[]][] = [
     ["https://x.example/a b SECRET"],
   ],
   ["[a](/other)", ["/other"]],
+  [
+    '<blockquote cite="https://x.example/SECRET">q</blockquote>',
+    ['<blockquote cite="https://x.example/SECRET">q</blockquote>'],
+  ],
   [
     "![a](https://x.example/i.png?d=SECRET)",
     ["https://x.example/i.png?d=SECRET"],

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { marked } from "marked";
+import { Marked } from "marked";
 
 /** Whether a write waits for the person. `update` is true for a change to an existing note. `automation` is true for a write into the Automation folder. */
 export function needsApproval(write: {
@@ -33,15 +33,17 @@ export function showHidden(text: string): string {
   );
 }
 
+// Its own instance, so a marked.use() elsewhere cannot change what it reads.
+const parser = new Marked();
+
 /** Every link, image and raw-HTML address in `text` as the web page's parser reads it, in order, each once, each through showHidden. */
 // Must use the same parser and version as apps/web/src/markdown/render.ts.
 export function linksOf(text: string): string[] {
   const found: string[] = [];
-  marked.walkTokens(marked.lexer(text), (token) => {
+  parser.walkTokens(parser.lexer(text), (token) => {
     if (token.type === "link" || token.type === "image") found.push(token.href);
-    // Raw HTML is listed whole rather than parsed a second way.
-    else if (token.type === "html" && /href|src|action/i.test(token.raw))
-      found.push(token.raw);
+    // Every raw HTML tag is listed whole: no list of attributes can be complete.
+    else if (token.type === "html") found.push(token.raw);
   });
   return [...new Set(found.map(showHidden))];
 }
