@@ -243,6 +243,9 @@ function useFragment(fn: (fragment: string) => void) {
 
 const text = (f: FormData, name: string) => String(f.get(name) ?? "");
 
+// Forms whose call is still running. "Back" waits for them: leaving would hide the answer, and look like a cancel.
+let running = 0;
+
 /**
  * A form that takes the vault passphrase or the vault recovery key. It says
  * "This takes a few seconds." while its call runs, empties its passphrase
@@ -272,6 +275,7 @@ function KeyForm(props: {
       (input as HTMLInputElement).value = "";
     setBusy(true);
     setShown(null);
+    running++;
     try {
       await props.onSubmit(form);
     } catch (err) {
@@ -279,6 +283,7 @@ function KeyForm(props: {
       else if (!props.onError?.(err))
         setShown({ text: errorText(err, props.where, props.standalone) });
     } finally {
+      running--;
       setBusy(false);
     }
   }
@@ -505,6 +510,7 @@ function DeleteVault({ ctx }: { ctx: Ctx }) {
     if (typed !== CONFIRM_WORDS) return;
     setBusy(true);
     setShown(null);
+    running++;
     try {
       await vault.deleteVault();
       ctx.relock();
@@ -512,6 +518,7 @@ function DeleteVault({ ctx }: { ctx: Ctx }) {
       if (codeOf(err) === "LOCKED") ctx.relock();
       else setShown({ text: errorText(err, "other", ctx.standalone) });
     } finally {
+      running--;
       setBusy(false);
     }
   }
@@ -544,7 +551,7 @@ function DeleteVault({ ctx }: { ctx: Ctx }) {
         </p>
         <Alert id={alertId} shown={shown} />
       </form>
-      <Go to="back">Back</Go>
+      {!busy && <Go to="back">Back</Go>}
     </main>
   );
 }
@@ -1299,7 +1306,7 @@ export function App() {
   useFragment((f) => {
     if (f === "forgot") setPage({ kind: "recover" });
     else if (f === "no-key") setPage({ kind: "delete" });
-    else if (f === "back") void load();
+    else if (f === "back" && running === 0) void load();
   });
 
   useEffect(

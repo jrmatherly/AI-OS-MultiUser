@@ -710,6 +710,9 @@ test.describe("the vault", () => {
         "The key on this computer does not match your vault. A backup from before this vault was restored. Type the vault recovery key to go on.",
       ),
     ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      v.getByRole("heading", { name: "Open your vault with its recovery key" }),
+    ).toBeVisible();
     await recoverVault(v);
     await seesVaultNote(v);
   });

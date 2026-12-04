@@ -179,7 +179,7 @@ The whole desktop end-to-end suite, vault tests included (the window, the isolat
 "Run locally" means on one Apple Silicon Mac, at the working tree of 2026-12-03, against the test PostgreSQL container. "In CI" means at the merged head `d5f1764` (PR 37, merged as `be85849`): jobs `check` and `browser` of workflow `CI`, run 47266938653, and the desktop tests on `macos-latest` and `windows-latest` of workflow `Desktop`, run 47266938680.
 
 - **The database and the routes,** on PGlite and PostgreSQL: the whole core suite and the whole server suite, with `vault-refusal.test.ts`, `core vault.test.ts` and `server vault.test.ts` in them. Run locally, and in CI (`check`).
-- **The device's key, key file, remote, store and session,** in Node: the whole desktop unit suite. Run locally, and in CI on macOS and Windows.
+- **The device's key, key file, remote, store and session,** in Node: the whole desktop unit suite. Run locally, and in CI on macOS and Windows, where one test of the connect client, not of the vault, skips.
 - **The vault window's import rule:** the whole web unit suite, with `no-network.test.ts`. Run locally, and in CI (`check`).
 - **The window, the isolation, the proof and the backups** in the unpackaged app: the whole desktop end-to-end suite, with `vault.spec.ts` and `backup.spec.ts`. Run locally, and in CI on macOS and Windows, where the debugging-switch test skips.
 - **The line in the web UI:** the whole web browser suite, with `personal.spec.ts`. Run locally, and in CI (`browser`).
