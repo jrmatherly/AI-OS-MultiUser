@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { Keychain } from "../secrets.js";
 import {
   checkValueOf,
@@ -33,6 +33,8 @@ const PASS2 = "another long passphrase";
 const ORIGIN = "https://aios.example.com";
 // More than two real Argon2id derivations: a CI runner takes longer than the default 5 s.
 const SLOW = 30_000;
+// Every test here may run real Argon2id at 64 MiB, which a CI runner takes seconds over.
+vi.setConfig({ testTimeout: SLOW });
 
 const reversed = (b: Buffer) => Buffer.from(b).reverse();
 const keychain: Keychain = {

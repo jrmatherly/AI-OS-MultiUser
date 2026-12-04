@@ -542,8 +542,13 @@ function main() {
     if (updateWanted && productWin === win && !win.isDestroyed()) openUpdate();
   }
 
+  // A closing window's contents go before the window does, and it must not be taken for an open vault.
   const liveVault = () =>
-    vaultWin !== undefined && !vaultWin.isDestroyed() ? vaultWin : undefined;
+    vaultWin !== undefined &&
+    !vaultWin.isDestroyed() &&
+    !vaultWin.webContents.isDestroyed()
+      ? vaultWin
+      : undefined;
 
   /** One vault window at a time, and only while a session is ready. */
   async function openVault() {

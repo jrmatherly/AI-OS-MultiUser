@@ -30,6 +30,8 @@ const PASSPHRASE = "violet harbour lantern 42";
 const bind = bindOf("https://aios.example.com", "u1");
 // More than two real Argon2id derivations: a CI runner takes longer than the default 5 s.
 const SLOW = 30_000;
+// Every test here may run real Argon2id at 64 MiB, which a CI runner takes seconds over.
+vi.setConfig({ testTimeout: SLOW });
 
 const seeded = (i: number) => createHash("sha256").update(`seed ${i}`).digest();
 
