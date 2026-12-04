@@ -12,10 +12,29 @@ import {
   UPSTREAM_CANARY,
 } from "../testing/model.js";
 import type { Sandbox } from "./sandbox.js";
-import { OFFERED_TOOLS, runTurn } from "./turn.js";
+import { NOTE_TOOLS } from "./tools.js";
+import { allowNoteTools, OFFERED_TOOLS, runTurn } from "./turn.js";
 
 // Every test runs the real `claude` binary.
 vi.setConfig({ testTimeout: 120_000 });
+
+it("the tool gate allows the three note tools and denies every other name", async () => {
+  const decide = async (name: string) =>
+    (
+      await allowNoteTools(
+        name,
+        {},
+        {
+          signal: new AbortController().signal,
+          toolUseID: "t",
+          requestId: "r",
+        },
+      )
+    )?.behavior;
+  for (const name of NOTE_TOOLS) expect(await decide(name)).toBe("allow");
+  for (const name of ["Bash", "mcp__other__x", "mcp__notes__write_note"])
+    expect(await decide(name)).toBe("deny");
+});
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

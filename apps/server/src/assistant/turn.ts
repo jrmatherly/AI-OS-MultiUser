@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Actor, AssistantConfig } from "@aios/core";
 import {
+  type CanUseTool,
   query,
   type SpawnedProcess,
   type SpawnOptions,
@@ -27,6 +28,14 @@ export const OFFERED_TOOLS: readonly string[] = [
   "DeferredToolPlaceholder",
   ...NOTE_TOOLS,
 ];
+
+const allowed: readonly string[] = NOTE_TOOLS;
+
+/** The gate every tool call passes: the three note tools, and nothing else. */
+export const allowNoteTools: CanUseTool = async (name, toolInput) =>
+  allowed.includes(name)
+    ? { behavior: "allow", updatedInput: toolInput }
+    : { behavior: "deny", message: "Only the note tools are allowed." };
 
 /** A SandboxProcess in the shape the SDK drives. */
 class SandboxedClaude extends EventEmitter implements SpawnedProcess {
@@ -94,7 +103,6 @@ export async function* runTurn(
       ANTHROPIC_BASE_URL: cfg.modelBaseUrl,
     }),
   };
-  const allowed: readonly string[] = NOTE_TOOLS;
 
   void (async () => {
     let started = false;
@@ -120,14 +128,7 @@ export async function* runTurn(
               push({ type: "tool", name, ok: outcome === "ok" }),
             ),
           },
-          allowedTools: [...NOTE_TOOLS],
-          canUseTool: async (name, toolInput) =>
-            allowed.includes(name)
-              ? { behavior: "allow", updatedInput: toolInput }
-              : {
-                  behavior: "deny",
-                  message: "Only the note tools are allowed.",
-                },
+          canUseTool: allowNoteTools,
           resume: input.conversation,
           abortController: abort,
           maxTurns: 20,
