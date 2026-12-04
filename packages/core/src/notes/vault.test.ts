@@ -45,6 +45,9 @@ const sealed = (size = 40) => ({
   ciphertext: randomBytes(size),
 });
 
+// These seed megabytes or thousands of rows, which a CI runner does not finish in the default 5 s.
+const SLOW = 60_000;
+
 forEachEngine(
   "vault notes",
   (ctx) => {
@@ -193,15 +196,19 @@ forEachEngine(
       expect(page?.some((h) => h.id === a)).toBe(false);
     });
 
-    it("a listing with no since holds no deleted note, with 5,001 deleted notes seeded", async () => {
-      const p = await person();
-      const live = [await insert(p.id), await insert(p.id)].sort();
-      await seed(p.id, 5_001, { deletedAt: new Date() });
-      const pages = await allHeads(p.id);
-      expect(pages.flat().map((h) => [h.id, h.deleted])).toEqual(
-        live.map((id) => [id, false]),
-      );
-    });
+    it(
+      "a listing with no since holds no deleted note, with 5,001 deleted notes seeded",
+      async () => {
+        const p = await person();
+        const live = [await insert(p.id), await insert(p.id)].sort();
+        await seed(p.id, 5_001, { deletedAt: new Date() });
+        const pages = await allHeads(p.id);
+        expect(pages.flat().map((h) => [h.id, h.deleted])).toEqual(
+          live.map((id) => [id, false]),
+        );
+      },
+      SLOW,
+    );
 
     it("the deleted listing holds a note deleted today with its ciphertext, not one deleted 31 days ago, and at most 100", async () => {
       const p = await person();
@@ -254,16 +261,20 @@ forEachEngine(
       );
     });
 
-    it("heads come in pages that stop at 8 MiB, and following next reaches every head once", async () => {
-      const p = await person();
-      const ids: string[] = [];
-      for (let i = 0; i < 5; i++)
-        ids.push(await insert(p.id, MAX_VAULT_CIPHERTEXT));
-      const pages = await allHeads(p.id);
-      // 2.5 MiB each: the fourth takes the page to 10 MiB, past 8, and closes it.
-      expect(pages.map((page) => page.length)).toEqual([4, 1]);
-      expect(pages.flat().map((h) => h.id)).toEqual(ids.sort());
-    });
+    it(
+      "heads come in pages that stop at 8 MiB, and following next reaches every head once",
+      async () => {
+        const p = await person();
+        const ids: string[] = [];
+        for (let i = 0; i < 5; i++)
+          ids.push(await insert(p.id, MAX_VAULT_CIPHERTEXT));
+        const pages = await allHeads(p.id);
+        // 2.5 MiB each: the fourth takes the page to 10 MiB, past 8, and closes it.
+        expect(pages.map((page) => page.length)).toEqual([4, 1]);
+        expect(pages.flat().map((h) => h.id)).toEqual(ids.sort());
+      },
+      SLOW,
+    );
 
     it("a save on a stale base is refused with the current revision's number", async () => {
       const p = await person();
@@ -278,40 +289,48 @@ forEachEngine(
       expect((stale as VaultStaleError).current).toBe(2);
     });
 
-    it("the 5,001st live note is refused, and deleting one makes room", async () => {
-      const p = await person();
-      await seed(p.id, MAX_VAULT_NOTES - 1);
-      const last = await insert(p.id);
-      await expect(insert(p.id)).rejects.toBeInstanceOf(VaultFullError);
-      await as(p.id, (trx) => deleteVaultNote(trx, p.id, last));
-      await expect(insert(p.id)).resolves.toBeTypeOf("string");
-      expect((await as(p.id, (trx) => vaultState(trx, p.id))).notes).toBe(
-        MAX_VAULT_NOTES,
-      );
-    });
+    it(
+      "the 5,001st live note is refused, and deleting one makes room",
+      async () => {
+        const p = await person();
+        await seed(p.id, MAX_VAULT_NOTES - 1);
+        const last = await insert(p.id);
+        await expect(insert(p.id)).rejects.toBeInstanceOf(VaultFullError);
+        await as(p.id, (trx) => deleteVaultNote(trx, p.id, last));
+        await expect(insert(p.id)).resolves.toBeTypeOf("string");
+        expect((await as(p.id, (trx) => vaultState(trx, p.id))).notes).toBe(
+          MAX_VAULT_NOTES,
+        );
+      },
+      SLOW,
+    );
 
-    it("a save that would pass 64 MiB of live ciphertext is refused, and deleting a note makes room", async () => {
-      const p = await person();
-      // 25 of 2.5 MiB is 62.5 MiB, and 1.5 MiB is left.
-      await seed(p.id, 24, { size: MAX_VAULT_CIPHERTEXT });
-      const last = await insert(p.id, MAX_VAULT_CIPHERTEXT);
-      await expect(insert(p.id, MAX_VAULT_CIPHERTEXT)).rejects.toBeInstanceOf(
-        VaultFullError,
-      );
-      const small = await insert(p.id, 1_000_000);
-      await expect(
-        as(p.id, (trx) =>
-          appendVaultRevision(trx, p.id, small, {
-            baseRevision: 1,
-            ...sealed(MAX_VAULT_CIPHERTEXT),
-          }),
-        ),
-      ).rejects.toBeInstanceOf(VaultFullError);
-      await as(p.id, (trx) => deleteVaultNote(trx, p.id, last));
-      await expect(insert(p.id, MAX_VAULT_CIPHERTEXT)).resolves.toBeTypeOf(
-        "string",
-      );
-    });
+    it(
+      "a save that would pass 64 MiB of live ciphertext is refused, and deleting a note makes room",
+      async () => {
+        const p = await person();
+        // 25 of 2.5 MiB is 62.5 MiB, and 1.5 MiB is left.
+        await seed(p.id, 24, { size: MAX_VAULT_CIPHERTEXT });
+        const last = await insert(p.id, MAX_VAULT_CIPHERTEXT);
+        await expect(insert(p.id, MAX_VAULT_CIPHERTEXT)).rejects.toBeInstanceOf(
+          VaultFullError,
+        );
+        const small = await insert(p.id, 1_000_000);
+        await expect(
+          as(p.id, (trx) =>
+            appendVaultRevision(trx, p.id, small, {
+              baseRevision: 1,
+              ...sealed(MAX_VAULT_CIPHERTEXT),
+            }),
+          ),
+        ).rejects.toBeInstanceOf(VaultFullError);
+        await as(p.id, (trx) => deleteVaultNote(trx, p.id, last));
+        await expect(insert(p.id, MAX_VAULT_CIPHERTEXT)).resolves.toBeTypeOf(
+          "string",
+        );
+      },
+      SLOW,
+    );
 
     it("a deleted note answers not found to a save and a delete", async () => {
       const p = await person();
@@ -338,58 +357,62 @@ forEachEngine(
       expect(rows.rows).toEqual([]);
     });
 
-    it("the migration runs on a database that already holds notes and keys", async () => {
-      const superUrl = testEnv("TEST_PG_URL");
-      const pg =
-        ctx.config.engine === "postgres" && superUrl
-          ? await createTestDatabase(superUrl)
-          : undefined;
-      const config: Config = pg
-        ? { ...ctx.config, ...pg.config }
-        : { ...ctx.config, pgliteDir: `memory://${randomUUID()}` };
-      // On PGlite, opened first so migrate shares the in-memory instance.
-      const db = pg === undefined ? await openDatabase(config) : undefined;
-      try {
-        const opts = { authMigrations: stubAuthTables };
-        await migrate(config, { ...opts, until: "0009_escrow" });
-        const older = db ?? (await openDatabase(config));
-        const owner = `u-${randomUUID()}`;
-        const note = randomUUID();
-        await asOwner(
-          older,
-          sql`insert into app.notes (id, scope, owner_id, tier, head_revision)
-              values (${note}, 'personal', ${owner}, 'standard', 1)`,
-        );
-        await asOwner(
-          older,
-          sql`insert into app.note_revisions (note_id, revision, author_id, ciphertext, nonce, size)
-              values (${note}, 1, ${owner}, ${randomBytes(40)}, ${randomBytes(12)}, 40)`,
-        );
-        if (db === undefined) await older.close();
-        await migrate(config, opts);
-        const after = db ?? (await openDatabase(config));
+    it(
+      "the migration runs on a database that already holds notes and keys",
+      async () => {
+        const superUrl = testEnv("TEST_PG_URL");
+        const pg =
+          ctx.config.engine === "postgres" && superUrl
+            ? await createTestDatabase(superUrl)
+            : undefined;
+        const config: Config = pg
+          ? { ...ctx.config, ...pg.config }
+          : { ...ctx.config, pgliteDir: `memory://${randomUUID()}` };
+        // On PGlite, opened first so migrate shares the in-memory instance.
+        const db = pg === undefined ? await openDatabase(config) : undefined;
         try {
-          await withUser(after, owner, (trx) =>
-            createVault(trx, owner, randomBytes(32)),
+          const opts = { authMigrations: stubAuthTables };
+          await migrate(config, { ...opts, until: "0009_escrow" });
+          const older = db ?? (await openDatabase(config));
+          const owner = `u-${randomUUID()}`;
+          const note = randomUUID();
+          await asOwner(
+            older,
+            sql`insert into app.notes (id, scope, owner_id, tier, head_revision)
+              values (${note}, 'personal', ${owner}, 'standard', 1)`,
           );
-          const id = randomUUID();
-          await withUser(after, owner, (trx) =>
-            insertVaultNote(trx, owner, { id, ...sealed() }),
+          await asOwner(
+            older,
+            sql`insert into app.note_revisions (note_id, revision, author_id, ciphertext, nonce, size)
+              values (${note}, 1, ${owner}, ${randomBytes(40)}, ${randomBytes(12)}, 40)`,
           );
-          const left = await asOwner(
-            after,
-            sql<{ tier: string }>`
+          if (db === undefined) await older.close();
+          await migrate(config, opts);
+          const after = db ?? (await openDatabase(config));
+          try {
+            await withUser(after, owner, (trx) =>
+              createVault(trx, owner, randomBytes(32)),
+            );
+            const id = randomUUID();
+            await withUser(after, owner, (trx) =>
+              insertVaultNote(trx, owner, { id, ...sealed() }),
+            );
+            const left = await asOwner(
+              after,
+              sql<{ tier: string }>`
               select tier from app.notes where owner_id = ${owner} order by tier`,
-          );
-          expect(left.rows.map((r) => r.tier)).toEqual(["standard", "vault"]);
+            );
+            expect(left.rows.map((r) => r.tier)).toEqual(["standard", "vault"]);
+          } finally {
+            if (db === undefined) await after.close();
+          }
         } finally {
-          if (db === undefined) await after.close();
+          await db?.close();
+          await pg?.drop();
         }
-      } finally {
-        await db?.close();
-        await pg?.drop();
-      }
-    });
+      },
+      SLOW,
+    );
   },
   { authMigrations: seedAuth },
 );
