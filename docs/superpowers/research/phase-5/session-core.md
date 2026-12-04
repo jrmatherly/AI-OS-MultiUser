@@ -95,6 +95,6 @@ Every skip also skipped at `4b9c57b`, behind the same gate:
 | Dropping the sandbox after a `SANDBOX` turn (fix wave) | `pool.ts` | `pool.test.ts`: "a sandbox that fails a turn is dropped, with its conversations, and the next turn starts a fresh one" (a turn naming the old conversation was accepted, not refused with GoneError) |
 | A second `stopUser` waiting on the pending stop (fix wave) | `pool.ts` | `pool.test.ts`: "a second stopUser resolves only when the first one's stop is done" (it resolved before `stop 1 done`) |
 
-Sixteen of sixteen listed behaviours failed a test. Of the three that reviews named, two survive every test file that was tried, and one survives its own file but not the turn tests.
+At `9881f13`, sixteen of sixteen listed behaviours failed a test. Of the three that reviews named, two survived every test file that was tried, and one survived its own file but not the turn tests. Both survivors have a test since the fix wave, named in their rows.
 
 The fix wave after the whole-branch review, run on 2026-12-04, gave the two survivors a test each and added the last three rows. For the four `pool.ts` rows, the file was copied aside, changed, run against `pool.test.ts` on both engines, and copied back. Each new test failed on both engines and passed again once the file was back. The `turn.ts` row's test failed on both engines before the option was added, and passed after.
