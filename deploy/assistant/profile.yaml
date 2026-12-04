@@ -1,0 +1,27 @@
+# The provider profile for the assistant's model key, for the image in ./Dockerfile.
+#   openshell provider profile import -f deploy/assistant/profile.yaml --global
+#   openshell provider create --name model --type aios-anthropic --credential ANTHROPIC_API_KEY=<key>
+# The sandbox holds a placeholder for the key, and OpenShell's proxy puts the key in the
+# x-api-key header of requests from `claude` to api.anthropic.com, and of no other.
+# `binaries` must be the real path, not the /usr/local/bin/claude link.
+id: aios-anthropic
+display_name: Anthropic
+description: Anthropic API, for the assistant's claude process
+category: inference
+inference_capable: true
+credentials:
+  - name: api_key
+    description: Anthropic API key
+    env_vars: [ANTHROPIC_API_KEY]
+    required: true
+    auth_style: header
+    header_name: x-api-key
+discovery:
+  credentials: [api_key]
+endpoints:
+  - host: api.anthropic.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+binaries: [/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe]

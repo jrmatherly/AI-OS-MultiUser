@@ -17,7 +17,8 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "tsc -p tsconfig.build.json && node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:sandbox": "vitest run --config vitest.sandbox.config.ts"
   },
   "dependencies": {
     "@ai-openshell/sdk": "0.1.11",

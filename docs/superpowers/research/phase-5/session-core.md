@@ -29,9 +29,19 @@ Versions: `@anthropic-ai/claude-agent-sdk` 0.3.334 with Claude Code 2.1.334, `@a
 - `openshell-gateway generate-certs --output-dir <dir>` also writes copies of the CA certificate and the client certificate and key to `~/.config/openshell/gateways/openshell/mtls/`, without saying so.
 - The VM driver's socket path limit (104 bytes) ruled out a long scratch folder again. `~/.p5s` was used and deleted afterwards.
 
+## Task 8: the real sandbox
+
+Run on 2026-12-04 on the Mac, VM driver, TLS and mutual TLS sign-in on (`step5-gateway.toml`), with `apps/server/src/assistant/openshell.sandbox.ts` (`pnpm --filter @aios/server test:sandbox`).
+
+- **It fails as committed.** The gateway refuses a sandbox name longer than 19 characters (`name exceeds maximum length (37 > 19)`, `MAX_ROUTABLE_NAME_LEN` in OpenShell's `crates/openshell-server/src/grpc/validation.rs`, on every driver), and `sandboxName` makes 37. Every `start` throws `SandboxError`.
+- **With a 19-character `sandboxName`** (`aios-` and 14 hex characters, an uncommitted copy of `openshell.ts`), all six tests passed, twice: a turn reads the team note, a second turn resumes the first's conversation in the same sandbox, the sandbox reaches the fake and is refused by a second server on the host, the key is `openshell:resolve:env:...` in the sandbox and `sandbox-test-key` at the fake, a leftover sandbox is replaced, and a `start` overlapping the `stop` of the same name gets a working sandbox.
+- **`host.openshell.internal`** resolved to `198.18.0.2` in the VM, and a server bound to `127.0.0.1` on the Mac answered. On the Docker driver it maps to `127.0.0.1` for a supervisor on the host network (OpenShell 0.1.11's `openshell-driver-docker` source: the default supervisor endpoint is `http://127.0.0.1:<port>`). Not run.
+- **Times.** The first sandbox of a new image took 25.9 s to reach Ready. Later starts took 1.8 to 3.8 s, and a turn with one note read 2.0 to 4.2 s.
+- **CI job `assistant-sandbox`** has not run yet.
+
 ## Not checked
 
-- Resuming inside a real sandbox. Step 6 was a local process. Task 8 is the first place it can be seen.
+- Resuming inside a real sandbox on the Docker driver. Task 8 saw it on the VM driver only.
 - Whether the guest needs `guest_tls_ca` when the gateway's certificate chains to a public authority.
 - Any step a second time, except Step 2.
 - Step 7 with the gateway's sign-in on, and the unchanged prototype Dockerfile on a runner.
