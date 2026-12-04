@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Draft, written 2026-12-04 and revised the same day after three reviewers read it (a fact-check, an attacker's reading, a buildable-from-text check) and the owner decided four questions they raised. Not approved, and nothing in it is built. The revision has been read by its author only.
+**Status:** Draft, written 2026-12-04 and revised the same day after three reviewers read it (a fact-check, an attacker's reading, a buildable-from-text check) and the owner decided four questions they raised. A second session then read the revision against the review and reran its character and link rules, which changed one sentence in Task 3. Approved by the owner on 2026-12-04. Nothing in it is built.
 
 **Goal:** A planted instruction in a shared note cannot move one person's private notes to a shared scope or to the network, while the assistant gains the tools that make this matter: reading the person's personal notes, and writing notes.
 
@@ -385,7 +385,7 @@ it("a budget is spent after its time, not counting a pause", …);              
 - [ ] **Step 2: Run** the file. Expected: FAIL, no such module.
 - [ ] **Step 3: Write** the module.
   - `showHidden` replaces, with `⟦U+`, the code point in upper-case hex of at least four digits and `⟧`: every code point matching `\p{Cc}` bar U+000A and U+0009, `\p{Cf}`, `\p{Zs}` other than U+0020, `\p{Zl}`, `\p{Zp}`, `\p{Co}`, `\p{Cn}`, `\p{Cs}`, `\p{Default_Ignorable_Code_Point}`, and U+2800; then every space or tab that is followed only by spaces and tabs up to a line's end or the text's end. Iterate by code unit where a lone surrogate must be seen.
-  - `linksOf` first decodes HTML entities (decimal, hex and the named `&colon;`, `&amp;`, `&sol;`, `&period;`, `&lt;`, `&gt;`). It takes the inside of every `](<…>)` whole when it begins with a scheme below. Then it matches `(?:https?:|mailto:)[^\s<>]+`, case-insensitive. Each result goes through `showHidden`. Order is first appearance, and a repeat is dropped.
+  - `linksOf` first decodes HTML entities (decimal, hex and the named `&colon;`, `&amp;`, `&sol;`, `&period;`, `&lt;`, `&gt;`). It takes the inside of every `](<…>)` whole when it begins with a scheme below. Then, in the text outside those, it matches `(?:https?:|mailto:)[^\s<>]+`, case-insensitive. Each result goes through `showHidden`. Order is first appearance, and a repeat is dropped.
   - `createTickets` keys a ticket by the tool's name and the SHA-256 of the input as JSON with every object's keys sorted. It counts grants per key.
 - [ ] **Step 4: Run** the file. Expected: PASS.
 - [ ] **Step 5: Remove once**, each alone: `\p{Default_Ignorable_Code_Point}`; the line-end rule; the entity decode; the `](<…>)` match; the tool's name in a ticket's key. Each fails a named row. Put each back.
