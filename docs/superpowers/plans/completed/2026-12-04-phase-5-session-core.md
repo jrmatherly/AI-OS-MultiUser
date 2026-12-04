@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Draft for the owner's approval, written 2026-12-04. Nothing is built. Reviewed once the same day by three reviewers: a fact-check against the code and the installed SDK types, an attacker's reading, and a check that each task can be built from its text. The author checked each finding at its source before changing the plan. What they found is in, and is listed under "Review of 2026-12-04".
+**Status:** Built on 2026-12-04, in pull request 39. Approved by the owner the same day and built task by task, each with its own review, then one whole-branch review. What building changed is written into the calls and tasks below, and the runs are in `docs/superpowers/research/phase-5/session-core.md`. Before it was built it was reviewed once by three reviewers: a fact-check against the code and the installed SDK types, an attacker's reading, and a check that each task can be built from its text. What they found is listed under "Review of 2026-12-04".
 
 **Goal:** A signed-in member sends a question to the server and gets an answer streamed back from a Claude model that runs in a sandbox of their own, can read the organization's and their teams' notes through the policy layer, and can reach nothing else.
 

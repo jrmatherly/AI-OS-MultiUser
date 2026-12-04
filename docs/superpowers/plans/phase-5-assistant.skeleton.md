@@ -8,7 +8,7 @@
 
 | # | Plan | Where |
 |---|---|---|
-| 1 | Session core: the sandbox interface, OpenShell, the key proxy, the Agent SDK per person, note tools, audit, a streaming API | Built 2026-12-04 on branch `phase-5-session-core`. The plan is `2026-12-04-phase-5-session-core.md`, and `completed/2026-12-04-phase-5-session-core.md` once its pull request merges |
+| 1 | Session core: the sandbox interface, OpenShell, the key proxy, the Agent SDK per person, note tools, audit, a streaming API | Built 2026-12-04 on branch `phase-5-session-core`. The plan is `completed/2026-12-04-phase-5-session-core.md` |
 | 2 | Leak-prevention rules, and the phase's "planted instruction" proof | `phase-5-2-leak-rules.skeleton.md` |
 | 3 | Chat in the web UI and the desktop app | `phase-5-3-chat.skeleton.md` |
 | 4 | Skills: the kit's skills, approval, pinned versions | `phase-5-4-skills.skeleton.md` |

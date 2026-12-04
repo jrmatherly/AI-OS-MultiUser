@@ -1,6 +1,6 @@
 # Phase 5 session core: spikes
 
-Task 1 of `docs/superpowers/plans/2026-12-04-phase-5-session-core.md`. Run on 2026-12-04 on an Apple Silicon Mac (macOS, arm64) unless a row says otherwise. Each result is one run, except Step 2, which was run twice with the same result. The scripts are in `scripts/session-core/` and are throwaway.
+Task 1 of `docs/superpowers/plans/completed/2026-12-04-phase-5-session-core.md`. Run on 2026-12-04 on an Apple Silicon Mac (macOS, arm64) unless a row says otherwise. Each result is one run, except Step 2, which was run twice with the same result. The scripts are in `scripts/session-core/` and are throwaway.
 
 Versions: `@anthropic-ai/claude-agent-sdk` 0.3.334 with Claude Code 2.1.334, `@anthropic-ai/sdk` 1.16.0, `@modelcontextprotocol/sdk` 1.32.2, `@ai-openshell/sdk` 0.1.11, OpenShell 0.1.11, zod 4.6.7. The three npm pins are the ones in `apps/server/package.json`.
 
@@ -37,9 +37,9 @@ Run on 2026-12-04 on the Mac, VM driver, TLS and mutual TLS sign-in on (`step5-g
 - **The fix.** `b5cbcbd` shortened `sandboxName` to `aios-` and 14 hex characters.
 - **Rerun on 2026-12-04 at `42717a2`, with the script's later teardown fix: all six passed.** A turn reads the team note. A second turn resumes the first's conversation in the same sandbox. The sandbox reaches the fake and is refused by a second server on the host. The key is `openshell:resolve:env:...` in the sandbox and `sandbox-test-key` at the fake. A leftover sandbox is replaced. A `start` overlapping the `stop` of the same name gets a working sandbox.
 - **Also checked on that gateway.** OpenShell's CLI linted and imported `deploy/assistant/profile.yaml` unchanged, and exported it with the same host, credential and binary. The sandboxed process runs as `sandbox` (uid 1001), with `HOME` and the working folder `/sandbox`.
-- **`host.openshell.internal`** resolved to `198.18.0.2` in the VM, and a server bound to `127.0.0.1` on the Mac answered. On the Docker driver it maps to `127.0.0.1` for a supervisor on the host network (OpenShell 0.1.11's `openshell-driver-docker` source: the default supervisor endpoint is `http://127.0.0.1:<port>`). Not run.
+- **`host.openshell.internal`** resolved to `198.18.0.2` in the VM, and a server bound to `127.0.0.1` on the Mac answered. On the Docker driver it maps to `127.0.0.1` for a supervisor on the host network (OpenShell 0.1.11's `openshell-driver-docker` source: the default supervisor endpoint is `http://127.0.0.1:<port>`). Seen to work in CI run 47379884558.
 - **Times.** The first sandbox of a new image on a new gateway took 25.9 s to reach Ready, in two runs. Later starts took 1.8 to 3.8 s, and a turn with one note read 0.8 to 4.2 s.
-- **CI job `assistant-sandbox`** has not run yet.
+- **CI job `assistant-sandbox`** passed on its first run: CI run 47379884558 on 2026-12-04, at `4daa148`, `ubuntu-latest`, Docker driver, TLS and sign-in off, 1 m 42 s for the job.
 
 ## Not checked
 
