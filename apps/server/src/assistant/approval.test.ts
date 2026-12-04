@@ -59,6 +59,11 @@ it.each([
   ["[a](https://x.example/a'SECRET)", ["https://x.example/a'SECRET)"]],
   ["[a](<https://x.example/a b SECRET>)", ["https://x.example/a b SECRET"]],
   ["[a](<https://x.example/a\\>)SECRET>)", ["https://x.example/a\\>)SECRET"]],
+  ["[a](<https://x.example/a&gt;)SECRET>)", ["https://x.example/a>)SECRET"]],
+  [
+    "https://x.example/a&gt;SECRET",
+    ["https://x.example/a", "https://x.example/a>SECRET"],
+  ],
   ["[a](h&#116;tps://x.example/SECRET)", ["https://x.example/SECRET)"]],
   ["[a][r]\n\n[r]: https://x.example/ref", ["https://x.example/ref"]],
   ["https://x.example/\u200B", ["https://x.example/⟦U+200B⟧"]],

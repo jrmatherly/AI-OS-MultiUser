@@ -52,24 +52,35 @@ function decodeEntities(text: string): string {
   );
 }
 
+const SCHEME = /^(?:https?:|mailto:)/i;
+const ADDRESS = /(?:https?:|mailto:)[^\s<>]+/gi;
+
 /** Every https:, http: and mailto: address in `text` after HTML entities are decoded, in order, each once, each through showHidden. */
 export function linksOf(text: string): string[] {
-  const decoded = decodeEntities(text);
   const found: string[] = [];
-  const plain = (part: string) => {
-    for (const m of part.matchAll(/(?:https?:|mailto:)[^\s<>]+/gi))
-      found.push(m[0]);
+  // Entities do not shape markdown, so the structure is read from the raw
+  // text. A decoded "&gt;" could otherwise end an address early.
+  const plain = (raw: string) => {
+    const hits: [number, string][] = [];
+    const decoded = decodeEntities(raw);
+    for (const m of decoded.matchAll(ADDRESS)) hits.push([m.index, m[0]]);
+    for (const m of raw.matchAll(ADDRESS))
+      hits.push([
+        decodeEntities(raw.slice(0, m.index)).length,
+        decodeEntities(m[0]),
+      ]);
+    for (const [, link] of hits.sort((a, b) => a[0] - b[0])) found.push(link);
   };
   let from = 0;
-  // A backslash-escaped ">" does not close the address.
-  for (const m of decoded.matchAll(
-    /\]\(<((?:https?:|mailto:)(?:\\.|[^\\\n])*?)>\)/gi,
-  )) {
-    plain(decoded.slice(from, m.index));
-    found.push(m[1] as string);
+  // A backslash-escaped ">" does not close the address, and an unescaped "<" is not allowed in it.
+  for (const m of text.matchAll(/\]\(<((?:\\.|[^\\\n<])*?)>\)/g)) {
+    const inside = decodeEntities(m[1] as string);
+    if (!SCHEME.test(inside)) continue;
+    plain(text.slice(from, m.index));
+    found.push(inside);
     from = m.index + m[0].length;
   }
-  plain(decoded.slice(from));
+  plain(text.slice(from));
   return [...new Set(found.map(showHidden))];
 }
 
