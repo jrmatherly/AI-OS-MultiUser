@@ -176,7 +176,8 @@ export function createPool(
         }
       } finally {
         // The sandbox may be gone on the gateway: the next turn starts a fresh one.
-        if (outcome === "SANDBOX") void drop(actor.userId, p);
+        if (outcome === "SANDBOX" && people.get(actor.userId) === p)
+          void drop(actor.userId, p);
         await finish({ ...counts, outcome });
       }
     })();
@@ -196,7 +197,12 @@ export function createPool(
         p = undefined;
       }
       if (p?.run) throw new BusyError();
-      if (p !== undefined && p.key !== key) {
+      // A marked sandbox may still hold personal text: a session without its own key starts afresh.
+      if (
+        p !== undefined &&
+        (p.key !== key ||
+          (p.mark.length > 0 && !deps.unlock.has(callerOf(actor))))
+      ) {
         void drop(userId, p);
         p = undefined;
       }

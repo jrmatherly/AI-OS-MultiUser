@@ -836,8 +836,8 @@ forEachServerEngine(
       expect(await t1Paths(a.m)).not.toContain("checked-run.md");
     });
 
-    it("a second session's read does not unmark the first", async () => {
-      const { m, dek, note } = await unlocked();
+    /** Another session of `m`, with no key unless `dek` is given. */
+    const secondSession = async (m: TestUser, dek?: Buffer) => {
       const kit = get();
       const headers = await signIn(kit, m.email, m.password);
       const session = await kit.auth.api.getSession({ headers });
@@ -847,7 +847,14 @@ forEachServerEngine(
         headers,
         actor: { ...m.actor, sessionId: session.session.id },
       };
-      await unlockAs(kit, other, dek);
+      if (dek !== undefined) await unlockAs(kit, other, dek);
+      return other;
+    };
+
+    it("a second session's read does not unmark the first", async () => {
+      const { m, dek, note } = await unlocked();
+      const kit = get();
+      const other = await secondSession(m, dek);
       const { pool, runtime } = await setup(
         [readPersonal(note), { text: "a" }, readPersonal(note), { text: "b" }],
         personalCfg,
@@ -863,6 +870,95 @@ forEachServerEngine(
       await pool.sweep();
       expect(runtime.started).toEqual([m.id]);
       expect(runtime.stopped).toEqual([m.id]);
+    });
+
+    it("a session with no key of its own gets a fresh sandbox, not the marked one", async () => {
+      const { m, note } = await unlocked();
+      const other = await secondSession(m);
+      const { pool, runtime } = await setup(
+        [readPersonal(note), { text: "read" }, { text: "fresh" }],
+        personalCfg,
+      );
+      const first = await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      const { conversation } = first.at(-1) as { conversation: string };
+      await expect(
+        pool.turn(other.actor, { prompt: "b", conversation, signal }),
+      ).rejects.toBeInstanceOf(GoneError);
+      await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]));
+      expect(
+        await lastOf(await pool.turn(other.actor, { prompt: "c", signal })),
+      ).toMatchObject({ type: "done" });
+      expect(runtime.started).toEqual([m.id, m.id]);
+    });
+
+    it("a session with its own key continues the marked sandbox", async () => {
+      const { m, dek, note } = await unlocked();
+      const other = await secondSession(m, dek);
+      const { pool, runtime } = await setup(
+        [readPersonal(note), { text: "read" }, { text: "continued" }],
+        personalCfg,
+      );
+      const first = await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      const { conversation } = first.at(-1) as { conversation: string };
+      expect(
+        await lastOf(
+          await pool.turn(other.actor, { prompt: "b", conversation, signal }),
+        ),
+      ).toMatchObject({ type: "done" });
+      expect(runtime.started).toEqual([m.id]);
+      expect(runtime.stopped).toEqual([]);
+    });
+
+    it("a keyless session's turn while a marked run waits is refused, and the run goes on", async () => {
+      const { m, note } = await unlocked();
+      const other = await secondSession(m);
+      const { pool, runtime } = await setup(
+        [readPersonal(note), createT1("busy-keyless.md"), { text: "ok" }],
+        personalCfg,
+      );
+      let refused: unknown;
+      let answered: boolean | undefined;
+      const events = await drive(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+        async (e) => {
+          refused = await pool.turn(other.actor, { prompt: "b", signal }).then(
+            () => "ran",
+            (err: unknown) => err,
+          );
+          answered = pool.answer(m.id, e.id, true);
+        },
+      );
+      expect(refused).toBeInstanceOf(BusyError);
+      expect(answered).toBe(true);
+      expect(events.at(-1)).toMatchObject({ type: "done" });
+      expect(await t1Paths(m)).toContain("busy-keyless.md");
+      expect(runtime.stopped).toEqual([]);
+    });
+
+    it("a turn after the key is gone stops the marked run instead of waiting behind it", async () => {
+      const { m, note } = await unlocked();
+      const { pool } = await setup(
+        [readPersonal(note), createT1("gone-first.md"), { text: "second" }],
+        personalCfg,
+      );
+      let second: Promise<AsyncIterable<AssistantEvent>> | undefined;
+      const events = await drive(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+        () => {
+          get().unlock.drop(callerOf(m));
+          second = pool.turn(m.actor, { prompt: "b", signal });
+          // Handled here so a refusal fails the expectation below, not the run.
+          second.catch(() => {});
+        },
+      );
+      expect(events.at(-1)).toEqual(stopped);
+      if (second === undefined) throw new Error("no approval was shown");
+      expect(await lastOf(await second)).toMatchObject({ type: "done" });
+      expect(await t1Paths(m)).not.toContain("gone-first.md");
     });
 
     it("a turn after the key expired starts a fresh, unmarked sandbox", async () => {
