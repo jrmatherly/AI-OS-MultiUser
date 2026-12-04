@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { PassThrough, Readable } from "node:stream";
 import { type AssistantConfig, createNote, withUser } from "@aios/core";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { removeMember } from "../auth/membership.js";
@@ -251,6 +252,47 @@ forEachServerEngine(
       const demoted = { ...alice.actor, orgRole: "member" as const };
       expect(
         await lastOf(await pool.turn(demoted, { prompt: "b", signal })),
+      ).toMatchObject({ type: "done" });
+      expect(runtime.started).toEqual([alice.id, alice.id]);
+      expect(runtime.stopped).toEqual([alice.id]);
+    });
+
+    it("a sandbox that fails a turn is dropped, with its conversations, and the next turn starts a fresh one", async () => {
+      const { runtime } = await setup([{ text: "1" }, { text: "2" }]);
+      let dead = false;
+      const pool = createPool(get().deps, testAssistantConfig, {
+        async start(userId) {
+          const s = await runtime.start(userId);
+          if (runtime.started.length > 1) return s;
+          return {
+            ...s,
+            spawn: (command, opts) =>
+              dead
+                ? {
+                    stdin: new PassThrough(),
+                    stdout: Readable.from([]),
+                    exit: Promise.resolve(1),
+                    kill: () => {},
+                  }
+                : s.spawn(command, opts),
+          };
+        },
+      });
+      onTestFinished(() => pool.stopAll());
+      const { alice } = get().users;
+      const first = await lastOf(
+        await pool.turn(alice.actor, { prompt: "a", signal }),
+      );
+      const { conversation } = first as { conversation: string };
+      dead = true;
+      expect(
+        await lastOf(await pool.turn(alice.actor, { prompt: "b", signal })),
+      ).toEqual({ type: "error", code: "SANDBOX" });
+      await expect(
+        pool.turn(alice.actor, { prompt: "c", conversation, signal }),
+      ).rejects.toBeInstanceOf(GoneError);
+      expect(
+        await lastOf(await pool.turn(alice.actor, { prompt: "d", signal })),
       ).toMatchObject({ type: "done" });
       expect(runtime.started).toEqual([alice.id, alice.id]);
       expect(runtime.stopped).toEqual([alice.id]);

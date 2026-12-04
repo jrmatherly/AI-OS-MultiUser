@@ -148,6 +148,8 @@ export function createPool(
           yield e;
         }
       } finally {
+        // The sandbox may be gone on the gateway: the next turn starts a fresh one.
+        if (outcome === "SANDBOX") void drop(actor.userId, p);
         await finish({ ...counts, outcome });
       }
     })();
