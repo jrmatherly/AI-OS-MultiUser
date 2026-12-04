@@ -117,3 +117,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Storing nothing derived from the key. Moving the key between computers through a relay. An idle timer. A device key that signs every vault request, which would stop a session-holder deleting notes. Each is left out for now.
 
 **Consequence:** Whoever runs the server, or holds a person's session, can delete vault notes or the vault and cannot read them. A vault recovery key that leaks stays good, since no key rotation is built. Windows, a second real computer, a pod and the vault window in a packaged build were never run. The guide is `deploy/VAULT.md`. What building changed is in `docs/superpowers/plans/2026-12-03-phase-4-vault.md`, "Revision after building".
+
+## 2026-12-04 - The vault window's wording
+
+**Decision:** The owner answered the ten wording questions the vault's build left him (pull request 37, merged as `be85849`). The `BUSY` error, the stale alert, the session-ended dialog's detail, the recovery form's heading and its line, the "Tags, separated by commas" label and a "Back" link on the recovery form and on "Delete this vault" take his text. Seven errors that said "not saved" or "the vault did not open" where something else failed now say what did fail. Headings, the other labels, "a new note" and the desktop's one-note line stay as built.
+
+**Why:** Each sentence should name what failed and what is still there. A page with no way back left a person closing the window.
+
+**Alternatives considered:** A side-by-side layout for the stale alert. He kept the layout and changed the sentence.
+
+**Consequence:** Built on branch `vault-wording`. The answers, one line each, are in `docs/superpowers/plans/2026-12-03-phase-4-vault.md`, "Answered on 2026-12-04". The desktop end-to-end suite, vault tests included, passed on `windows-latest` in CI run 47266938680. A person at a Windows computer has still not run it.

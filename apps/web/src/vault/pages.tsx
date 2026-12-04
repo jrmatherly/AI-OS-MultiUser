@@ -36,7 +36,7 @@ const MADE_ELSEWHERE =
 const SAVE_KEY_TEXT =
   "This is the only way back if you forget the vault passphrase or lose this computer. Write it down or save it somewhere only you can reach. Anyone who has it can read your vault notes. Copying it puts it on the clipboard, where other programs can read it. Clipboard history and clipboard sync can keep it or send it to your other devices.";
 const STALE_TEXT =
-  "This note was changed on another computer. Your text is kept below. The newer version is beside it.";
+  "This note was changed on another computer. Your text is below. The newer version is under it.";
 const BEHIND_TEXT =
   "A newer version of this note cannot be opened with your key. Something that did not hold your key changed it. This is the last version that opens. Saving it replaces the newer one.";
 const NOT_WRITABLE =
@@ -44,7 +44,7 @@ const NOT_WRITABLE =
 const CONFIRM_WORDS = "delete my vault";
 
 /** Where an error came from: some codes say it differently there. */
-type Where =
+export type Where =
   | "confirm"
   | "unlock"
   | "save"
@@ -56,7 +56,11 @@ type Where =
 /** A failure the page finds itself, before anything is sent. */
 const local = (message: string): VaultError => ({ code: "LOCAL", message });
 
-function errorText(e: unknown, where: Where, standalone: boolean): string {
+export function errorText(
+  e: unknown,
+  where: Where,
+  standalone: boolean,
+): string {
   const code = codeOf(e);
   const add = (s: string, extra: string) => (standalone ? `${s} ${extra}` : s);
   const either = (connect: string, alone: string) =>
@@ -80,13 +84,13 @@ function errorText(e: unknown, where: Where, standalone: boolean): string {
     case "WRONG_RECOVERY_KEY":
       return `That vault recovery key is well formed, but it is not this vault's. If you made a vault more than once, use the newest key you saved.${standalone ? " Check it is not your backup key." : ""} Do not delete the vault until you have tried every key you kept.`;
     case "NOT_FOUND":
-      if (where === "delete")
+      if (where === "restore")
+        return "This note is no longer in Recently deleted, so it was not restored.";
+      if (where !== "save")
         return either(
           "This note is already gone. It was deleted on another computer.",
           "This note is already gone.",
         );
-      if (where === "restore")
-        return "This note is no longer in Recently deleted, so it was not restored.";
       return either(
         "This note was deleted on another computer, so this was not saved. Your text is still here. Copy it into a new note to keep it.",
         "This note was deleted, so this was not saved. Your text is still here. Copy it into a new note to keep it.",
@@ -94,6 +98,11 @@ function errorText(e: unknown, where: Where, standalone: boolean): string {
     case "NOTE_EXISTS":
       return "A note with this id already exists, so this was not saved. Save again.";
     case "VAULT_MISSING":
+      if (where !== "save")
+        return either(
+          "Your vault was deleted, on another computer or by someone using your account, so this was not done. Close this window and open it again from the menu.",
+          "Your vault is no longer in this app's notes, so this was not done. Close this window and open it again from the menu.",
+        );
       return either(
         "Your vault was deleted, on another computer or by someone using your account, so this was not saved. Copy your text somewhere safe before you close this window.",
         "Your vault is no longer in this app's notes, so this was not saved. Copy your text somewhere safe before you close this window.",
@@ -106,7 +115,9 @@ function errorText(e: unknown, where: Where, standalone: boolean): string {
         "The key on this computer does not match your vault. A backup from before this vault was restored. Type the vault recovery key to go on.",
       );
     case "BUSY":
-      return "Your notes are busy with another change, so this was not done. Your text is still here. Try again in a moment.";
+      return where === "save"
+        ? "Another change to your notes had not finished, so this was not done. Your text is still here. Try again in a moment."
+        : "Another change to your notes had not finished, so this was not done. Try again in a moment.";
     case "PATH_TAKEN":
       return "Another vault note already has this path. Choose another path.";
     case "TOO_LARGE":
@@ -114,20 +125,36 @@ function errorText(e: unknown, where: Where, standalone: boolean): string {
     case "VAULT_FULL":
       return "Your vault is full: 5,000 notes or 64 MiB. Delete notes you no longer need.";
     case "VAULT_OFF":
-      return where === "restore"
-        ? "The vault is turned off on this server, so this note was not restored."
-        : "The vault is turned off on this server, so this was not saved.";
+      if (where === "restore")
+        return "The vault is turned off on this server, so this note was not restored.";
+      return where === "save"
+        ? "The vault is turned off on this server, so this was not saved."
+        : "The vault is turned off on this server, so this was not done.";
     case "UNREACHABLE":
-      return where === "unlock" || where === "page"
-        ? "The server could not be reached. The vault needs it to open. Try again when you are connected."
-        : "The server could not be reached, so this was not saved. Your text is still here. Try again when you are connected.";
+      if (where === "unlock" || where === "page")
+        return "The server could not be reached. The vault needs it to open. Try again when you are connected.";
+      return where === "save"
+        ? "The server could not be reached, so this was not saved. Your text is still here. Try again when you are connected."
+        : "The server could not be reached, so this was not done. Try again when you are connected.";
     case "BAD_ANSWER":
-      return either(
-        "The server sent an answer this app does not accept, so the vault did not open. Tell an owner.",
-        "This app could not read its own vault notes, so the vault did not open. Quit the app and open it again. If it happens again, restore from a backup.",
-      );
+      if (where === "unlock" || where === "page")
+        return either(
+          "The server sent an answer this app does not accept, so the vault did not open. Tell an owner.",
+          "This app could not read its own vault notes, so the vault did not open. Quit the app and open it again. If it happens again, restore from a backup.",
+        );
+      return where === "save"
+        ? either(
+            "The server sent an answer this app does not accept, so this was not saved. Your text is still here. Tell an owner.",
+            "This app could not read its own vault notes, so this was not saved. Your text is still here. Quit the app and open it again. If it happens again, restore from a backup.",
+          )
+        : either(
+            "The server sent an answer this app does not accept, so this was not done. Tell an owner.",
+            "This app could not read its own vault notes, so this was not done. Quit the app and open it again. If it happens again, restore from a backup.",
+          );
     default:
-      return "Something went wrong, so this was not done. Your text is still here. Try again.";
+      return where === "save"
+        ? "Something went wrong, so this was not done. Your text is still here. Try again."
+        : "Something went wrong, so this was not done. Try again.";
   }
 }
 
@@ -223,6 +250,9 @@ function useFragment(fn: (fragment: string) => void) {
 
 const text = (f: FormData, name: string) => String(f.get(name) ?? "");
 
+// Forms whose call is still running. "Back" waits for them: leaving would hide the answer, and look like a cancel.
+let running = 0;
+
 /**
  * A form that takes the vault passphrase or the vault recovery key. It says
  * "This takes a few seconds." while its call runs, empties its passphrase
@@ -252,6 +282,7 @@ function KeyForm(props: {
       (input as HTMLInputElement).value = "";
     setBusy(true);
     setShown(null);
+    running++;
     try {
       await props.onSubmit(form);
     } catch (err) {
@@ -259,6 +290,7 @@ function KeyForm(props: {
       else if (!props.onError?.(err))
         setShown({ text: errorText(err, props.where, props.standalone) });
     } finally {
+      running--;
       setBusy(false);
     }
   }
@@ -428,13 +460,18 @@ function Locked(props: {
   if (props.recovering !== undefined)
     return (
       <main className="narrow">
-        <Heading>Unlock your vault</Heading>
+        <Heading>Open your vault with its recovery key</Heading>
         {props.recovering.notice !== undefined && (
           <p role="alert" className="error">
             {props.recovering.notice}
           </p>
         )}
+        <p>
+          Type the vault recovery key you saved when you made your vault, then
+          choose a new vault passphrase for this computer.
+        </p>
         <RecoverForm ctx={ctx} />
+        <Go to="back">Back</Go>
       </main>
     );
   return (
@@ -480,6 +517,7 @@ function DeleteVault({ ctx }: { ctx: Ctx }) {
     if (typed !== CONFIRM_WORDS) return;
     setBusy(true);
     setShown(null);
+    running++;
     try {
       await vault.deleteVault();
       ctx.relock();
@@ -487,6 +525,7 @@ function DeleteVault({ ctx }: { ctx: Ctx }) {
       if (codeOf(err) === "LOCKED") ctx.relock();
       else setShown({ text: errorText(err, "other", ctx.standalone) });
     } finally {
+      running--;
       setBusy(false);
     }
   }
@@ -519,6 +558,7 @@ function DeleteVault({ ctx }: { ctx: Ctx }) {
         </p>
         <Alert id={alertId} shown={shown} />
       </form>
+      {!busy && <Go to="back">Back</Go>}
     </main>
   );
 }
@@ -1018,7 +1058,7 @@ function NoteForm(props: {
             />
           </label>
           <label>
-            Tags
+            Tags, separated by commas
             <input
               value={fields.tags}
               onChange={(e) => set("tags", e.target.value)}
@@ -1273,6 +1313,7 @@ export function App() {
   useFragment((f) => {
     if (f === "forgot") setPage({ kind: "recover" });
     else if (f === "no-key") setPage({ kind: "delete" });
+    else if (f === "back" && running === 0) void load();
   });
 
   useEffect(

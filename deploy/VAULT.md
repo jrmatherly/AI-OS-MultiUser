@@ -7,7 +7,7 @@ Each statement says how it is known:
 - **checked by** a named test: a test in this repository that fails when the statement stops being true. The test files are named below.
 - **read in** a file: read in the code, not run.
 - **inferred from** a named page or file: reasoned from it, not run.
-- **run locally**: run on one Apple Silicon Mac, at the working tree of 2026-12-03, before the branch was pushed. CI run id: pending.
+- **run locally**: run on one Apple Silicon Mac, at the working tree of 2026-12-03, before the branch was pushed. The suites ran in CI too, at `d5f1764`, the head that PR 37 merged as `be85849`: see "What was run, and what was not".
 - **not run**: nobody has checked it.
 
 The test files:
@@ -40,7 +40,7 @@ The vault's guarantee holds only in the signed desktop app (the design's "Person
 
 ## The proof that the key does not leave
 
-`vault.spec.ts`: `the server never receives a vault key`. Run locally, and it passed. CI run id: pending.
+`vault.spec.ts`: `the server never receives a vault key`. Run locally, and it passed. It passed in CI on macOS and on Windows, in run 47266938680 at `d5f1764`.
 
 The app runs in connect mode against a server behind a recording proxy, `apps/desktop/e2e/proxy.ts`, which keeps the method, the address, every header and the body of every request. In one run the app makes a vault, saves a note whose body holds a random canary, reads it, searches for it, shows the vault recovery key again, deletes a second note and restores it from "Recently deleted", is locked by an emitted `lock-screen` and unlocked, exports, changes the passphrase, locks, unlocks, quits, then a second data folder signs in as the same person, recovers with the vault recovery key, and deletes the vault.
 
@@ -60,7 +60,7 @@ What it does not show:
 
 - That no plaintext leaves. It samples one canary. The argument for plaintext is the structure: the vault window's code reaches no network and imports no API client (checked by `no-network.test.ts`: `the vault window's code reaches nothing that can use the network`), its session cancels every request but its own files, and the main process seals before it sends.
 - The mail a vault's delete sends. The test server has no mailer. The server builds that mail from the count and the time, and the search shows the server never got the key.
-- A packaged build, Windows, or a real network between two computers.
+- A packaged build, a person at a Windows computer, or a real network between two computers.
 
 ## The vault recovery key
 
@@ -92,7 +92,7 @@ What it is for: a second computer learns that a vault exists and asks for the ke
 
 - **The vault locks** when its window closes, at "Lock", when the app quits, and at every change of session, server or mode. The key's buffer is zero-filled and the window is destroyed (checked by `session.test.ts`: `lock zero-fills the key, drops a pending begin and empties the store`; `vault.spec.ts`: `closing the window locks the vault, and reopening asks for the passphrase`, `Lock destroys the window`, `signing out in the notes window closes the vault window, and says which note's changes were lost`). A session that changes under it locks it before another person's session could send anything (`session.test.ts`: `the session locks, with the reason session-changed, when the server answers 401, when it answers that the person is no longer a member, and when the origin changes`).
 - **What a lock does not clear.** Copies the runtime made, of the passphrase, the opened notes and the search, stay in the main process's memory until it reuses that memory or the app quits (the plan's call 20, from the research; not measured). A zero-filled buffer no longer shows in a heap snapshot, and a string copy does (research record, "Encrypting the personal space").
-- **A screen lock, sleep or a switch of user** locks the vault and keeps the window, so unsaved text comes back after the passphrase. While locked the page shows neither the notes nor the unsaved text (checked by `vault.spec.ts`: `a screen lock locks the vault and keeps the window, and the passphrase brings back the unsaved text`, with `lock-screen`, `suspend` and, on macOS, `user-did-resign-active` emitted in the main process). Whatever the window showed can stay in its process's memory until the window closes (inferred). Which events macOS sends when a person locks the screen by hand was not run. On Windows none was run.
+- **A screen lock, sleep or a switch of user** locks the vault and keeps the window, so unsaved text comes back after the passphrase. While locked the page shows neither the notes nor the unsaved text (checked by `vault.spec.ts`: `a screen lock locks the vault and keeps the window, and the passphrase brings back the unsaved text`, with `lock-screen`, `suspend` and, on macOS, `user-did-resign-active` emitted in the main process). Whatever the window showed can stay in its process's memory until the window closes (inferred). Which events macOS sends when a person locks the screen by hand was not run. On Windows the test passed in CI run 47266938680, and no screen was locked by hand.
 - **No idle timer.** A window left open on an unlocked screen stays open (the design's "Owner decisions").
 - **Closing with unsaved text asks first** (checked by `vault.spec.ts`: `closing the window with unsaved text asks first, and Keep editing keeps the text`).
 
@@ -143,7 +143,7 @@ What the spike recorded, from the vault window against listeners on 127.0.0.1 an
 
 On the organization's server, vault notes are rows like any other: a database backup holds their ciphertext and the check values, and never a key ([`README.md`](README.md), "Backups"; inferred from what the server holds).
 
-In standalone (checked by `backup.spec.ts`, run locally):
+In standalone (checked by `backup.spec.ts`, run locally, and in CI run 47266938680 on macOS and Windows):
 
 - `a backup taken with a vault holds the ciphertext and no vault key`. The test opens the backup with its key, finds each vault note's ciphertext in the database inside it, and searches it, the stored secrets included, for the vault key, the vault recovery key, the vault passphrase and the note's text in the forms above. None is there.
 - `a restore into a new data folder asks for the vault recovery key`, and the note opens after it.
@@ -168,25 +168,27 @@ So a backup file and its backup key do not open vault notes. On a new computer t
 
 ## Windows
 
-Said plainly: on Windows another program running as the same person can read the app's memory and replace its files, the key file's seal does not keep such a program out, and the exit on a debugging switch does not stop it (inferred from Electron's `safeStorage` page and the plan's call 25; not run). The vault passphrase is what protects the key file there. Windows builds are unsigned. No part of the vault was run on Windows by a person.
+Said plainly: on Windows another program running as the same person can read the app's memory and replace its files, the key file's seal does not keep such a program out, and the exit on a debugging switch does not stop it (inferred from Electron's `safeStorage` page and the plan's call 25; not run). The vault passphrase is what protects the key file there. Windows builds are unsigned.
+
+The whole desktop end-to-end suite, vault tests included (the window, the isolation spike, locking, recovery, the proof), passed on `windows-latest` in CI run 47266938680, in the unpackaged app, unsigned. The debugging-switch test skips there, as on macOS in CI, since no packaged build is present. Not run: a person at a Windows computer.
 
 ## What was run, and what was not
 
 ### Run
 
-"Run locally" means on one Apple Silicon Mac, at the working tree of 2026-12-03, against the test PostgreSQL container. CI run id: pending for every line.
+"Run locally" means on one Apple Silicon Mac, at the working tree of 2026-12-03, against the test PostgreSQL container. "In CI" means at the merged head `d5f1764` (PR 37, merged as `be85849`): jobs `check` and `browser` of workflow `CI`, run 47266938653, and the desktop tests on `macos-latest` and `windows-latest` of workflow `Desktop`, run 47266938680.
 
-- **The database and the routes,** on PGlite and PostgreSQL: the whole core suite and the whole server suite, with `vault-refusal.test.ts`, `core vault.test.ts` and `server vault.test.ts` in them. Run locally.
-- **The device's key, key file, remote, store and session,** in Node: the whole desktop unit suite. Run locally.
-- **The vault window's import rule:** the whole web unit suite, with `no-network.test.ts`. Run locally.
-- **The window, the isolation, the proof and the backups** in the unpackaged app: the whole desktop end-to-end suite, with `vault.spec.ts` and `backup.spec.ts`. Run locally.
-- **The line in the web UI:** the whole web browser suite, with `personal.spec.ts`. Run locally.
-- **The setting in the chart:** `deploy/chart/check.mjs`. Run locally.
+- **The database and the routes,** on PGlite and PostgreSQL: the whole core suite and the whole server suite, with `vault-refusal.test.ts`, `core vault.test.ts` and `server vault.test.ts` in them. Run locally, and in CI (`check`).
+- **The device's key, key file, remote, store and session,** in Node: the whole desktop unit suite. Run locally, and in CI on macOS and Windows, where one test of the connect client, not of the vault, skips.
+- **The vault window's import rule:** the whole web unit suite, with `no-network.test.ts`. Run locally, and in CI (`check`).
+- **The window, the isolation, the proof and the backups** in the unpackaged app: the whole desktop end-to-end suite, with `vault.spec.ts` and `backup.spec.ts`. Run locally, and in CI on macOS and Windows, where the debugging-switch test skips.
+- **The line in the web UI:** the whole web browser suite, with `personal.spec.ts`. Run locally, and in CI (`browser`).
+- **The setting in the chart:** `deploy/chart/check.mjs`. Run locally. It is not in either CI run named here.
 - **The seeded leak** in the proof, as above.
 
 ### Not run
 
-- **Windows,** by a person or in CI.
+- **A person at a Windows computer.** The desktop tests passed on `windows-latest` in CI (see "Windows").
 - **A person on a second real computer.** The two-computer tests run two data folders on one Mac, side by side.
 - **A pod.** The vault routes have not run on a cluster.
 - **The vault window inside a packaged build.** The debugging-switch test runs a packaged build, and opens no vault there.
