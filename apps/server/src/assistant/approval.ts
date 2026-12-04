@@ -120,7 +120,7 @@ export function createTickets(): Tickets {
   };
 }
 
-/** A deadline that counts only while not paused. `spent` is called once, when `ms` of unpaused time has passed. */
+/** A deadline that counts only while not paused. `spent` is called once, when `ms` of unpaused time has passed. Pauses nest: the clock runs again once every `pause()` has its `resume()`. */
 export function createBudget(
   ms: number,
   spent: () => void,
@@ -129,6 +129,7 @@ export function createBudget(
   let started = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done = false;
+  let pauses = 0;
   const run = () => {
     started = Date.now();
     timer = setTimeout(() => {
@@ -140,12 +141,13 @@ export function createBudget(
   run();
   return {
     pause() {
-      if (!timer) return;
+      if (pauses++ > 0 || !timer) return;
       clearTimeout(timer);
       timer = undefined;
       left -= Date.now() - started;
     },
     resume() {
+      if (pauses === 0 || --pauses > 0) return;
       if (!done && !timer) run();
     },
     stop() {

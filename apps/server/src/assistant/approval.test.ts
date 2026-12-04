@@ -229,6 +229,24 @@ it("a budget is spent after its time, not counting a pause", () => {
   expect(spent).toHaveBeenCalledTimes(1);
 });
 
+it("a budget paused twice counts again only after the second resume", () => {
+  vi.useFakeTimers();
+  const spent = vi.fn();
+  const budget = createBudget(2_000, spent);
+  budget.resume();
+  vi.advanceTimersByTime(1_000);
+  budget.pause();
+  budget.pause();
+  budget.resume();
+  vi.advanceTimersByTime(10_000);
+  expect(spent).not.toHaveBeenCalled();
+  budget.resume();
+  vi.advanceTimersByTime(999);
+  expect(spent).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(spent).toHaveBeenCalledTimes(1);
+});
+
 it("a stopped budget is never spent", () => {
   vi.useFakeTimers();
   const spent = vi.fn();
