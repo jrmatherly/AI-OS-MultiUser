@@ -254,6 +254,16 @@ The owner asked for this before answering the plan's "For the owner". Four deleg
 - Guidance read: GOV.UK's error-message component, WCAG 2.2 understanding 4.1.3, MDN's live-regions guide, Nielsen Norman Group's error-message guidelines, Apple's account recovery contact page and Proton's recovery phrase page.
 - Nothing was rendered in a browser, and no screen reader was run.
 
+### The copy the owner approved (2026-12-03, a last round before approval)
+
+Three delegates read the mail, the vault window's sentences and Task 8's rows, and the author opened each finding below again in the code or the plan. The owner approved the plan with these changes.
+
+- **The mail.** A member has no page to change a password or to sign out everywhere (`apps/web/src/pages/Shell.tsx:45`, `Members.tsx:264`, author read), and has no password when `AUTH_PASSWORD_LOGIN=false`. The mail now says to tell an owner. It gives the time as the escrow mails do, and says the recently deleted notes went too. NCSC's guidance on business messages says to avoid links (read by a delegate, not opened again). OWASP ASVS 5.0 has no rule for a mail on deleted data (read by a delegate).
+- **The vault window.** The standalone backup key is also 52 characters in groups of 4 (`apps/desktop/src/standalone/backup.ts:137`, `:160`, author read), so the old hint described a pasted backup key. A user switch also locks. A restore that fails was not "deleted on another computer". "Remove the old key" moved it aside. A lost race at "Make the vault" said nothing.
+- **Task 8.** A typed request code is held in a ref and is lost on leaving the page (`AskCustodians.tsx:76`). The form's button said "Use the code" (`:211`). `ESCROW_REQUIRED` is also answered for a stale view, and `ESCROW_NOT_JOINED` showed the server's text (`routes/personal.ts:298-309`). Row h was refused.
+- **Left as they were, on purpose:** the delegates' longer rewrites of `NOTE_EXISTS`, `TOO_LARGE`, `INVALID_PATH`, `behind` and `KEY_NOT_THIS_VAULT`, a delete item in the unlocked menu, and "administrator" for "owner".
+- **Not checked:** a key file the keychain can no longer open, standalone's text for `UNREACHABLE`, whether an owner can sign out a member who has no password without removing them, and anything a screen reader says.
+
 ### Left out, for a later decision
 
 Import into the vault. A signing key derived from the vault key, so the server refuses writes and deletes without it. The unlocked vault in its own process. The passphrase passed as bytes. A higher Argon2id cost for the key file. The fuse `grantFileProtocolExtraPrivileges`. A delay on deleting a vault.
