@@ -153,6 +153,9 @@ test("personal notes are off, and turning them on is refused until the chat plan
     parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "true" }),
   ).toThrow(ConfigError);
   expect(() =>
+    parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "true" }),
+  ).toThrow(/ASSISTANT_PERSONAL_NOTES/);
+  expect(() =>
     parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "yes" }),
   ).toThrow(ConfigError);
 });

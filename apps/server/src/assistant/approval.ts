@@ -18,7 +18,7 @@ const mark = (cp: number) =>
 /** `text` with each character that does not print or that hides in a line replaced by ⟦U+XXXX⟧. Newline, tab and a plain space inside a line stay. */
 export function showHidden(text: string): string {
   let out = "";
-  // By code unit, so a lone surrogate is seen rather than skipped.
+  // By code point: a lone surrogate comes out as its own code point, so it is seen rather than skipped.
   for (let i = 0; i < text.length; ) {
     const cp = text.codePointAt(i) as number;
     const ch = String.fromCodePoint(cp);

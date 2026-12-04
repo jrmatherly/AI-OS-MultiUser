@@ -2,6 +2,8 @@ import { EventEmitter } from "node:events";
 import {
   type Actor,
   type AssistantConfig,
+  decide,
+  ForbiddenError,
   getNote,
   NotFoundError,
   StaleRevisionError,
@@ -17,8 +19,10 @@ import {
 import type { z } from "zod";
 import {
   createInput,
+  refusalOf,
   staleRefusal,
   ToolFailure,
+  targetOf,
   updateInput,
 } from "../connector/tools.js";
 import type { ServerDeps } from "../deps.js";
@@ -35,13 +39,7 @@ import {
   showHidden,
 } from "./approval.js";
 import type { Sandbox, SandboxProcess } from "./sandbox.js";
-import {
-  assistantActor,
-  noteServer,
-  TOOLS,
-  type ToolName,
-  toolNames,
-} from "./tools.js";
+import { noteServer, TOOLS, type ToolName, toolNames } from "./tools.js";
 
 type Asking = "create_note" | "update_note" | "update_personal_note";
 
@@ -65,7 +63,7 @@ export type AssistantEvent =
       beforeTitle: string | null;
       before: string | null;
       after: string;
-      /** linksOf the raw new title, a newline, and the raw new body. */
+      /** linksOf the raw new title, then of the raw new body, each once. */
       links: string[];
       /** A personal tool has returned ok in this sandbox. */
       personal: boolean;
@@ -148,21 +146,23 @@ export async function* runTurn(
     queue.push(event);
     wake();
   };
+  const abort = new AbortController();
+  // The SDK's abort only closes stdin and waits about 2 s, and in that time
+  // claude goes on and calls the model. A run that ends in an error ends its
+  // process now. A `done` one is left to save its conversation.
+  const kill = new AbortController();
   const end = (event: Ending) => {
     if (ended) return;
     push(event);
     ended = true;
-    if (event.type === "error" && event.code !== "STOPPED")
-      deps.log(`assistant turn failed: ${event.code}`);
+    if (event.type === "error") {
+      kill.abort();
+      if (event.code !== "STOPPED")
+        deps.log(`assistant turn failed: ${event.code}`);
+    }
   };
-
-  const abort = new AbortController();
-  // The SDK's abort only closes stdin and waits about 2 s, and in that time
-  // claude goes on and calls the model. A run that stops ends its process now.
-  const kill = new AbortController();
   const stop = (code: "STOPPED" | "TIMEOUT") => {
     end({ type: "error", code });
-    kill.abort();
     abort.abort();
   };
   const budget = createBudget(cfg.turnSeconds * 1000, () => stop("TIMEOUT"));
@@ -237,6 +237,12 @@ export async function* runTurn(
             title: change.title,
             before: null,
           };
+    // The handler's own checks, so an approval is never shown for a write it would refuse.
+    if (tool !== "update_personal_note") {
+      const target = targetOf({ scope, teamId });
+      if (!decide(actor, "read", target)) throw new NotFoundError();
+      if (!decide(actor, "write", target)) throw new ForbiddenError();
+    }
     // Only a team the person is in: the model chose the id.
     const name =
       teamId !== undefined && actor.teamIds.includes(teamId)
@@ -256,7 +262,8 @@ export async function* runTurn(
       beforeTitle: before && showHidden(before.title),
       before: before && showHidden(before.body),
       after: showHidden(change.body),
-      links: linksOf(`${title}\n${change.body}`),
+      // Apart: the page renders the body alone, and a title such as ``` would hide the body's links.
+      links: [...new Set([...linksOf(title), ...linksOf(change.body)])],
       personal,
       seconds: cfg.approvalSeconds,
     };
@@ -287,11 +294,12 @@ export async function* runTurn(
       event = await approvalOf(name, parsed.data, toolUseID);
     } catch (e) {
       if (e instanceof ToolFailure) return refuse(e.message);
-      if (!(e instanceof NotFoundError))
+      const known = refusalOf(e);
+      if (known === undefined)
         deps.log(
           `assistant: approval read failed: ${e instanceof Error ? e.name : typeof e}`,
         );
-      return refuse("Not found.");
+      return refuse(known ?? "Not found.");
     }
     push(event);
     budget.pause();
@@ -347,7 +355,7 @@ export async function* runTurn(
           tools: [],
           mcpServers: {
             notes: {
-              ...noteServer(deps, assistantActor(actor), {
+              ...noteServer(deps, actor, {
                 personal: input.personal ?? false,
                 onCall: (name, outcome) => {
                   if (outcome === "ok" && TOOLS[name].startsWith("personal")) {
@@ -407,7 +415,7 @@ export async function* runTurn(
     budget.stop();
     input.signal.removeEventListener("abort", onAbort);
     // The caller left before the end: nobody reads what the process does next.
-    if (!ended) kill.abort();
+    if (!ended) stop("STOPPED");
     abort.abort();
   }
 }

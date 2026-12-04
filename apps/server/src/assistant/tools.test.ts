@@ -155,7 +155,7 @@ forEachServerEngine("the assistant's note tools", (get) => {
     expect(r.isError).toBe(true);
   });
 
-  it("the assistant has exactly three tools", () => {
+  it("the read tools are list_notes, read_note and search_notes", () => {
     const { deps, users } = get();
     expect(
       readTools(deps, assistantActor(users.alice.actor)).map((t) => t.name),

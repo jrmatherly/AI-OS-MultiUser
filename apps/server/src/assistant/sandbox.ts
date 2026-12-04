@@ -11,7 +11,9 @@ export type SandboxProcess = {
 export type Sandbox = {
   /**
    * Starts a command inside the sandbox. `env` is everything the process gets beyond the sandbox's own. Returns at once.
-   * `signal` and `kill` end the process with no grace: claude given a grace calls the model once more.
+   * `signal` and `kill` should end the process with no grace: claude given a grace calls the model once more.
+   * The test kit's local sandbox kills at once (SIGKILL). OpenShell only cancels the exec stream and sends no kill;
+   * whether its gateway then ends the remote process is not known.
    */
   spawn(
     command: string[],

@@ -53,6 +53,10 @@ const REFUSALS: [new (...args: never[]) => Error, string][] = [
   [NotConfiguredError, "The personal space is not set up."],
 ];
 
+/** The fixed text a known repository error answers with, or undefined. */
+export const refusalOf = (e: unknown): string | undefined =>
+  REFUSALS.find(([type]) => e instanceof type)?.[1];
+
 /** A refusal whose text is fixed here, so it may reach the client. */
 export class ToolFailure extends Error {
   constructor(
@@ -103,7 +107,7 @@ export const written = ({ id, path, title, revision }: NoteView) => ({
   revision,
 });
 
-const targetOf = (n: { scope: string; teamId?: string }): Target =>
+export const targetOf = (n: { scope: string; teamId?: string }): Target =>
   n.scope === "team"
     ? { scope: "team", teamId: n.teamId ?? "" }
     : n.scope === "org"
@@ -157,8 +161,8 @@ export function tool<S extends z.ZodType>(
       };
     } catch (e) {
       if (e instanceof ToolFailure) return failure(e.message, e.structured);
-      const refusal = REFUSALS.find(([type]) => e instanceof type);
-      if (refusal !== undefined) return failure(refusal[1]);
+      const refusal = refusalOf(e);
+      if (refusal !== undefined) return failure(refusal);
       deps.log(`error: mcp ${name} ${e instanceof Error ? e.name : typeof e}`);
       return failure("Something went wrong.");
     }

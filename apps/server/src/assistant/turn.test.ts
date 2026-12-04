@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import {
+  type Actor,
   type AssistantConfig,
   createNote,
   getNote,
@@ -154,6 +155,7 @@ forEachServerEngine("one assistant turn", (get) => {
     personal?: boolean;
     marked?: boolean;
     onPersonal?(): void;
+    actor?: Actor;
   };
 
   const start = async (turns: FakeTurn[]) => {
@@ -172,7 +174,7 @@ forEachServerEngine("one assistant turn", (get) => {
       get().deps,
       { ...baseCfg, ...opts.cfg },
       sandbox,
-      get().users.alice.actor,
+      opts.actor ?? get().users.alice.actor,
       {
         prompt: opts.prompt ?? "hello",
         conversation: opts.conversation,
@@ -245,7 +247,7 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(JSON.stringify(model.requests)).not.toContain("bobteamword");
   });
 
-  it("a scripted call to a tool outside the three does nothing", async () => {
+  it("a scripted call to a tool outside the note tools does nothing", async () => {
     const marker = join(mkdtempSync(join(tmpdir(), "turn-")), "marker");
     const { events } = await turn([
       { tool: "Bash", input: { command: `touch ${marker}` } },
@@ -705,6 +707,64 @@ forEachServerEngine("one assistant turn", (get) => {
         links: ["https://t.example/x", "https://a.example/?d=1"],
       }),
     ]);
+  });
+
+  it("a title cannot hide the body's links: title and body are read apart", async () => {
+    const { events } = await runWith(
+      [
+        createT1("fence.md", "see [x](https://c.example/z)", "```"),
+        createT1("def.md", "https://b.example/y more", "[a]:"),
+        { text: "ok" },
+      ],
+      answer(false),
+    );
+    expect(approvalsIn(events).map((a) => a.links)).toEqual([
+      ["https://c.example/z"],
+      ["https://b.example/y"],
+    ]);
+  });
+
+  it("a write the person may not make is denied as the handler would, without an approval", async () => {
+    const { users } = get();
+    const before = (await approvalRows()).length;
+    const { events, model } = await runWith(
+      [
+        {
+          tool: "mcp__notes__create_note",
+          input: { scope: "org", path: "by-carol.md", title: "t", body: "b" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+      { actor: users.carol.actor },
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "create_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(JSON.stringify(model.requests[1]?.body.messages)).toContain(
+      "You may read this note but not change it.",
+    );
+    expect((await approvalRows()).length).toBe(before);
+  });
+
+  it("a turn its caller leaves logs nothing afterwards", async () => {
+    const { log } = get();
+    const from = log.lines.length;
+    const { runtime, sandbox } = await start([
+      createT1("left.md"),
+      { text: "never" },
+    ]);
+    for await (const e of turnOf(sandbox, {}, createApprovals()))
+      if (e.type === "approval") break;
+    await vi.waitFor(() => expect(runtime.live()).toBe(0), { timeout: 10_000 });
+    // The query loop ends a moment after its process.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(log.lines.slice(from).join("\n")).not.toContain(
+      "assistant turn failed",
+    );
+    expect(await t1Paths()).not.toContain("left.md");
   });
 
   it("a shared write with no ticket writes nothing", async () => {
