@@ -15,10 +15,13 @@ export type OpenShellSandboxApi = Pick<
   | "waitDeleted"
 >;
 
+// OpenShell refuses a sandbox name over 19 characters, so `aios-` leaves 14.
+const NAME_HASH_CHARS = 14;
+
 /** One gateway can serve several deployments, so the name holds the deployment too. */
 export function sandboxName(deployment: string, userId: string): string {
   const hash = createHash("sha256").update(`${deployment}\n${userId}`);
-  return `aios-${hash.digest("hex").slice(0, 32)}`;
+  return `aios-${hash.digest("hex").slice(0, NAME_HASH_CHARS)}`;
 }
 
 /** `deployment` is the server's public URL. `client` is for tests; without it the runtime connects from `cfg`. */

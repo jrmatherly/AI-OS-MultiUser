@@ -140,9 +140,10 @@ describe("the OpenShell runtime", () => {
     ]);
   });
 
-  it("the name is aios- and 32 hex characters, and holds no user id", () => {
+  it("the name is aios- and 14 hex characters, fits OpenShell's 19, and holds no user id", () => {
     const name = sandboxName("https://a.example", "user-1");
-    expect(name).toMatch(/^aios-[0-9a-f]{32}$/);
+    expect(name.length).toBeLessThanOrEqual(19);
+    expect(name).toMatch(/^aios-[0-9a-f]{14}$/);
     expect(name).not.toContain("user-1");
   });
 
