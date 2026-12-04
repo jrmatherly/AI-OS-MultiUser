@@ -26,6 +26,17 @@ A person opens the web UI or the desktop app and talks to the assistant, with no
 - Copy is the owner's. New sentences go through `/jstack:unslop` and are shown to him before they are built. Copy follows AGENTS.md "Voice" and `apps/web/src/copy.ts`.
 - The vault window's code reaches no network (`.claude/rules/server.md`). The chat is not part of that window and never shows vault notes.
 
+## Decided on 2026-12-04, with plan 2
+
+From the spec's "Owner decisions" table and `2026-12-04-phase-5-leak-rules.md`. Plan 2 is not built yet, so check each line against what it built.
+
+- **The record that a person was told.** Plan 2 makes the server refuse to start with `ASSISTANT_PERSONAL_NOTES=true`. This plan lifts that refusal, and only together with: a screen that tells the person where their text goes, a stored record per person that they were told, and a server check that reads no personal note for the assistant without it. The record is versioned by the model endpoint and the gateway, so a change asks the person again. It needs a migration.
+- **What an approval event carries.** Body, title and path, each with characters that do not print already shown as `⟦U+XXXX⟧`, the old title and path for a change, a list of every link's full address, and the team's name. The screen shows these fields as sent. Plan 2's protection holds only if it does.
+- **`personal: false` on an approval** means no personal tool was used in that sandbox. It does not mean the run holds no private text, since a person can paste some. The screen's wording must not say otherwise.
+- **A change to an existing personal note asks** as a shared write does, with scope `personal`.
+- **Lock ends a run that has read personal notes.** The person sees the turn end with `STOPPED`.
+- **How many approvals one run may raise** is not limited by plan 2. Decide here, once it can be seen on a screen.
+
 ## Known from the prototypes
 
 - A session answered in about 3.7 seconds over four turns on a warm sandbox. A sandbox took 1.3 seconds to start warm and 12 to 24 seconds cold.

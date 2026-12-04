@@ -119,6 +119,10 @@ Each is verified at the source named, unless marked.
 | A run when its person's access changes (phase 5, 2026-12-04) | A removal from a team or a changed organization role stops that person's run at once |
 | The assistant switched off (phase 5, 2026-12-04) | A signed-out request gets 401 and a non-member 403, as built. A member gets 404 |
 | A person stopping their own run (phase 5, 2026-12-04) | Not logged as a failure |
+| A shared write and its approval (phase 5, 2026-12-04) | The server writes an organization or team note for the assistant only against a one-time ticket, made when the person approved that exact change. It does not rely on the assistant's process asking first |
+| The assistant writing personal notes (phase 5, 2026-12-04) | A new personal note needs no approval. A change to an existing one asks, as a shared write does. A personal note the assistant wrote is recorded as written by it |
+| Lock and a running turn (phase 5, 2026-12-04) | Locking the personal space stops a run that has read personal notes, at once. The key's idle expiry and the end of that session stop it within 30 seconds. A run that has read only shared notes goes on |
+| Turning the assistant's personal notes on (phase 5, 2026-12-04) | The server refuses to start with the switch on until the chat plan ships. From then the server keeps a record that each person was told where their text goes, and reads no personal note for the assistant without it. A changed model endpoint or gateway asks the person again |
 
 ## Calls made in this design
 
