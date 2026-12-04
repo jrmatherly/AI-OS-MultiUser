@@ -32,7 +32,10 @@ export const UNTRUSTED_NOTE =
 const MAX_LIST = 200;
 const MAX_READ_CHARS = 50_000;
 
-const READ_SCOPE = { org: "notes:org:read", team: "notes:team:read" } as const;
+export const READ_SCOPE = {
+  org: "notes:org:read",
+  team: "notes:team:read",
+} as const;
 const SCOPE_NAME = { org: "organization", team: "team" } as const;
 const WRITE_SCOPE = "notes:write";
 
@@ -195,6 +198,113 @@ const searchInput = z.object({
   limit: z.number().int().min(1).max(50).optional(),
 });
 
+export type NoteTool = {
+  name: "list_notes" | "read_note" | "search_notes";
+  description: string;
+  /** The full check, `.refine` included. The handler applies it. */
+  input: z.ZodType;
+  /** The fields alone, for a caller that needs a raw shape. */
+  shape: z.ZodRawShape;
+  /** Already wrapped by `tool`, so it answers a bad input and an unknown error itself. */
+  handler: (args: unknown) => Promise<CallToolResult>;
+};
+
+export function readTools(deps: ServerDeps, actor: Actor): NoteTool[] {
+  const entry = <S extends z.ZodObject>(
+    name: NoteTool["name"],
+    description: string,
+    input: S,
+    fn: (args: z.output<S>) => Promise<Record<string, unknown>>,
+  ): NoteTool => ({
+    name,
+    description,
+    input,
+    shape: input.shape,
+    handler: tool(deps, name, input, fn),
+  });
+  const asUser = <T>(fn: Parameters<typeof withUser<T>>[2]) =>
+    withUser(deps.db, actor.userId, fn);
+
+  return [
+    entry(
+      "list_notes",
+      `The organization's notes, or one team's, by path: at most ${MAX_LIST}. ${UNTRUSTED_NOTE}`,
+      listInput,
+      async ({ scope, teamId }) => {
+        const target: Target =
+          scope === "team" ? { scope, teamId: teamId ?? "" } : { scope };
+        if (!decide(actor, "read", target)) throw new NotFoundError();
+        if (!canRead(actor, target)) {
+          throw new ToolFailure(
+            `This connection may not read ${SCOPE_NAME[scope]} notes. Reconnect and approve that permission.`,
+          );
+        }
+        const notes = await asUser((trx) => listNotes(trx, actor, target));
+        return {
+          notes: notes
+            .slice(0, MAX_LIST)
+            .map(({ id, path, title, revision, updatedAt }) => ({
+              id,
+              path,
+              title,
+              revision,
+              updatedAt,
+            })),
+          truncated: notes.length > MAX_LIST,
+        };
+      },
+    ),
+    entry(
+      "read_note",
+      `One note by id, with its body from offset, at most ${MAX_READ_CHARS} characters per call. When truncated, call again with nextOffset. ${UNTRUSTED_NOTE}`,
+      readInput,
+      async ({ id, offset = 0, limit = MAX_READ_CHARS }) => {
+        // The column is a uuid, and the database would raise on a malformed one.
+        if (!UUID.test(id)) throw new NotFoundError();
+        // No key source: a personal note answers as an unknown id does.
+        const {
+          tags: _,
+          body,
+          ...note
+        } = await asUser((trx) => getNote(trx, actor, id));
+        if (!canRead(actor, targetOf(note))) throw new NotFoundError();
+        // Pages never split a surrogate pair: a strict JSON parser rejects a lone one.
+        const start =
+          isLow(body, offset) && isHigh(body, offset - 1) ? offset - 1 : offset;
+        let end = start + Math.min(limit, MAX_READ_CHARS);
+        if (end < body.length && isHigh(body, end - 1)) {
+          // A limit of 1 on a pair returns the whole pair, so a page always makes progress.
+          end = end - 1 > start ? end - 1 : end + 1;
+        }
+        const truncated = end < body.length;
+        return {
+          ...note,
+          body: body.slice(start, end),
+          offset: start,
+          truncated,
+          ...(truncated && { nextOffset: end }),
+        };
+      },
+    ),
+    entry(
+      "search_notes",
+      `Organization and team notes that match the query, best first: at most 50 hits. ${UNTRUSTED_NOTE}`,
+      searchInput,
+      async ({ query, limit }) => {
+        const scopes = (["org", "team"] as const).filter((s) =>
+          (actor.scopes ?? []).includes(READ_SCOPE[s]),
+        );
+        const hits = await asUser((trx) =>
+          searchShared(trx, actor, query, limit, scopes),
+        );
+        return {
+          hits: hits.filter((h) => canRead(actor, targetOf(h))),
+        };
+      },
+    ),
+  ];
+}
+
 export function registerTools(
   server: McpServer,
   deps: ServerDeps,
@@ -239,84 +349,13 @@ export function registerTools(
     },
   );
 
-  add(
-    "list_notes",
-    `The organization's notes, or one team's, by path: at most ${MAX_LIST}. ${UNTRUSTED_NOTE}`,
-    listInput,
-    async ({ scope, teamId }) => {
-      const target: Target =
-        scope === "team" ? { scope, teamId: teamId ?? "" } : { scope };
-      if (!decide(actor, "read", target)) throw new NotFoundError();
-      if (!canRead(actor, target)) {
-        throw new ToolFailure(
-          `This connection may not read ${SCOPE_NAME[scope]} notes. Reconnect and approve that permission.`,
-        );
-      }
-      const notes = await asUser((trx) => listNotes(trx, actor, target));
-      return {
-        notes: notes
-          .slice(0, MAX_LIST)
-          .map(({ id, path, title, revision, updatedAt }) => ({
-            id,
-            path,
-            title,
-            revision,
-            updatedAt,
-          })),
-        truncated: notes.length > MAX_LIST,
-      };
-    },
-  );
-
-  add(
-    "read_note",
-    `One note by id, with its body from offset, at most ${MAX_READ_CHARS} characters per call. When truncated, call again with nextOffset. ${UNTRUSTED_NOTE}`,
-    readInput,
-    async ({ id, offset = 0, limit = MAX_READ_CHARS }) => {
-      // The column is a uuid, and the database would raise on a malformed one.
-      if (!UUID.test(id)) throw new NotFoundError();
-      // No key source: a personal note answers as an unknown id does.
-      const {
-        tags: _,
-        body,
-        ...note
-      } = await asUser((trx) => getNote(trx, actor, id));
-      if (!canRead(actor, targetOf(note))) throw new NotFoundError();
-      // Pages never split a surrogate pair: a strict JSON parser rejects a lone one.
-      const start =
-        isLow(body, offset) && isHigh(body, offset - 1) ? offset - 1 : offset;
-      let end = start + Math.min(limit, MAX_READ_CHARS);
-      if (end < body.length && isHigh(body, end - 1)) {
-        // A limit of 1 on a pair returns the whole pair, so a page always makes progress.
-        end = end - 1 > start ? end - 1 : end + 1;
-      }
-      const truncated = end < body.length;
-      return {
-        ...note,
-        body: body.slice(start, end),
-        offset: start,
-        truncated,
-        ...(truncated && { nextOffset: end }),
-      };
-    },
-  );
-
-  add(
-    "search_notes",
-    `Organization and team notes that match the query, best first: at most 50 hits. ${UNTRUSTED_NOTE}`,
-    searchInput,
-    async ({ query, limit }) => {
-      const scopes = (["org", "team"] as const).filter((s) =>
-        (actor.scopes ?? []).includes(READ_SCOPE[s]),
-      );
-      const hits = await asUser((trx) =>
-        searchShared(trx, actor, query, limit, scopes),
-      );
-      return {
-        hits: hits.filter((h) => canRead(actor, targetOf(h))),
-      };
-    },
-  );
+  for (const t of readTools(deps, actor)) {
+    server.registerTool(
+      t.name,
+      { description: t.description, inputSchema: advertised(t.input) },
+      t.handler,
+    );
+  }
 
   add(
     "create_note",
