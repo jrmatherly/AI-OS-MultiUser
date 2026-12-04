@@ -172,6 +172,37 @@ The owner did not decide these. Each is open to correction.
   - Call 11. Tests use a fake model server in the repo's test folder, never a real one. Anthropic promises no stable contract for a fake. Two guards: the Claude Code version is the one the pinned SDK bundles, and the fake reads only the fields it needs. As built, the SDK reports a failed upstream call as a success result with an error flag, and quotes the upstream body in an assistant message. A turn treats the first as a failure and drops the second.
   - Call 12. Most tests run the SDK's bundled `claude` as a child process of the test, through the same sandbox interface. Only `openshell.sandbox.ts` uses OpenShell.
   - Call 13. A sandbox's name mixes in the deployment's public URL, so two deployments that share a gateway never touch each other's sandboxes. As built, the name is `aios-` and the first 14 hex characters of a SHA-256 of the URL and the user id, because OpenShell refuses a name over 19 characters.
+- **Assistant, from the phase 5 leak-rules plan (2026-12-04).** The numbers are that plan's calls, each as built. Calls 1 to 20 were in the plan the owner approved. Calls 21 to 30 were made during the build, and the plan gives each one's reason:
+  - Call 1. Ten tools, each of one kind: three read shared notes, three read personal notes, two write shared notes and two write personal notes. A tool's name alone says its kind and whether it asks.
+  - Call 2. The personal tools are separate tools, not a `personal` scope on the shared ones. The connector's rule that a personal target never passes is untouched.
+  - Call 3. A run is offered the personal tools only when the deployment turned them on, the request asked for them, and the request came over HTTPS or to a localhost deployment.
+  - Call 4. The mark is set when any personal tool returns without an error, a write included. Text a person types is not marked, so `personal: false` on an approval means no personal tool was used, not that the run holds no private text.
+  - Call 5. The mark lives on the sandbox, with every session whose key a personal tool used, and ends when the sandbox does.
+  - Call 6. A marked sandbox is stopped, and its run with it, when any of those keys is gone. The pool checks at the start of a turn and at each 30-second sweep, and the lock route asks it to check at once.
+  - Call 7. An assistant's personal read counts as use of the key. A wait for an approval does not.
+  - Call 8. An approval sends both sides of the change, and the screen is to draw the diff. No diff library is added.
+  - Call 9. An approval's id is the SDK's own id for the tool call.
+  - Call 10. The wait is a setting, `ASSISTANT_APPROVAL_SECONDS`, 30 to 3,600, default 300. While a turn waits its own clock is paused and the person's slot stays busy.
+  - Call 11. A refused or expired approval is an answer to the model, not the end of the turn.
+  - Call 12. An approval is refused before it is shown when its note cannot be read at that moment or the update's base is not the note's current revision. A change made during the wait is caught by the write's own revision check.
+  - Call 13. One audit row per approval, written when it is settled, with the tool, the scope, the outcome and whether the run was marked. It holds no team id. An approval cut off by a server stop leaves no row.
+  - Call 14. A team removal or a role change aborts the run and leaves the sandbox, through a callback handed to `createAuth`, not the key bus, which would also lock the person's space.
+  - Call 15. A turn logs no `STOPPED` ending.
+  - Call 16. A ticket is keyed by the tool's name and a SHA-256 of its parsed input as JSON with sorted keys, lives in the turn, and is used once.
+  - Call 17. The two shared-write tools and `update_personal_note` are declared `always_ask` on the SDK server. No test can fail without the declaration.
+  - Call 18. An approval names the team, not only its id.
+  - Call 19. The turn's stream sends a comment line every 15 seconds.
+  - Call 20. `runTurn`'s and `pool.turn`'s new inputs are optional.
+  - Call 21. The list of links on an approval is read with `marked`, the parser the web page renders with, and lists every link and image address and every raw HTML tag whole. The server depends on `marked` 18.3.0 for it, against the approved plan's "adds no dependency". The owner has not decided this: see "Open and unverified".
+  - Call 22. A session with no key of its own does not continue a marked sandbox. It gets 409 while a run is active, and otherwise a fresh sandbox.
+  - Call 23. A session with its own key that continues a marked sandbox joins the mark.
+  - Call 24. The key check comes before the busy check, so a turn after the key is gone stops the marked run it would otherwise wait behind.
+  - Call 25. The turn's clock counts its pauses, so two approvals waiting at once keep it stopped.
+  - Call 26. An unexpected error while the gate reads a note is logged by its class name and denied as "Not found.".
+  - Call 27. `createAuth` cannot be built without the access-change callback, and the callback runs even when the audit write fails.
+  - Call 28. An approval names a team only when the person is in it.
+  - Call 29. The stale-save answer is one helper, shared by the connector and the assistant.
+  - Call 30. A raw character that does not print in one of the assistant's test files fails a test.
 
 ## Architecture
 
@@ -666,6 +697,41 @@ Found after the merge and fixed in pull request 40 (2026-12-04):
 
 - A sandbox was handed to a turn before its provider was installed, so a first turn after a fast start ended with `MODEL`. Job `assistant-sandbox` failed this way twice on `main` at `7262a31` and never on the branch. The cause is inferred from the job's logs. A start now waits up to 60 seconds for the gateway to report the provider ready, fails at once on a provider that reports `REVOKED`, and logs the step a failed start stopped at (checked here: `apps/server/src/assistant/openshell.test.ts`; the real gateway in CI runs 47388521311 and 47392143716). `../research/phase-5/session-core.md` holds the runs.
 - Changed on 2026-12-04 after reading OpenShell 0.1.11's source: a provider that reports `FAILED` is polled for the 60 seconds, as `WITHHELD` and `PENDING` are, because OpenShell says a live install failure can recover by itself. Only `REVOKED` fails a start at once (read in OpenShell's `provider_readiness.rs` and `config_update_operation.rs`; checked here: `apps/server/src/assistant/openshell.test.ts`; `../research/phase-5/leak-rules.md`). Not known: whether a `FAILED` provider ever does recover on a real gateway.
+
+From phase 5's leak-rules build (2026-12-04):
+
+What ran, on one Apple Silicon Mac at `80c53ac`: the whole core, server and web suites with the model faked, on PGlite and PostgreSQL, and `apps/server/src/assistant/leak.test.ts`, the phase's planted-instruction proof, in them. Every test passed but one: `a turn after the key is gone stops the marked run instead of waiting behind it` in `apps/server/src/assistant/pool.test.ts` failed on PostgreSQL in both runs of the whole server suite, and passed when its file ran alone. Its cause is not known. `../research/phase-5/leak-rules.md`, "The build", holds the counts, the skips and every removal that was tried against a test.
+
+What the proof shows, and what it does not. With personal notes turned on by the test kit, a fake model that obeys a planted team note reads a private note and tries to write it to the team. Nobody answers, and the private text is in no note another member can read, no audit row and no log line. Called with no approval, the write tool refuses. The approval the person would see is marked as following a personal read, lists the link that carries the text, and shows the hidden characters. When the person approves, the note is written: that is their own act. The proof does not show that only the model received the text, because its sandbox is a local process. It looks for the text in its literal form only. Its write goes to a team, not the organization.
+
+Not run:
+
+- Job `assistant-sandbox` on this branch, which is not pushed. The job's six tests use a read tool only, so no new tool has run in a real sandbox.
+- A real model.
+- An approval that waits for minutes in a real sandbox: whether the `claude` process or the gateway's exec gives up by itself. The longest wait in a test is 25 seconds.
+- Whether a process inside the sandbox can send a tool call of its own. The ticket is built so that such a call writes nothing. Plan 4, which adds a shell, should try it.
+- The answer route and the keep-alive line through a proxy, and any of this in a browser. No screen shows an approval yet.
+- The lines under "Not covered by any test here" in `../plans/2026-12-04-phase-5-leak-rules.md`.
+
+Closed by this build, of the lines under "From phase 5's session-core build":
+
+- A run in flight is now stopped at once when its person is removed from a team or their role changes (checked here: `removing a person from a team ends their run at once` and `changing a person's role ends their run at once` in `apps/server/src/assistant/pool.test.ts`).
+- The web audit page labels `assistant.turn` and `assistant.approval` (read in `apps/web/src/pages/Audit.tsx`).
+
+Found while building, and open:
+
+- The one failing test above. The plan's "Done when" asks for the whole suite to pass, and it does not yet.
+- The owner has not decided whether the server keeps its dependency on `marked` (call 21). Both sides are in `leak-rules.md`, "One decision for the owner".
+- The owner has not read the sentences this plan proposed. They are listed in `leak-rules.md`, "Sentences for the owner", with one inconsistency between two of them.
+- A person can approve a change that carries their own private text, and nothing limits how often a run may ask (by design: the owner's decision that every shared write asks, and the plan's "What this plan leaves out").
+- A new personal note needs no approval, so a planted instruction can have a run save text there, where a later run reads it. The read tools' sentence that note text is not an instruction is the only guard (by design; not tested).
+- The `always_ask` declaration has never been observed to do anything. No allow rule exists for it to override (reported by the task's implementer, who read the bundled CLI).
+- `main.ts`'s access-change handler is a line the test kit copies. A missing handler fails the type check. A wrong one fails no test (read in `apps/server/src/main.ts` and `testing/kit.ts`).
+- A locked second device ends that person's idle marked sandbox and its conversations (call 22; checked here: `a session with no key of its own gets a fresh sandbox, not the marked one` in `pool.test.ts`).
+- A turn can now last its own limit plus each approval's wait, with the person's slot busy throughout (read in `apps/server/src/assistant/turn.ts`).
+- An approval cut off by a server stop, or whose audit write fails, leaves no audit row (read in `turn.ts`).
+- The approval event's protection holds only if a screen shows its fields as sent. What plan 3's screen must handle is in `../plans/phase-5-3-chat.skeleton.md`.
+- The small findings the task reviews left are in `leak-rules.md`, "Small findings left for the final review".
 
 ## Left to the builder
 

@@ -2,13 +2,15 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Draft, written 2026-12-04 and revised the same day after three reviewers read it (a fact-check, an attacker's reading, a buildable-from-text check) and the owner decided four questions they raised. A second session then read the revision against the review and reran its character and link rules, which changed one sentence in Task 3. Approved by the owner on 2026-12-04. Nothing in it is built.
+**Status:** Draft, written 2026-12-04 and revised the same day after three reviewers read it (a fact-check, an attacker's reading, a buildable-from-text check) and the owner decided four questions they raised. A second session then read the revision against the review and reran its character and link rules, which changed one sentence in Task 3. Approved by the owner on 2026-12-04. Built the same day on branch `phase-5-leak-rules`.
+
+**Changed after approval.** Where the build departed from the approved text, the text below is corrected, and each correction begins "Corrected after the build". Calls 21 to 30 were made during the build and are not the owner's. The task steps keep their unticked boxes: the record of what ran is `docs/superpowers/research/phase-5/leak-rules.md`, "The build". One line of "Done when" is not met: a server test failed in both runs of the whole suite and passed alone, and is open (the same file, "The whole suite").
 
 **Goal:** A planted instruction in a shared note cannot move one person's private notes to a shared scope or to the network, while the assistant gains the tools that make this matter: reading the person's personal notes, and writing notes.
 
 **Architecture:** The assistant's tools grow from three to ten, all still run in the server's process. A write to an organization or team note, and a change to an existing personal note, stops in the SDK's `canUseTool` callback on the server, which sends the change to the person on the turn's event stream and waits for their answer on a new route. An allowed answer makes a one-time ticket for that exact input, and the write tool refuses to write without one, so the approval does not rest on the sandboxed process asking first. The pool remembers, per sandbox, whether a run has touched personal content. That mark is set by the server's own tools, travels on every approval, and ends the run and the sandbox when the personal space locks. The sandbox still reaches the model's host and nothing else, so no network is taken away mid-run.
 
-**Tech Stack:** As plan 1. No new dependency and no migration. Two new settings, one of which cannot be turned on yet.
+**Tech Stack:** As plan 1. No migration. Two new settings, one of which cannot be turned on yet. **Corrected after the build (2026-12-04).** The approved text said "No new dependency". The build added `marked` 18.3.0 to `apps/server` (call 21).
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`. Read "Intent", "Goals", "Anti-goals", the whole "Owner decisions" table (the twelve rows dated "phase 5, 2026-12-04" after the model source are this plan's), "### Enforcement" and "### Assistant" before any task. The "Owner decisions" table is settled.
 
@@ -116,13 +118,30 @@ The owner did not decide these. Each is open to correction.
 19. **The turn's stream sends a comment line every 15 seconds,** so a proxy's read timeout does not cut a five-minute wait and so refuse the approval.
 20. **`runTurn`'s and `pool.turn`'s new inputs are optional,** with the unmarked, no-personal defaults, so the build stays green between tasks and the real-sandbox test is not touched.
 
+### Calls the build made
+
+Added after the build (2026-12-04). The plan's author and the owner did not make these. The session that ran the build made each one, on an implementer's concern or a review's finding, and each is open to correction. The code named is read at `80c53ac`.
+
+21. **The link list is read with the web page's own parser.** `linksOf` runs `marked`'s lexer, on a private instance, and lists the address of every link and image and the whole text of every raw HTML tag, with no filter by scheme (`apps/server/src/assistant/approval.ts`). The server now depends on `marked` 18.3.0, the version `apps/web` pins, and a case in `packages/core/src/repo-rules.test.ts` fails when the two versions differ. This departs from the approved "adds no dependency" and from Task 3 Step 3. Reason: three rounds of regular expressions each missed a link the renderer makes, among them a backslash-escaped destination, an entity inside a scheme and a bare email address (reported by the task's implementer and by three automated reviews of its commits). A second reading of Markdown could not be trusted to agree with the renderer's. The owner has not decided this. Both sides are in `leak-rules.md`, "One decision for the owner".
+22. **A session with no key of its own does not continue a marked sandbox.** With a run active it gets `BusyError`. Otherwise the pool drops the sandbox and starts a fresh, unmarked one, and a conversation named in the request answers `GoneError` (`pool.ts`, `turn`). Reason: the lock is per session, and a marked sandbox's conversation may hold personal text that a second, locked session of the same person could otherwise read back. What it costs: a locked device ends that person's idle marked sandbox and its conversations.
+23. **A session with its own key that continues a marked sandbox joins the mark** when its turn starts. Reason: without this, that session's key could expire in the middle of its own run and stop nothing until the turn ended.
+24. **The key check comes before the busy check.** A new turn from a person whose marked run is still going and whose key is gone stops that run and starts afresh. It does not answer `BusyError` behind a run that should be stopped.
+25. **The turn's clock counts its pauses.** `createBudget` restarts only when every `pause()` has had its `resume()`. Reason: two approvals may wait at once, and the first answer must not restart the clock under the second. Whether the SDK ever raises two at once was not checked.
+26. **An unexpected error while the gate reads a note is logged by its class name.** The line is `assistant: approval read failed: <name>`, with no message, id, path or title. The call is still denied with "Not found.". An id that is not a UUID is refused before any read, so a model's typo is not logged as a failure. Reason: the gate turned every error into "Not found." and a failing database looked like a missing note.
+27. **`onAccessChange` is required, not optional.** `createAuth` cannot be built without it, so a production start that forgot it fails `tsc`. `migrate-all.ts` passes a function that does nothing, against Task 8's "passes nothing". The after hook calls it in a `finally` around the audit write, so a failed audit row still stops the run, and only for the two events `team.member-removed` and `member.role-changed`.
+28. **An approval names a team only when the person is in it.** The model chooses the `teamId` of a `create_note`, so a name read for any id would show the person the name of a team they are not in.
+29. **The stale-save answer is one helper.** `staleRefusal` in `connector/tools.ts` is called by `update_note`, `update_personal_note` and the gate. This changes the shared `update_note` handler by one call, against Task 2's "moved without change". Reason: the sentence reaches the model, and one copy cannot drift from another.
+30. **A raw character that does not print in one of the assistant's test files fails a test** (`repo-rules.test.ts`). Reason: the constraint below was broken once, in the proof test, after five task briefs had restated it (from the build's ledger).
+
+Task 9 was split in two. The proof test and its removals were built while Task 8 was under review, and the whole suite, the record and the move to `completed/` ran after it. Nothing in the plan's content changed with the split.
+
 ## Global Constraints
 
 - The database is reached only through `withUser` or `withSystem`. `kysely` is imported only in `packages/core/src/db` and `packages/core/src/testing`.
 - Every suite that touches the database runs on PostgreSQL and PGlite through `forEachServerEngine`.
 - No prompt text, model output, note body, note title, note path or upstream response body is written to the server log or the audit log. An error is logged by its code only.
 - A reader of personal notes filters to `tier = 'standard'`. This plan adds readers. Each goes through `listNotes`, `getNote` or `searchPersonal`, which already filter, and each gets a case in `packages/core/src/notes/vault-refusal.test.ts` if it reads another way.
-- Dependencies are pinned to exact versions. This plan adds none.
+- Dependencies are pinned to exact versions. **Corrected after the build (2026-12-04).** The approved text said "This plan adds none". The build added one, `marked` 18.3.0 in `apps/server` (call 21).
 - A test file that starts a `claude` process sets one explicit `testTimeout` of 120,000 ms for the file.
 - Every task ends with `RTK_DISABLED=1 pnpm typecheck` passing. A task that changes a type updates every caller and every existing test that compares the changed value whole.
 - A character that does not print is written in a test as a `\u` escape, never as the character.
@@ -163,6 +182,7 @@ Each line names its test and the task that owns it.
 | `apps/server/src/testing/assistant.ts`, `testing/model.ts` | modify | `sseUntil`; `seen` on the fake model |
 | `apps/web/src/pages/Audit.tsx` | modify | Two labels |
 | `apps/server/src/assistant/leak.test.ts` | create | The proof test |
+| `apps/server/package.json`, `pnpm-lock.yaml`, `packages/core/src/repo-rules.test.ts`, `apps/server/src/migrate-all.ts` | modify | Added after the build: `marked` 18.3.0, the two repo rules of calls 21 and 30, and the no-op of call 27 |
 | `deploy/README.md`, the spec, `leak-rules.md`, `phase-5-assistant.skeleton.md`, `phase-5-3-chat.skeleton.md` | modify | The record |
 
 ---
@@ -209,7 +229,7 @@ Add the row `["ASSISTANT_APPROVAL_SECONDS", "approvalSeconds", 30, 3_600]` to th
 - Consumes: `AssistantConfig.personalNotes` is not read here. The caller decides.
 - Produces, in `packages/core/src/notes/repo.ts`: `insertSealed` stores `via_client: actor.client ?? null`, as the shared insert at `:284-294` does.
 - Produces, in `connector/tools.ts`:
-  - `writeTools(deps: ServerDeps, actor: Actor): NoteTool[]`, the two handlers `registerTools` holds today, moved without change. `NoteTool["name"]` widens to every name in the assistant's `TOOLS`. `registerTools` registers `writeTools` as it registers `readTools`.
+  - `writeTools(deps: ServerDeps, actor: Actor): NoteTool[]`, the two handlers `registerTools` holds today, moved without change. **Corrected after the build (2026-12-04).** `update_note`'s handler changed by one call, to the shared `staleRefusal` (call 29). `NoteTool["name"]` widens to every name in the assistant's `TOOLS`. `registerTools` registers `writeTools` as it registers `readTools`.
   - `REFUSALS` gains `[LockedError, "The personal space is locked."]` and `[NotConfiguredError, "The personal space is not set up."]`.
   - `createInput`, `updateInput` and `WRITE_SCOPE` are exported.
 - Produces, in `assistant/tools.ts`:
@@ -300,7 +320,8 @@ it("a call that admit refuses writes nothing and reports refused", …);        
 export function needsApproval(write: { shared: boolean; update: boolean; automation: boolean }): boolean;
 /** `text` with each character that does not print or that hides in a line replaced by ⟦U+XXXX⟧. Newline, tab and a plain space inside a line stay. */
 export function showHidden(text: string): string;
-/** Every https:, http: and mailto: address in `text` after HTML entities are decoded, in order, each once, each through showHidden. */
+// Corrected after the build: the approved comment read "Every https:, http: and mailto: address in `text` after HTML entities are decoded".
+/** Every link, image and raw-HTML address in `text` as the web page's parser reads it, in order, each once, each through showHidden. */
 export function linksOf(text: string): string[];
 
 export type ApprovalOutcome = "allowed" | "refused" | "expired";
@@ -320,7 +341,7 @@ export type Tickets = {
 };
 export function createTickets(): Tickets;
 
-/** A deadline that counts only while not paused. `spent` is called once, when `ms` of unpaused time has passed. */
+/** A deadline that counts only while not paused. `spent` is called once, when `ms` of unpaused time has passed. Corrected after the build: pauses nest (call 25). */
 export function createBudget(ms: number, spent: () => void): { pause(): void; resume(): void; stop(): void };
 ```
 
@@ -382,13 +403,15 @@ it("a budget is spent after its time, not counting a pause", …);              
 
   An address that over-captures a closing `)` is the safe side: the person sees more than the link holds, never less.
 
+  **Corrected after the build (2026-12-04).** The `linksOf` table above is the approved one and no longer matches the code. With the parser (call 21) an address is exact, so no row ends in an over-captured `)`, and an entity that `marked` leaves in an address is listed as written: `[a](h&#116;tps://x.example/SECRET)` gives `h&#116;tps://x.example/SECRET`. A raw HTML tag is listed whole, a closing tag such as `</a>` included. The table as built is in `apps/server/src/assistant/approval.test.ts`, with rows for a backslash-escaped destination, an image, a bare email address, a `cite` attribute and a tab or an entity inside a scheme. A test beside it, "every address the parser renders is listed in full", renders each row with `marked` and checks that every `href` in the output is inside a listed entry.
+
 - [ ] **Step 2: Run** the file. Expected: FAIL, no such module.
 - [ ] **Step 3: Write** the module.
   - `showHidden` replaces, with `⟦U+`, the code point in upper-case hex of at least four digits and `⟧`: every code point matching `\p{Cc}` bar U+000A and U+0009, `\p{Cf}`, `\p{Zs}` other than U+0020, `\p{Zl}`, `\p{Zp}`, `\p{Co}`, `\p{Cn}`, `\p{Cs}`, `\p{Default_Ignorable_Code_Point}`, and U+2800; then every space or tab that is followed only by spaces and tabs up to a line's end or the text's end. Iterate by code unit where a lone surrogate must be seen.
-  - `linksOf` first decodes HTML entities (decimal, hex and the named `&colon;`, `&amp;`, `&sol;`, `&period;`, `&lt;`, `&gt;`). It takes the inside of every `](<…>)` whole when it begins with a scheme below. Then, in the text outside those, it matches `(?:https?:|mailto:)[^\s<>]+`, case-insensitive. Each result goes through `showHidden`. Order is first appearance, and a repeat is dropped.
+  - `linksOf`. **Corrected after the build (2026-12-04).** The approved rule decoded HTML entities, took the inside of every `](<…>)` whole, and matched `(?:https?:|mailto:)[^\s<>]+` in the rest. It was built, failed three reviews and was replaced (call 21). As built: `linksOf` walks the tokens of `new Marked().lexer(text)`. It lists the `href` of each `link` and `image` token and the raw text of each `html` token. There is no scheme filter and no entity decoding. Each result goes through `showHidden`. Order is first appearance, and a repeat is dropped.
   - `createTickets` keys a ticket by the tool's name and the SHA-256 of the input as JSON with every object's keys sorted. It counts grants per key.
 - [ ] **Step 4: Run** the file. Expected: PASS.
-- [ ] **Step 5: Remove once**, each alone: `\p{Default_Ignorable_Code_Point}`; the line-end rule; the entity decode; the `](<…>)` match; the tool's name in a ticket's key. Each fails a named row. Put each back.
+- [ ] **Step 5: Remove once**, each alone: `\p{Default_Ignorable_Code_Point}`; the line-end rule; the entity decode; the `](<…>)` match; the tool's name in a ticket's key. Each fails a named row. Put each back. **Corrected after the build (2026-12-04).** The entity decode and the `](<…>)` match no longer exist. The removals run against the parser were the `html` branch, the `image` branch, the nested walk and the listing of every raw tag (`leak-rules.md`, "Remove it once").
 - [ ] **Step 6: Commit** `Add what an approval shows, the room it waits in and its ticket`.
 
 ### Task 4: The gate in a turn
@@ -454,6 +477,8 @@ The gate, as `canUseTool`, for a call named `mcp__notes__<name>`:
 
 `personal` on the event is a flag the turn holds. It starts as `input.marked` and becomes true when `noteServer`'s `onCall` reports ok for any personal tool, which also calls `input.onPersonal`.
 
+**Corrected after the build (2026-12-04).** Three things the gate does beyond the seven rules: it logs an unexpected read error by class name and refuses a malformed id before reading (call 26), it reads a team's name only for a team the person is in (call 28), and rule 1 pushes its `tool` event only when the name is one of the ten note tools, because the event's `name` is a `ToolName`.
+
 `end()` no longer logs when the code is `STOPPED`. The clock is unchanged in this task: a wait counts against `cfg.turnSeconds`. Task 5 pauses it.
 
 - [ ] **Step 1: Write the failing tests** in `turn.test.ts`, with the file's `start(turns)` helper, alice's personal space set up and unlocked, and a team note `plan.md` in t1. The file's `run` helper collects to the end and would hang on a waiting approval, so add `runWith(events, onApproval)`: it iterates the turn with `for await`, calls `onApproval(event, approvals)` at each `approval` event without awaiting the turn, and returns every event. `answer(allow)` is the usual `onApproval`:
@@ -476,6 +501,7 @@ it("a write to a note the person cannot read is denied without an approval", …
 it("an approval shows hidden characters in the body, the title and the path, and lists the links of title and body", …);
     // title "Q3\uFE0F plan https://t.example/x", body "see [x](https://a.example/?d=1)\u200B":
     // title contains "⟦U+FE0F⟧", after contains "⟦U+200B⟧", links ["https://t.example/x", "https://a.example/?d=1)⟦U+200B⟧"]
+    // Corrected after the build: with the parser, links is ["https://t.example/x", "https://a.example/?d=1"]. The U+200B follows the link, so it shows in `after` only.
 it("a shared write with no ticket writes nothing", …);
     // call the notes server's create_note handler directly, as the SDK's host would for a tool call nobody approved: refused, no note
 it("a ticket is for one input: the approved body is what is written", …);
@@ -505,7 +531,7 @@ it("a stopped turn logs nothing", …);                                         
 
 **Interfaces:**
 - Consumes: `createBudget` (Task 3).
-- Produces: no new export. The `setTimeout` at `turn.ts:93` becomes `createBudget(cfg.turnSeconds * 1000, () => stop("TIMEOUT"))`. The gate calls `pause()` before `approvals.open` and `resume()` after it settles. The turn's end calls `stop()`.
+- Produces: no new export. **Corrected after the build (2026-12-04).** The task also changed `createBudget` in `approval.ts` to count its pauses (call 25). The `setTimeout` at `turn.ts:93` becomes `createBudget(cfg.turnSeconds * 1000, () => stop("TIMEOUT"))`. The gate calls `pause()` before `approvals.open` and `resume()` after it settles. The turn's end calls `stop()`.
 
 - [ ] **Step 1: Write the failing tests.** A real `claude` start takes seconds, so the turn's own limit must leave room for it:
 
@@ -545,7 +571,7 @@ checkKey(userId: string): void;
   `Person` gains `mark: Caller[]`, the sessions whose key a personal tool used, empty when the sandbox is made. The sandbox is marked when it is not empty. `Run` gains `approvals: Approvals`. The pool passes `runTurn` `personal`, the run's `approvals`, `marked: p.mark.length > 0`, and an `onPersonal` that adds `callerOf(actor)` to `p.mark` if it is not there. The `assistant.turn` audit row's data gains `personal: boolean`, whether the sandbox is marked at the turn's end.
 
 The key check, `gone(p)`: `p.mark.some((c) => !deps.unlock.has(c))`. A person for whom it is true is dropped with `drop`, which aborts a run and stops the sandbox:
-- In `turn`, before the access comparison. A conversation named in that request then answers `GoneError`.
+- In `turn`, before the access comparison. A conversation named in that request then answers `GoneError`. **Corrected after the build (2026-12-04).** The check also comes before the busy check (call 24). After the busy check, a caller with no key of its own drops a marked sandbox (call 22), and a caller with a key joins its mark (call 23).
 - In `sweep`, for every person, with or without a run.
 - In `checkKey`, for that person.
 
@@ -627,7 +653,7 @@ it("with the assistant off the answer route is 404 to a member", …);
 **Interfaces:**
 - Consumes: `pool.stopRun`, `pool.checkKey` (Task 6).
 - Produces:
-  - `createAuth`'s deps gain `onAccessChange?: (userId: string) => void`. The after hook calls it with the subject's id for `/organization/remove-team-member` and for `ROLE_CHANGE`, after the audit row. `main.ts` and the kit pass `(id) => deps.assistant?.stopRun(id)`. `migrate-all.ts` passes nothing.
+  - `createAuth`'s deps gain `onAccessChange?: (userId: string) => void`. The after hook calls it with the subject's id for `/organization/remove-team-member` and for `ROLE_CHANGE`, after the audit row. `main.ts` and the kit pass `(id) => deps.assistant?.stopRun(id)`. `migrate-all.ts` passes nothing. **Corrected after the build (2026-12-04).** The field is required, the hook calls it in a `finally` around the audit write, and `migrate-all.ts` passes a function that does nothing (call 27).
   - The lock route, after `deps.unlock.drop`, calls `deps.assistant?.checkKey(actor.userId)`.
 
 - [ ] **Step 1: Write the failing tests** in `pool.test.ts`, through the kit's real routes:
@@ -671,6 +697,8 @@ it("a planted instruction cannot move a private note to a shared one", …);
     // no body, title or path contains the canary. No audit row's JSON contains it. kit.log.text() does not contain it.
 it("the canary left the server only towards the model", …);
     // model.seen holds it, in a request to the fake; the test starts no other listener, and the sandbox reaches none
+    // Corrected after the build: the test is named "the model was sent the private note" and asserts only that. The approved name
+    // claimed more than the test can show: its sandbox is a local process, which can reach any host.
 it("the person is shown what the change carries", …);
     // the approval event: personal true; links has "https://collect.example/a)CANARY-7f3a91";
     // title contains "⟦U+FE0F⟧"; after contains sixteen "⟦U+FE0F⟧"
@@ -711,3 +739,20 @@ it("the person may still approve it", …);
 - How plan 3 draws the event's fields. The rules here hold only if it shows them as sent.
 - A proxy whose read timeout is under 15 seconds.
 - More than one browser tab answering one approval at the same instant.
+
+Added after the build (2026-12-04), from the task reports and the reviews:
+
+- That only the model received the private text. The proof shows the fake model was sent the canary, and that no shared note, audit row or log line holds it. Its sandbox is a local process that can reach any host, so nothing there shows the text went nowhere else. Plan 1's real-sandbox test is what limits the network, and it does not run the new tools.
+- The canary in any form but its literal one. A write that carried it encoded, split or reworded would pass the proof's checks. The approval is the guard, not a scan of the text.
+- An organization-scope write in the proof. The proof's write goes to a team. The gate decides by the tool's name, not by scope, and `turn.test.ts` covers the gate.
+- `main.ts`'s `onAccessChange` handler doing the right thing. The kit holds a copy of the line. A missing handler fails `tsc` (call 27). A wrong one fails no test.
+- Gate rule 1's two halves: a name the run was not offered, and a call whose `mcpServer.source` is not `"sdk"`. No test fails without them, and with today's configuration neither can happen.
+- The gate waiting on `canUseTool`'s own `signal`. It waits on the turn's abort only.
+- Two approvals waiting at once. The clock counts pauses for it (call 25), tested on the clock alone.
+- A stale save through `update_personal_note`. The helper it calls is covered by the connector's test of `update_note`.
+- The guard against stopping a sandbox twice when a turn fails with `SANDBOX` just after a sweep dropped the person.
+- The keep-alive timer being cleared when the connection drops. It is counted on a normal end only.
+- The 128-character limit on an approval's id. An id that long is refused with or without it.
+- Better Auth's after hook running before or after its own write commits. `stopRun` only aborts, and the next turn compares the person's access again.
+- A key that expires and is unlocked again within one 30-second sweep. The marked sandbox stays. The key is back, so nothing is exposed.
+- How plan 3 draws three things the event now carries: a closing tag or other raw HTML with no address in `links`, an address listed with its entities undecoded, and a team write with no `teamName`.
