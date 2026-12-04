@@ -46,6 +46,17 @@ export function count(n: number, capital = false): string {
   return capital ? w.charAt(0).toUpperCase() + w.slice(1) : w;
 }
 
+/** Under the personal list: how many vault notes exist and where they open. */
+export function vaultLine(notes: number, enabled: boolean, desktop: boolean) {
+  const one = notes === 1;
+  const has = `You have ${count(notes)} vault ${one ? "note" : "notes"}.`;
+  const where = desktop
+    ? `Open ${one ? "it" : "them"} from the menu: Vault.`
+    : `${one ? "It opens" : "They open"} only in the desktop app.`;
+  const off = enabled ? "" : " The vault is turned off on this server.";
+  return `${has} ${where}${off}`;
+}
+
 /** How many custodians it takes: the threshold the person's shares were made with, or the organization's. */
 export const custodiansNeeded = (view: EscrowView) =>
   (holdsShares(view) ? view.me.threshold : null) ?? view.threshold;

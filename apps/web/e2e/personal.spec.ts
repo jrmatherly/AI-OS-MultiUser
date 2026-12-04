@@ -1082,6 +1082,79 @@ test("over plain HTTP on a non-local address the page explains that a secure con
   await expect(page.getByRole("alert")).toContainText("secure connection");
 });
 
+const random = (n: number) =>
+  Buffer.from(crypto.getRandomValues(new Uint8Array(n))).toString("base64");
+
+/** A vault with `notes` notes of random bytes, posted as a device would: the server cannot tell them from real ones. */
+async function seedVault(page: Page, notes: number, origin: string) {
+  const headers = { origin };
+  const made = await page.request.post("/api/vault", {
+    data: { checkValue: random(32) },
+    headers,
+  });
+  expect(made.status(), "vault").toBe(201);
+  for (let i = 0; i < notes; i++) {
+    const saved = await page.request.post("/api/vault/notes", {
+      data: {
+        id: crypto.randomUUID(),
+        nonce: random(12),
+        ciphertext: random(64),
+      },
+      headers,
+    });
+    expect(saved.status(), "vault note").toBe(201);
+  }
+}
+
+const VAULT_LINE =
+  "You have two vault notes. They open only in the desktop app.";
+
+test("a person with two vault notes is told so under their personal list, and neither is listed", async ({
+  page,
+  personalUser: _,
+  baseURL,
+}) => {
+  await setUp(page);
+  await seedVault(page, 2, baseURL ?? "");
+  await page.reload();
+  await expect(page.getByText(VAULT_LINE, { exact: true })).toBeVisible();
+  await expect(page.getByText("No notes yet.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Notes" })).toHaveCount(0);
+});
+
+test("a person with none sees no such line", async ({
+  page,
+  personalUser: _,
+  baseURL,
+  requests,
+}) => {
+  await setUp(page);
+  await seedVault(page, 0, baseURL ?? "");
+  const from = requests.length;
+  await page.reload();
+  await expect(page.getByText("No notes yet.")).toBeVisible();
+  await expect
+    .poll(() => requests.slice(from).some(to("/api/vault")))
+    .toBe(true);
+  await expect(page.getByText("vault", { exact: false })).toHaveCount(0);
+});
+
+test("no request the page makes names /api/vault/notes", async ({
+  page,
+  personalUser: _,
+  baseURL,
+  requests,
+}) => {
+  await setUp(page);
+  await seedVault(page, 2, baseURL ?? "");
+  const from = requests.length;
+  await page.reload();
+  await expect(page.getByText(VAULT_LINE, { exact: true })).toBeVisible();
+  const made = requests.slice(from);
+  expect(made.some(to("/api/vault"))).toBe(true);
+  expect(made.filter((r) => r.url.includes("/api/vault/notes"))).toEqual([]);
+});
+
 test("the personal pages have no accessibility violations", async ({
   page,
   personalUser: _,
