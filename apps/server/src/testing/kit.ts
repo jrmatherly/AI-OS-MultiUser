@@ -22,6 +22,8 @@ import {
 import type { User } from "better-auth";
 import type { Hono } from "hono";
 import { beforeAll } from "vitest";
+import { createPool, withAssistant } from "../assistant/pool.js";
+import type { SandboxRuntime } from "../assistant/sandbox.js";
 import { type Auth, createAuth } from "../auth/auth.js";
 import type { Mailer } from "../auth/mail.js";
 import type { ServerDeps } from "../deps.js";
@@ -85,7 +87,12 @@ export type Kit = {
   };
 };
 
-type Overrides = { config?: Partial<Config>; withMail?: boolean };
+type Overrides = {
+  config?: Partial<Config>;
+  withMail?: boolean;
+  /** With `config.assistant`, the kit builds `deps.assistant` on it. */
+  assistantRuntime?: SandboxRuntime;
+};
 
 // The schema Better Auth migrates depends on these fields, not on the engine.
 export const schemaConfig: Config = {
@@ -230,10 +237,11 @@ export function makeBareDeps(
 
   const audit = createAuditSink(ctx.db, log);
   const withMail = overrides.withMail === true ? { mail } : {};
+  const bus = withAssistant(keyBus, () => deps.assistant);
   const auth = createAuth({
     config,
     db: ctx.db,
-    keyBus,
+    keyBus: bus,
     audit,
     log,
     now: clock.now,
@@ -244,13 +252,20 @@ export function makeBareDeps(
     config,
     db: ctx.db,
     auth,
-    keyBus,
+    keyBus: bus,
     unlock,
     audit,
     ...withMail,
     now: clock.now,
     log,
   };
+  if (config.assistant !== undefined && overrides.assistantRuntime) {
+    deps.assistant = createPool(
+      deps,
+      config.assistant,
+      overrides.assistantRuntime,
+    );
+  }
   return {
     deps,
     auth,

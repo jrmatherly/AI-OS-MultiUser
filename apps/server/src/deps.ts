@@ -1,4 +1,5 @@
 import type { AuditSink, Config, Db, KeyBus, UnlockStore } from "@aios/core";
+import type { AssistantPool } from "./assistant/pool.js";
 import type { Auth } from "./auth/auth.js";
 import type { Mailer } from "./auth/mail.js";
 
@@ -12,6 +13,8 @@ export type ServerDeps = {
   unlock: UnlockStore;
   audit: AuditSink;
   mail?: Mailer;
+  /** Set when the assistant is configured. */
+  assistant?: AssistantPool;
   now: () => number;
   log: (line: string) => void;
 };
