@@ -95,6 +95,7 @@ const NOTE_COLUMNS = [
   "scope",
   "team_id",
   "owner_id",
+  "tier",
   "path",
   "title",
   "head_revision",
@@ -114,6 +115,7 @@ type NoteRow = {
   scope: NoteView["scope"];
   team_id: string | null;
   owner_id: string | null;
+  tier: "standard" | "automation" | "vault" | null;
   path: string | null;
   title: string | null;
   head_revision: number;
@@ -160,6 +162,7 @@ function requireKey(
   dek: DekSource | undefined,
 ): Buffer | undefined {
   if (row.scope !== "personal") return undefined;
+  if (row.tier !== "standard") throw new NotFoundError();
   const key = keyOf(dek);
   if (key === undefined) throw new NotFoundError();
   return key;
@@ -361,6 +364,7 @@ export async function* personalHeads(
     .select("id")
     .where("scope", "=", "personal")
     .where("owner_id", "=", ownerId)
+    .where("tier", "=", "standard")
     .where("deleted_at", "is", null)
     .orderBy("updated_at", "desc")
     .orderBy("id");
@@ -389,6 +393,7 @@ async function* openHeads(
       )
       .select([...NOTE_COLUMNS, "body", "ciphertext", "nonce"])
       .where("id", "in", page)
+      .where("tier", "=", "standard")
       .where("deleted_at", "is", null)
       .execute();
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -643,6 +648,7 @@ const headNonces = (trx: Tx) =>
         .onRef("app.note_revisions.revision", "=", "app.notes.head_revision"),
     )
     .select(["id", "head_revision", "nonce"])
+    .where("tier", "=", "standard")
     .where("deleted_at", "is", null);
 
 const sameNonce = (a: Uint8Array | null, b: Uint8Array | null | undefined) =>

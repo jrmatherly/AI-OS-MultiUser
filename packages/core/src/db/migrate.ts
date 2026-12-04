@@ -11,6 +11,7 @@ import * as purgePersonal from "./migrations/0006_purge_personal.js";
 import * as attemptCounts from "./migrations/0007_attempt_counts.js";
 import * as revisionClient from "./migrations/0008_revision_client.js";
 import * as escrow from "./migrations/0009_escrow.js";
+import * as vault from "./migrations/0010_vault.js";
 
 type Migration = [
   name: string,
@@ -28,6 +29,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0007_attempt_counts", attemptCounts.up],
   ["0008_revision_client", revisionClient.up],
   ["0009_escrow", escrow.up],
+  ["0010_vault", vault.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

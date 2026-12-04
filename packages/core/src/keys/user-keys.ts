@@ -267,7 +267,7 @@ export async function rotateUserKey(
       }>`
         select r.note_id, r.revision, r.ciphertext, r.nonce
         from app.note_revisions r join app.notes n on n.id = r.note_id
-        where n.scope = 'personal' and n.owner_id = ${userId}
+        where n.scope = 'personal' and n.owner_id = ${userId} and n.tier = 'standard'
           and (r.note_id, r.revision) > (${noteId}::uuid, ${revision}::int)
         order by r.note_id, r.revision limit ${REVISION_PAGE}`.execute(trx)
     ).rows;
