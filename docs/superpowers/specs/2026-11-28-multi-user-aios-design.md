@@ -109,6 +109,8 @@ Each is verified at the source named, unless marked.
 | Returning after a directory deactivation (phase 4, 2026-12-02) | Any directory deactivation or delete removes the person's password, passkeys and provider accounts. A push with a different directory id for a deactivated account's address is refused until an administrator purges or releases the old account |
 | SCIM and the paired provider (phase 4, 2026-12-02) | With SCIM on, a sign-in through the paired provider needs a directory record. Others see a page saying the directory has not sent them yet. People who sign in another way are labelled as not managed |
 | Removing another person's passkeys (phase 4, 2026-12-02) | An administrator may remove a member's or an editor's, and only an owner an owner's or an administrator's. Each removal is in the audit log, and the person is told in the app and by mail where mail is set up |
+| Phase 5 as six plans (2026-12-04) | Session core, leak-prevention rules, chat, skills, budgets, deployment, in that order. One pull request each. Each later plan is written when its turn comes |
+| The assistant's model source (phase 5, 2026-12-04) | The organization's credential is held by the sandbox's key proxy, with an optional base URL for an organization's own Anthropic-compatible gateway. The credential must be a Console API key or a cloud provider's. A proxy backed by subscription-plan logins may not serve a deployment's users, by Anthropic's terms |
 
 ## Calls made in this design
 

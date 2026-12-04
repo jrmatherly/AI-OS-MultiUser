@@ -1,0 +1,50 @@
+# Phase 5, plan 4: Skills (skeleton)
+
+**Status:** Skeleton. It records what this plan builds, what is decided and what still needs research. It is not an implementation plan. The plan is written when its turn comes.
+
+**Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant" (the last rule), and the owner decision "Skills through the connector (2026-11-30)".
+**Umbrella:** `phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`.
+**Depends on:** plan 1. Plan 2 for the no-network rule on skills that run shell commands. Phase 2 already serves skills to a person's own AI client (`apps/server/src/connector/skills.ts`).
+
+## Goal
+
+The built-in assistant runs the kit's skills, and a skill in a shared scope cannot be changed by one member to run code in every other member's assistant.
+
+## What will be built
+
+- Skills delivered into a run's sandbox from the server's store, at a pinned version.
+- Skill approval: publishing or changing a skill in a shared scope needs an approver permission. A change is a new version, and a run uses the approved one.
+- Skills that run shell commands get no network by default.
+- The kit's skills, adapted where a skill assumes one person and a folder of files: onboard, audit, grill-me, link, level-up and 3d-brain.
+- Audit events for publishing, approving and running a skill.
+
+## Already decided
+
+- Skills in a shared scope are code that every member's assistant will run. Publishing or changing one needs an approver permission, versions are pinned, and skills that run shell commands get no network by default (spec).
+- The 3D brain stays a kit skill. It is not rebuilt as a product view (spec, non-goals).
+
+## Known from the prototypes
+
+- The Agent SDK loads skills from the file system. In the sandbox `HOME` and the working folder are both `/sandbox`, and a skill under `/sandbox/.claude/skills` loaded only with `settingSources` including `"user"`.
+- A skill's shell command ran inside the sandbox, and the permission callback for it fired on the host.
+- The sandbox image carries Claude Code's own built-in skills. The session listed about twenty of them.
+
+## To research before planning
+
+- How a skill's files reach the sandbox. OpenShell's TypeScript SDK had no file-transfer call when the research was written, and the command-line tool has `sandbox upload`. Check the SDK at the pinned release. Writing the files through an exec's standard input worked in the prototype.
+- Which of Claude Code's built-in skills and tools should be off for staff.
+- How each kit skill changes for many people. Who may run onboarding for the organization. What an audit measures when the knowledge is rows in a database and not files. Where grill-me saves its answers.
+- Who the approver is: a role, a permission an owner grants, or the owner alone.
+- How phase 2's skill store and the Claude Code plugin relate to this one, so there is one store of skills and not two.
+- Whether a person may have personal skills, and whether those need approval.
+
+## Decisions the owner still has to make
+
+- Who may approve a shared skill.
+- Which kit skills ship in the first release.
+
+## Done when
+
+- A member without the approver permission changes a shared skill, and every other member's next run still uses the approved version.
+- A shell-running skill's request to any host is refused, shown in the sandbox's own log.
+- Each shipped kit skill completes once in a browser test with the fake model.

@@ -1,0 +1,52 @@
+# Phase 5, plan 3: Chat (skeleton)
+
+**Status:** Skeleton. It records what this plan builds, what is decided and what still needs research. It is not an implementation plan. The plan is written when its turn comes.
+
+**Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant", "Web UI", "Desktop app".
+**Umbrella:** `phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`.
+**Depends on:** plan 1 for the session API and its stream. Plan 2 for the approval protocol the screens show.
+
+## Goal
+
+A person opens the web UI or the desktop app and talks to the assistant, with nothing to set up. A help desk user gets a useful answer on first use.
+
+## What will be built
+
+- A chat page in the web UI: a message box, the assistant's answer as it streams, and the tool calls a run makes, shown plainly.
+- The same page in the desktop app, in connect mode and in standalone mode.
+- Approval screens for plan 2's rules: a diff for a write to a shared scope, and a confirmation for an action after personal content was read.
+- A list of the person's past conversations, and opening one again.
+- What a person sees when the assistant cannot run: no model key set, the sandbox not ready, the personal space locked, the spending limit reached (plan 5).
+- Stopping a run.
+- Accessibility to the standard the rest of the web UI holds, checked in a browser.
+
+## Already decided
+
+- Staff configure nothing. The organization's key is set once by an administrator (spec).
+- Copy is the owner's. New sentences go through `/jstack:unslop` and are shown to him before they are built. Copy follows AGENTS.md "Voice" and `apps/web/src/copy.ts`.
+- The vault window's code reaches no network (`.claude/rules/server.md`). The chat is not part of that window and never shows vault notes.
+
+## Known from the prototypes
+
+- A session answered in about 3.7 seconds over four turns on a warm sandbox. A sandbox took 1.3 seconds to start warm and 12 to 24 seconds cold.
+- The Agent SDK emits the session as a stream of typed messages: an init message, assistant text and tool calls, tool results, and a final result with turn count and cost.
+
+## To research before planning
+
+- Streaming to the browser: server-sent events or a WebSocket, through the desktop app's custom scheme handler, which forwards to a socket and keeps cookies in the main process.
+- Resuming after a reload or a dropped connection: where the conversation is stored, and whether the Agent SDK's own session files in the sandbox are the record or a copy on the server is.
+- Whether conversations are personal content. If they are, they are encrypted like personal notes and readable only while unlocked, and a locked space cannot show history.
+- Idle sandboxes: when one is stopped, and what the person sees on return. Each holds about 2 GiB.
+- What a first-time person sees while a cold sandbox starts.
+- How much of a tool call to show a non-technical person.
+
+## Decisions the owner still has to make
+
+- Every sentence on these screens.
+- Whether conversation history is kept at all in the first release, and for how long.
+
+## Done when
+
+- A person with no setup signs in, asks a question about an organization note and gets an answer that cites it, in a browser test on both engines.
+- A reload in the middle of an answer shows the answer, complete or still arriving.
+- The approval screens pass plan 2's proof test when driven from the browser.

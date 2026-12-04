@@ -1,6 +1,19 @@
 # Phase 5: Assistant (skeleton)
 
-**Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research, four prototypes and a full plan come in a later session, before any of this is built.
+**Status:** Skeleton, kept as the umbrella for phase 5. It records what the phase builds and what is already decided. It is not an implementation plan.
+
+**The four prototypes ran on 2026-12-04 and passed.** Their results and limits are in `docs/superpowers/research/phase-5/prototypes.md`. Where a line below says a finding is "reported" or that nothing was run, that file is the newer record.
+
+**Phase 5 is six plans, built in this order** (the owner's choice, 2026-12-04). One pull request per plan. Each later plan is written when its turn comes.
+
+| # | Plan | Where |
+|---|---|---|
+| 1 | Session core: the sandbox interface, OpenShell, the key proxy, the Agent SDK per person, note tools, audit, a streaming API | its own plan file, dated |
+| 2 | Leak-prevention rules, and the phase's "planted instruction" proof | `phase-5-2-leak-rules.skeleton.md` |
+| 3 | Chat in the web UI and the desktop app | `phase-5-3-chat.skeleton.md` |
+| 4 | Skills: the kit's skills, approval, pinned versions | `phase-5-4-skills.skeleton.md` |
+| 5 | Budgets and usage | `phase-5-5-budgets.skeleton.md` |
+| 6 | Deployment: OpenShell on Kubernetes, the Mac standalone install, other model sources | `phase-5-6-deployment.skeleton.md` |
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Assistant" and "Prototypes required before phase 5 is planned".
 **Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Who runs the assistant", "Sandboxing the assistant" and "Threat model".

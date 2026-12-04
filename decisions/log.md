@@ -127,3 +127,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** A side-by-side layout for the stale alert. He kept the layout and changed the sentence.
 
 **Consequence:** Built on branch `vault-wording`. The answers, one line each, are in `docs/superpowers/plans/2026-12-03-phase-4-vault.md`, "Answered on 2026-12-04". The desktop end-to-end suite, vault tests included, passed on `windows-latest` in CI run 47266938680. A person at a Windows computer has still not run it.
+
+## 2026-12-04 - Phase 5 is six plans, and where the assistant's model comes from
+
+**Decision:** Phase 5 is built as six plans in this order: session core, leak-prevention rules, chat, skills, budgets, deployment. The organization's model credential is held by the sandbox's key proxy, never by the server, with an optional base URL for an organization's own Anthropic-compatible gateway. Tests fake the model with a small server in the repo's own test folder.
+
+**Why:** The four prototypes passed on 2026-12-04, so the phase could be planned. One plan for all of it could not be reviewed, and its later parts would be planned before their research. On the model, the owner deferred to the research: a gateway behind a base URL is Anthropic's documented route, and its terms bar routing a product's requests through subscription-plan credentials. On the fake, Anthropic publishes none, four were run, and Claude Code needs one endpoint.
+
+**Alternatives considered:** The chat before the leak rules. Anthropic's API only, with no base URL. A real model in CI. The package `@copilotkit/aimock`, the only maintained fake found.
+
+**Consequence:** A real deployment needs a Console key or a cloud provider's credential, and the owner has neither yet. No test calls a real model. The plan is `docs/superpowers/plans/2026-12-04-phase-5-session-core.md`, the skeletons of plans 2 to 6 are beside it, and the research is `docs/superpowers/research/phase-5/`.
