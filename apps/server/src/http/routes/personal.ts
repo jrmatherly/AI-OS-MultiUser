@@ -419,7 +419,7 @@ export function personalRoutes(deps: ServerDeps) {
       });
       if (closed !== undefined) deps.log(closed);
       // After the commit: every session holds the old key, which now opens nothing.
-      deps.unlock.dropUser(actor.userId);
+      deps.keyBus.dropUser(actor.userId);
       return c.body(null, 204);
     })
     .post("/api/personal/recovery", async (c) => {
@@ -523,7 +523,9 @@ export function personalRoutes(deps: ServerDeps) {
       return c.body(null, 204);
     })
     .post("/api/personal/lock", (c) => {
-      deps.unlock.drop(callerOf(c.get("actor")));
+      const actor = c.get("actor");
+      deps.unlock.drop(callerOf(actor));
+      deps.assistant?.checkKey(actor.userId);
       return c.body(null, 204);
     });
 }

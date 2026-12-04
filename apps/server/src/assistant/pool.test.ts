@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { PassThrough, Readable } from "node:stream";
 import {
   type AssistantConfig,
@@ -13,6 +13,7 @@ import {
   callerOf,
   forEachServerEngine,
   newMember,
+  personalSetupBody,
   setupPersonal,
   signIn,
   storedAuditRows,
@@ -1069,6 +1070,209 @@ forEachServerEngine(
       );
       get().deps.keyBus.dropUser(m.id);
       await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]));
+    });
+
+    it("a second session that continues a marked sandbox is stopped when its own key goes", async () => {
+      const { m, dek, note } = await unlocked();
+      const other = await secondSession(m, dek);
+      const { pool, runtime } = await setup(
+        [
+          readPersonal(note),
+          { text: "read" },
+          createT1("second-key.md"),
+          { text: "never" },
+        ],
+        personalCfg,
+      );
+      await collect(
+        await pool.turn(m.actor, { prompt: "a", signal, personal: true }),
+      );
+      let answered: boolean | undefined;
+      const events = await drive(
+        await pool.turn(other.actor, { prompt: "b", signal, personal: true }),
+        (e) => {
+          get().unlock.drop(callerOf(other));
+          pool.checkKey(m.id);
+          answered = pool.answer(m.id, e.id, true);
+        },
+      );
+      expect(answered).toBe(false);
+      expect(events.at(-1)).toEqual(stopped);
+      await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]));
+      expect(await t1Paths(m)).not.toContain("second-key.md");
+    });
+
+    /**
+     * Drives a turn of `m` that waits on an approval, runs `change` while it
+     * waits, then allows it. Returns whether the allow found the approval.
+     */
+    const changeWhileWaiting = async (
+      pool: AssistantPool,
+      m: TestUser,
+      change: () => Promise<unknown>,
+      personal = false,
+    ) => {
+      let answered: boolean | undefined;
+      const events = await drive(
+        await pool.turn(m.actor, { prompt: "a", signal, personal }),
+        async (e) => {
+          await change();
+          answered = pool.answer(m.id, e.id, true);
+        },
+      );
+      return { answered, events };
+    };
+
+    it("removing a person from a team ends their run at once", async () => {
+      const kit = get();
+      const m = await person(kit.teams.t1);
+      const { pool, runtime } = await setup([
+        createT1("team-removed.md"),
+        { text: "never" },
+        { text: "fresh" },
+      ]);
+      const { answered, events } = await changeWhileWaiting(
+        pool,
+        m,
+        async () => {
+          const r = await kit.request(
+            kit.users.admin,
+            "POST",
+            "/api/auth/organization/remove-team-member",
+            { teamId: kit.teams.t1, userId: m.id },
+          );
+          expect(r.status).toBe(200);
+        },
+      );
+      expect(answered).toBe(false);
+      expect(events.at(-1)).toEqual(stopped);
+      expect(await t1Paths(m)).not.toContain("team-removed.md");
+      const now = { ...m.actor, teamIds: [] };
+      expect(
+        await lastOf(await pool.turn(now, { prompt: "b", signal })),
+      ).toMatchObject({ type: "done" });
+      expect(runtime.started).toEqual([m.id, m.id]);
+    });
+
+    it("changing a person's role ends their run at once", async () => {
+      const kit = get();
+      const m = await person(kit.teams.t1);
+      const { pool } = await setup([
+        createT1("role-changed.md"),
+        { text: "never" },
+      ]);
+      const { answered, events } = await changeWhileWaiting(
+        pool,
+        m,
+        async () => {
+          const r = await kit.request(
+            kit.users.admin,
+            "POST",
+            "/api/auth/organization/update-member-role",
+            { memberId: m.memberId, role: "member" },
+          );
+          expect(r.status).toBe(200);
+        },
+      );
+      expect(answered).toBe(false);
+      expect(events.at(-1)).toEqual(stopped);
+      expect(await t1Paths(m)).not.toContain("role-changed.md");
+    });
+
+    it("adding a person to a team does not end their run", async () => {
+      const kit = get();
+      const m = await person(kit.teams.t1);
+      const { pool } = await setup([createT1("team-added.md"), { text: "ok" }]);
+      const { answered, events } = await changeWhileWaiting(
+        pool,
+        m,
+        async () => {
+          const r = await kit.request(
+            kit.users.admin,
+            "POST",
+            "/api/auth/organization/add-team-member",
+            { teamId: kit.teams.t2, userId: m.id },
+          );
+          expect(r.status).toBe(200);
+        },
+      );
+      expect(answered).toBe(true);
+      expect(events.at(-1)).toMatchObject({ type: "done" });
+      expect(await t1Paths(m)).toContain("team-added.md");
+    });
+
+    it("a purge stops the person's sandbox", async () => {
+      const kit = get();
+      const m = await person();
+      const { pool, runtime } = await setup([{ text: "hi" }]);
+      await removeMember(kit.deps, kit.users.admin, m.id);
+      // The removal stopped no sandbox: the turn starts one after it.
+      await collect(await pool.turn(m.actor, { prompt: "a", signal }));
+      expect(runtime.stopped).toEqual([]);
+      const r = await kit.request(
+        kit.users.admin,
+        "DELETE",
+        `/api/admin/users/${m.id}/personal`,
+      );
+      expect(r.status).toBe(204);
+      await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]));
+    });
+
+    it("a key rotation stops the person's sandbox", async () => {
+      const kit = get();
+      const { m, dek } = await unlocked();
+      const { pool, runtime } = await setup([{ text: "hi" }]);
+      await collect(await pool.turn(m.actor, { prompt: "a", signal }));
+      const newDek = randomBytes(32);
+      const r = await kit.request(m, "POST", "/api/personal/rotate", {
+        ...(await personalSetupBody(newDek)),
+        dek: dek.toString("base64"),
+        newDek: newDek.toString("base64"),
+      });
+      expect(r.status).toBe(204);
+      await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]));
+    });
+
+    it("locking the personal space ends a marked run at once", async () => {
+      const kit = get();
+      const { m, note } = await unlocked();
+      const { pool } = await setup(
+        [readPersonal(note), createT1("locked-run.md"), { text: "never" }],
+        personalCfg,
+      );
+      const { answered, events } = await changeWhileWaiting(
+        pool,
+        m,
+        async () => {
+          const r = await kit.request(m, "POST", "/api/personal/lock");
+          expect(r.status).toBe(204);
+        },
+        true,
+      );
+      expect(answered).toBe(false);
+      expect(events.at(-1)).toEqual(stopped);
+      expect(await t1Paths(m)).not.toContain("locked-run.md");
+    });
+
+    it("locking the personal space leaves an unmarked run", async () => {
+      const kit = get();
+      const { m } = await unlocked();
+      const { pool } = await setup(
+        [createT1("unmarked-lock.md"), { text: "ok" }],
+        personalCfg,
+      );
+      const { answered, events } = await changeWhileWaiting(
+        pool,
+        m,
+        async () => {
+          const r = await kit.request(m, "POST", "/api/personal/lock");
+          expect(r.status).toBe(204);
+        },
+        true,
+      );
+      expect(answered).toBe(true);
+      expect(events.at(-1)).toMatchObject({ type: "done" });
+      expect(await t1Paths(m)).toContain("unmarked-lock.md");
     });
 
     it("the turn's audit row says whether the sandbox was marked", async () => {

@@ -212,6 +212,10 @@ export function createPool(
       ) {
         throw new GoneError();
       }
+      // The caller holds a key here: a marked sandbox drops when any key in it goes.
+      const c = callerOf(actor);
+      if (p?.mark.length && !p.mark.some((m) => m.sessionId === c.sessionId))
+        p.mark.push(c);
       // From here to people.set nothing awaits, so a concurrent turn sees this one's slot.
       if (p === undefined) {
         let room: Promise<void> | undefined;
