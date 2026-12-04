@@ -9,7 +9,10 @@ export type SandboxProcess = {
 };
 
 export type Sandbox = {
-  /** Starts a command inside the sandbox. `env` is everything the process gets beyond the sandbox's own. Returns at once. */
+  /**
+   * Starts a command inside the sandbox. `env` is everything the process gets beyond the sandbox's own. Returns at once.
+   * `signal` and `kill` end the process with no grace: claude given a grace calls the model once more.
+   */
   spawn(
     command: string[],
     opts: { env: Record<string, string>; signal?: AbortSignal },

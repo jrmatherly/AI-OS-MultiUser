@@ -157,8 +157,12 @@ export async function* runTurn(
   };
 
   const abort = new AbortController();
+  // The SDK's abort only closes stdin and waits about 2 s, and in that time
+  // claude goes on and calls the model. A run that stops ends its process now.
+  const kill = new AbortController();
   const stop = (code: "STOPPED" | "TIMEOUT") => {
     end({ type: "error", code });
+    kill.abort();
     abort.abort();
   };
   const budget = createBudget(cfg.turnSeconds * 1000, () => stop("TIMEOUT"));
@@ -333,7 +337,7 @@ export async function* runTurn(
             new SandboxedClaude(
               sandbox.spawn(["claude", ...options.args], {
                 env,
-                signal: options.signal,
+                signal: AbortSignal.any([options.signal, kill.signal]),
               }),
             ),
           env: {},
@@ -402,6 +406,8 @@ export async function* runTurn(
   } finally {
     budget.stop();
     input.signal.removeEventListener("abort", onAbort);
+    // The caller left before the end: nobody reads what the process does next.
+    if (!ended) kill.abort();
     abort.abort();
   }
 }

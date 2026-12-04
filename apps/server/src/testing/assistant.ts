@@ -61,6 +61,8 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
             },
             signal: opts.signal,
+            // claude's SIGTERM handler lets its loop call the model once more.
+            killSignal: "SIGKILL",
           });
           children.add(child);
           child.on("error", () => {}); // a spawn failure or an abort; "close" still follows
@@ -76,7 +78,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
             stdin: child.stdin as NonNullable<typeof child.stdin>,
             stdout: child.stdout as NonNullable<typeof child.stdout>,
             exit,
-            kill: () => child.kill(),
+            kill: () => child.kill("SIGKILL"),
           };
         },
         stop() {
