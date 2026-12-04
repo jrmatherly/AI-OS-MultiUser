@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
@@ -114,4 +114,34 @@ it("stop kills a child that is still waiting on the model, and is safe twice", a
   expect([runtime.started, runtime.stopped]).toEqual([["u1"], ["u1"]]);
   expect(runtime.spawns[0]?.command).toEqual(["claude", "-p", "hi"]);
   await model.close();
+});
+
+it("spawns in one sandbox share HOME and working folder, and stop removes them", async () => {
+  const where = { tool: "Bash", input: { command: 'echo "$HOME|$(pwd)"' } };
+  const model = await startFakeModel([
+    where,
+    { text: "1" },
+    where,
+    { text: "2" },
+  ]);
+  const sandbox = await localSandbox(model).start("u1");
+  for (const _ of [1, 2]) {
+    const p = sandbox.spawn(
+      ["claude", "-p", "where", "--allowedTools", "Bash"],
+      { env: {} },
+    );
+    p.stdin.end();
+    expect(await p.exit).toBe(0);
+  }
+  await model.close();
+  // The tool result is the last entry of the call after each tool turn.
+  const [first, second] = [1, 3].map((i) => {
+    const m = JSON.stringify(model.requests[i]?.body.messages.at(-1));
+    return /"content":"([^"|]+)\|([^"]+)"/.exec(m)?.slice(1);
+  });
+  expect(first).toHaveLength(2);
+  expect(second).toEqual(first);
+  expect(first?.map((path) => existsSync(path))).toEqual([true, true]);
+  await sandbox.stop();
+  expect(first?.map((path) => existsSync(path))).toEqual([false, false]);
 });
