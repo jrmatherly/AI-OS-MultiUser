@@ -17,6 +17,8 @@ export type FakeModel = {
     body: { model: string; messages: unknown[]; tools: { name: string }[] };
     headers: Record<string, string>;
   }[];
+  /** The raw body of every request received, side calls and refused ones included, oldest first. */
+  seen: string[];
   close(): Promise<void>;
 };
 
@@ -99,9 +101,11 @@ const fail = (res: ServerResponse, status: number) =>
  */
 export async function startFakeModel(turns: FakeTurn[]): Promise<FakeModel> {
   const requests: FakeModel["requests"] = [];
+  const seen: string[] = [];
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
+    seen.push(raw);
     const path = new URL(req.url ?? "/", "http://fake").pathname;
     if (req.method !== "POST" || path !== "/v1/messages") {
       res.writeHead(404).end();
@@ -129,6 +133,7 @@ export async function startFakeModel(turns: FakeTurn[]): Promise<FakeModel> {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
+    seen,
     close: () =>
       new Promise((resolve) => {
         // A hung answer holds its connection open, and close() waits for it.
