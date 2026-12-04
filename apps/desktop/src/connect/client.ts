@@ -7,7 +7,7 @@ import {
 } from "@aios/core/desktop";
 import type { App } from "electron";
 import type { ShellState } from "../ipc.js";
-import type { Vault } from "../secrets.js";
+import type { Keychain } from "../secrets.js";
 import type { Upstream } from "../transport/forward.js";
 import type { SendHttps } from "../transport/handler.js";
 import { CookieJar } from "../transport/jar.js";
@@ -59,20 +59,20 @@ export function createFileStorage(path: string): Storage {
   };
 }
 
-/** Each value sealed by the vault, base64 in the file, as the package's client stores it. */
-export function sealed(storage: Storage, vault: Vault): Storage {
+/** Each value sealed by the keychain, base64 in the file, as the package's client stores it. */
+export function sealed(storage: Storage, keychain: Keychain): Storage {
   return {
     getItem: (key) => {
       const v = storage.getItem(key);
       if (v === null) return null;
       try {
-        return vault.open(Buffer.from(v, "base64"));
+        return keychain.open(Buffer.from(v, "base64"));
       } catch {
         return null;
       }
     },
     setItem: (key, value) =>
-      storage.setItem(key, vault.seal(value).toString("base64")),
+      storage.setItem(key, keychain.seal(value).toString("base64")),
     removeItem: (key) => storage.removeItem(key),
   };
 }

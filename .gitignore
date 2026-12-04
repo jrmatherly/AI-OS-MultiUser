@@ -12,6 +12,7 @@ private/
 .codegraph/
 
 dist/
+dist-vault/
 .turbo/
 *.tsbuildinfo
 .pglite/

@@ -68,6 +68,13 @@ export type RecoveryCodesTable = {
   used_at: ColumnType<Date | null, Date | string | null, Date | string | null>;
 };
 
+/** `check_value` is one-way from the vault key, which the server never holds. */
+export type VaultKeysTable = {
+  user_id: string;
+  check_value: Uint8Array;
+  created_at: CreatedAt;
+};
+
 /** `key` is `<kind>:<id>`, where the id is a keyed hash of an email or a device cookie's id. */
 export type AttemptCountsTable = {
   key: string;
@@ -82,4 +89,5 @@ export type AppSchema = {
   "app.note_revisions": NoteRevisionsTable;
   "app.user_keys": UserKeysTable;
   "app.recovery_codes": RecoveryCodesTable;
+  "app.vault_keys": VaultKeysTable;
 };

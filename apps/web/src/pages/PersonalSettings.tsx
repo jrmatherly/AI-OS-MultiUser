@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
-import { post } from "../api/client";
+import { ApiError, post } from "../api/client";
 import { CHOICE_SEEN, escrowParagraph, TOO_FEW } from "../copy";
 import {
   covered,
@@ -15,6 +15,7 @@ import {
   openWithPassphrase,
   replaceCodes,
   rotate,
+  Said,
 } from "../personal";
 import { Alerts } from "./Members";
 import { RecoveryCodes } from "./PersonalSetup";
@@ -85,15 +86,34 @@ const STATES: Record<EscrowView["requests"][number]["status"], string> = {
 
 const when = (iso: string) => new Date(iso).toLocaleString();
 
+/** A rotation's refusals that leave the key as it was, in this page's words. */
+const NOT_REPLACED: Record<string, string> = {
+  ESCROW_LIST_CHANGED:
+    "The custodians changed, so your key was not replaced. Read who they are above, then try again.",
+  ESCROW_REQUIRED:
+    "This page did not have the current custodians, so your key was not replaced. Reload this page, then try again.",
+  ESCROW_NOT_JOINED:
+    "This page is out of date, so your key was not replaced. Reload it, then try again.",
+  ESCROW_NOT_ACTIVE:
+    "Recovery through custodians is not active for you right now, so your key was not replaced. If you replace your key now, the shares the custodians hold are deleted.",
+};
+
+const notReplaced = (e: unknown) =>
+  e instanceof ApiError && Object.hasOwn(NOT_REPLACED, e.code)
+    ? new Said(NOT_REPLACED[e.code] as string)
+    : e;
+
 /** The recovery mode, the custodians, joining, and every recovery asked for. */
 function RecoverySection(props: {
   view: EscrowView;
-  reload(): Promise<unknown>;
+  reload(): Promise<EscrowView | null>;
 }) {
   const me = useMe();
   const activity = useId();
   const { view } = props;
   const [joined, setJoined] = useState(false);
+  // Why the last Join saved nothing. Outside the form, which the new list remounts.
+  const [refused, setRefused] = useState<string | null>(null);
   // Once the activity below is on screen. This page shows only while the space
   // is unlocked, which the server checks too. A failure leaves the notice up,
   // to be cleared on the next visit.
@@ -136,16 +156,32 @@ function RecoverySection(props: {
               wait="Making shares of your key for the custodians."
               onSubmit={async (form) => {
                 setJoined(false);
+                setRefused(null);
                 const dek = await openWithPassphrase(
                   String(form.get("passphrase")),
                 );
+                let failed: unknown;
                 try {
                   await join(dek, me.user.id, view);
+                } catch (e) {
+                  failed = e;
                 } finally {
                   dek.fill(0);
-                  await props.reload();
                 }
-                setJoined(true);
+                const next = await props.reload();
+                if (failed === undefined) return setJoined(true);
+                if (!(failed instanceof ApiError)) throw failed;
+                if (failed.code === "ESCROW_LIST_CHANGED") {
+                  return setRefused(
+                    "The custodians changed, so you have not joined. Read who they are now, then join.",
+                  );
+                }
+                if (failed.code !== "ESCROW_NOT_ACTIVE") throw failed;
+                setRefused(
+                  (next ?? view).mode === "codes"
+                    ? "Recovery through custodians was turned off, so you have not joined."
+                    : "Recovery through custodians is not active for you right now, so you have not joined. Only your passphrase and your recovery codes open your notes. You can join here when it is active.",
+                );
               }}
             >
               <p>{escrowParagraph(view)}</p>
@@ -156,6 +192,7 @@ function RecoverySection(props: {
           {joined && <p role="status">You joined.</p>}
         </>
       )}
+      {refused !== null && <p role="alert">{refused}</p>}
       {view.me.ended !== null && (
         <p>
           Recovery through custodians was turned off on{" "}
@@ -248,7 +285,11 @@ export function PersonalSettings() {
         done="Your key is replaced and your new codes are saved."
         make={(p) =>
           // The shares go to the custodians this page shows, and only for a person who joined.
-          rotate(p, me.user.id, escrow.view ?? undefined).finally(escrow.reload)
+          rotate(p, me.user.id, escrow.view ?? undefined)
+            .catch((e: unknown) => {
+              throw notReplaced(e);
+            })
+            .finally(escrow.reload)
         }
       >
         <p>

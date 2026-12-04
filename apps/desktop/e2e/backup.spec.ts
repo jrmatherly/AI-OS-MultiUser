@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import {
   type ElectronApplication,
   _electron as electron,
@@ -17,15 +18,19 @@ import {
   type Page,
   test,
 } from "@playwright/test";
+import { openBackup, readKey } from "../src/standalone/backup.js";
+import { keyOfRecovery } from "../src/vault/key.js";
 import {
   APP_DIR,
   chooseStandalone,
   h1,
   launch,
+  openVault,
   PASSPHRASE,
   unlock,
   windowAt,
 } from "./app.js";
+import { leaksIn } from "./proxy.js";
 
 const KEY_SENTENCE =
   "A backup of this computer's notes can only be opened with this key. Keep it with your recovery codes. It is shown once.";
@@ -541,4 +546,183 @@ test("a restore made in connect mode leaves no sign-in that a late link could fi
   expect(logOf(e)).toContain("restored from a backup");
   expect(logOf(e)).not.toContain("sign-in link:");
   await seesNote(page, "personal", "A personal", "A heron by the pond.");
+});
+
+test.describe("the vault", () => {
+  const VAULT_PASS = "amber falcon meadow 77";
+  const NOTE = {
+    path: "kept.md",
+    title: "Kept",
+    body: "The vault keeps the heron's secret.",
+  };
+  const before = () => join(dir, "backups", "before-vault.aiosbackup");
+  const withVault = () => join(dir, "backups", "with-vault.aiosbackup");
+  let backupKey = "";
+  let vaultKey = "";
+
+  async function makeVault(v: Page) {
+    await expect(h1(v, "Make your vault")).toBeVisible({ timeout: 30_000 });
+    await v.getByLabel("Vault passphrase", { exact: true }).fill(VAULT_PASS);
+    await v.getByLabel("Type it again").fill(VAULT_PASS);
+    await v.getByRole("button", { name: "Continue" }).click();
+    const key =
+      (await v.locator("code").textContent({ timeout: 30_000 })) ?? "";
+    await v.getByLabel("Type your vault recovery key").fill(key);
+    await v.getByRole("button", { name: "Make the vault" }).click();
+    await expect(h1(v, "Vault")).toBeVisible({ timeout: 30_000 });
+    return key;
+  }
+
+  async function unlockVault(v: Page) {
+    await expect(h1(v, "Unlock your vault")).toBeVisible({ timeout: 30_000 });
+    await v.getByLabel("Vault passphrase", { exact: true }).fill(VAULT_PASS);
+    await v.getByRole("button", { name: "Unlock", exact: true }).click();
+  }
+
+  async function recoverVault(v: Page) {
+    await v.getByLabel("Type your vault recovery key").fill(vaultKey);
+    await v.getByLabel("Vault passphrase", { exact: true }).fill(VAULT_PASS);
+    await v.getByLabel("Type it again").fill(VAULT_PASS);
+    await v.getByRole("button", { name: "Continue" }).click();
+  }
+
+  async function seesVaultNote(v: Page) {
+    await v
+      .getByRole("link", { name: NOTE.path, exact: true })
+      .click({ timeout: 30_000 });
+    await expect(v.getByText(NOTE.body)).toBeVisible();
+  }
+
+  /** A restore over this install's data from Settings, and the product window that comes back. */
+  async function restoreHere(file: string) {
+    const running = app as ElectronApplication;
+    const closed = page.waitForEvent("close");
+    await restoreFrom(running, await openSettings(running), backupKey, file);
+    await closed;
+    page = await windowAt(running, "app://aios");
+  }
+
+  test("a backup taken with a vault holds the ciphertext and no vault key", async () => {
+    test.setTimeout(300_000);
+    await quit();
+    app = await launch(install("v"));
+    page = await chooseStandalone(app);
+    await expect(h1(page, "Set up your personal space")).toBeVisible({
+      timeout: 60_000,
+    });
+    backupKey = await setUpShowingKey(page);
+    await backUpTo(app, before());
+    const v = await openVault(app);
+    vaultKey = await makeVault(v);
+    await v.getByRole("button", { name: "New note" }).click();
+    await v.getByLabel("Path").fill(NOTE.path);
+    await v.getByLabel("Title").fill(NOTE.title);
+    await v.getByLabel("Body").fill(NOTE.body);
+    await v.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(h1(v, NOTE.title)).toBeVisible({ timeout: 30_000 });
+    await backUpTo(app, withVault());
+
+    const heads = await page.evaluate(async () => {
+      const r = await fetch("/api/vault/notes");
+      return ((await r.json()) as { notes: { ciphertext: string }[] }).notes;
+    });
+    expect(heads).toHaveLength(1);
+    const contents = openBackup(
+      readFileSync(withVault()),
+      readKey(backupKey) as Buffer,
+      await app.evaluate(({ app }) => app.getVersion()),
+    );
+    const data = Buffer.concat([
+      Buffer.from(JSON.stringify(contents.secrets)),
+      gunzipSync(contents.archive),
+    ]);
+    for (const h of heads)
+      expect(data.includes(Buffer.from(h.ciphertext, "base64"))).toBe(true);
+    expect(
+      leaksIn(data, {
+        "the vault key": keyOfRecovery(vaultKey),
+        "the vault recovery key": Buffer.from(vaultKey),
+        "the vault recovery key without hyphens": Buffer.from(
+          vaultKey.replaceAll("-", ""),
+        ),
+        "the vault passphrase": Buffer.from(VAULT_PASS),
+        "the note's text": Buffer.from(NOTE.body),
+      }),
+    ).toEqual([]);
+  });
+
+  test("a restore into a new data folder asks for the vault recovery key", async () => {
+    test.setTimeout(240_000);
+    await quit();
+    const w = install("w");
+    mkdirSync(w);
+    // As a computer whose notes are gone: offered a restore, not a first run.
+    writeFileSync(
+      join(w, "settings.json"),
+      JSON.stringify({ mode: "standalone", notesMade: true }),
+    );
+    app = await launch(w);
+    const shell = await windowAt(app, "app://shell");
+    await expect(h1(shell, NO_NOTES)).toBeVisible({ timeout: 60_000 });
+    await restoreFrom(app, shell, backupKey, withVault());
+    page = await windowAt(app, "app://aios");
+    const v = await openVault(app);
+    await expect(h1(v, "Your vault needs its recovery key")).toBeVisible({
+      timeout: 30_000,
+    });
+    await recoverVault(v);
+    await seesVaultNote(v);
+  });
+
+  test("a restore on the same computer of a backup that holds the same vault opens with the passphrase as before", async () => {
+    test.setTimeout(240_000);
+    await quit();
+    app = await launch(install("v"));
+    page = await windowAt(app, "app://aios");
+    await restoreHere(withVault());
+    const v = await openVault(app);
+    await unlockVault(v);
+    await seesVaultNote(v);
+  });
+
+  test("a restore on the same computer of a backup made before the vault was deleted and made again refuses the key on this computer and asks for the vault recovery key", async () => {
+    test.setTimeout(240_000);
+    const running = app as ElectronApplication;
+    let v = await windowAt(running, "app://vault");
+    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    v = await openVault(running);
+    await expect(h1(v, "Unlock your vault")).toBeVisible({ timeout: 30_000 });
+    await v
+      .getByRole("link", { name: "I forgot the vault passphrase" })
+      .click();
+    await v
+      .getByRole("link", { name: "I do not have the recovery key" })
+      .click();
+    await v.getByLabel("Type delete my vault").fill("delete my vault");
+    await v.getByRole("button", { name: "Delete the vault" }).click();
+    expect(await makeVault(v)).not.toBe(vaultKey);
+
+    await restoreHere(withVault());
+    v = await openVault(running);
+    await unlockVault(v);
+    await expect(
+      v.getByText(
+        "The key on this computer does not match your vault. A backup from before this vault was restored. Type the vault recovery key to go on.",
+      ),
+    ).toBeVisible({ timeout: 30_000 });
+    await recoverVault(v);
+    await seesVaultNote(v);
+  });
+
+  test("a restore of a backup made before any vault existed shows the key this computer holds as one the restored notes do not know, and offers to set it aside", async () => {
+    test.setTimeout(240_000);
+    const running = app as ElectronApplication;
+    await restoreHere(before());
+    const v = await openVault(running);
+    await expect(
+      h1(v, "This app holds a vault key its notes do not know"),
+    ).toBeVisible({ timeout: 30_000 });
+    await v.getByRole("button", { name: "Set the old key aside" }).click();
+    await expect(h1(v, "Make your vault")).toBeVisible({ timeout: 30_000 });
+  });
 });

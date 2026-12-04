@@ -12,6 +12,10 @@
       "types": "./dist/desktop.d.ts",
       "default": "./dist/desktop.js"
     },
+    "./device": {
+      "types": "./dist/device.d.ts",
+      "default": "./dist/device.js"
+    },
     "./kdf-params": {
       "types": "./dist/keys/kdf-params.d.ts",
       "default": "./dist/keys/kdf-params.js"

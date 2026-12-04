@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "vitest";
-import { newSecrets, type Vault } from "../secrets.js";
+import { type Keychain, newSecrets } from "../secrets.js";
 import {
   placeRestore,
   prepareStart,
@@ -24,7 +24,7 @@ import {
 // `restoreFs`, so the Nth one can be made to throw.
 
 const reversed = (b: Buffer) => Buffer.from(b).reverse();
-const vault: Vault = {
+const keychain: Keychain = {
   available: () => true,
   seal: (text) => reversed(Buffer.from(text)),
   open: (sealed) => reversed(sealed).toString(),
@@ -32,11 +32,11 @@ const vault: Vault = {
 
 // Four contents no two of which are alike, so a mix of one's data with the other's keys shows.
 const ORIGINAL_DATA = "original notes\n";
-const ORIGINAL_SECRETS = vault.seal(JSON.stringify(newSecrets()));
+const ORIGINAL_SECRETS = keychain.seal(JSON.stringify(newSecrets()));
 const UNREADABLE_SECRETS = Buffer.from([0, 1, 2, 250]);
 const RESTORED_DATA = "restored notes\n";
 const restoredSecrets = newSecrets();
-const RESTORED_SECRETS = vault.seal(JSON.stringify(restoredSecrets));
+const RESTORED_SECRETS = keychain.seal(JSON.stringify(restoredSecrets));
 
 type Start = { data: boolean; secrets: Buffer | null };
 const STARTS: Record<string, Start> = {
@@ -139,7 +139,7 @@ async function runAsync(p: typeof plan, fn: () => Promise<unknown>) {
 const restore = (dir: string) =>
   placeRestore(dir, {
     secrets: restoredSecrets,
-    vault,
+    keychain,
     database: async (into) => {
       tick();
       mkdirSync(into);
@@ -168,7 +168,7 @@ function holds(dir: string, start: Start, where: string) {
   }
   if ("restore-pending.json" in now) {
     expect(
-      prepareStart(dir, join(dir, "data"), vault),
+      prepareStart(dir, join(dir, "data"), keychain),
       `${where}: a start while the journal is there`,
     ).toEqual({ kind: "blocked", reason: "restore-unfinished" });
     expect(snapshot(dir), `${where}: prepareStart wrote`).toEqual(now);

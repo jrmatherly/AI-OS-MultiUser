@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { ApiError } from "./api/client";
 import {
   count,
   custodianNames,
   ESCROW_INACTIVE,
   escrowParagraph,
   inactiveNotice,
+  keepAdvice,
   loseBothSentence,
   noWayBack,
   PRIVACY_SENTENCE,
@@ -290,4 +292,49 @@ describe("rotate", () => {
 
 test("a browser that cannot use escrow is told so", () => {
   expect(personalError(new EscrowUnsupportedError())).toBe(UNSUPPORTED);
+});
+
+const refused = (code: string) =>
+  new ApiError(409, code, "the server's text", null);
+
+test("personalError says too few custodians remain for ESCROW_TOO_FEW", () => {
+  expect(personalError(refused("ESCROW_TOO_FEW"))).toBe(TOO_FEW);
+});
+
+test("personalError has its own words for each escrow code", () => {
+  expect(personalError(refused("ESCROW_LIST_CHANGED"))).toBe(
+    "The custodians changed, so nothing was saved. Reload this page to see who they are now, then try again.",
+  );
+  expect(personalError(refused("ESCROW_NOT_ACTIVE"))).toBe(
+    "Recovery through custodians is not active for you right now, so nothing was saved.",
+  );
+});
+
+test("keepAdvice gives each of its states its own sentence", () => {
+  const browser = { typed: false, desktop: false };
+  const app = { typed: false, desktop: true };
+  expect(keepAdvice({ ...browser, code: true })).toBe(
+    "Keep using this browser, and keep the request code below. Either one is enough to finish the request. With neither, you have to start a new request.",
+  );
+  expect(keepAdvice({ ...browser, code: false })).toBe(
+    "Keep using this browser, or keep the request code you were shown when you started. Either one is enough to finish the request. With neither, you have to start a new request.",
+  );
+  const typed = [false, true].map((desktop) =>
+    keepAdvice({ code: false, typed: true, desktop }),
+  );
+  expect(typed).toEqual([
+    "Keep the request code you typed. This page needs it again if you leave or reload it.",
+    "Keep the request code you typed. This page needs it again if you leave or reload it.",
+  ]);
+  const desktop = [
+    keepAdvice({ ...app, code: true }),
+    keepAdvice({ ...app, code: false }),
+  ];
+  expect(desktop).toEqual([
+    "Keep the request code below. This app needs it again after it quits.",
+    "Keep the request code you were shown when you started. This app needs it again after it quits.",
+  ]);
+  for (const s of [...typed, ...desktop]) {
+    expect(s).not.toContain("Either one is enough");
+  }
 });

@@ -182,6 +182,7 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `SMTP_URL`, `SMTP_FROM`                             | none        | Mail. Set both or neither. See **Mail**.                                                                                                                                                 |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none        | The first administrator. Set both or neither.                                                                                                                                            |
 | `PERSONAL_KEY_PEPPER`                               | none        | 32 bytes in base64. It protects the stored personal-space keys. See **Backups**.                                                                                                         |
+| `VAULT`                                             | `true`      | `false` stops anyone making a vault or writing a vault note. People keep reading, exporting and deleting the vault notes they have, and nothing is deleted. See [`VAULT.md`](VAULT.md).  |
 | `RECOVERY_MODE`                                     | `codes`     | `codes`: only a passphrase and recovery codes open a personal space. `escrow`: custodians acting together also can. Read [`RECOVERY.md`](RECOVERY.md) first.                             |
 | `RECOVERY_THRESHOLD`                                | `2`         | How many custodians a recovery takes, 2 to 10. See [`RECOVERY.md`](RECOVERY.md).                                                                                                         |
 | `RECOVERY_CUSTODIANS`                               | none        | The custodians, each as `<userId>:<fingerprint>`, separated by commas or spaces. Not a secret. See [`RECOVERY.md`](RECOVERY.md).                                                         |
@@ -193,6 +194,8 @@ The app reads each variable `NAME` from the environment, or from the file named 
 | `AUTH_OAUTH_CLIENTS`                                | none        | Pre-registered connector clients, a JSON array. Set it in `deploy/.env`, in single quotes. See `CONNECTOR.md`.                                                                           |
 
 `compose.yaml` passes `AUTH_OAUTH_CLIENT_HOSTS` and `AUTH_OAUTH_CLIENTS` from `deploy/.env` to the app. Compose passes an unset variable as an empty string, and the app reads an empty value as unset, so each keeps its default. A value set in the shell that runs `up.sh` wins over `deploy/.env` (checked with `podman compose config`).
+
+`compose.yaml` passes `VAULT` from `deploy/.env` the same way, to `migrate` and `app`, so unset or empty keeps the vault on (read in `deploy/compose.yaml`; the stack was not started with it).
 
 `compose.yaml` passes `RECOVERY_MODE`, `RECOVERY_THRESHOLD` and `RECOVERY_CUSTODIANS` from `deploy/.env` the same way, to `migrate` and `app` (read in `deploy/compose.yaml`; the stack was not started with them). Turning on recovery through custodians, naming a custodian and a recovery itself are in [`RECOVERY.md`](RECOVERY.md).
 

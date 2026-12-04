@@ -67,10 +67,14 @@ export function menuTemplate(
   platform: NodeJS.Platform,
   packaged: boolean,
   settingsItem: MenuItemConstructorOptions,
+  vaultItem: MenuItemConstructorOptions,
   updateItem?: MenuItemConstructorOptions,
 ): MenuItemConstructorOptions[] {
-  const own =
-    updateItem === undefined ? [settingsItem] : [updateItem, settingsItem];
+  const own = [
+    ...(updateItem === undefined ? [] : [updateItem]),
+    settingsItem,
+    vaultItem,
+  ];
   return [
     platform === "darwin"
       ? {

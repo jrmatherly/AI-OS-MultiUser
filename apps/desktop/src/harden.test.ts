@@ -79,10 +79,11 @@ describe("menuTemplate", () => {
       ...(Array.isArray(i.submenu) ? roles(i.submenu) : []),
     ]);
   const settings = { label: "Settings…" };
+  const vault = { label: "Vault…" };
 
   it("a packaged build has no reload and no developer tools", () => {
     for (const platform of ["darwin", "win32"] as const) {
-      const r = roles(menuTemplate(platform, true, settings));
+      const r = roles(menuTemplate(platform, true, settings, vault));
       for (const role of [
         "reload",
         "forceReload",
@@ -97,14 +98,14 @@ describe("menuTemplate", () => {
 
   it("an unpackaged build keeps the full View menu", () => {
     for (const platform of ["darwin", "win32"] as const)
-      expect(roles(menuTemplate(platform, false, settings))).toContain(
+      expect(roles(menuTemplate(platform, false, settings, vault))).toContain(
         "viewMenu",
       );
   });
 
   it("Settings… is in the app menu on macOS and in File elsewhere", () => {
-    const [mac] = menuTemplate("darwin", true, settings);
-    const [win] = menuTemplate("win32", true, settings);
+    const [mac] = menuTemplate("darwin", true, settings, vault);
+    const [win] = menuTemplate("win32", true, settings, vault);
     expect(mac?.role).toBe("appMenu");
     expect(mac?.submenu).toContain(settings);
     expect(win?.label).toBe("File");
@@ -115,13 +116,34 @@ describe("menuTemplate", () => {
     const item = { label: "Update Available…" };
     const labels = (platform: NodeJS.Platform, withItem: boolean) =>
       (
-        (menuTemplate(platform, true, settings, withItem ? item : undefined)[0]
-          ?.submenu ?? []) as MenuItemConstructorOptions[]
+        (menuTemplate(
+          platform,
+          true,
+          settings,
+          vault,
+          withItem ? item : undefined,
+        )[0]?.submenu ?? []) as MenuItemConstructorOptions[]
       )
         .map((i) => i.label)
         .filter((l) => l !== undefined);
-    expect(labels("darwin", true)).toEqual(["Update Available…", "Settings…"]);
-    expect(labels("win32", true)).toEqual(["Update Available…", "Settings…"]);
-    expect(labels("darwin", false)).toEqual(["Settings…"]);
+    expect(labels("darwin", true)).toEqual([
+      "Update Available…",
+      "Settings…",
+      "Vault…",
+    ]);
+    expect(labels("win32", true)).toEqual([
+      "Update Available…",
+      "Settings…",
+      "Vault…",
+    ]);
+    expect(labels("darwin", false)).toEqual(["Settings…", "Vault…"]);
+  });
+
+  it("the menu has Vault under Settings", () => {
+    for (const platform of ["darwin", "win32"] as const) {
+      const items = (menuTemplate(platform, true, settings, vault)[0]
+        ?.submenu ?? []) as MenuItemConstructorOptions[];
+      expect(items.indexOf(vault), platform).toBe(items.indexOf(settings) + 1);
+    }
   });
 });

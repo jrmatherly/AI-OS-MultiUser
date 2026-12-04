@@ -75,6 +75,11 @@ describe("an audit line", () => {
       names,
     );
     expect(personalImport).toMatch(/Imported notes · by admin$/);
+    const vault = auditLine(
+      row({ type: "vault.deleted", data: { count: 3 } }),
+      names,
+    );
+    expect(vault).toMatch(/Deleted their vault · by admin$/);
   });
 
   it("shows a field only by name, so an unknown key never shows", () => {

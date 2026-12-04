@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,7 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { extname, join } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
+import { InvalidPathError } from "@aios/core/device";
 import {
   app,
   BrowserWindow,
@@ -20,6 +22,7 @@ import {
   Menu,
   nativeImage,
   net,
+  powerMonitor,
   protocol,
   safeStorage,
   session,
@@ -55,7 +58,7 @@ import {
   menuTemplate,
 } from "./harden.js";
 import {
-  mayCall,
+  admits,
   type RestoreResult,
   restoreRefusal,
   type ShellState,
@@ -63,10 +66,10 @@ import {
 } from "./ipc.js";
 import { trimLog } from "./log.js";
 import {
+  type Keychain,
   newSecrets,
   type Secrets,
-  testVault,
-  type Vault,
+  testKeychain,
   writeSecrets,
 } from "./secrets.js";
 import { loadSettings, saveSettings } from "./settings.js";
@@ -99,6 +102,7 @@ import { createSupervisor } from "./standalone/supervisor.js";
 import { APP_ORIGIN, type Upstream } from "./transport/forward.js";
 import {
   httpsSender,
+  type RequestUpstream,
   registerHandler,
   type SendHttps,
 } from "./transport/handler.js";
@@ -115,6 +119,24 @@ import {
   type Updates,
   updatePlan,
 } from "./update.js";
+import {
+  MistypedRecoveryKeyError,
+  RecoveryKeyError,
+  WrongPassphraseError,
+  WrongRecoveryKeyError,
+} from "./vault/key.js";
+import { RemoteError, remoteOf } from "./vault/remote.js";
+import {
+  createVaultSession,
+  KeyNotThisVaultError,
+  PassphraseRuleError,
+} from "./vault/session.js";
+import {
+  PathTakenInVaultError,
+  StaleInVaultError,
+  VaultLockedError,
+  VaultTooLargeError,
+} from "./vault/store.js";
 
 /** Why the last signature check could not answer, for the log. */
 let signatureFault = "";
@@ -137,7 +159,26 @@ const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
 };
+
+const VAULT_ORIGIN = "app://vault";
+// A header, since a meta tag cannot carry frame-ancestors.
+const VAULT_POLICY =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+/** What the vault window shows for an error: a code, never a message that holds what was typed. */
+const VAULT_CODES: [new (...a: never[]) => Error, string][] = [
+  [WrongPassphraseError, "WRONG_PASSPHRASE"],
+  [RecoveryKeyError, "RECOVERY_KEY_MALFORMED"],
+  [MistypedRecoveryKeyError, "RECOVERY_KEY_MISTYPED"],
+  [WrongRecoveryKeyError, "WRONG_RECOVERY_KEY"],
+  [KeyNotThisVaultError, "KEY_NOT_THIS_VAULT"],
+  [VaultLockedError, "LOCKED"],
+  [PathTakenInVaultError, "PATH_TAKEN"],
+  [VaultTooLargeError, "TOO_LARGE"],
+  [InvalidPathError, "INVALID_PATH"],
+];
 
 // A test run on a developer's computer: no window is shown and the app stays out of the Dock, so it never takes
 // the screen or the keyboard from the person at it. app.isPackaged comes first, so a packaged build never reads the variable.
@@ -152,6 +193,21 @@ else app.quit();
 function main() {
   const userData = app.getPath("userData");
   const dataDir = join(userData, "data");
+  const logFile = join(userData, "logs", "app.log");
+  mkdirSync(join(userData, "logs"), { recursive: true });
+  trimLog(logFile);
+  const log = (line: string) =>
+    appendFileSync(logFile, `${new Date().toISOString()} ${line.trimEnd()}\n`);
+  // Another program of this user could read the vault window through the debugger.
+  if (
+    app.isPackaged &&
+    (app.commandLine.hasSwitch("remote-debugging-port") ||
+      app.commandLine.hasSwitch("remote-debugging-pipe"))
+  ) {
+    log("started with a remote-debugging switch: quitting");
+    app.exit(1);
+    return;
+  }
   // An unsigned macOS build cannot rely on secure storage (a rebuild prompts for
   // the keychain), so the packaged check runs the server on a throwaway folder
   // with secrets made in memory.
@@ -164,11 +220,6 @@ function main() {
   const background = testBackground || checkOnly;
   if (checkOnly) app.dock?.hide();
 
-  const logFile = join(userData, "logs", "app.log");
-  mkdirSync(join(userData, "logs"), { recursive: true });
-  trimLog(logFile);
-  const log = (line: string) =>
-    appendFileSync(logFile, `${new Date().toISOString()} ${line.trimEnd()}\n`);
   if (asked && !checkOnly)
     log(
       `--check-only refused: the signature is ${signed}${signed === "unknown" ? ` (the check: ${signatureFault})` : ""}`,
@@ -202,7 +253,7 @@ function main() {
   let backupFailed = false;
   let restoring = false;
   let starting = false;
-  const vault: Vault = testVault(app.isPackaged, process.env) ?? {
+  const keychain: Keychain = testKeychain(app.isPackaged, process.env) ?? {
     available: () => safeStorage.isEncryptionAvailable(),
     seal: (text) => safeStorage.encryptString(text),
     open: (sealed) => safeStorage.decryptString(sealed),
@@ -221,8 +272,27 @@ function main() {
   let giveUp: NodeJS.Timeout | undefined;
   let checkingAddress = false;
   let sendHttps: SendHttps = () => Promise.reject(new Error("not ready"));
+  let requestUpstream: RequestUpstream = () =>
+    Promise.reject(new Error("not ready"));
+  const vault = createVaultSession({
+    remote: remoteOf((...a) => requestUpstream(...a)),
+    keychain,
+    userData,
+    origin: () =>
+      mode() === "connect"
+        ? server
+        : upstream?.kind === "socket"
+          ? "standalone"
+          : undefined,
+  });
+  let vaultWin: BrowserWindow | undefined;
+  // The path of the note whose form holds unsaved text, as the vault window reports it.
+  let dirtyPath: string | undefined;
+  // A quit waits for the vault window's "Close without saving?" and goes on once the window has closed.
+  let quitAfterVault = false;
+  let vaultProxy: Promise<void> | undefined;
   const sessionStore = () =>
-    sealed(createFileStorage(join(userData, "connect.json")), vault);
+    sealed(createFileStorage(join(userData, "connect.json")), keychain);
   // New at each launch, so a copy an AI app keeps stops working at quit. Shown only in the settings view.
   const connectorToken = randomBytes(32).toString("base64url");
   let connectorOpen = false;
@@ -258,6 +328,7 @@ function main() {
 
   supervisor.onExit((expected) => {
     stopUsingServer();
+    vault.lock("session-changed");
     if (expected) return;
     if (checkOnly) {
       log("quitting with exit code 1");
@@ -289,6 +360,8 @@ function main() {
   // Sessions exist only once the app is ready.
   const shellSession = () => session.fromPartition("shell");
   const product = () => session.fromPartition("aios");
+  // No persist: prefix, so nothing of the vault window rests on disk.
+  const vaultSession = () => session.fromPartition("vault");
 
   function setMenu() {
     Menu.setApplicationMenu(
@@ -301,6 +374,7 @@ function main() {
             accelerator: "CmdOrCtrl+,",
             click: openSettings,
           },
+          { label: "Vault…", click: () => void openVault() },
           indicating
             ? { label: UPDATE_MENU_LABEL, click: openUpdate }
             : undefined,
@@ -468,6 +542,105 @@ function main() {
     if (updateWanted && productWin === win && !win.isDestroyed()) openUpdate();
   }
 
+  // A closing window's contents go before the window does, and it must not be taken for an open vault.
+  const liveVault = () =>
+    vaultWin !== undefined &&
+    !vaultWin.isDestroyed() &&
+    !vaultWin.webContents.isDestroyed()
+      ? vaultWin
+      : undefined;
+
+  /** One vault window at a time, and only while a session is ready. */
+  async function openVault() {
+    const open = liveVault();
+    if (open !== undefined) {
+      if (!background) open.focus();
+      return;
+    }
+    if (
+      upstream === undefined ||
+      (mode() === "connect" && connect?.access() !== "ready")
+    )
+      return;
+    await vaultProxy;
+    if (liveVault() !== undefined) return;
+    const win = new BrowserWindow({
+      width: 900,
+      height: 700,
+      show: !background,
+      title: "Vault",
+      webPreferences: {
+        session: vaultSession(),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        spellcheck: false,
+        devTools: !app.isPackaged,
+        preload: join(import.meta.dirname, "preload-vault.cjs"),
+      },
+    });
+    win.setContentProtection(true);
+    hardenWindow(win, VAULT_ORIGIN);
+    // The title is the app's, so a page cannot draw a lookalike of another window.
+    win.on("page-title-updated", (e) => e.preventDefault());
+    if (indicating) indicate(win);
+    win.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    let leaving = false;
+    win.on("close", (e) => {
+      const path = dirtyPath;
+      if (leaving || path === undefined) return;
+      e.preventDefault();
+      void dialog
+        .showMessageBox(win, {
+          type: "question",
+          message: "Close without saving?",
+          detail: `Your changes to ${path} will be lost.`,
+          buttons: ["Close", "Keep editing"],
+          defaultId: 1,
+          cancelId: 1,
+        })
+        .then(({ response }) => {
+          if (response !== 0 || win.isDestroyed()) {
+            quitAfterVault = false;
+            return;
+          }
+          leaving = true;
+          win.close();
+        });
+    });
+    win.on("closed", () => {
+      if (vaultWin === win) {
+        vaultWin = undefined;
+        dirtyPath = undefined;
+        vault.lock("asked");
+      }
+      if (quitAfterVault) app.quit();
+    });
+    vaultWin = win;
+    win.loadURL(`${VAULT_ORIGIN}/`).catch(loadFailed);
+  }
+
+  /** Every lock but the system's destroys the window. A session that changed under unsaved text says so. */
+  vault.locked((reason) => {
+    const win = liveVault();
+    if (reason === "system") {
+      win?.webContents.send("vault:locked", "system");
+      return;
+    }
+    const lost = dirtyPath;
+    dirtyPath = undefined;
+    vaultWin = undefined;
+    if (win === undefined) return;
+    win.destroy();
+    if (reason === "session-changed" && lost !== undefined)
+      void dialog.showMessageBox({
+        type: "warning",
+        message:
+          "The vault closed because your session ended, or this app's server or mode changed.",
+        detail: `Your unsaved changes to ${lost} were not saved.`,
+      });
+  });
+
   async function startServer(s: Secrets, dir: string) {
     socket = socketName(process.platform, app.getPath("temp"));
     const token = randomBytes(32).toString("base64url");
@@ -533,7 +706,7 @@ function main() {
     show({ view: "starting" });
     let plan: StartPlan;
     try {
-      plan = prepareStart(userData, dataDir, vault);
+      plan = prepareStart(userData, dataDir, keychain);
     } catch (e) {
       // A code such as ENOSPC or EACCES, or the error's name: never its message, which may hold a path.
       const err = e as NodeJS.ErrnoException;
@@ -597,6 +770,7 @@ function main() {
 
   /** Connects to `origin`, with the session saved for it if there is one. */
   async function useServer(origin: string) {
+    vault.lock("session-changed");
     server = origin;
     upstream = { kind: "https", origin };
     connect = createConnect({
@@ -645,6 +819,7 @@ function main() {
 
   /** `reason` only when the server ended a session the app held: the person's own sign-out needs none. */
   function signedOut(reason?: string) {
+    vault.lock("session-changed");
     connect?.forget();
     showSignedOut(undefined, reason);
     dropProduct();
@@ -657,6 +832,7 @@ function main() {
     const result = await connect.handleCallback(url);
     log(`sign-in link: ${result}`);
     if (result === "signed-in") {
+      vault.lock("session-changed");
       clearTimeout(giveUp);
       await openProduct();
     } else if (result === "failed")
@@ -742,7 +918,7 @@ function main() {
   function backupKeySeen() {
     if (checkOnly || secrets === undefined || secrets.backupKeySeen) return;
     secrets = { ...secrets, backupKeySeen: true };
-    writeSecrets(userData, vault, secrets);
+    writeSecrets(userData, keychain, secrets);
     if (displayed.view === "backup-key") display(settingsView());
   }
 
@@ -882,6 +1058,7 @@ function main() {
     let refusedLate = false;
     try {
       show({ view: "starting" });
+      vault.lock("session-changed");
       dropProduct();
       await supervisor.stop();
       stopUsingServer();
@@ -894,7 +1071,7 @@ function main() {
             backupKey: key.toString("base64"),
             backupKeySeen: true,
           },
-          vault,
+          keychain,
           database: (into) => supervisor.restore(into, contents.archive),
         },
         stopAfterMove
@@ -958,7 +1135,7 @@ function main() {
 
   const serve = (channel: string, fn: (...args: unknown[]) => unknown) =>
     ipcMain.handle(channel, (e, ...args: unknown[]) => {
-      if (!mayCall(channel, e.senderFrame?.url ?? "", mode())) {
+      if (!admits(channel, e, mode(), liveVault()?.webContents)) {
         log(`refused IPC ${channel}`);
         throw new Error("refused");
       }
@@ -1037,6 +1214,7 @@ function main() {
   });
   serve("shell:forget-server", () => {
     if (settings.mode !== "connect") return;
+    vault.lock("session-changed");
     connect?.forget();
     connect = undefined;
     server = undefined;
@@ -1050,6 +1228,7 @@ function main() {
   // Each mode keeps its own state: the data folder and the saved server both stay.
   serve("shell:switch-mode", () => {
     if (settings.mode === undefined || starting || restoring) return;
+    vault.lock("session-changed");
     settings = {
       ...settings,
       mode: settings.mode === "standalone" ? "connect" : "standalone",
@@ -1113,6 +1292,107 @@ function main() {
   serve("app:take-backup-key", takeBackupKey);
   serve("app:backup-key-seen", backupKeySeen);
 
+  /** A code the page shows its own text for. The log gets an unknown error's name, never its message. */
+  function vaultFailure(e: unknown) {
+    if (e instanceof RemoteError) return { code: e.code, message: e.code };
+    if (e instanceof StaleInVaultError)
+      return { code: "STALE", message: "STALE", current: e.current };
+    // Its message is the rule checkPassphrase gave, which holds nothing typed.
+    if (e instanceof PassphraseRuleError)
+      return { code: "PASSPHRASE_RULE", message: e.message };
+    const known = VAULT_CODES.find(([type]) => e instanceof type)?.[1];
+    if (known !== undefined) return { code: known, message: known };
+    log(`vault: ${(e as Error | null)?.name ?? "unknown"}`);
+    return { code: "ERROR", message: "ERROR" };
+  }
+  /** Answers `{ ok }` or `{ error }`: a handler that threw would have Electron print its message. */
+  const serveVault = (name: string, fn: (...args: unknown[]) => unknown) =>
+    serve(`vault:${name}`, async (...args) => {
+      try {
+        return { ok: await fn(...args) };
+      } catch (e) {
+        const error = vaultFailure(e);
+        if (error.code === "SIGNED_OUT" || error.code === "NOT_A_MEMBER")
+          vault.lock("session-changed");
+        return { error };
+      }
+    });
+  const text = (v: unknown) => {
+    if (typeof v !== "string") throw new TypeError("not a string");
+    return v;
+  };
+  serveVault("state", async () => {
+    const state = await vault.state();
+    // The window is gone by the time a session has ended.
+    if (state.kind === "signed-out") vault.lock("session-changed");
+    return { ...state, standalone: mode() === "standalone" };
+  });
+  serveVault("begin", (p) => vault.begin(text(p)));
+  serveVault("confirm", (k) => vault.confirm(text(k)));
+  serveVault("unlock", (p) => vault.unlock(text(p)));
+  serveVault("recover", (k, p) => vault.recover(text(k), text(p)));
+  serveVault("recovery-key", (p) => vault.recoveryKey(text(p)));
+  serveVault("change-passphrase", (c, n) =>
+    vault.changePassphrase(text(c), text(n)),
+  );
+  serveVault("lock", () => {
+    const win = liveVault();
+    // Unsaved text: the window asks first, and closing it locks.
+    if (dirtyPath !== undefined && win !== undefined) win.close();
+    else vault.lock("asked");
+  });
+  serveVault("list", () => vault.store().list());
+  serveVault("read", (id) => vault.store().read(text(id)) ?? null);
+  serveVault("search", (q) => vault.store().search(text(q)));
+  serveVault("save", (n) => {
+    const note = n as Record<string, unknown>;
+    if (!Array.isArray(note.tags)) throw new TypeError("tags");
+    const base = note.baseRevision;
+    if (base !== undefined && !Number.isSafeInteger(base))
+      throw new TypeError("baseRevision");
+    return vault.store().save({
+      ...(note.id !== undefined && { id: text(note.id) }),
+      ...(base !== undefined && { baseRevision: base as number }),
+      path: text(note.path),
+      title: text(note.title),
+      tags: note.tags.map(text),
+      body: text(note.body),
+    });
+  });
+  serveVault("remove", (id) => vault.store().remove(text(id)));
+  serveVault("refresh", () => vault.store().refresh());
+  serveVault("deleted", () => vault.store().deleted());
+  serveVault("restore", (id) => vault.store().restore(text(id)));
+  serveVault("export", async (p) => {
+    const zip = await vault.exportZip(text(p));
+    try {
+      const options = {
+        defaultPath: join(
+          app.getPath("documents"),
+          `vault-${new Date().toISOString().slice(0, 10)}.zip`,
+        ),
+        filters: [{ name: "Zip", extensions: ["zip"] }],
+      };
+      const win = liveVault();
+      const picked = await (win === undefined
+        ? dialog.showSaveDialog(options)
+        : dialog.showSaveDialog(win, options));
+      if (picked.canceled || !picked.filePath) return { saved: false };
+      writeFileSync(picked.filePath, zip, { mode: 0o600 });
+      // mode applies to a new file only; a file the person chose to replace keeps its own.
+      chmodSync(picked.filePath, 0o600);
+      return { saved: true };
+    } finally {
+      zip.fill(0);
+    }
+  });
+  serveVault("retire-key", () => vault.retireKey());
+  serveVault("delete-vault", () => vault.deleteVault());
+  serveVault("dirty", (path) => {
+    // A new note may have no path yet, and the dialogs name what is lost.
+    dirtyPath = path === null ? undefined : text(path) || "a new note";
+  });
+
   function openSettings() {
     display(settings.mode === undefined ? status : settingsView());
   }
@@ -1174,6 +1454,17 @@ function main() {
     removeCheckData();
   }
   app.on("before-quit", (e) => {
+    const win = liveVault();
+    // An update's install has stopped the server already, so it is not held.
+    if (!stopped && dirtyPath !== undefined && win !== undefined) {
+      e.preventDefault();
+      if (!quitAfterVault) {
+        quitAfterVault = true;
+        win.close();
+      }
+      return;
+    }
+    vault.lock("asked");
     if (stopped) return;
     e.preventDefault();
     void shutDown().then(() => app.exit(exitCode));
@@ -1195,13 +1486,55 @@ function main() {
       );
     });
     hardenSession(product());
+    const vs = vaultSession();
+    hardenSession(vs);
+    // The vault window reaches nothing but its own files: the preload is its only way out.
+    vs.webRequest.onBeforeRequest((details, callback) =>
+      callback({ cancel: !details.url.startsWith(`${VAULT_ORIGIN}/`) }),
+    );
+    // webRequest sees no WebRTC, DNS prefetch or preconnect: a proxy nothing listens on takes those.
+    vaultProxy = vs.setProxy({ proxyRules: "http://127.0.0.1:9" });
+    vs.on("will-download", (e) => e.preventDefault());
+    const vaultDir = app.isPackaged
+      ? join(app.getAppPath(), "vault")
+      : join(app.getAppPath(), "..", "web", "dist-vault");
+    vs.protocol.handle("app", (request) => {
+      const url = new URL(request.url);
+      let file: string | undefined;
+      try {
+        if (url.host === "vault")
+          file = resolve(
+            vaultDir,
+            `.${url.pathname === "/" ? "/vault.html" : decodeURIComponent(url.pathname)}`,
+          );
+      } catch {}
+      if (file === undefined || !file.startsWith(vaultDir + sep))
+        return new Response(null, { status: 404 });
+      let body: Buffer;
+      try {
+        body = readFileSync(file);
+      } catch {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(new Uint8Array(body), {
+        headers: {
+          "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+          "content-security-policy": VAULT_POLICY,
+        },
+      });
+    });
+    const lockForSystem = () => vault.lock("system");
+    powerMonitor.on("lock-screen", lockForSystem);
+    powerMonitor.on("suspend", lockForSystem);
+    if (process.platform === "darwin")
+      powerMonitor.on("user-did-resign-active", lockForSystem);
     sendHttps = httpsSender(
       net,
       session.fromPartition("upstream"),
       jar,
       () => upstream?.origin,
     );
-    registerHandler(
+    requestUpstream = registerHandler(
       product(),
       () => upstream,
       jar,

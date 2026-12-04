@@ -46,6 +46,40 @@ export function count(n: number, capital = false): string {
   return capital ? w.charAt(0).toUpperCase() + w.slice(1) : w;
 }
 
+/** Under the personal list: how many vault notes exist and where they open. */
+export function vaultLine(notes: number, enabled: boolean, desktop: boolean) {
+  const one = notes === 1;
+  const has = `You have ${count(notes)} vault ${one ? "note" : "notes"}.`;
+  const where = desktop
+    ? `Open ${one ? "it" : "them"} from the menu: Vault.`
+    : `${one ? "It opens" : "They open"} only in the desktop app.`;
+  const off = enabled ? "" : " The vault is turned off on this server.";
+  return `${has} ${where}${off}`;
+}
+
+/**
+ * What to keep while a request waits. `code`: the request code is on screen.
+ * `typed`: one was typed here, and is stored nowhere. `desktop`: the desktop
+ * window, whose storage ends when the app quits.
+ */
+export function keepAdvice(s: {
+  code: boolean;
+  typed: boolean;
+  desktop: boolean;
+}): string {
+  if (s.typed) {
+    return "Keep the request code you typed. This page needs it again if you leave or reload it.";
+  }
+  if (s.desktop) {
+    return s.code
+      ? "Keep the request code below. This app needs it again after it quits."
+      : "Keep the request code you were shown when you started. This app needs it again after it quits.";
+  }
+  return s.code
+    ? "Keep using this browser, and keep the request code below. Either one is enough to finish the request. With neither, you have to start a new request."
+    : "Keep using this browser, or keep the request code you were shown when you started. Either one is enough to finish the request. With neither, you have to start a new request.";
+}
+
 /** How many custodians it takes: the threshold the person's shares were made with, or the organization's. */
 export const custodiansNeeded = (view: EscrowView) =>
   (holdsShares(view) ? view.me.threshold : null) ?? view.threshold;

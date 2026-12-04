@@ -23,12 +23,15 @@ const freePort = () =>
 
 /**
  * The built server on a free port, on the PGlite folder `dir/db`, with only
- * these variables. With `publicPort` its public address is that port's, where
- * a front in the test forwards to `port`.
+ * these variables and `env` over them. With `publicPort` its public address is
+ * that port's, where a front in the test forwards to `port`.
  */
 export async function startServer(
   dir: string,
-  { publicPort }: { publicPort?: number } = {},
+  {
+    publicPort,
+    env,
+  }: { publicPort?: number; env?: Record<string, string> } = {},
 ): Promise<{ url: string; port: number; stop(): Promise<void> }> {
   const port = await freePort();
   const own = `http://localhost:${port}`;
@@ -48,6 +51,7 @@ export async function startServer(
       PORT: String(port),
       PUBLIC_URL: url,
       PGLITE_DIR: join(dir, "db"),
+      ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

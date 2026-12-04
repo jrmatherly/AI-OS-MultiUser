@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api, errorMessage } from "../api/client";
+import { vaultLine } from "../copy";
 import {
   canWrite,
   type NoteSummary,
@@ -41,11 +42,26 @@ export function NoteList() {
     );
   }, [query, relock]);
 
+  // Only the personal list is a screen the unlock page gives way to.
+  const personal = scope.scope === "personal";
+  const [vault, setVault] = useState<string | null>(null);
+  useEffect(() => {
+    setVault(null);
+    if (!personal) return;
+    // A failed read shows nothing: the list does not wait on it.
+    api<{ enabled: boolean; notes: number }>("/api/vault").then(
+      (v) => {
+        if (v.notes > 0) {
+          setVault(vaultLine(v.notes, v.enabled, location.protocol === "app:"));
+        }
+      },
+      () => {},
+    );
+  }, [personal]);
+
   const name = scopeName(scope, me);
   if (missing || name === undefined) return <NotFound />;
   const base = scopePath(scope);
-  // Only the personal list is a screen the unlock page gives way to.
-  const personal = scope.scope === "personal";
   return (
     <main className="wide">
       <h1
@@ -78,6 +94,7 @@ export function NoteList() {
           ))}
         </ul>
       )}
+      {vault !== null && <p>{vault}</p>}
       {scope.scope === "team" && <TeamActivity teamId={scope.teamId} />}
     </main>
   );

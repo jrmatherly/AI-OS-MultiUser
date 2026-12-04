@@ -902,6 +902,68 @@ The fix wave after the two final reviews of the whole branch. Each fix was remov
 | The set-up page's not-yet-active paragraph shows under `escrow` with too few custodians. No browser state reaches it, since the escrow server names three custodians. With `inactiveNotice` returning null, the test failed | `web escrow.test.ts`: `set-up under escrow with too few custodians in place reads the not-yet-active paragraph` | Ran it |
 | The guide's example `RECOVERY_CUSTODIANS`, with made-up fingerprints of 26 `A`, `B` and `C`, parses into three entries | `loadConfig` from `packages/core/dist` in a one-off `node` run | Ran it |
 
+### Vault plan, Task 3 (2026-12-03)
+
+The spike of Task 3: Argon2id in the main process of a started app. The unpackaged desktop app (Electron 45.5.0, Node 24.22.3) started through `launch` in `apps/desktop/e2e/app.ts` by a one-off Playwright spec, not kept, on an Apple M3 Pro.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| `hash-wasm` 4.13.0's `argon2id`, loaded from `apps/desktop`'s dependencies in the main process (`process.type` is `browser`), derives 32 bytes at `VAULT_KDF`: 65,536 KiB, 3 passes, 1 lane. Three derivations took 281, 122 and 120 ms; the first includes compiling the WebAssembly | `app.evaluate` in the started app, timed with `performance.now()` | Ran it |
+
+### Vault plan, Task 4 (2026-12-03)
+
+The spike of Task 4: `openStore` over 5,000 vault notes of 10,000 characters. Not run in a started app's main process: the app has no vault session to call until Task 5. What ran instead is a one-off Vitest file in `apps/server/src`, not kept, on an Apple M3 Pro. It built the server's test kit on the Postgres test database, seeded the notes through `createVault` and `insertVaultNote` (each sealed with `sealNote` at revision 1), and called the desktop's `openStore(remoteOf(request))`, where `request` sent each call through the real vault routes in the same process (`kit.request`) and refused an answer past its `maxBytes`, as the app's sender does. The heap is that process's, after a forced collection before and after: it holds the server and the test kit too, and the database runs outside it. Run twice: under plain Node, and under Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, the Electron 45.5.0 binary running Vitest).
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Under Electron 45.5.0's Node 24.22.3, `openStore` took 802 ms and the heap in use went from 41.6 to 90.8 MiB. The 49 MiB it gained is the opened bodies: 5,000 one-byte strings of 10,000 characters are 47.7 MiB. The resident size went from 183 to 355 MiB, and a heap snapshot taken after was 79.5 MiB. Search for a word in every title took 3 ms, and the export (48.3 MiB, stored) 168 ms. Far under the stop: 1 GiB, or 30 seconds | `process.memoryUsage()`, `performance.now()` and `v8.writeHeapSnapshot` in the one-off file | Ran it, not in the app |
+| Under plain Node 24.23.0 the same run took 907 ms, the heap went from 53 to 103 MiB, the resident size from 193 to 472 MiB, and the snapshot was 50.3 MiB | the same | Ran it, not in the app |
+| In the started app's main process | would be the Task 3 harness: `launch` from `apps/desktop/e2e/app.ts` and `app.evaluate` against a seeded local server | Not run |
+
+### Vault plan, Task 5 (2026-12-03)
+
+The spikes of Task 5, kept as the first two tests of `apps/desktop/e2e/vault.spec.ts` ("spike: ..."). The unpackaged desktop app (Electron 45.5.0) in connect mode, signed in to the built server behind a front in the test that forwards to it and answers `/spike` with a page of the test's own, with no policy of its own. Run on an Apple M3 Pro, macOS, with the application firewall on.
+
+From that page, loaded at `app://aios/spike`, with the vault window open and `localStorage` written in it:
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| `window.open("app://vault/")` returns null and no second vault window opens | the page's return value; `BrowserWindow.getAllWindows()` holds one `app://vault/` window | Ran it |
+| `location.href = "app://vault/"` leaves the page at `app://aios/spike` | `page.url()` a second later | Ran it |
+| An `iframe` of `app://vault/` holds an empty document with no `aiosVault`: the notes window's session answers `app://vault` through its own handler, which refuses the host | `contentDocument` is null; Playwright's frame reads empty text and `typeof aiosVault` "undefined" | Ran it |
+| `fetch("app://vault/")` rejects | the page's catch | Ran it |
+| `window.aiosVault` is absent | `typeof` is "undefined" | Ran it |
+| `localStorage` written in the vault window is not readable from `app://aios` | `getItem` returns null | Ran it |
+
+From the vault window, against an HTTP listener and a UDP socket on `0.0.0.0`, aimed at both 127.0.0.1 and the computer's network address (192.168.1.69). A control connection from the test reached each listener at each address first, so the firewall did not hide anything. Tried: `fetch("https://example.com")`, `fetch`, a `WebSocket`, `navigator.sendBeacon`, a `link` with `rel="dns-prefetch"` and one with `rel="preconnect"`, an `a download` link clicked, and `new RTCPeerConnection` with a STUN server at the UDP socket and a data channel, left 5 seconds to gather candidates. The link hints name addresses, so no DNS query was possible and none is claimed.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| With the proxy and the WebRTC policy in place: nothing reached either listener at either address, and the offers held no candidate | the listeners' records; the offer's `a=candidate` lines | Ran it |
+| With `setProxy` and `setWebRTCIPHandlingPolicy` taken out (the request filter, the policy header and `will-download` kept): the STUN binding requests got out, five to each address (`udp from 127.0.0.1` and `udp from 192.168.1.69`), and each offer held two host candidates (mDNS names). Nothing else reached the TCP listener: fetch, WebSocket, beacon, both link hints and the download stayed in | the same, on a build with the two lines commented out, then put back | Ran it |
+| Which of the two lines alone stops the STUN requests | would be two more runs, one line out each | Not run |
+| `powerMonitor.emit("lock-screen")`, then `suspend`, then `user-did-resign-active` in the started app's main process each lock the vault and keep the window; the page asks for the passphrase and gives back the unsaved form | "a screen lock locks the vault and keeps the window, and the passphrase brings back the unsaved text" in `vault.spec.ts` | Ran it |
+| Which events Electron sends when the Mac's screen is locked by hand | lock the screen once with the app's vault window open, and read which of the three listeners ran | Not run, the owner's to do |
+
+The second spike: two `launch` calls on two data folders run side by side. The second app showed its first-run window while the first stayed signed in and answered; each reported its own `userData`. So the tests that need two devices run both at once.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Two unpackaged apps on two `--user-data-dir` folders run at once | "spike: two launches on two data folders run side by side" | Ran it |
+| A packaged build started with `--remote-debugging-port=0` or `--remote-debugging-pipe` exits with code 1 and logs one line, before any window | "a packaged build started with a remote-debugging switch quits", against `pnpm --filter @aios/desktop package:dir`'s unsigned `release/mac-arm64/AIOS.app` | Ran it |
+
+### Vault plan, Task 7 (2026-12-03)
+
+The done-when test, `the server never receives a vault key` in `apps/desktop/e2e/vault.spec.ts`, and its seeded leak. The unpackaged desktop app (Electron 45.5.0) in connect mode against the built server behind `recordingProxy` (`apps/desktop/e2e/proxy.ts`), on an Apple M3 Pro, macOS. CI run id: pending.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| None of six values (the vault key, the vault recovery key with and without hyphens, both passphrases, a random canary in a note's body) is in any recorded request's address, headers or body, the server's two logs, a dump of the database with the vault and one after its delete, either app's log, or the addresses given to `shell.openExternal`. Each value searched as raw bytes, hex in either case, and base64 and base64url at each byte alignment: 9 forms | the test, after a whole run of make, write, read, search, show the key, delete and restore, an emitted `lock-screen`, export, change the passphrase, lock, unlock, quit, recover on a second data folder, and delete the vault. It printed `79 requests (64 with Electron's user agent, 25 to /api/vault), 2 server logs, two dumps of 26525 and 24757 characters, two app logs and 2 external addresses` | Ran it |
+| The search finds a value inside a longer base64 or base64url field at each of the three alignments, and nothing in 64 KiB of random bytes | `the leak search finds a value at each byte alignment, and nothing in noise` | Ran it |
+| Seeded leak: `confirm` changed to pass the key to `remote.create`, which sent it beside `checkValue` as `key`, in base64url. The server's route drops the unknown field, so the vault was made and the run went on to the end. The test failed with `request 24, POST /api/vault: the vault key as base64@0` and `request 24, POST /api/vault: the vault key as base64url@0`. The two files were restored with `git checkout`, and `git diff -- apps/desktop/src` printed nothing | a local edit of `apps/desktop/src/vault/session.ts` and `remote.ts`, rebuilt, run, then put back and rebuilt | Ran it |
+| The updater makes no request in an unpackaged app | read in `apps/desktop/src/update.ts`, `updatePlan`: `off` when not packaged | Read |
+| A standalone backup taken with a vault holds each vault note's ciphertext, in the gzipped database folder inside it, and none of the vault key, the vault recovery key, the vault passphrase or the note's text, in the same 9 forms, the stored secrets included | `apps/desktop/e2e/backup.spec.ts`: `a backup taken with a vault holds the ciphertext and no vault key`, which opens the file with `openBackup` and the backup key | Ran it |
+
 ## Database
 
 | Finding | Status |

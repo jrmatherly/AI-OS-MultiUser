@@ -10,9 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
+  type Keychain,
   newSecrets,
   readSecrets,
-  type Vault,
   writeSecrets,
 } from "../secrets.js";
 import {
@@ -147,7 +147,7 @@ test("standaloneEnv never includes a key ending in PASSWORD", () => {
 });
 
 const reversed = (b: Buffer) => Buffer.from(b).reverse();
-const vault: Vault = {
+const keychain: Keychain = {
   available: () => true,
   seal: (text) => reversed(Buffer.from(text)),
   open: (sealed) => reversed(sealed).toString(),
@@ -156,29 +156,29 @@ const vault: Vault = {
 test("a first run has written its secrets when prepareStart returns, and made no data folder", () => {
   const dir = mkdtempSync(join(tmpdir(), "aios-prepare-"));
   const data = join(dir, "data");
-  const plan = prepareStart(dir, data, vault);
+  const plan = prepareStart(dir, data, keychain);
   expect(plan.kind === "start" && plan.firstRun).toBe(true);
   if (plan.kind !== "start") return;
-  expect(readSecrets(dir, vault)).toEqual(plan.secrets);
+  expect(readSecrets(dir, keychain)).toEqual(plan.secrets);
   expect(existsSync(data)).toBe(false);
 });
 
 test("prepareStart with data and no secrets writes none", () => {
   const dir = mkdtempSync(join(tmpdir(), "aios-prepare-"));
   mkdirSync(join(dir, "data"));
-  expect(prepareStart(dir, join(dir, "data"), vault)).toEqual({
+  expect(prepareStart(dir, join(dir, "data"), keychain)).toEqual({
     kind: "blocked",
     reason: "secrets-missing",
   });
-  expect(readSecrets(dir, vault)).toBe("missing");
+  expect(readSecrets(dir, keychain)).toBe("missing");
 });
 
 test("prepareStart reuses the secrets on disk", () => {
   const dir = mkdtempSync(join(tmpdir(), "aios-prepare-"));
   const kept = newSecrets();
-  writeSecrets(dir, vault, kept);
+  writeSecrets(dir, keychain, kept);
   mkdirSync(join(dir, "data"));
-  expect(prepareStart(dir, join(dir, "data"), vault)).toEqual({
+  expect(prepareStart(dir, join(dir, "data"), keychain)).toEqual({
     kind: "start",
     secrets: kept,
     firstRun: false,
@@ -245,7 +245,7 @@ function files(root: string): Record<string, string> {
   return out;
 }
 
-/** An install with notes in data/ and a secrets.bin the vault cannot open. */
+/** An install with notes in data/ and a secrets.bin the keychain cannot open. */
 function installWithUnreadableSecrets() {
   const dir = mkdtempSync(join(tmpdir(), "aios-restore-"));
   mkdirSync(join(dir, "data"));
@@ -264,7 +264,7 @@ const database = async (into: string) => {
 test("a restore over an unreadable secrets.bin keeps it intact in the replaced folder", async () => {
   const dir = installWithUnreadableSecrets();
   const before = files(dir);
-  await placeRestore(dir, { secrets: restored, vault, database });
+  await placeRestore(dir, { secrets: restored, keychain, database });
   const replaced = readdirSync(dir).filter((n) => n.startsWith("replaced-"));
   expect(replaced).toHaveLength(1);
   const kept = join(dir, replaced[0] as string);
@@ -272,7 +272,7 @@ test("a restore over an unreadable secrets.bin keeps it intact in the replaced f
     "data/PG_VERSION": before["data/PG_VERSION"],
     "secrets.bin": before["secrets.bin"],
   });
-  expect(readSecrets(dir, vault)).toEqual(restored);
+  expect(readSecrets(dir, keychain)).toEqual(restored);
   expect(readFileSync(join(dir, "data", "PG_VERSION"), "utf8")).toBe(
     "restored notes\n",
   );
@@ -283,9 +283,9 @@ test("a restore over an unreadable secrets.bin keeps it intact in the replaced f
 
 test("a restore with nothing in place makes no replaced folder", async () => {
   const dir = mkdtempSync(join(tmpdir(), "aios-restore-"));
-  await placeRestore(dir, { secrets: restored, vault, database });
+  await placeRestore(dir, { secrets: restored, keychain, database });
   expect(readdirSync(dir).sort()).toEqual(["data", "secrets.bin"]);
-  expect(readSecrets(dir, vault)).toEqual(restored);
+  expect(readSecrets(dir, keychain)).toEqual(restored);
 });
 
 test("a database that does not unpack removes the incoming files and changes nothing else", async () => {
@@ -296,7 +296,7 @@ test("a database that does not unpack removes the incoming files and changes not
     throw new Error("unpack failed");
   };
   await expect(
-    placeRestore(dir, { secrets: restored, vault, database: failing }),
+    placeRestore(dir, { secrets: restored, keychain, database: failing }),
   ).rejects.toThrow("unpack failed");
   expect(files(dir)).toEqual(before);
   expect(readdirSync(dir).sort()).toEqual([
@@ -311,9 +311,9 @@ test("files left by an earlier restore are DATA_EXISTS and stay as they were", a
   mkdirSync(join(dir, "data.incoming"));
   writeFileSync(join(dir, "data.incoming", "x"), "left");
   const before = files(dir);
-  expect(await placeRestore(dir, { secrets: restored, vault, database })).toBe(
-    "DATA_EXISTS",
-  );
+  expect(
+    await placeRestore(dir, { secrets: restored, keychain, database }),
+  ).toBe("DATA_EXISTS");
   expect(files(dir)).toEqual(before);
 });
 
@@ -321,7 +321,7 @@ test("a step that fails after the move puts the old folder and its keys back", a
   const dir = installWithUnreadableSecrets();
   const before = files(dir);
   await expect(
-    placeRestore(dir, { secrets: restored, vault, database }, async () => {
+    placeRestore(dir, { secrets: restored, keychain, database }, async () => {
       throw new Error("stopped");
     }),
   ).rejects.toThrow("stopped");
@@ -339,7 +339,7 @@ async function interrupted() {
   const before = files(dir);
   let left = "";
   await expect(
-    placeRestore(dir, { secrets: restored, vault, database }, async () => {
+    placeRestore(dir, { secrets: restored, keychain, database }, async () => {
       left = mkdtempSync(join(tmpdir(), "aios-crash-"));
       // A copy of the folder at this moment is what the next launch finds.
       for (const [path, text] of Object.entries(files(dir))) {
@@ -389,7 +389,7 @@ test("recoverRestore with both renames done only removes the marker", async () =
       Object.entries(now).filter(([p]) => p !== "restore-pending.json"),
     ),
   );
-  expect(readSecrets(dir, vault)).toEqual(restored);
+  expect(readSecrets(dir, keychain)).toEqual(restored);
 });
 
 test("recoverRestore with no marker changes nothing", () => {
@@ -417,7 +417,7 @@ test("a pending restore marker never yields a start plan, whatever is on disk", 
 test("prepareStart with a marker and nothing in place makes no keys", () => {
   const dir = mkdtempSync(join(tmpdir(), "aios-prepare-"));
   writeFileSync(join(dir, "restore-pending.json"), JSON.stringify(marker));
-  expect(prepareStart(dir, join(dir, "data"), vault)).toEqual({
+  expect(prepareStart(dir, join(dir, "data"), keychain)).toEqual({
     kind: "blocked",
     reason: "restore-unfinished",
   });
@@ -440,7 +440,7 @@ function installWith(names: ("data" | "secrets.bin")[]) {
 async function crashAfterRenames(dir: string, renamed: string[]) {
   let left = "";
   await expect(
-    placeRestore(dir, { secrets: restored, vault, database }, async () => {
+    placeRestore(dir, { secrets: restored, keychain, database }, async () => {
       left = mkdtempSync(join(tmpdir(), "aios-crash-"));
       for (const [path, text] of Object.entries(files(dir))) {
         mkdirSync(join(left, path, ".."), { recursive: true });
@@ -478,7 +478,7 @@ test("with only data/ before, a crash after the secrets rename finishes and keep
   const before = files(dir);
   const left = await crashAfterRenames(dir, ["data", "secrets.bin"]);
   expect(recoverRestore(left)).toBe("finish");
-  expect(readSecrets(left, vault)).toEqual(restored);
+  expect(readSecrets(left, keychain)).toEqual(restored);
   const kept = readdirSync(left).filter((n) => n.startsWith("replaced-"));
   expect(kept).toHaveLength(1);
   expect(files(join(left, kept[0] as string))).toEqual(before);
@@ -490,7 +490,7 @@ test("a leftover temporary file from an earlier restore is DATA_EXISTS and stays
     writeFileSync(join(dir, name), "left");
     const before = files(dir);
     expect(
-      await placeRestore(dir, { secrets: restored, vault, database }),
+      await placeRestore(dir, { secrets: restored, keychain, database }),
     ).toBe("DATA_EXISTS");
     expect(files(dir)).toEqual(before);
   }
@@ -572,7 +572,7 @@ for (const [name, [journal, files_]] of Object.entries(CONTRADICTIONS))
     expect(() => recoverRestore(dir)).toThrow("does not match");
     expect(files(dir)).toEqual(before);
     expect(before["restore-pending.json"]).toBeDefined();
-    expect(prepareStart(dir, join(dir, "data"), vault)).toEqual({
+    expect(prepareStart(dir, join(dir, "data"), keychain)).toEqual({
       kind: "blocked",
       reason: "restore-unfinished",
     });
@@ -592,7 +592,7 @@ test("the journal's folder entry is flushed before anything moves, and after it 
       return (real[k] as (...a: unknown[]) => unknown)(...args);
     };
   try {
-    await placeRestore(dir, { secrets: restored, vault, database });
+    await placeRestore(dir, { secrets: restored, keychain, database });
   } finally {
     Object.assign(restoreFs, real);
   }
@@ -648,10 +648,10 @@ test("a failed folder sync after the journal is removed does not fail a finished
   const dir = installWithUnreadableSecrets();
   expect(
     await withFailingSync("last", () =>
-      placeRestore(dir, { secrets: restored, vault, database }),
+      placeRestore(dir, { secrets: restored, keychain, database }),
     ),
   ).toBe("done");
-  expect(readSecrets(dir, vault)).toEqual(restored);
+  expect(readSecrets(dir, keychain)).toEqual(restored);
   expect(readFileSync(join(dir, "data", "PG_VERSION"), "utf8")).toBe(
     "restored notes\n",
   );
@@ -663,7 +663,7 @@ test("a failed folder sync after the journal is written stops the restore before
   const before = files(dir);
   await expect(
     withFailingSync(1, () =>
-      placeRestore(dir, { secrets: restored, vault, database }),
+      placeRestore(dir, { secrets: restored, keychain, database }),
     ),
   ).rejects.toThrow("EIO");
   const { "restore-pending.json": journal, ...rest } = files(dir);

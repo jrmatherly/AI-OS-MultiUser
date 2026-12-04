@@ -49,6 +49,8 @@ const LABELS: Record<string, string> = {
   "escrow.completed": "Completed a recovery",
   "escrow.cancelled": "Cancelled a recovery",
   "escrow.ended": "Ended recovery through custodians",
+  "vault.created": "Made a vault",
+  "vault.deleted": "Deleted their vault",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */
@@ -104,7 +106,11 @@ export function auditLine(r: AuditRow, names: Names): string {
   ) {
     parts.push(who(r.subjectId));
   }
-  if (!r.type.startsWith("personal.") && r.data.scope !== "personal") {
+  if (
+    !r.type.startsWith("personal.") &&
+    !r.type.startsWith("vault.") &&
+    r.data.scope !== "personal"
+  ) {
     for (const [key, label] of FIELDS) {
       const v = r.data[key];
       if (typeof v !== "string" && typeof v !== "number") continue;

@@ -53,7 +53,11 @@ export function fetchOverSocket(
         socketPath,
         path: init.path,
         method: init.method,
-        headers: init.headers,
+        // Node frames a DELETE body only when asked: unframed, the server reads it as a second request.
+        headers:
+          init.body && init.headers["content-length"] === undefined
+            ? { ...init.headers, "transfer-encoding": "chunked" }
+            : init.headers,
       },
       (res) => {
         const headers: Record<string, string | string[]> = {};

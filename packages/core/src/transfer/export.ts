@@ -1,27 +1,17 @@
-import { strToU8, zipSync } from "fflate";
+import { zipSync } from "fflate";
 import { sql, type Tx } from "../db/tx.js";
 import { confirmKey } from "../keys/user-keys.js";
 import { NotFoundError, personalHeads } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import { decide, type Target } from "../policy/policy.js";
-import { MAX_IMPORT_BYTES, MAX_IMPORT_FILES, titleOf } from "./import.js";
+import { fileOf } from "./file.js";
+import { MAX_IMPORT_BYTES, MAX_IMPORT_FILES } from "./import.js";
 
 /** Past what an import takes, so the export could not be imported again. */
 export class ExportTooLargeError extends Error {
   constructor() {
     super("An export is at most 5,000 notes and 50 MiB of text");
   }
-}
-
-/**
- * The file an import reads back as `title` and `body` at `path`. A title the
- * import would not derive goes first as front matter, which then stays in the
- * imported body. Front matter holds one line, so a title with a line break
- * goes without it and comes back as derived.
- */
-function fileOf(path: string, title: string, body: string): Uint8Array {
-  const plain = titleOf(path, body) === title || /[\r\n]/.test(title);
-  return strToU8(plain ? body : `---\ntitle: "${title}"\n---\n${body}`);
 }
 
 /**

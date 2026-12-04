@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError } from "../api/client";
-import { count, custodianNames, custodiansNeeded } from "../copy";
+import { ApiError, api } from "../api/client";
+import { count, custodianNames, custodiansNeeded, keepAdvice } from "../copy";
 import { requestFingerprint, ShareOpenError } from "../crypto/escrow";
 import { type Bytes, MalformedRecoveryCodeError } from "../crypto/keys";
 import { forgetRequestKey, requestPublicKey } from "../crypto/request-key";
 import {
   askCustodians,
+  carriesShares,
   type EscrowView,
   getEscrow,
   type OpenRequest,
@@ -20,6 +21,8 @@ import {
   newKek,
   personalError,
   rotate,
+  Said,
+  type Status,
   sendKey,
   setPassphrase,
 } from "../personal";
@@ -32,21 +35,38 @@ const POLL_MS = 15_000;
 const ANSWERS_FAILED =
   "The custodians' answers did not open your notes. Ask again.";
 const MISMATCH =
-  "This request does not match the key this browser made. Do not read any code to the custodians. Start a new request, and tell an owner.";
+  "This request does not match this browser's copy of it, so the code you read to the custodians is not shown. Start a new request, which cancels this one. If you already spoke to the custodians, tell them not to answer the old one. Tell an owner.";
+const APP_MISSING =
+  "This app does not hold this request. It was started somewhere else, or the app has quit since.";
+const BAD_REQUEST_CODE =
+  "That request code does not match this request. Type it again.";
+const ENDED =
+  "This request has ended. It expired, was cancelled, or was finished in another browser. Ask again if you still need to.";
+const TOO_MANY =
+  "Three requests were started in the last 24 hours. You can start another 24 hours after the first of them.";
 
 type Step =
-  | { kind: "loading" | "idle" | "failed" | "missing" | "mismatch" }
+  | { kind: "loading" | "failed" | "missing" | "mismatch" }
+  | { kind: "idle"; ended?: true }
   | {
       kind: "waiting";
       id: string;
       fingerprint: string;
       answered: number;
+      /** The request code was typed here, not shown. */
+      typed: boolean;
       /** Shown only on the screen that opened the request. */
       code?: string;
     };
 
 /** States only a new request leaves. */
 const final = (s: Step) => s.kind === "failed" || s.kind === "mismatch";
+
+/** The step that follows `s` when no request is open. */
+const none = (s: Step): Step =>
+  s.kind === "waiting" || s.kind === "missing"
+    ? { kind: "idle", ended: true }
+    : { kind: "idle" };
 
 const answered = (q: OpenRequest) =>
   q.releases.filter((r) => r.resealed !== null).length;
@@ -117,8 +137,9 @@ export function AskCustodians(props: {
     try {
       const q = await openRequest();
       if (left.current) return;
+      setError(null);
       if (q === null) {
-        setStep((s) => (final(s) ? s : { kind: "idle" }));
+        setStep((s) => (final(s) ? s : none(s)));
         return;
       }
       const mine = await requestPublicKey(q.id, typed.current);
@@ -140,6 +161,7 @@ export function AskCustodians(props: {
               id: q.id,
               fingerprint,
               answered: answered(q),
+              typed: typed.current !== undefined,
               ...(s.kind === "waiting" && s.id === q.id && { code: s.code }),
             },
       );
@@ -170,10 +192,14 @@ export function AskCustodians(props: {
         id: r.id,
         fingerprint: r.fingerprint,
         answered: 0,
+        typed: false,
         code: r.code,
       });
     } catch (e) {
-      setError(personalError(e));
+      // By status: the code TOO_MANY_REQUESTS is shared with other limits.
+      setError(
+        e instanceof ApiError && e.status === 429 ? TOO_MANY : personalError(e),
+      );
     } finally {
       setBusy(false);
     }
@@ -187,10 +213,17 @@ export function AskCustodians(props: {
     </p>
   );
   const needed = custodiansNeeded(view);
+  // As passkey.ts tells the desktop window: its storage ends when the app quits.
+  const desktop = location.protocol === "app:";
 
   return (
     <>
-      {step.kind === "idle" && askButton("Ask the custodians")}
+      {step.kind === "idle" && (
+        <>
+          {step.ended && <p role="status">{ENDED}</p>}
+          {askButton("Ask the custodians")}
+        </>
+      )}
       {step.kind === "failed" && (
         <>
           <p role="alert">{ANSWERS_FAILED}</p>
@@ -205,22 +238,28 @@ export function AskCustodians(props: {
       )}
       {step.kind === "missing" && (
         <>
-          <p role="alert">{new RequestKeyMissingError().message}</p>
-          {askButton("Start a new request")}
+          <p role="alert">
+            {desktop ? APP_MISSING : new RequestKeyMissingError().message}
+          </p>
           <KeyForm
-            submit="Use the code"
+            submit="Use the request code"
             wait="Opening the custodians' answers."
             onSubmit={async (form) => {
               const code = String(form.get("code"));
               const q = await openRequest();
               if (q === null) {
-                setStep({ kind: "idle" });
+                setStep({ kind: "idle", ended: true });
                 return;
               }
-              // Throws MalformedRecoveryCodeError for a mistyped code.
-              const mine = await requestPublicKey(q.id, code);
+              const mine = await requestPublicKey(q.id, code).catch(
+                (e: unknown) => {
+                  throw e instanceof MalformedRecoveryCodeError
+                    ? new Said(BAD_REQUEST_CODE)
+                    : e;
+                },
+              );
               if (mine === null || b64(mine) !== q.recipientKey) {
-                throw new MalformedRecoveryCodeError();
+                throw new Said(BAD_REQUEST_CODE);
               }
               typed.current = code;
               await check();
@@ -239,6 +278,15 @@ export function AskCustodians(props: {
               />
             </label>
           </KeyForm>
+          <p>
+            If you do not have the request code, start a new request. Any
+            custodian who already answered will have to answer again.
+          </p>
+          {askButton("Start a new request")}
+          <p>
+            If you did not start a request, unlock with your passphrase and tell
+            an owner.
+          </p>
         </>
       )}
       {step.kind === "waiting" && (
@@ -247,20 +295,30 @@ export function AskCustodians(props: {
             Ask {count(needed)} of these people to help: {custodianNames(view)}.
             Speak to each of them. Read them this code, so they know they are
             answering this request and not another:{" "}
-            <code>{step.fingerprint}</code>. The request lasts 7 days. Keep
-            using this browser, and keep the request code below. Either one is
-            enough to finish the request. Without both, it cannot be finished.
+            <code>{step.fingerprint}</code>. The request lasts 7 days.{" "}
+            {keepAdvice({
+              code: step.code !== undefined,
+              typed: step.typed,
+              desktop,
+            })}
           </p>
           {step.code !== undefined && (
-            <>
+            // Focused when it appears: the button that had focus is gone, and the code is shown once.
+            // biome-ignore lint/a11y/useSemanticElements: no form here; the group only names the code for the focus move.
+            <div
+              role="group"
+              aria-label="Request code"
+              tabIndex={-1}
+              ref={focusOnMount}
+            >
               <p className="secret">
                 Your request code: <code>{grouped(step.code)}</code>
               </p>
               <p>
-                Keep it somewhere only you can reach. It is not sent to the
-                server and cannot be shown again.
+                Write it down or save it somewhere only you can reach. It is not
+                sent to the server and cannot be shown again.
               </p>
-            </>
+            </div>
           )}
           <p role="status">
             {step.answered} of {needed} custodians have answered.
@@ -273,16 +331,31 @@ export function AskCustodians(props: {
           {error}
         </p>
       )}
+      {step.kind === "loading" && error !== null && (
+        <p>
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              void check();
+            }}
+          >
+            Try again
+          </button>
+        </p>
+      )}
     </>
   );
 }
 
 /** Replacing the key: who the new shares go to, the rotation, the new codes, or why it failed. */
 export type Replacing =
-  | { kind: "confirm"; view: EscrowView }
+  /** `changed`: shown again because the custodians changed. */
+  | { kind: "confirm"; view: EscrowView; changed?: true }
   | { kind: "rotating" }
   | { kind: "codes"; codes: string[] }
-  | { kind: "unrotated"; error: string };
+  /** `open`: what the status said after the failure, null when it could not be read. */
+  | { kind: "unrotated"; error: string; open: boolean | null };
 
 /**
  * Rotates with the custodians of `view`, which the person was shown. When they
@@ -302,14 +375,45 @@ export async function replaceKey(
   } catch (e) {
     if (e instanceof ApiError && e.code === "ESCROW_LIST_CHANGED") {
       const next = await getEscrow().catch(() => null);
-      if (next !== null) return show({ kind: "confirm", view: next });
+      if (next !== null) {
+        return show({
+          kind: "confirm",
+          view: next,
+          ...(carriesShares(next) && { changed: true as const }),
+        });
+      }
     }
     let error = personalError(e);
     await unrotated().catch((u: unknown) => {
       error = personalError(u);
     });
-    show({ kind: "unrotated", error });
+    // A rotation whose answer was lost may have committed, which locks every session.
+    const open = await api<Status>("/api/personal/status").then(
+      (s) => s.unlocked,
+      () => null,
+    );
+    show({ kind: "unrotated", error, open });
   }
+}
+
+const CONFIRM_CHANGED =
+  "The custodians changed, so your key has not been replaced yet. Read who they are now, then continue.";
+const CONFIRM_INACTIVE =
+  "Recovery through custodians is not active for you right now. Continue replaces your key and deletes the shares the custodians hold. Your old recovery codes stop working.";
+
+/** Why the key may still be the old one, by whether this was a due rotation and what the status said. */
+function unrotatedSentence(due: boolean, open: boolean | null): string {
+  if (open === null) {
+    return "Your key may not have been replaced, and this page could not check whether your personal space is open. Continue, and unlock again if you are asked.";
+  }
+  if (!open) {
+    return due
+      ? "Your personal space is locked, and your key may not have been replaced. Unlock again. If your key was not replaced, you will be asked then."
+      : "Your new passphrase is saved, but your personal space is locked and your key may not have been replaced. Unlock again. If your key was not replaced, you will be asked then.";
+  }
+  return due
+    ? "Your personal space is open, but your key may not have been replaced. If it was not, you will be asked again the next time you unlock with your passphrase. You can also replace it in your personal settings, so the shares the custodians used stop working."
+    : "Your personal space is open with your new passphrase, but your key may not have been replaced. If it was not, you will be asked again the next time you unlock with your passphrase. You can also replace it in your personal settings, so the shares the custodians used stop working.";
 }
 
 /** The steps of `replaceKey`. `again` rotates with the custodians shown. `due`: at an unlock, after a completed recovery, with the passphrase unchanged. */
@@ -332,15 +436,21 @@ export function ReplaceKeyScreen(props: {
   }
   return (
     <main className="narrow">
-      <h1 key="replace" tabIndex={-1} ref={focusOnMount}>
+      {/* Keyed apart on the confirm step, so focus returns each time it shows. */}
+      <h1
+        key={
+          step.kind === "confirm" ? `confirm-${step.view.listHash}` : "replace"
+        }
+        tabIndex={-1}
+        ref={focusOnMount}
+      >
         Replace your key
       </h1>
       {props.due && step.kind !== "unrotated" && (
         <p>
-          A recovery of your personal space through the custodians was
-          completed, and your key has not been replaced since. It is replaced
-          now, before your personal space opens, so the shares the custodians
-          used stop working.
+          Enough custodians answered a recovery request for your personal space,
+          and your key has not been replaced since. It has to be replaced now,
+          so the shares the custodians used stop working.
         </p>
       )}
       {step.kind === "rotating" && (
@@ -351,18 +461,26 @@ export function ReplaceKeyScreen(props: {
       )}
       {step.kind === "confirm" && (
         <>
-          <ul className="people" aria-label="Custodians">
-            {shareHolders(step.view).map((c) => (
-              <li key={c.userId}>
-                <span className="name">{c.name}</span>
-                <span className="meta">{c.email}</span>
-              </li>
-            ))}
-          </ul>
-          <p>
-            Continue makes new shares for these custodians and deletes the old
-            ones.
-          </p>
+          {carriesShares(step.view) ? (
+            <>
+              {step.changed && <p>{CONFIRM_CHANGED}</p>}
+              <ul className="people" aria-label="Custodians">
+                {shareHolders(step.view).map((c) => (
+                  <li key={c.userId}>
+                    <span className="name">{c.name}</span>
+                    <span className="meta">{c.email}</span>
+                  </li>
+                ))}
+              </ul>
+              <p>
+                Continue replaces your key and makes new shares for these
+                custodians. The old shares and your old recovery codes stop
+                working.
+              </p>
+            </>
+          ) : (
+            <p>{CONFIRM_INACTIVE}</p>
+          )}
           <p>
             <button type="button" onClick={() => props.again(step.view)}>
               Continue
@@ -372,17 +490,13 @@ export function ReplaceKeyScreen(props: {
       )}
       {step.kind === "unrotated" && (
         <>
-          <p role="alert" className="error">
-            {step.error}
-          </p>
-          <p>
-            {props.due
-              ? "Your personal space is open, but your key was not replaced. You will be asked again the next time you unlock. You can also replace it in your personal settings, so the shares the custodians used stop working."
-              : "Your personal space is open with your new passphrase, but your key was not replaced. Replace it in your personal settings, so the shares the custodians used stop working."}
-          </p>
+          <div role="alert">
+            <p>{unrotatedSentence(props.due === true, step.open)}</p>
+            <p className="error">{step.error}</p>
+          </div>
           <p>
             <button type="button" onClick={props.done}>
-              Continue
+              {step.open === false ? "Unlock" : "Continue"}
             </button>
           </p>
         </>

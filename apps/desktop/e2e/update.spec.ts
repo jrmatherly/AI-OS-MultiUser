@@ -279,7 +279,12 @@ test("the menu item opens the same window again, notes included", async () => {
 test("Not now with the notes window closed brings the notes back, not a stale page", async () => {
   await running().evaluate(({ BrowserWindow }) => {
     for (const w of BrowserWindow.getAllWindows())
-      if (w.webContents.getURL().startsWith("app://aios/")) w.close();
+      if (
+        !w.isDestroyed() &&
+        !w.webContents.isDestroyed() &&
+        w.webContents.getURL().startsWith("app://aios/")
+      )
+        w.close();
   });
   await expect
     .poll(

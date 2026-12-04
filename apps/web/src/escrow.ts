@@ -197,7 +197,7 @@ export async function askCustodians(): Promise<{
 export class RequestKeyMissingError extends Error {
   constructor() {
     super(
-      "This request was started in another browser, or this browser's storage was cleared. Start a new request.",
+      "This browser does not hold this request. It was started in another browser, or this browser's storage was cleared.",
     );
   }
 }

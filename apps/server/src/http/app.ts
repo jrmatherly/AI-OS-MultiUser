@@ -20,6 +20,7 @@ import { providerRoutes } from "./routes/providers.js";
 import { searchRoutes } from "./routes/search.js";
 import { setupRoutes } from "./routes/setup.js";
 import { transferRoutes } from "./routes/transfer.js";
+import { vaultRoutes } from "./routes/vault.js";
 import { type AppEnv, sessionGate } from "./session.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -35,7 +36,8 @@ const logPath = (path: string) =>
   SECRET_SEGMENTS.reduce((p, [re, to]) => p.replace(re, to), path);
 
 // Notes and keys pass through these. Set after the handler, so an error answer carries it too.
-const NO_STORE = /^\/(api\/(notes|personal|search|import|export)|mcp)(\/|$)/;
+const NO_STORE =
+  /^\/(api\/(notes|personal|search|import|export|vault)|mcp)(\/|$)/;
 
 // The built web UI: apps/web/dist, from src/http or dist/http.
 const WEB_ROOT = fileURLToPath(new URL("../../../web/dist/", import.meta.url));
@@ -138,6 +140,7 @@ export function createApp(
   app.route("/", escrowRoutes(deps));
   app.route("/", searchRoutes(deps));
   app.route("/", transferRoutes(deps));
+  app.route("/", vaultRoutes(deps));
   app.route("/", connectionRoutes(deps));
   app.route("/", connectorRoutes(deps));
 

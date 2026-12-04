@@ -9,6 +9,9 @@ import { type RawBuilder, sql, type Tx } from "../db/tx.js";
 import { checkDek, hasUserKey, lockPersonalSpace } from "../keys/user-keys.js";
 import type { Actor } from "../policy/actor.js";
 import { decide, type Target } from "../policy/policy.js";
+import { normalizePath } from "./path.js";
+
+export { InvalidPathError, normalizePath } from "./path.js";
 
 export type NoteView = {
   id: string;
@@ -65,14 +68,6 @@ export class PathTakenError extends Error {
   }
 }
 
-export class InvalidPathError extends Error {
-  constructor() {
-    super(
-      "A path is at most 1024 bytes of names joined by /, ends in .md, and has no backslash, no NUL, no .. and no empty or . name",
-    );
-  }
-}
-
 /** A personal list or create without the key, by a user who has set the space up. */
 export class LockedError extends Error {
   constructor() {
@@ -88,13 +83,13 @@ export class NotConfiguredError extends Error {
 }
 
 export const MAX_BODY_BYTES = 1_048_576;
-const MAX_PATH_BYTES = 1024;
 
 const NOTE_COLUMNS = [
   "id",
   "scope",
   "team_id",
   "owner_id",
+  "tier",
   "path",
   "title",
   "head_revision",
@@ -114,6 +109,7 @@ type NoteRow = {
   scope: NoteView["scope"];
   team_id: string | null;
   owner_id: string | null;
+  tier: "standard" | "automation" | "vault" | null;
   path: string | null;
   title: string | null;
   head_revision: number;
@@ -160,6 +156,7 @@ function requireKey(
   dek: DekSource | undefined,
 ): Buffer | undefined {
   if (row.scope !== "personal") return undefined;
+  if (row.tier !== "standard") throw new NotFoundError();
   const key = keyOf(dek);
   if (key === undefined) throw new NotFoundError();
   return key;
@@ -247,23 +244,6 @@ const revisionView = (r: {
   size: r.size,
   ...(r.via_client !== null && { client: r.via_client }),
 });
-
-/** The path as stored: NFC, or InvalidPathError. */
-export function normalizePath(raw: string): string {
-  const path = raw.normalize("NFC");
-  const names = path.split("/");
-  if (
-    !path.endsWith(".md") ||
-    Buffer.byteLength(path, "utf8") > MAX_PATH_BYTES ||
-    path.includes("..") ||
-    path.includes("\\") ||
-    path.includes("\u0000") ||
-    names.some((n) => n === "" || n === ".")
-  ) {
-    throw new InvalidPathError();
-  }
-  return path;
-}
 
 /** UTF-8 bytes, which is also a shared revision's stored size. */
 function sizeOf(body: string): number {
@@ -361,6 +341,7 @@ export async function* personalHeads(
     .select("id")
     .where("scope", "=", "personal")
     .where("owner_id", "=", ownerId)
+    .where("tier", "=", "standard")
     .where("deleted_at", "is", null)
     .orderBy("updated_at", "desc")
     .orderBy("id");
@@ -389,6 +370,7 @@ async function* openHeads(
       )
       .select([...NOTE_COLUMNS, "body", "ciphertext", "nonce"])
       .where("id", "in", page)
+      .where("tier", "=", "standard")
       .where("deleted_at", "is", null)
       .execute();
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -643,6 +625,7 @@ const headNonces = (trx: Tx) =>
         .onRef("app.note_revisions.revision", "=", "app.notes.head_revision"),
     )
     .select(["id", "head_revision", "nonce"])
+    .where("tier", "=", "standard")
     .where("deleted_at", "is", null);
 
 const sameNonce = (a: Uint8Array | null, b: Uint8Array | null | undefined) =>

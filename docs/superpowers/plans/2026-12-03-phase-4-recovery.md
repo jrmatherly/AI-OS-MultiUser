@@ -884,24 +884,24 @@ The eight items of "For the owner" are each built as written. The owner approved
 
 The plan's sentence "Keep using this browser: the request can only be finished here." became false once a code could finish a request elsewhere. The controller wrote three pieces of copy in its place, in `apps/web/src/pages/AskCustodians.tsx`:
 
-1. In the ask paragraph: "Keep using this browser, and keep the request code below. Either one is enough to finish the request. Without both, it cannot be finished." (the last two sentences reworded with the owner's word on 2026-12-03; they read "Without one of them the request cannot be finished.")
-2. Under it, once: "Your request code: CODE" and "Keep it somewhere only you can reach. It is not sent to the server and cannot be shown again."
-3. Where the browser does not hold the key: "If you kept the request code, type it to finish this request here.", with a field "Request code" and a button "Use the code".
+1. In the ask paragraph: "Keep using this browser, and keep the request code below. Either one is enough to finish the request. Without both, it cannot be finished." (the last two sentences reworded with the owner's word on 2026-12-03; they read "Without one of them the request cannot be finished.") **Changed 2026-12-03:** the sentence now depends on the state, and "Without both, it cannot be finished." became "With neither, you have to start a new request." (vault plan, Task 8, entries 1 and 1b).
+2. Under it, once: "Your request code: CODE" and "Keep it somewhere only you can reach. It is not sent to the server and cannot be shown again." **Changed 2026-12-03:** "Write it down or save it somewhere only you can reach." (vault plan, Task 8, entry 2).
+3. Where the browser does not hold the key: "If you kept the request code, type it to finish this request here.", with a field "Request code" and a button "Use the code". **Changed 2026-12-03:** the sentence stays, the button reads "Use the request code", and the request code is offered before a new request (vault plan, Task 8, entry 3).
 
 Two more were written during Task 6's fix round, for states the plan did not have:
 
-4. Where the server's key differs from the browser's: "This request does not match the key this browser made. Do not read any code to the custodians. Start a new request, and tell an owner."
-5. Where the rotation fails, under the heading "Replace your key": "Your personal space is open with your new passphrase, but your key was not replaced. Replace it in your personal settings, so the shares the custodians used stop working."
+4. Where the server's key differs from the browser's: "This request does not match the key this browser made. Do not read any code to the custodians. Start a new request, and tell an owner." **Changed 2026-12-03** (vault plan, Task 8, entry 4).
+5. Where the rotation fails, under the heading "Replace your key": "Your personal space is open with your new passphrase, but your key was not replaced. Replace it in your personal settings, so the shares the custodians used stop working." **Changed 2026-12-03:** the sentence depends on whether the space is open after the failure (vault plan, Task 8, entry 5).
 
 The final fixes reuse existing sentences in new places, and add two page sentences and two log messages:
 
-6. The rotation after a recovery now runs under the heading "Replace your key", where it ran under "Choose a new passphrase".
-7. The rotation a completed recovery leaves due, and the rotation after the custodians changed, show the heading "Replace your key", the custodians, the prompt's sentence "Continue makes new shares for these custodians and deletes the old ones." and a "Continue" button.
-8. Above the rotation a completed recovery leaves due: "A recovery of your personal space through the custodians was completed, and your key has not been replaced since. It is replaced now, before your personal space opens, so the shares the custodians used stop working."
-9. When that rotation fails, in place of sentence 5: "Your personal space is open, but your key was not replaced. You will be asked again the next time you unlock. You can also replace it in your personal settings, so the shares the custodians used stop working."
-10. A start under `escrow` refused for an unknown user id logs "RECOVERY_CUSTODIANS entry <n> names no user. Correct its user id, or take the entry out if that person's account was deleted."
-11. Under `codes`, an unknown user id logs "escrow: custodian <n> in RECOVERY_CUSTODIANS names no user", and the start goes on.
-12. The audit page shows a recovery row's request id as "request <id>".
+6. The rotation after a recovery now runs under the heading "Replace your key", where it ran under "Choose a new passphrase". **Approved 2026-12-03** (vault plan, Task 8, entry 6).
+7. The rotation a completed recovery leaves due, and the rotation after the custodians changed, show the heading "Replace your key", the custodians, the prompt's sentence "Continue makes new shares for these custodians and deletes the old ones." and a "Continue" button. **Changed 2026-12-03** on the rotation's own screen; the prompt keeps the sentence (vault plan, Task 8, entry 7).
+8. Above the rotation a completed recovery leaves due: "A recovery of your personal space through the custodians was completed, and your key has not been replaced since. It is replaced now, before your personal space opens, so the shares the custodians used stop working." **Changed 2026-12-03** (vault plan, Task 8, entry 8).
+9. When that rotation fails, in place of sentence 5: "Your personal space is open, but your key was not replaced. You will be asked again the next time you unlock. You can also replace it in your personal settings, so the shares the custodians used stop working." **Changed 2026-12-03:** the sentence depends on whether the space is open after the failure (vault plan, Task 8, entry 9).
+10. A start under `escrow` refused for an unknown user id logs "RECOVERY_CUSTODIANS entry <n> names no user. Correct its user id, or take the entry out if that person's account was deleted." **Approved 2026-12-03** (vault plan, Task 8, entry 10).
+11. Under `codes`, an unknown user id logs "escrow: custodian <n> in RECOVERY_CUSTODIANS names no user", and the start goes on. **Changed 2026-12-03:** both log lines name the entry and say what to do (vault plan, Task 8, entry 11).
+12. The audit page shows a recovery row's request id as "request <id>". **Approved 2026-12-03** (vault plan, Task 8, entry 12).
 
 Task 5 also wrote short lines the plan did not give: the settings' lines, the custodian code step, a busy status and the nine audit labels. They are listed in that task's report.
 

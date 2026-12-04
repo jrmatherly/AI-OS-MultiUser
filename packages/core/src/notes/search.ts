@@ -1,5 +1,6 @@
 import { sql, type Tx } from "../db/tx.js";
 import type { Actor } from "../policy/actor.js";
+import { matcherOf, plain, queryOf, START, STOP, snippetOf } from "./match.js";
 import { personalHeads, SEARCH_CHARS } from "./repo.js";
 
 /** `snippet` is plain text. U+0002 and U+0003 mark the start and end of each match. */
@@ -12,18 +13,7 @@ export type SearchHit = {
   snippet: string;
 };
 
-const MAX_QUERY_CHARS = 200;
-const START = "\u0002";
-const STOP = "\u0003";
 const OPTIONS = `StartSel=${START}, StopSel=${STOP}`;
-
-/** The trimmed query, or undefined for one that can match nothing. */
-function queryOf(query: string): string | undefined {
-  const q = query.trim();
-  return q.length < 2 || q.length > MAX_QUERY_CHARS || q.includes("\u0000")
-    ? undefined
-    : q;
-}
 
 type Row = {
   id: string;
@@ -86,18 +76,6 @@ export async function searchShared(
 const PERSONAL_HITS = 20;
 // shortcut: a search opens at most the owner's 2,000 newest notes, until personal notes have an encrypted index.
 const PERSONAL_SCAN = 2_000;
-const CONTEXT_CHARS = 40;
-
-// A stored marker or angle bracket would forge emphasis or markup in a snippet.
-const plain = (s: string) =>
-  s.replace(/[<>]/g, "").replaceAll(START, "").replaceAll(STOP, "");
-
-function snippetOf(body: string, match: RegExp): string {
-  const m = match.exec(body);
-  if (m === null) return body.slice(0, 2 * CONTEXT_CHARS);
-  const end = m.index + m[0].length;
-  return `${body.slice(Math.max(0, m.index - CONTEXT_CHARS), m.index)}${START}${m[0]}${STOP}${body.slice(end, end + CONTEXT_CHARS)}`;
-}
 
 /**
  * The actor's personal notes whose title, path or body contain `query`, in any
@@ -111,9 +89,8 @@ export async function searchPersonal(
   dek: Buffer,
   query: string,
 ): Promise<SearchHit[]> {
-  const q = queryOf(query);
-  if (q === undefined) return [];
-  const match = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+  const match = matcherOf(query);
+  if (match === undefined) return [];
   const hits: SearchHit[] = [];
   for await (const { row, text } of personalHeads(
     trx,

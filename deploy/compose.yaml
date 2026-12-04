@@ -23,6 +23,8 @@ x-app: &app
     AUTH_SCIM_PROVIDER: ${AUTH_SCIM_PROVIDER:-}
     # Passkey sign-in, from ./.env the same way: unset or empty keeps it off.
     AUTH_PASSKEYS: ${AUTH_PASSKEYS:-}
+    # The vault, from ./.env the same way: unset or empty keeps it on.
+    VAULT: ${VAULT:-}
     # Recovery through custodians, from ./.env the same way (RECOVERY.md). Unset
     # or empty is codes. Once anyone has joined, the app refuses to start without RECOVERY_MODE.
     RECOVERY_MODE: ${RECOVERY_MODE:-}

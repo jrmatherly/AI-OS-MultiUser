@@ -92,9 +92,13 @@ export async function syncEscrow(deps: ServerDeps): Promise<void> {
   // After the commit, as the audit sink logs.
   for (const l of lines) deps.log(l);
   for (const n of unknown) {
-    deps.log(`escrow: custodian ${n} in RECOVERY_CUSTODIANS names no user`);
+    deps.log(
+      `escrow: RECOVERY_CUSTODIANS entry ${n} names no user. Correct or remove it before you turn escrow on.`,
+    );
   }
   for (const n of unmatched) {
-    deps.log(`escrow: custodian ${n} in RECOVERY_CUSTODIANS matches no key`);
+    deps.log(
+      `escrow: RECOVERY_CUSTODIANS entry ${n} matches no key. Correct its fingerprint, or have that person make a key, then restart.`,
+    );
   }
 }

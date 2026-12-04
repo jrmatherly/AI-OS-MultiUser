@@ -13,10 +13,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  type Keychain,
   newSecrets,
   readSecrets,
   type Secrets,
-  type Vault,
   writeSecrets,
 } from "../secrets.js";
 import {
@@ -78,17 +78,17 @@ export function planStart(state: {
 export function prepareStart(
   dir: string,
   dataDir: string,
-  vault: Vault,
+  keychain: Keychain,
 ): StartPlan {
-  const available = vault.available();
+  const available = keychain.available();
   const plan = planStart({
     dataExists: existsSync(dataDir),
-    secrets: available ? readSecrets(dir, vault) : "missing",
+    secrets: available ? readSecrets(dir, keychain) : "missing",
     vaultAvailable: available,
     restorePending: existsSync(join(dir, MARKER)),
   });
   if (plan.kind === "start" && plan.firstRun)
-    writeSecrets(dir, vault, plan.secrets);
+    writeSecrets(dir, keychain, plan.secrets);
   return plan;
 }
 
@@ -377,7 +377,7 @@ export async function placeRestore(
   dir: string,
   restored: {
     secrets: Secrets;
-    vault: Vault;
+    keychain: Keychain;
     database(into: string): Promise<void>;
   },
   afterMove: () => Promise<void> = async () => {},
@@ -409,7 +409,7 @@ export async function placeRestore(
     await restored.database(join(dir, incoming(FILE.data)));
     restoreFs.writeFile(
       join(dir, incoming(FILE.secrets)),
-      restored.vault.seal(JSON.stringify(restored.secrets)),
+      restored.keychain.seal(JSON.stringify(restored.secrets)),
       { mode: 0o600, flush: true },
     );
     if (replaced !== null) {

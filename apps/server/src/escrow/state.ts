@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   appendAudit,
   closeRequest,
+  EscrowNotAllowedError,
   escrowMember,
   fingerprintOf,
   listCustodians,
@@ -263,13 +264,7 @@ export async function storeShares(
   if (!list.active) {
     throw new HttpError(409, "ESCROW_NOT_ACTIVE", "Escrow is not in use");
   }
-  if (input.listHash !== list.listHash) {
-    throw new HttpError(
-      409,
-      "ESCROW_LIST_CHANGED",
-      "The custodians changed. Load the list again.",
-    );
-  }
+  if (input.listHash !== list.listHash) throw listChanged();
   const offered = new Set(list.keys.map((k) => k.userId));
   const sent = new Set(shares.map((s) => s.custodianId));
   if (
@@ -301,6 +296,16 @@ export async function storeShares(
     listHash: input.listHash,
     threshold: deps.config.recovery.threshold,
     shares,
+  }).catch((e: unknown) => {
+    // Key and count were checked above: the database refused a custodian who stopped being current after `people` was read.
+    throw e instanceof EscrowNotAllowedError ? listChanged() : e;
   });
   return shares.length;
 }
+
+const listChanged = () =>
+  new HttpError(
+    409,
+    "ESCROW_LIST_CHANGED",
+    "The custodians changed. Load the list again.",
+  );

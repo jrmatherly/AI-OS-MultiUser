@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && vite build -c vite.vault.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "e2e": "turbo run build --filter=@aios/web && playwright test",
     "test": "vitest run"

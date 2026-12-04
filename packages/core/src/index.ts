@@ -142,6 +142,30 @@ export {
   searchPersonal,
   searchShared,
 } from "./notes/search.js";
+export {
+  appendVaultRevision,
+  createVault,
+  deletedVaultNotes,
+  deleteVault,
+  deleteVaultNote,
+  insertVaultNote,
+  MAX_VAULT_BYTES,
+  MAX_VAULT_CIPHERTEXT,
+  MAX_VAULT_NOTES,
+  NoteExistsError,
+  VAULT_DELETED_DAYS,
+  VAULT_DELETED_SHOWN,
+  VAULT_PAGE_BYTES,
+  VaultExistsError,
+  VaultFullError,
+  type VaultHead,
+  VaultMissingError,
+  VaultStaleError,
+  vaultHeads,
+  vaultRevision,
+  vaultRevisions,
+  vaultState,
+} from "./notes/vault.js";
 export type { Actor } from "./policy/actor.js";
 export { decide, type Target } from "./policy/policy.js";
 export { ExportTooLargeError, exportScope } from "./transfer/export.js";

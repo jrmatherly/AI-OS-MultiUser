@@ -40,6 +40,7 @@
         "AUTH_OAUTH_CLIENTS": { "type": ["string", "integer", "boolean"] },
         "AUTH_SCIM_PROVIDER": { "type": ["string", "integer", "boolean"] },
         "AUTH_PASSKEYS": { "type": ["string", "integer", "boolean"] },
+        "VAULT": { "type": ["string", "integer", "boolean"] },
         "RECOVERY_MODE": { "type": ["string", "integer", "boolean"] },
         "RECOVERY_THRESHOLD": { "type": ["string", "integer", "boolean"] },
         "RECOVERY_CUSTODIANS": { "type": ["string", "integer", "boolean"] },

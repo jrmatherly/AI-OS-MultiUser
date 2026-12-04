@@ -1,7 +1,7 @@
 import type { KdfParams } from "@aios/core/kdf-params";
 import { createContext, useSyncExternalStore } from "react";
 import { ApiError, api, errorMessage, post } from "./api/client";
-import { UNSUPPORTED } from "./copy";
+import { TOO_FEW, UNSUPPORTED } from "./copy";
 import { EscrowUnsupportedError } from "./crypto/escrow";
 import {
   checkPassphrase,
@@ -417,7 +417,14 @@ const SAID: Record<string, string> = {
   RECOVERY_INVALID: "That recovery code is not one of yours.",
   ALREADY_CONFIGURED:
     "Your personal space is already set up, perhaps in another tab. Reload this page to unlock it.",
+  ESCROW_LIST_CHANGED:
+    "The custodians changed, so nothing was saved. Reload this page to see who they are now, then try again.",
+  ESCROW_NOT_ACTIVE:
+    "Recovery through custodians is not active for you right now, so nothing was saved.",
 };
+
+/** A sentence a page chose for a failure: personalError says it as it is. */
+export class Said extends Error {}
 
 /** What to tell the user about a failed key flow. `wrong` is the words for a passphrase that does not open the key. */
 export function personalError(e: unknown, wrong = WRONG_PASSPHRASE): string {
@@ -430,10 +437,13 @@ export function personalError(e: unknown, wrong = WRONG_PASSPHRASE): string {
     e instanceof MalformedRecoveryCodeError ||
     e instanceof PassphraseRuleError ||
     e instanceof PassphraseLostError ||
-    e instanceof KeyMismatchError
+    e instanceof KeyMismatchError ||
+    e instanceof Said
   ) {
     return e.message;
   }
+  // Not in SAID: copy.ts, escrow.ts and this module import each other, so TOO_FEW can be unset while SAID is built.
+  if (e instanceof ApiError && e.code === "ESCROW_TOO_FEW") return TOO_FEW;
   if (e instanceof ApiError && Object.hasOwn(SAID, e.code)) {
     return SAID[e.code] as string;
   }

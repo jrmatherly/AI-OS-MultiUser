@@ -27,9 +27,12 @@
     "@electric-sql/pglite": "0.6.1",
     "@hono/node-server": "2.1.11",
     "electron-updater": "6.8.11",
+    "fflate": "0.8.3",
+    "hash-wasm": "4.13.0",
     "hono": "4.13.23"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.1",
     "electron": "45.5.0",
     "electron-builder": "26.18.0"

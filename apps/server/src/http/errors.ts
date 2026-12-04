@@ -10,6 +10,7 @@ import {
   InvalidPathError,
   LockedError,
   NotConfiguredError,
+  NoteExistsError,
   type NoteView,
   NotFoundError,
   NoUserKeyError,
@@ -21,6 +22,10 @@ import {
   StaleRevisionError,
   StillAMemberError,
   TooLargeError,
+  VaultExistsError,
+  VaultFullError,
+  VaultMissingError,
+  VaultStaleError,
   WrongKeyError,
 } from "@aios/core";
 import { isAPIError } from "better-auth/api";
@@ -31,10 +36,10 @@ import { InviteError } from "../auth/invites.js";
 import { MembershipError } from "../auth/membership.js";
 import { ProviderError } from "../auth/providers.js";
 
-/** `current` is the note as it stands, on STALE_REVISION only. `committed` is how many files an import saved before it failed. `field` names the input a provider was refused for, and `count` how many people a provider's removal would lock out. */
+/** `current` is the note as it stands, on STALE_REVISION only, and a vault note's revision number alone. `committed` is how many files an import saved before it failed. `field` names the input a provider was refused for, and `count` how many people a provider's removal would lock out. */
 export type ErrorBody = {
   error: { code: string; message: string; field?: string; count?: number };
-  current?: NoteView;
+  current?: NoteView | { revision: number };
   committed?: number;
 };
 
@@ -153,6 +158,11 @@ const NOTE_ERRORS: [
   [InvalidArchiveError, 400, "INVALID_ARCHIVE"],
   [ExportTooLargeError, 413, "EXPORT_TOO_LARGE"],
   [EscrowTooManyRequestsError, 429, "TOO_MANY_REQUESTS"],
+  [VaultExistsError, 409, "VAULT_EXISTS"],
+  [VaultMissingError, 409, "VAULT_MISSING"],
+  [VaultFullError, 409, "VAULT_FULL"],
+  [NoteExistsError, 409, "NOTE_EXISTS"],
+  [VaultStaleError, 409, "STALE_REVISION"],
 ];
 
 // Answered as an unknown route is, so a refusal says nothing of why.
@@ -227,7 +237,9 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
       status,
       e instanceof StaleRevisionError
         ? { ...body(code, e.message), current: e.current }
-        : body(code, e.message),
+        : e instanceof VaultStaleError
+          ? { ...body(code, e.message), current: { revision: e.current } }
+          : body(code, e.message),
     ];
   }
   if (isAPIError(e)) {
