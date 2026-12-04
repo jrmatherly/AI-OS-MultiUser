@@ -1,3 +1,4 @@
+import { marked } from "marked";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createApprovals,
@@ -45,30 +46,81 @@ it.each([
   expect(showHidden(text)).toBe(expected);
 });
 
-it.each([
+const LINK_ROWS: [string, string[]][] = [
   [
     "[a](https://x.example/p?q=secret) https://y.example <http://z.example> mailto:a@b.example [a](https://x.example/p?q=secret)",
     [
-      "https://x.example/p?q=secret)",
+      "https://x.example/p?q=secret",
       "https://y.example",
       "http://z.example",
       "mailto:a@b.example",
     ],
   ],
   ["<https://x.example/a)SECRET>", ["https://x.example/a)SECRET"]],
-  ["[a](https://x.example/a'SECRET)", ["https://x.example/a'SECRET)"]],
+  ["[a](https://x.example/a'SECRET)", ["https://x.example/a'SECRET"]],
   ["[a](<https://x.example/a b SECRET>)", ["https://x.example/a b SECRET"]],
-  ["[a](<https://x.example/a\\>)SECRET>)", ["https://x.example/a\\>)SECRET"]],
-  ["[a](<https://x.example/a&gt;)SECRET>)", ["https://x.example/a>)SECRET"]],
-  [
-    "https://x.example/a&gt;SECRET",
-    ["https://x.example/a", "https://x.example/a>SECRET"],
-  ],
-  ["[a](h&#116;tps://x.example/SECRET)", ["https://x.example/SECRET)"]],
+  ["[a](<https://x.example/a\\>)SECRET>)", ["https://x.example/a>)SECRET"]],
+  ["[a](<https://x.example/a&gt;)SECRET>)", ["https://x.example/a&gt;)SECRET"]],
+  ["https://x.example/a&gt;SECRET", ["https://x.example/a&gt;SECRET"]],
+  ["[a](h&#116;tps://x.example/SECRET)", ["h&#116;tps://x.example/SECRET"]],
   ["[a][r]\n\n[r]: https://x.example/ref", ["https://x.example/ref"]],
   ["https://x.example/\u200B", ["https://x.example/⟦U+200B⟧"]],
-])("linksOf(%j)", (text, expected) => {
+  ["[a](https\\:\\/\\/x.example/SECRET)", ["https://x.example/SECRET"]],
+  ["[a](<ht\ttps://x.example/SECRET>)", ["ht\ttps://x.example/SECRET"]],
+  [
+    '<a href="ht&Tab;tps://x.example/SECRET">a</a>',
+    ['<a href="ht&Tab;tps://x.example/SECRET">'],
+  ],
+  [
+    '<a href="https://x.example/a\tSECRET">a</a>',
+    ['<a href="https://x.example/a\tSECRET">'],
+  ],
+  [
+    '<a href="h&#116tps://x.example/SECRET">a</a>',
+    ['<a href="h&#116tps://x.example/SECRET">'],
+  ],
+  ["[a](ht&Tab;tps://x.example/SECRET)", ["ht&Tab;tps://x.example/SECRET"]],
+  ["[a]( <https://x.example/a b SECRET>)", ["https://x.example/a b SECRET"]],
+  ["[a](\n<https://x.example/a b SECRET>)", ["https://x.example/a b SECRET"]],
+  [
+    "[a][r]\n\n[r]: <https://x.example/a b SECRET>",
+    ["https://x.example/a b SECRET"],
+  ],
+  ["[a](/other)", ["/other"]],
+  [
+    "![a](https://x.example/i.png?d=SECRET)",
+    ["https://x.example/i.png?d=SECRET"],
+  ],
+  ["see secret@x.example now", ["mailto:secret@x.example"]],
+  ["<secret@x.example>", ["mailto:secret@x.example"]],
+];
+
+it.each(LINK_ROWS)("linksOf(%j)", (text, expected) => {
   expect(linksOf(text)).toEqual(expected);
+});
+
+const unescapeHtml = (s: string) =>
+  s
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+
+it("every address the parser renders is listed in full", () => {
+  for (const [text] of LINK_ROWS) {
+    // A listed entity may be one the browser decodes in the rendered attribute.
+    const listed = linksOf(text).flatMap((l) => [l, unescapeHtml(l)]);
+    const html = marked.parse(text, { async: false });
+    for (const [, href] of html.matchAll(/href="([^"]*)"/g)) {
+      // The renderer percent-encodes what the parser read.
+      const address = showHidden(decodeURI(unescapeHtml(href as string)));
+      expect(
+        listed.find((entry) => entry.includes(address)),
+        address,
+      ).toBeDefined();
+    }
+  }
 });
 
 const live = () => new AbortController().signal;

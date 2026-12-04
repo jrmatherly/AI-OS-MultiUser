@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { marked } from "marked";
 
 /** Whether a write waits for the person. `update` is true for a change to an existing note. `automation` is true for a write into the Automation folder. */
 export function needsApproval(write: {
@@ -32,55 +33,16 @@ export function showHidden(text: string): string {
   );
 }
 
-const NAMED: Record<string, string> = {
-  colon: ":",
-  amp: "&",
-  sol: "/",
-  period: ".",
-  lt: "<",
-  gt: ">",
-};
-
-function decodeEntities(text: string): string {
-  return text.replace(
-    /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(colon|amp|sol|period|lt|gt));/g,
-    (whole, dec?: string, hex?: string, name?: string) => {
-      if (name) return NAMED[name] as string;
-      const cp = dec ? Number(dec) : Number.parseInt(hex as string, 16);
-      return cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
-    },
-  );
-}
-
-const SCHEME = /^(?:https?:|mailto:)/i;
-const ADDRESS = /(?:https?:|mailto:)[^\s<>]+/gi;
-
-/** Every https:, http: and mailto: address in `text` after HTML entities are decoded, in order, each once, each through showHidden. */
+/** Every link, image and raw-HTML address in `text` as the web page's parser reads it, in order, each once, each through showHidden. */
+// Must use the same parser and version as apps/web/src/markdown/render.ts.
 export function linksOf(text: string): string[] {
   const found: string[] = [];
-  // Entities do not shape markdown, so the structure is read from the raw
-  // text. A decoded "&gt;" could otherwise end an address early.
-  const plain = (raw: string) => {
-    const hits: [number, string][] = [];
-    const decoded = decodeEntities(raw);
-    for (const m of decoded.matchAll(ADDRESS)) hits.push([m.index, m[0]]);
-    for (const m of raw.matchAll(ADDRESS))
-      hits.push([
-        decodeEntities(raw.slice(0, m.index)).length,
-        decodeEntities(m[0]),
-      ]);
-    for (const [, link] of hits.sort((a, b) => a[0] - b[0])) found.push(link);
-  };
-  let from = 0;
-  // A backslash-escaped ">" does not close the address, and an unescaped "<" is not allowed in it.
-  for (const m of text.matchAll(/\]\(<((?:\\.|[^\\\n<])*?)>\)/g)) {
-    const inside = decodeEntities(m[1] as string);
-    if (!SCHEME.test(inside)) continue;
-    plain(text.slice(from, m.index));
-    found.push(inside);
-    from = m.index + m[0].length;
-  }
-  plain(text.slice(from));
+  marked.walkTokens(marked.lexer(text), (token) => {
+    if (token.type === "link" || token.type === "image") found.push(token.href);
+    // Raw HTML is listed whole rather than parsed a second way.
+    else if (token.type === "html" && /href|src|action/i.test(token.raw))
+      found.push(token.raw);
+  });
   return [...new Set(found.map(showHidden))];
 }
 
