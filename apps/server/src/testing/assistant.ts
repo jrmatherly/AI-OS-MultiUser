@@ -58,6 +58,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
               TMPDIR: tmpdir(),
               ANTHROPIC_BASE_URL: model.url,
               ANTHROPIC_API_KEY: "test-key",
+              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
             },
             signal: opts.signal,
           });
