@@ -29,6 +29,10 @@ import {
 } from "../../testing/kit.js";
 import { startMockSaml } from "../../testing/mock-saml.js";
 
+// A test here makes up to five members, each a password hash: about 3.5 s on
+// CI's two cores, and past the 5 s default when other suites share them.
+vi.setConfig({ testTimeout: 60_000 });
+
 const TOKENS = ["4".repeat(64)];
 const saml = startMockSaml();
 
