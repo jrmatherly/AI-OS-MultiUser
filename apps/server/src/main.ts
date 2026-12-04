@@ -57,7 +57,7 @@ export function buildDeps(
     deps.assistant = createPool(
       deps,
       config.assistant,
-      openShellRuntime(config.assistant, config.publicUrl),
+      openShellRuntime(config.assistant, config.publicUrl, undefined, log),
     );
   }
   return deps;
