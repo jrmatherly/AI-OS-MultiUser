@@ -25,8 +25,10 @@ import type { ServerDeps } from "../deps.js";
 import { UUID } from "../http/routes/notes.js";
 import { callerOf } from "../http/routes/personal.js";
 import {
+  type ApprovalOutcome,
   type Approvals,
   createApprovals,
+  createBudget,
   createTickets,
   linksOf,
   needsApproval,
@@ -159,7 +161,7 @@ export async function* runTurn(
     end({ type: "error", code });
     abort.abort();
   };
-  const timer = setTimeout(() => stop("TIMEOUT"), cfg.turnSeconds * 1000);
+  const budget = createBudget(cfg.turnSeconds * 1000, () => stop("TIMEOUT"));
   const onAbort = () => stop("STOPPED");
   if (input.signal.aborted) onAbort();
   else input.signal.addEventListener("abort", onAbort, { once: true });
@@ -288,11 +290,17 @@ export async function* runTurn(
       return refuse("Not found.");
     }
     push(event);
-    const outcome = await approvals.open(
-      toolUseID,
-      cfg.approvalSeconds * 1000,
-      abort.signal,
-    );
+    budget.pause();
+    let outcome: ApprovalOutcome;
+    try {
+      outcome = await approvals.open(
+        toolUseID,
+        cfg.approvalSeconds * 1000,
+        abort.signal,
+      );
+    } finally {
+      budget.resume();
+    }
     await deps
       .audit({
         type: "assistant.approval",
@@ -392,7 +400,7 @@ export async function* runTurn(
       yield event;
     }
   } finally {
-    clearTimeout(timer);
+    budget.stop();
     input.signal.removeEventListener("abort", onAbort);
     abort.abort();
   }

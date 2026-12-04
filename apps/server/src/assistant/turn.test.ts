@@ -328,6 +328,20 @@ forEachServerEngine("one assistant turn", (get) => {
     await vi.waitFor(() => expect(runtime.live()).toBe(0), { timeout: 30_000 });
   });
 
+  it("a turn that waits past its own deadline for an approval still finishes", async () => {
+    const { events } = await runWith(
+      [createT1("waited.md"), { text: "written" }],
+      (event, approvals) =>
+        setTimeout(() => approvals.answer(event.id, true), 25_000),
+      { cfg: { turnSeconds: 20, approvalSeconds: 60 } },
+    );
+    expect(nonApproval(events)).toEqual([
+      { type: "tool", name: "create_note", ok: true },
+      { type: "text", text: "written" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+  });
+
   it("an aborted signal ends the turn with STOPPED and the process", async () => {
     const { model, runtime, sandbox } = await start([{ hang: true }]);
     const stop = new AbortController();
