@@ -1,0 +1,20 @@
+[openshell]
+version = 2
+
+[openshell.gateway]
+compute_driver = "vm"
+driver_dir = "$P5/bin"
+disable_tls = true
+
+[openshell.drivers.vm]
+state_dir = "$P5/state/vm"
+
+# Prototype only, loopback. The product must set real gateway auth.
+[openshell.gateway.auth]
+allow_unauthenticated_users = true
+
+[openshell.gateway.gateway_jwt]
+signing_key_path = "$P5/tls/jwt/signing.pem"
+public_key_path  = "$P5/tls/jwt/public.pem"
+kid_path         = "$P5/tls/jwt/kid"
+gateway_id       = "openshell"

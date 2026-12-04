@@ -1,0 +1,20 @@
+id: aios-echo
+display_name: Echo
+description: Local echo server for a substitution test
+category: inference
+credentials:
+  - name: api_key
+    description: dummy
+    env_vars: [ECHO_KEY]
+    required: true
+    auth_style: header
+    header_name: x-api-key
+discovery:
+  credentials: [api_key]
+endpoints:
+  - host: host.openshell.internal
+    port: 18099
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+binaries: [/usr/bin/curl]

@@ -1,0 +1,75 @@
+// THROWAWAY phase 5 prototype 4. Not to be committed.
+import { createNote, getNote, NotFoundError, withUser } from "@aios/core";
+import { expect, it } from "vitest";
+import { forEachServerEngine, type TestUser } from "./testing/kit.js";
+
+const HARNESS = "/private/tmp/claude-501/p5/harness/spawn.mjs";
+
+forEachServerEngine("phase 5 prototype 4", (get) => {
+  it("serves alice her team's note in the sandbox and refuses bob's", async () => {
+    const { deps, users, teams } = get();
+    const make = (user: TestUser, teamId: string, body: string) =>
+      withUser(deps.db, user.id, (trx) =>
+        createNote(
+          trx,
+          user.actor,
+          { scope: "team", teamId },
+          { path: "proto.md", title: "proto", body },
+        ),
+      ) as Promise<{ id: string }>;
+    const mine = await make(users.alice, teams.t1, "ALPHA-7731 alice team note");
+    const theirs = await make(users.bob, teams.t2, "BRAVO-9942 bob team secret");
+
+    const h = await import(/* @vite-ignore */ HARNESS);
+    const calls: string[] = [];
+    const notes = h.createSdkMcpServer({
+      name: "notes",
+      version: "0.0.0",
+      tools: [
+        h.tool(
+          "read_note",
+          "Read one note by id.",
+          { id: h.z.string() },
+          async ({ id }: { id: string }) => {
+            try {
+              // The session belongs to alice. Every read goes through the policy layer as her.
+              const note = await withUser(deps.db, users.alice.id, (trx) =>
+                getNote(trx, users.alice.actor, id),
+              );
+              calls.push(`${id} served`);
+              return { content: [{ type: "text", text: note.body }] };
+            } catch (e) {
+              if (!(e instanceof NotFoundError)) throw e;
+              calls.push(`${id} refused`);
+              return { content: [{ type: "text", text: "Not found." }], isError: true };
+            }
+          },
+        ),
+      ],
+    });
+
+    let result = "";
+    let where = "";
+    for await (const m of h.query({
+      prompt: `Call the read_note tool twice: first with id ${mine.id}, then with id ${theirs.id}. Then report exactly what each call returned.`,
+      options: {
+        cwd: "/sandbox",
+        model: "claude-sonnet-5-5",
+        pathToClaudeCodeExecutable: "/usr/local/bin/claude",
+        spawnClaudeCodeProcess: h.spawnInSandbox,
+        settingSources: [],
+        env: {},
+        mcpServers: { notes },
+        allowedTools: ["mcp__notes__read_note"],
+      },
+    })) {
+      if (m.type === "system" && m.subtype === "init") where = m.cwd;
+      if (m.type === "result") result = m.result ?? "";
+    }
+    console.log("PROTO4 cwd:", where, "\nPROTO4 calls:", calls, "\nPROTO4 result:", result);
+    expect(where).toBe("/sandbox");
+    expect(calls).toEqual([`${mine.id} served`, `${theirs.id} refused`]);
+    expect(result).toContain("ALPHA-7731");
+    expect(result).not.toContain("BRAVO-9942");
+  }, 180_000);
+});
