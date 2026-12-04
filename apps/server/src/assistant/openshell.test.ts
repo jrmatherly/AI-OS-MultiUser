@@ -3,7 +3,7 @@ import type { ExecStreamEvent } from "@ai-openshell/sdk";
 import type { AssistantConfig } from "@aios/core";
 import { describe, expect, it } from "vitest";
 import {
-  type OpenShellSandboxApi,
+  type OpenShellApi,
   openShellRuntime,
   sandboxName,
 } from "./openshell.js";
@@ -94,7 +94,9 @@ function fakeApi() {
       const e = failing.get(method);
       if (e) throw e;
     };
-  const api = {
+  // What the gateway answers, in order; the last one repeats. 3 is READY, 2 PENDING.
+  const providerStates = [3];
+  const sandbox = {
     delete: record("delete"),
     waitDeleted: record("waitDeleted"),
     create: record("create"),
@@ -111,10 +113,21 @@ function fakeApi() {
       return execResult(s);
     },
   };
+  const raw = {
+    getSandboxProviderStatus: async (req: unknown) => {
+      calls.push(["getSandboxProviderStatus", req]);
+      const e = failing.get("getSandboxProviderStatus");
+      if (e) throw e;
+      const state =
+        providerStates.length > 1 ? providerStates.shift() : providerStates[0];
+      return { status: { state } };
+    },
+  };
   return {
-    api: api as unknown as OpenShellSandboxApi,
+    api: { sandbox, raw } as unknown as OpenShellApi,
     calls,
     sessions,
+    providerStates,
     fail(method: string, e: Error) {
       failing.set(method, e);
     },
@@ -127,17 +140,40 @@ function fakeApi() {
 const flush = () => new Promise((r) => setImmediate(r));
 
 describe("the OpenShell runtime", () => {
-  it("start removes a leftover, creates, attaches the provider and waits, in that order", async () => {
+  it("start removes a leftover, creates, attaches the provider and waits for both, in that order", async () => {
     const fake = fakeApi();
+    fake.providerStates.unshift(2);
     await openShellRuntime(cfg, "https://a.example", fake.api).start("user-1");
     const name = sandboxName("https://a.example", "user-1");
+    const status = [
+      "getSandboxProviderStatus",
+      {
+        workspaceScope: { selection: { case: "workspace", value: "default" } },
+        sandbox: name,
+        provider: cfg.provider,
+      },
+    ];
     expect(fake.calls).toEqual([
       ["delete", name, { allowMissing: true }],
       ["waitDeleted", name, 60],
       ["create", { name, image: cfg.image }],
       ["attachProvider", name, cfg.provider],
       ["waitReady", name, 120],
+      // Pending once, then ready: start returns only after the second.
+      status,
+      status,
     ]);
+  });
+
+  it("a provider that cannot be read is a failed start, and the sandbox is deleted", async () => {
+    const fake = fakeApi();
+    fake.fail("getSandboxProviderStatus", new Error("upstream text"));
+    const err = await openShellRuntime(cfg, "https://a.example", fake.api)
+      .start("user-1")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandboxError);
+    const name = sandboxName("https://a.example", "user-1");
+    expect(fake.calls.at(-1)).toEqual(["delete", name, { allowMissing: true }]);
   });
 
   it("the name is aios- and 14 hex characters, fits OpenShell's 19, and holds no user id", () => {

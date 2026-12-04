@@ -2,18 +2,48 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { OpenShellClient } from "@ai-openshell/sdk";
+import { ProviderReadinessState } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 
-export type OpenShellSandboxApi = Pick<
-  OpenShellClient["sandbox"],
-  | "create"
-  | "waitReady"
-  | "attachProvider"
-  | "execInteractive"
-  | "delete"
-  | "waitDeleted"
->;
+export type OpenShellApi = {
+  sandbox: Pick<
+    OpenShellClient["sandbox"],
+    | "create"
+    | "waitReady"
+    | "attachProvider"
+    | "execInteractive"
+    | "delete"
+    | "waitDeleted"
+  >;
+  raw: Pick<OpenShellClient["raw"], "getSandboxProviderStatus">;
+};
+type SandboxApi = OpenShellApi["sandbox"];
+
+const PROVIDER_READY_MS = 60_000;
+const PROVIDER_POLL_MS = 250;
+
+/**
+ * A sandbox is Ready before its provider is: until the supervisor installs the
+ * credential and the network rule, the process has no key and reaches no host.
+ */
+async function waitProviderReady(
+  api: OpenShellApi,
+  name: string,
+  provider: string,
+): Promise<void> {
+  const deadline = Date.now() + PROVIDER_READY_MS;
+  for (;;) {
+    const { status } = await api.raw.getSandboxProviderStatus({
+      workspaceScope: { selection: { case: "workspace", value: "default" } },
+      sandbox: name,
+      provider,
+    });
+    if (status?.state === ProviderReadinessState.READY) return;
+    if (Date.now() >= deadline) throw new Error("provider not ready");
+    await new Promise((r) => setTimeout(r, PROVIDER_POLL_MS));
+  }
+}
 
 // OpenShell refuses a sandbox name over 19 characters, so `aios-` leaves 14.
 const NAME_HASH_CHARS = 14;
@@ -28,31 +58,31 @@ export function sandboxName(deployment: string, userId: string): string {
 export function openShellRuntime(
   cfg: AssistantConfig,
   deployment: string,
-  client?: OpenShellSandboxApi,
+  client?: OpenShellApi,
 ): SandboxRuntime {
   const tls = cfg.tls && {
     caCert: readFileSync(cfg.tls.ca),
     clientCert: readFileSync(cfg.tls.cert),
     clientKey: readFileSync(cfg.tls.key),
   };
-  let api: Promise<OpenShellSandboxApi> | undefined =
+  let api: Promise<OpenShellApi> | undefined =
     client && Promise.resolve(client);
   const connect = () =>
-    (api ??= OpenShellClient.connect({ gateway: cfg.gatewayUrl, ...tls }).then(
-      (c) => c.sandbox,
-    ));
+    (api ??= OpenShellClient.connect({ gateway: cfg.gatewayUrl, ...tls }));
 
   return {
     async start(userId) {
       const name = sandboxName(deployment, userId);
-      let sb: OpenShellSandboxApi | undefined;
+      let sb: SandboxApi | undefined;
       try {
-        sb = await connect();
+        const api = await connect();
+        sb = api.sandbox;
         await sb.delete(name, { allowMissing: true });
         await sb.waitDeleted(name, 60);
         await sb.create({ name, image: cfg.image });
         await sb.attachProvider(name, cfg.provider);
         await sb.waitReady(name, 120);
+        await waitProviderReady(api, name, cfg.provider);
       } catch {
         await sb?.delete(name, { allowMissing: true }).catch(() => {});
         // The gateway's text may name its hosts or policy, and this reaches the member.
@@ -63,7 +93,7 @@ export function openShellRuntime(
   };
 }
 
-function openShellSandbox(sb: OpenShellSandboxApi, name: string): Sandbox {
+function openShellSandbox(sb: SandboxApi, name: string): Sandbox {
   let stopped: Promise<void> | undefined;
   return {
     spawn(command, { env, signal }) {
