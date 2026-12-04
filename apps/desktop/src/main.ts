@@ -637,7 +637,7 @@ function main() {
         type: "warning",
         message:
           "The vault closed because your session ended, or this app's server or mode changed.",
-        detail: `Your unsaved changes to ${lost} were not saved.`,
+        detail: `Your changes to ${lost} were not saved.`,
       });
   });
 

@@ -36,7 +36,7 @@ const MADE_ELSEWHERE =
 const SAVE_KEY_TEXT =
   "This is the only way back if you forget the vault passphrase or lose this computer. Write it down or save it somewhere only you can reach. Anyone who has it can read your vault notes. Copying it puts it on the clipboard, where other programs can read it. Clipboard history and clipboard sync can keep it or send it to your other devices.";
 const STALE_TEXT =
-  "This note was changed on another computer. Your text is kept below. The newer version is beside it.";
+  "This note was changed on another computer. Your text is below. The newer version is under it.";
 const BEHIND_TEXT =
   "A newer version of this note cannot be opened with your key. Something that did not hold your key changed it. This is the last version that opens. Saving it replaces the newer one.";
 const NOT_WRITABLE =
@@ -44,7 +44,7 @@ const NOT_WRITABLE =
 const CONFIRM_WORDS = "delete my vault";
 
 /** Where an error came from: some codes say it differently there. */
-type Where =
+export type Where =
   | "confirm"
   | "unlock"
   | "save"
@@ -56,7 +56,11 @@ type Where =
 /** A failure the page finds itself, before anything is sent. */
 const local = (message: string): VaultError => ({ code: "LOCAL", message });
 
-function errorText(e: unknown, where: Where, standalone: boolean): string {
+export function errorText(
+  e: unknown,
+  where: Where,
+  standalone: boolean,
+): string {
   const code = codeOf(e);
   const add = (s: string, extra: string) => (standalone ? `${s} ${extra}` : s);
   const either = (connect: string, alone: string) =>
@@ -106,7 +110,9 @@ function errorText(e: unknown, where: Where, standalone: boolean): string {
         "The key on this computer does not match your vault. A backup from before this vault was restored. Type the vault recovery key to go on.",
       );
     case "BUSY":
-      return "Your notes are busy with another change, so this was not done. Your text is still here. Try again in a moment.";
+      return where === "save"
+        ? "Another change to your notes had not finished, so this was not done. Your text is still here. Try again in a moment."
+        : "Another change to your notes had not finished, so this was not done. Try again in a moment.";
     case "PATH_TAKEN":
       return "Another vault note already has this path. Choose another path.";
     case "TOO_LARGE":
@@ -118,16 +124,30 @@ function errorText(e: unknown, where: Where, standalone: boolean): string {
         ? "The vault is turned off on this server, so this note was not restored."
         : "The vault is turned off on this server, so this was not saved.";
     case "UNREACHABLE":
-      return where === "unlock" || where === "page"
-        ? "The server could not be reached. The vault needs it to open. Try again when you are connected."
-        : "The server could not be reached, so this was not saved. Your text is still here. Try again when you are connected.";
+      if (where === "unlock" || where === "page")
+        return "The server could not be reached. The vault needs it to open. Try again when you are connected.";
+      return where === "save"
+        ? "The server could not be reached, so this was not saved. Your text is still here. Try again when you are connected."
+        : "The server could not be reached, so this was not done. Try again when you are connected.";
     case "BAD_ANSWER":
-      return either(
-        "The server sent an answer this app does not accept, so the vault did not open. Tell an owner.",
-        "This app could not read its own vault notes, so the vault did not open. Quit the app and open it again. If it happens again, restore from a backup.",
-      );
+      if (where === "unlock" || where === "page")
+        return either(
+          "The server sent an answer this app does not accept, so the vault did not open. Tell an owner.",
+          "This app could not read its own vault notes, so the vault did not open. Quit the app and open it again. If it happens again, restore from a backup.",
+        );
+      return where === "save"
+        ? either(
+            "The server sent an answer this app does not accept, so this was not saved. Your text is still here. Tell an owner.",
+            "This app could not read its own vault notes, so this was not saved. Your text is still here. Quit the app and open it again. If it happens again, restore from a backup.",
+          )
+        : either(
+            "The server sent an answer this app does not accept, so this was not done. Tell an owner.",
+            "This app could not read its own vault notes, so this was not done. Quit the app and open it again. If it happens again, restore from a backup.",
+          );
     default:
-      return "Something went wrong, so this was not done. Your text is still here. Try again.";
+      return where === "save"
+        ? "Something went wrong, so this was not done. Your text is still here. Try again."
+        : "Something went wrong, so this was not done. Try again.";
   }
 }
 
@@ -428,13 +448,18 @@ function Locked(props: {
   if (props.recovering !== undefined)
     return (
       <main className="narrow">
-        <Heading>Unlock your vault</Heading>
+        <Heading>Open your vault with its recovery key</Heading>
         {props.recovering.notice !== undefined && (
           <p role="alert" className="error">
             {props.recovering.notice}
           </p>
         )}
+        <p>
+          Type the vault recovery key you saved when you made your vault, then
+          choose a new vault passphrase for this computer.
+        </p>
         <RecoverForm ctx={ctx} />
+        <Go to="back">Back</Go>
       </main>
     );
   return (
@@ -519,6 +544,7 @@ function DeleteVault({ ctx }: { ctx: Ctx }) {
         </p>
         <Alert id={alertId} shown={shown} />
       </form>
+      <Go to="back">Back</Go>
     </main>
   );
 }
@@ -1018,7 +1044,7 @@ function NoteForm(props: {
             />
           </label>
           <label>
-            Tags
+            Tags, separated by commas
             <input
               value={fields.tags}
               onChange={(e) => set("tags", e.target.value)}
@@ -1273,6 +1299,7 @@ export function App() {
   useFragment((f) => {
     if (f === "forgot") setPage({ kind: "recover" });
     else if (f === "no-key") setPage({ kind: "delete" });
+    else if (f === "back") void load();
   });
 
   useEffect(

@@ -124,6 +124,7 @@ async function writeNote(v: Page, note: Note) {
   await expect(h1(v, "New note")).toBeVisible();
   await v.getByLabel("Path").fill(note.path);
   await v.getByLabel("Title").fill(note.title);
+  await expect(v.getByLabel("Tags, separated by commas")).toBeVisible();
   await v.getByLabel("Body").fill(note.body);
   await v.getByRole("button", { name: "Save", exact: true }).click();
   await expect(h1(v, note.title)).toBeVisible({ timeout: 30_000 });
@@ -764,7 +765,7 @@ test.describe("connect", () => {
     await vb.getByLabel("Body").fill("Edited on the second computer.");
     await vb.getByRole("button", { name: "Save", exact: true }).click();
     await expect(vb.getByRole("alert")).toContainText(
-      "This note was changed on another computer. Your text is kept below. The newer version is beside it.",
+      "This note was changed on another computer. Your text is below. The newer version is under it.",
     );
     await expect(
       vb.getByRole("region", { name: "Newer version" }),
@@ -910,7 +911,7 @@ test.describe("connect", () => {
     await expect
       .poll(() => dialogs(a as ElectronApplication))
       .toEqual([
-        `The vault closed because your session ended, or this app's server or mode changed. Your unsaved changes to ${SHARED.path} were not saved.`,
+        `The vault closed because your session ended, or this app's server or mode changed. Your changes to ${SHARED.path} were not saved.`,
       ]);
   });
 });
@@ -1279,8 +1280,27 @@ test.describe("standalone", () => {
     );
   });
 
+  test("Back returns from the recovery form to Unlock your vault, and from Delete this vault to the page the vault's state calls for", async () => {
+    const v = await vaultWindow();
+    await v.getByRole("link", { name: "Back", exact: true }).click();
+    await toRecovery(v);
+    await v
+      .getByRole("link", { name: "I do not have the recovery key" })
+      .click();
+    await expect(h1(v, "Delete this vault")).toBeVisible();
+    await v.getByRole("link", { name: "Back", exact: true }).click();
+    await toRecovery(v);
+  });
+
   test("forgetting the passphrase, the vault recovery key and a new passphrase open the vault", async () => {
     const v = await vaultWindow();
+    await expect(h1(v, "Open your vault with its recovery key")).toBeVisible();
+    await expect(
+      v.getByText(
+        "Type the vault recovery key you saved when you made your vault, then choose a new vault passphrase for this computer.",
+        { exact: true },
+      ),
+    ).toBeVisible();
     await recover(v, key, NEW_PASS);
     await expect(h1(v, "Vault")).toBeVisible({ timeout: 30_000 });
     await expect(v.getByRole("link", { name: FIRST.path })).toBeVisible();

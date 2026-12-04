@@ -920,7 +920,7 @@ Tasks 1 to 6 and 8 are built and committed on branch `phase-4-vault`, and Task 7
 How it stands:
 
 - **Committed:** `90cf89b` Task 1, `d9fa7cc` Task 2, `53847c0` Task 3, `a76854f` Task 4, `807830d` Task 5, `5874fec` Task 6, `95330be` Task 8. **Task 7 is in the working tree, uncommitted.**
-- **Not pushed, and no pull request.** The push, the pull request and the CI runs wait for the owner's word. CI run id: pending, wherever the record names a run.
+- **Merged.** PR 37 merged as `be85849`. At its head, `d5f1764`, jobs `check` and `browser` passed in run 47266938653, and the desktop tests on macOS and Windows in run 47266938680.
 - **Every count here is from a local run** on one Apple Silicon Mac against the test PostgreSQL container, at the working tree of 2026-12-03 with Task 7 in it: core 656 passed and 3 skipped, server 1,579 passed and 16 skipped (a first run timed out once at 5 s in `escrow.test.ts`, on PostgreSQL, and that file passed alone and in the run after), web unit 137 passed and 5 skipped, web browser 149 passed and 17 skipped, desktop unit 292 passed, desktop end-to-end 106 passed, the debugging-switch test among them, against the `package:dir` build left from Task 5. Typecheck and lint clean, and `deploy/chart/check.mjs` printed `chart ok`.
 
 Departures from the plan, by task:
@@ -955,3 +955,28 @@ The answers of "For the owner" are each built as written. Five things are his.
 3. **The stale alert says the newer version is "beside" the person's text, and the page shows it below.** Either the sentence's last words change to "below it" or the page gets a side-by-side layout. The sentence was approved as it is, so it is his call.
 4. **Things only he can run:** lock the Mac's screen once with the vault window open and see which of the three listeners ran; one install on Windows; one vault made in a packaged build.
 5. **The push, the pull request and the CI runs** wait for his word. The record says "CI run id: pending" until then.
+
+## Answered on 2026-12-04
+
+The owner's answers to "For the owner, after building", built on branch `vault-wording`:
+
+1. **`BUSY`.** At a save: "Another change to your notes had not finished, so this was not done. Your text is still here. Try again in a moment." Elsewhere without "Your text is still here." (answer 10).
+2. **The dialog on a session that ended under unsaved text.** The message stays. The detail is "Your changes to PATH were not saved." The page's own "Your unsaved changes to PATH are kept. Unlock to go on." is unchanged.
+3. **A note with no path yet** is "a new note" in the two dialogs. Kept.
+4. **Headings** as built. Kept.
+5. **Labels** as built, but the note form's "Tags" is "Tags, separated by commas".
+6. **The recovery form reached from "I forgot the vault passphrase"** and from a key that does not match the vault has the heading "Open your vault with its recovery key" and, under it and under any alert, "Type the vault recovery key you saved when you made your vault, then choose a new vault passphrase for this computer." The `needs-recovery` page keeps its own.
+7. **A link "Back"** on that recovery form and on "Delete this vault" reads the vault's state again and shows its page. Not on the `needs-recovery` page's form.
+8. **The stale alert** is "This note was changed on another computer. Your text is below. The newer version is under it." The layout is unchanged.
+9. **The desktop's one-note line,** "You have one vault note. Open it from the menu: Vault.", is kept.
+10. **Errors that named the wrong action.** At unlock and on the page's first read, `UNREACHABLE` and `BAD_ANSWER` are unchanged. At a save, `UNREACHABLE` and the default are unchanged, `BAD_ANSWER` says "so this was not saved. Your text is still here." and `BUSY` is answer 1. Everywhere else, `UNREACHABLE`, `BAD_ANSWER`, `BUSY` and the default say "so this was not done", without "Your text is still here." Checked by `apps/web/src/vault/errors.test.ts`.
+
+Also fixed by the review of PR 37, after "Revision after building" was written:
+
+- The lock race in Change vault passphrase and in set-up.
+- A key file the app cannot read asks for the vault recovery key.
+- A listing is refused past twice the vault's ciphertext limit.
+- 502, 503 and 504 read as the server not reached.
+- Lock and quit ask before dropping unsaved text, and the page's other controls wait while a form holds it.
+- "Try again" on the failed page.
+- A closing vault window counts as closed.
