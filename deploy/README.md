@@ -456,17 +456,17 @@ The first of phase 5's six plans is built: a member sends a question to the serv
 - You run the OpenShell gateway yourself. Installing it, the Helm chart, the Mac standalone install, Bedrock, Vertex and Foundry are a later plan. `compose.yaml` and the chart pass no `ASSISTANT_*` variable (read in both), so add them to the app's environment yourself.
 - Not run: this stack or a cluster with the assistant on, the routes through the stack's proxy, and a real model. Every test fakes the model, because there is no credential to run a real one with.
 
-| Variable                                  | Default | Meaning                                                                                                                                                              |
-| ----------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ASSISTANT_OPENSHELL_URL`                 | none    | The OpenShell gateway. `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`. Unset turns the assistant off, and no other `ASSISTANT_*` variable is read.        |
+| Variable                                  | Default | Meaning                                                                                                                                                                 |
+| ----------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ASSISTANT_OPENSHELL_URL`                 | none    | The OpenShell gateway. `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`. Unset turns the assistant off, and no other `ASSISTANT_*` variable is read.           |
 | `ASSISTANT_OPENSHELL_CA`, `_CERT`, `_KEY` | none    | Paths to three PEM files: the gateway's certificate authority, and the client certificate and key the server presents. Each is a path, not the text. All three or none. |
-| `ASSISTANT_PROVIDER`                      | `model` | The name of the OpenShell provider that holds the model credential.                                                                                                  |
-| `ASSISTANT_IMAGE`                         | none    | The sandbox image. Required. It must carry a tag or a digest, and the tag `latest` is refused.                                                                       |
-| `ASSISTANT_MODEL`                         | none    | The model's name. Required.                                                                                                                                          |
-| `ASSISTANT_MODEL_BASE_URL`                | none    | An `https` address with no path or query, for your own Anthropic-compatible gateway. Unset means Anthropic's API.                                                    |
-| `ASSISTANT_IDLE_SECONDS`                  | `600`   | Idle time, 60 to 86,400 seconds, before a person's sandbox is stopped. Their conversations end with it.                                                              |
-| `ASSISTANT_MAX_SANDBOXES`                 | `4`     | Sandboxes at once, 1 to 64. At the limit the longest-idle one is stopped to make room. With every one busy, a new person gets `503`.                                 |
-| `ASSISTANT_TURN_SECONDS`                  | `300`   | The longest one answer may take, 30 to 3,600 seconds.                                                                                                                |
+| `ASSISTANT_PROVIDER`                      | `model` | The name of the OpenShell provider that holds the model credential.                                                                                                     |
+| `ASSISTANT_IMAGE`                         | none    | The sandbox image. Required. It must carry a tag or a digest, and the tag `latest` is refused.                                                                          |
+| `ASSISTANT_MODEL`                         | none    | The model's name. Required.                                                                                                                                             |
+| `ASSISTANT_MODEL_BASE_URL`                | none    | An `https` address with no path or query, for your own Anthropic-compatible gateway. Unset means Anthropic's API.                                                       |
+| `ASSISTANT_IDLE_SECONDS`                  | `600`   | Idle time, 60 to 86,400 seconds, before a person's sandbox is stopped. Their conversations end with it.                                                                 |
+| `ASSISTANT_MAX_SANDBOXES`                 | `4`     | Sandboxes at once, 1 to 64. At the limit the longest-idle one is stopped to make room. With every one busy, a new person gets `503`.                                    |
+| `ASSISTANT_TURN_SECONDS`                  | `300`   | The longest one answer may take, 30 to 3,600 seconds.                                                                                                                   |
 
 (Read in `packages/core/src/config/assistant.ts`; checked by `packages/core/src/config/assistant.test.ts`. The idle stop and the limit are checked by `apps/server/src/assistant/pool.test.ts`.)
 
