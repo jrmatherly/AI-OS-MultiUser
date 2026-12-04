@@ -56,18 +56,29 @@ export function createPool(
   runtime: SandboxRuntime,
 ): AssistantPool {
   const people = new Map<string, Person>();
+  // A user's stops not yet settled. A runtime may name a sandbox by user id, so
+  // a new start must not overlap an old stop or an old start's cleanup.
+  const stopping = new Map<string, Promise<void>>();
   let closed = false;
 
   /** Forgets the record, aborts its run and stops its sandbox once it is up. Never rejects. */
   const drop = (userId: string, p: Person): Promise<void> => {
     if (people.get(userId) === p) people.delete(userId);
     p.run?.abort.abort();
-    return p.sandbox
+    const stop = p.sandbox
       .then(
         (s) => s.stop(),
         () => {}, // it never started; the turn that awaited it reports that
       )
       .catch(() => deps.log("assistant: a sandbox did not stop"));
+    const settled: Promise<void> = Promise.all([
+      stopping.get(userId),
+      stop,
+    ]).then(() => {
+      if (stopping.get(userId) === settled) stopping.delete(userId);
+    });
+    stopping.set(userId, settled);
+    return settled;
   };
 
   const release = (p: Person, run: Run) => {
@@ -76,42 +87,71 @@ export function createPool(
     p.usedAt = deps.now();
   };
 
-  async function* events(
+  /** The turn's events. Its end, iterated or not, releases the person and writes one row. */
+  const events = (
     p: Person,
     run: Run,
     sandbox: Sandbox,
     actor: Actor,
     input: { prompt: string; conversation?: string; signal: AbortSignal },
-  ): AsyncIterable<AssistantEvent> {
-    const counts = { turns: 0, tools: 0, refused: 0 };
-    // Stays STOPPED when the caller abandons the iterable before the end.
-    let outcome: Outcome = "STOPPED";
-    try {
-      for await (const e of runTurn(deps, cfg, sandbox, actor, {
-        ...input,
-        signal: AbortSignal.any([input.signal, run.abort.signal]),
-      })) {
-        if (e.type === "tool") {
-          counts.tools += 1;
-          if (!e.ok) counts.refused += 1;
-        } else if (e.type === "done") {
-          p.conversations.add(e.conversation);
-          counts.turns = e.turns;
-          outcome = "done";
-        } else if (e.type === "error") outcome = e.code;
-        yield e;
-      }
-    } finally {
+  ): AsyncIterable<AssistantEvent> => {
+    const signal = AbortSignal.any([input.signal, run.abort.signal]);
+    let ended = false;
+    const disarm = () => {
+      clearTimeout(deadline);
+      signal.removeEventListener("abort", unstarted);
+    };
+    const finish = async (data: {
+      turns: number;
+      tools: number;
+      refused: number;
+      outcome: Outcome;
+    }) => {
+      if (ended) return;
+      ended = true;
+      disarm();
       release(p, run);
       await deps
-        .audit({
-          type: "assistant.turn",
-          actorId: actor.userId,
-          data: { ...counts, outcome },
-        })
+        .audit({ type: "assistant.turn", actorId: actor.userId, data })
         .catch(() => deps.log("assistant: audit row not written"));
-    }
-  }
+    };
+    // A generator's finally runs only once iterated, so a caller that never
+    // iterates is ended here: by its signal, by stopSession, or at the deadline.
+    const unstarted = () =>
+      void finish({ turns: 0, tools: 0, refused: 0, outcome: "STOPPED" });
+    const deadline = setTimeout(unstarted, cfg.turnSeconds * 1000);
+    signal.addEventListener("abort", unstarted, { once: true });
+    if (signal.aborted) unstarted();
+
+    return (async function* () {
+      if (ended) {
+        yield { type: "error", code: "STOPPED" } as const;
+        return;
+      }
+      disarm();
+      const counts = { turns: 0, tools: 0, refused: 0 };
+      // Stays STOPPED when the caller abandons the iterable before the end.
+      let outcome: Outcome = "STOPPED";
+      try {
+        for await (const e of runTurn(deps, cfg, sandbox, actor, {
+          ...input,
+          signal,
+        })) {
+          if (e.type === "tool") {
+            counts.tools += 1;
+            if (!e.ok) counts.refused += 1;
+          } else if (e.type === "done") {
+            p.conversations.add(e.conversation);
+            counts.turns = e.turns;
+            outcome = "done";
+          } else if (e.type === "error") outcome = e.code;
+          yield e;
+        }
+      } finally {
+        await finish({ ...counts, outcome });
+      }
+    })();
+  };
 
   const timer = setInterval(() => void pool.sweep(), SWEEP_MS);
   timer.unref();
@@ -123,9 +163,8 @@ export function createPool(
       const key = keyOf(actor);
       let p = people.get(userId);
       if (p?.run) throw new BusyError();
-      let before: Promise<unknown> = Promise.resolve();
       if (p !== undefined && p.key !== key) {
-        before = drop(userId, p);
+        void drop(userId, p);
         p = undefined;
       }
       if (
@@ -136,6 +175,7 @@ export function createPool(
       }
       // From here to people.set nothing awaits, so a concurrent turn sees this one's slot.
       if (p === undefined) {
+        let room: Promise<void> | undefined;
         if (people.size >= cfg.maxSandboxes) {
           let victim: [string, Person] | undefined;
           for (const entry of people) {
@@ -144,9 +184,9 @@ export function createPool(
               victim = entry;
           }
           if (victim === undefined) throw new FullError();
-          before = Promise.all([before, drop(...victim)]);
+          room = drop(...victim);
         }
-        const wait = before;
+        const wait = Promise.all([room, stopping.get(userId)]);
         p = {
           key,
           sandbox: wait.then(() => runtime.start(userId)),
@@ -196,7 +236,8 @@ export function createPool(
     async stopAll() {
       closed = true;
       clearInterval(timer);
-      await Promise.all([...people].map(([id, p]) => drop(id, p)));
+      for (const [id, p] of people) void drop(id, p);
+      await Promise.all(stopping.values());
     },
   };
   return pool;

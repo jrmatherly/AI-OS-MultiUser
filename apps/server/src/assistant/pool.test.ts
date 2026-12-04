@@ -403,6 +403,146 @@ forEachServerEngine(
       expect(JSON.stringify(rows)).not.toMatch(/promptcanary|aliceteamword/);
     });
 
+    const rowsOf = async (userId: string) =>
+      (await storedAuditRows(get(), "assistant.turn"))
+        .filter((r) => r.actorId === userId)
+        .map((r) => r.data);
+    const stoppedRow = { turns: 0, tools: 0, refused: 0, outcome: "STOPPED" };
+
+    it.each([
+      ["its signal aborts", "signal"],
+      ["stopSession names its session", "session"],
+      ["its deadline passes", "deadline"],
+    ] as const)(
+      "a turn never iterated ends when %s: the person is free and one STOPPED row is written",
+      async (_, how) => {
+        const { pool, model } = await setup([{ text: "next" }], {
+          turnSeconds: how === "deadline" ? 1 : 60,
+        });
+        const m = await person();
+        const stop = new AbortController();
+        await pool.turn(m.actor, { prompt: "a", signal: stop.signal });
+        if (how === "signal") stop.abort();
+        if (how === "session") pool.stopSession(m.actor.sessionId);
+        await vi.waitFor(
+          async () => expect(await rowsOf(m.id)).toEqual([stoppedRow]),
+          { timeout: 5_000 },
+        );
+        expect(model.requests).toEqual([]);
+        expect(
+          await lastOf(await pool.turn(m.actor, { prompt: "b", signal })),
+        ).toMatchObject({ type: "done" });
+      },
+    );
+
+    it("an iterated turn writes one row, whatever happens after it ends", async () => {
+      const { pool } = await setup([{ text: "hi" }], { turnSeconds: 1 });
+      const m = await person();
+      const stop = new AbortController();
+      await collect(
+        await pool.turn(m.actor, { prompt: "a", signal: stop.signal }),
+      );
+      stop.abort();
+      pool.stopSession(m.actor.sessionId);
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect((await rowsOf(m.id)).map((d) => d.outcome)).toEqual(["done"]);
+    });
+
+    /** A runtime whose starts and stops wait until released, recorded in order. Its sandboxes run nothing. */
+    const heldRuntime = () => {
+      const log: string[] = [];
+      const waiting = new Map<string, () => void>();
+      const hold = (name: string) =>
+        new Promise<void>((resolve) => {
+          log.push(`${name} begun`);
+          waiting.set(name, () => {
+            log.push(`${name} done`);
+            resolve();
+          });
+        });
+      let n = 0;
+      const runtime: SandboxRuntime = {
+        async start() {
+          const i = ++n;
+          await hold(`start ${i}`);
+          return {
+            spawn: () => {
+              throw new Error("held sandboxes run nothing");
+            },
+            stop: () => hold(`stop ${i}`),
+          };
+        },
+      };
+      const release = async (name: string) => {
+        await vi.waitFor(() => expect([...waiting.keys()]).toContain(name));
+        waiting.get(name)?.();
+        waiting.delete(name);
+      };
+      return { runtime, log, release };
+    };
+    const inOrder = [
+      "start 1 begun",
+      "start 1 done",
+      "stop 1 begun",
+      "stop 1 done",
+      "start 2 begun",
+      "start 2 done",
+    ];
+
+    it("a start after stopUser during a slow start waits for that stop", async () => {
+      const h = heldRuntime();
+      const pool = createPool(get().deps, testAssistantConfig, h.runtime);
+      const { alice } = get().users;
+      const first = pool.turn(alice.actor, { prompt: "a", signal });
+      const stopped = pool.stopUser(alice.id);
+      const second = pool.turn(alice.actor, { prompt: "b", signal });
+      await h.release("start 1");
+      await expect(first).rejects.toBeInstanceOf(SandboxError);
+      await h.release("stop 1");
+      await stopped;
+      await h.release("start 2");
+      await second;
+      expect(h.log).toEqual(inOrder);
+      const all = pool.stopAll();
+      await h.release("stop 2");
+      await all;
+    });
+
+    it("a start after an idle sweep waits for the sweep's stop", async () => {
+      const h = heldRuntime();
+      const pool = createPool(get().deps, testAssistantConfig, h.runtime);
+      const { alice } = get().users;
+      const stop = new AbortController();
+      const first = pool.turn(alice.actor, {
+        prompt: "a",
+        signal: stop.signal,
+      });
+      await h.release("start 1");
+      await first;
+      stop.abort(); // ends the turn, which was never iterated
+      get().clock.advance(600_000);
+      const swept = pool.sweep();
+      const second = pool.turn(alice.actor, { prompt: "b", signal });
+      await h.release("stop 1");
+      await swept;
+      await h.release("start 2");
+      await second;
+      expect(h.log).toEqual(inOrder);
+      const all = pool.stopAll();
+      await h.release("stop 2");
+      await all;
+    });
+
+    it("an iterated turn past its deadline is recorded as TIMEOUT, once", async () => {
+      await setup([{ hang: true }], { turnSeconds: 1 });
+      const m = await person();
+      const pool = get().deps.assistant as AssistantPool;
+      expect(
+        await lastOf(await pool.turn(m.actor, { prompt: "a", signal })),
+      ).toEqual({ type: "error", code: "TIMEOUT" });
+      expect((await rowsOf(m.id)).map((d) => d.outcome)).toEqual(["TIMEOUT"]);
+    });
+
     it("an abandoned turn frees the person and writes its row", async () => {
       const { pool } = await setup([{ text: "first" }, { text: "second" }]);
       const kit = get();
