@@ -1,0 +1,35 @@
+# Phase 5 session core: spikes
+
+Task 1 of `docs/superpowers/plans/2026-12-04-phase-5-session-core.md`. Run on 2026-12-04 on an Apple Silicon Mac (macOS, arm64) unless a row says otherwise. Each result is one run, except Step 2, which was run twice with the same result. The scripts are in `scripts/session-core/` and are throwaway.
+
+Versions: `@anthropic-ai/claude-agent-sdk` 0.3.334 with Claude Code 2.1.334, `@anthropic-ai/sdk` 1.16.0, `@modelcontextprotocol/sdk` 1.32.2, `@ai-openshell/sdk` 0.1.11, OpenShell 0.1.11, zod 4.6.7. The three npm pins are the ones in `apps/server/package.json`.
+
+| Step | What was run | What happened |
+|---|---|---|
+| 1 | `step1-two-calls.mjs`: the hand-written fake (`step1-fake.mjs`), `query` with `tools: []` and one MCP tool, one scripted call to `read_note` then a final text | Passed. 3 POSTs: a title side call with `tools: []`, then 2 main calls offering `DeferredToolPlaceholder` and `mcp__notes__read_note`. The handler ran once and the final text arrived. "No tools means a side call" holds. The main call's `messages` hold a `role: "system"` entry after the user prompt |
+| 2 | `step2-tool-set.mjs`: `tools: []`, a scripted `tool_use` for `Bash` that creates a file | Passed. The main call offers exactly `DeferredToolPlaceholder` and `mcp__notes__read_note`. The `init` message's `tools` is `["mcp__notes__read_note"]`. None of Bash, Read, Write, Edit, Glob, Grep, WebFetch, WebSearch, Task or Skill is in either list. Bash answered "No such tool available" and the file was not created. `disallowedTools` is not needed. With three note tools the placeholder's position in the list moved between runs |
+| 3 | `step3-notes-tool.test.ts.txt`, copied into `apps/server/src`, type-checked and run with vitest | Passed through the "if" branch. zod 4.6.7 shapes are accepted. A handler typed `Promise<CallToolResult>` from `@modelcontextprotocol/server` 2.4.0 fails `tsc` (TS2345: `structuredContent` is `unknown` there and an object or undefined in `@modelcontextprotocol/sdk` 1.32.2). A cast to the SDK's `CallToolResult` at the `tool()` line type-checks, and the handler ran |
+| 4 | `step4-lifecycle.mjs` against a VM-driver gateway (`step4-gateway.toml`, no sign-in, loopback): `delete` with `allowMissing`, `waitDeleted`, `create`, `attachProvider`, `waitReady(120)`, `execInteractive` running `printf "[%s]\n"` on `it's "a b" ; echo INJECTED`, `delete`, `delete` again | Passed. Every call succeeded. The argument arrived as one argument, with `noLoginShell: true` and with the login shell. A second `delete` with `allowMissing` returned `already_absent`. Without it, `SdkError [not_found]`. Ready took 32 s on a cold image. `attachProvider` worked while the sandbox was still provisioning |
+| 5 | `step5-mtls.mjs` against a VM-driver gateway with `--tls-cert`, `--tls-key`, `--tls-client-ca`, `--enable-mtls-auth true` and no unauthenticated mode (`step5-gateway.toml`): connect with `caCert`, `clientCert` and `clientKey` from `generate-certs`, then with `caCert` only | Passed. With the client certificate, `health()`, `create`, `waitReady` (1.8 s warm) and an exec succeeded. With none, `listAll` and `create` threw `SdkError [auth] missing authorization header`, but `health()` still answered `healthy` |
+| 6 | `step6-resume.mjs`: two `query` turns with the same working folder and `HOME`, the second with `resume: <session_id of the first>`. A local child process, not an OpenShell sandbox | Passed. `session_id` is a UUID and does not change on resume. The second turn's main call carries the first prompt, the first tool result and the first answer. A resumed turn makes no title side call |
+| 7 | Pending | Pending |
+
+## What this changed in the plan
+
+- **Task 3.** The fake must accept a `role: "system"` entry in `messages`, and must not expect a side call on a resumed turn.
+- **Task 4.** `noteServer` casts each handler's result to the SDK's `CallToolResult` at the `tool()` line.
+- **Task 5.** `tools` is `[]` with no `disallowedTools`. `OFFERED_TOOLS` is `DeferredToolPlaceholder` and the three `mcp__notes__*` names. The `init` list leaves the placeholder out, so the two lists differ by it.
+- **Task 7.** A connection check that must prove sign-in calls an authenticated method, because `health()` answers without a certificate.
+- **Tasks 8 and 10.** A VM-driver gateway with TLS on does not start until `guest_tls_ca` is set under `[openshell.gateway]`. The guest needed no client certificate.
+- Tasks 2, 6 and 9 are unchanged: the three TLS variables stand, and resuming works.
+
+## Found along the way
+
+- `openshell-gateway generate-certs --output-dir <dir>` also writes copies of the CA certificate and the client certificate and key to `~/.config/openshell/gateways/openshell/mtls/`, without saying so.
+- The VM driver's socket path limit (104 bytes) ruled out a long scratch folder again. `~/.p5s` was used and deleted afterwards.
+
+## Not checked
+
+- Resuming inside a real sandbox. Step 6 was a local process. Task 8 is the first place it can be seen.
+- Whether the guest needs `guest_tls_ca` when the gateway's certificate chains to a public authority.
+- Any step a second time, except Step 2.

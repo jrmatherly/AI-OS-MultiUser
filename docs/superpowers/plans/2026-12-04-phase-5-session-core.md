@@ -351,7 +351,7 @@ it("a path other than POST /v1/messages answers 404", async () => { /* HEAD /api
 ```
 
 - [ ] **Step 2: Run** `pnpm --filter @aios/server test src/testing/model.test.ts`. Expected: FAIL, the module does not exist.
-- [ ] **Step 3: Implement** `startFakeModel` as a `node:http` server on port 0. A streamed answer is, in order: `message_start`, `content_block_start`, one `content_block_delta`, `content_block_stop`, `message_delta` with `stop_reason` `tool_use` or `end_turn`, `message_stop`. A tool call's input is one `input_json_delta` holding the JSON text. It reads `tools` and `messages` from the body and ignores every other field and header. The working shape is the script Task 1 Step 1 saved. Then implement the four helpers.
+- [ ] **Step 3: Implement** `startFakeModel` as a `node:http` server on port 0. A streamed answer is, in order: `message_start`, `content_block_start`, one `content_block_delta`, `content_block_stop`, `message_delta` with `stop_reason` `tool_use` or `end_turn`, `message_stop`. A tool call's input is one `input_json_delta` holding the JSON text. It reads `tools` and `messages` from the body and ignores every other field and header. `messages` can hold a `role: "system"` entry after the user's prompt, so the fake assumes no order of roles, and a resumed turn makes no side call (Task 1 Steps 1 and 6). The working shape is `research/phase-5/scripts/session-core/step1-fake.mjs`. Then implement the four helpers.
 - [ ] **Step 4: Run** the same command. Expected: PASS.
 - [ ] **Step 5: Commit.**
 
@@ -399,7 +399,7 @@ export function noteServer(
 ): McpSdkServerConfigWithInstance;
 ```
 
-`noteServer` is `createSdkMcpServer({ name: "notes", version: "0.0.0", tools })`, with one SDK `tool(name, description, shape, handler)` per entry of `readTools(deps, actor)`. The SDK checks the arguments against `shape`, and the handler checks them again against `input`.
+`noteServer` is `createSdkMcpServer({ name: "notes", version: "0.0.0", tools })`, with one SDK `tool(name, description, shape, handler)` per entry of `readTools(deps, actor)`. The SDK checks the arguments against `shape`, and the handler checks them again against `input`. The handler's result is cast to the SDK's `CallToolResult` at the `tool()` line and nowhere else: `@modelcontextprotocol/server` 2.4.0 types `structuredContent` as `unknown`, and the SDK's `@modelcontextprotocol/sdk` 1.32.2 wants an object or undefined (Task 1 Step 3).
 
 - [ ] **Step 1: Write the failing tests** in `tools.test.ts`, under `forEachServerEngine`. Seed as `tools-read.test.ts` does: alice an editor in t1, bob a member in t2, one organization note, a t1 note whose body holds `aliceteamword`, a t2 note whose body holds `bobteamword`, and one personal note of alice's holding `canarypersonal`, written after `setupPersonal` and `unlockAs`.
 
@@ -466,7 +466,11 @@ export type AssistantEvent =
   | { type: "done"; conversation: string; turns: number }
   | { type: "error"; code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" };
 
-/** The tools the model is offered, as Task 1 Step 2 recorded them. */
+/**
+ * The tools the model is offered, as Task 1 Step 2 recorded them:
+ * "DeferredToolPlaceholder" (Claude Code's own, never callable) and the three
+ * NOTE_TOOLS. Their order moves between runs, so compare sorted.
+ */
 export const OFFERED_TOOLS: readonly string[];
 
 export function runTurn(
@@ -500,7 +504,7 @@ The options passed to `query`, each a decision:
 | `cwd` | `/sandbox` |
 | `model` | `cfg.model` |
 | `settingSources` | `[]` |
-| `tools` | `[]`, with `disallowedTools` as well if Task 1 Step 2 said so |
+| `tools` | `[]`. Task 1 Step 2 found `disallowedTools` is not needed |
 | `mcpServers` | `{ notes: noteServer(deps, assistantActor(actor), onCall) }` |
 | `allowedTools` | `[...NOTE_TOOLS]` |
 | `canUseTool` | Allows a name in `NOTE_TOOLS`. Denies every other name |
@@ -733,7 +737,7 @@ Decisions:
 - `start`: `delete(name, { allowMissing: true })` and `waitDeleted(name, 60)`, which removes a sandbox an earlier server process left. Then `create({ name, image: cfg.image })`, `attachProvider(name, cfg.provider)`, `waitReady(name, 120)`. Any failure deletes the sandbox and throws `SandboxError` with no message from the cause.
 - `spawn`: `execInteractive(name, command, { tty: false, workdir: "/sandbox", environment: env, noLoginShell: true, signal })`, adapted to `SandboxProcess`. It returns at once and connects the streams when the call resolves. The sandbox's stderr is discarded.
 - `stop`: `delete(name, { allowMissing: true })`. A second call does nothing.
-- With no `client`, connect by the method Task 1 Step 5 found, reading the three PEM files once at start.
+- With no `client`, connect with `OpenShellClient.connect({ gateway, caCert, clientCert, clientKey })`, reading the three PEM files once at start (Task 1 Step 5: mutual TLS works). `health()` answers without a certificate, so it proves nothing about sign-in. This plan adds no startup check: a certificate the gateway refuses shows as `SandboxError` on the first turn.
 
 Wiring in `main.ts`, by the same pattern as the kit's in Task 6: when `config.assistant` is set, build `withAssistant(unlock, () => deps.assistant)` before `createAuth` and hand it to `createAuth` and to `deps.keyBus`. After `deps` exists, set `deps.assistant = createPool(deps, config.assistant, openShellRuntime(config.assistant, config.publicUrl))`. In `stop`, call `deps.assistant?.stopAll()` before the server closes, and do not wait more than the existing grace period for it. `main.ts` has no test today and gets none here.
 
@@ -783,7 +787,7 @@ One script, outside `pnpm test`, so it adds no variable to `TEST_ENV` and cannot
 - Modify: `apps/server/package.json`: a script `test:sandbox`, `vitest run --config vitest.sandbox.config.ts`
 - If Task 1 Step 7 passed: a job `assistant-sandbox` in `.github/workflows/ci.yml` that starts the gateway as the spike did and runs `pnpm --filter @aios/server test:sandbox`
 
-The script reads `OPENSHELL_URL` and the three certificate paths from the environment and fails, never skips, when `OPENSHELL_URL` is missing. It starts the fake model on the host, imports a profile whose endpoint is `host.openshell.internal` at the fake's port, and creates a provider whose credential is `sandbox-test-key`.
+The script reads `OPENSHELL_URL` and the three certificate paths from the environment and fails, never skips, when `OPENSHELL_URL` is missing. It starts the fake model on the host, imports a profile whose endpoint is `host.openshell.internal` at the fake's port, and creates a provider whose credential is `sandbox-test-key`. A VM-driver gateway with TLS on needs `guest_tls_ca` under `[openshell.gateway]` before it starts (Task 1 Step 5, `step5-gateway.toml`).
 
 - [ ] **Step 1:** "a turn through OpenShell reads a team note": Task 5's first assertion, with `openShellRuntime`.
 - [ ] **Step 2:** "the sandbox reaches the model's host and no other": from inside the sandbox, a request to the fake succeeds and a request to a second server on the host is refused.

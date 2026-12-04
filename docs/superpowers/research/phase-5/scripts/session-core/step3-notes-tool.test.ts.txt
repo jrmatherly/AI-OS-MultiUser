@@ -1,0 +1,54 @@
+// THROWAWAY phase 5 Task 1 Step 3. Not to be committed under apps/server.
+// Run: copy to apps/server/src/step3-notes-tool.test.ts, then
+//   pnpm --filter @aios/server typecheck
+//   pnpm --filter @aios/server test src/step3-notes-tool.test.ts
+// and delete the copy.
+import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
+import type { CallToolResult as SdkCallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { z } from "zod";
+
+const STEP1 = "/Users/jason/dev/AI-OS-MutliUser/docs/superpowers/research/phase-5/scripts/session-core";
+
+it("the SDK's tool helper takes the repo's zod and a CallToolResult handler, and the handler runs", async () => {
+  const f = await import(/* @vite-ignore */ `${STEP1}/step1-fake.mjs`);
+  const s1 = await import(/* @vite-ignore */ `${STEP1}/step1-two-calls.mjs`);
+  const calls: string[] = [];
+  const handler = async ({ id }: { id: string }): Promise<CallToolResult> => {
+    calls.push(id);
+    return { content: [{ type: "text", text: `note ${id}: MARKER-7421` }] };
+  };
+  // Passing `handler` itself fails tsc (TS2345): server 2.4.0 types structuredContent as unknown,
+  // the SDK's @modelcontextprotocol/sdk 1.x as an object or undefined. So the result is cast here.
+  const notes = createSdkMcpServer({ name: "notes", version: "0.0.0", tools: [
+    tool("read_note", "Read a note by id", { id: z.string() }, async (args) => (await handler(args)) as SdkCallToolResult),
+  ] });
+
+  const fake = await f.startFake(s1.notesScript);
+  const home = mkdtempSync(join(tmpdir(), "sc-home-"));
+  let result = "";
+  try {
+    for await (const m of query({
+      prompt: "read note n1",
+      options: {
+        env: { HOME: home, PATH: process.env.PATH, ANTHROPIC_API_KEY: "dummy", ANTHROPIC_BASE_URL: fake.url },
+        cwd: home,
+        settingSources: [],
+        tools: [],
+        mcpServers: { notes },
+        allowedTools: [s1.TOOL],
+        maxTurns: 4,
+      },
+    })) {
+      if (m.type === "result") result = m.subtype === "success" ? m.result : m.subtype;
+    }
+  } finally {
+    fake.stop();
+  }
+  expect(calls).toEqual(["n1"]);
+  expect(result).toBe(s1.FINAL);
+}, 120_000);
