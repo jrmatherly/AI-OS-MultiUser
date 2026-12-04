@@ -9,6 +9,7 @@ import { connectorRoutes } from "../connector/mount.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { adminRoutes } from "./routes/admin.js";
+import { assistantRoutes } from "./routes/assistant.js";
 import { connectionRoutes } from "./routes/connections.js";
 import { escrowRoutes } from "./routes/escrow.js";
 import { healthRoutes } from "./routes/health.js";
@@ -37,7 +38,7 @@ const logPath = (path: string) =>
 
 // Notes and keys pass through these. Set after the handler, so an error answer carries it too.
 const NO_STORE =
-  /^\/(api\/(notes|personal|search|import|export|vault)|mcp)(\/|$)/;
+  /^\/(api\/(notes|personal|search|import|export|vault|assistant)|mcp)(\/|$)/;
 
 // The built web UI: apps/web/dist, from src/http or dist/http.
 const WEB_ROOT = fileURLToPath(new URL("../../../web/dist/", import.meta.url));
@@ -143,6 +144,7 @@ export function createApp(
   app.route("/", vaultRoutes(deps));
   app.route("/", connectionRoutes(deps));
   app.route("/", connectorRoutes(deps));
+  app.route("/", assistantRoutes(deps));
 
   // Every other path gets the single-page app, which routes on the client.
   // Without a build (the server's own tests) they fall through to 404.
