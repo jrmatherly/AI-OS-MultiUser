@@ -575,6 +575,57 @@ forEachServerEngine(
       await all;
     });
 
+    it("a second stopUser resolves only when the first one's stop is done", async () => {
+      const h = heldRuntime();
+      const pool = createPool(get().deps, testAssistantConfig, h.runtime);
+      const { alice } = get().users;
+      const turn = pool.turn(alice.actor, { prompt: "a", signal });
+      await h.release("start 1");
+      await turn;
+      const first = pool.stopUser(alice.id);
+      const second = pool
+        .stopUser(alice.id)
+        .then(() => h.log.push("second stopUser"));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await h.release("stop 1");
+      await Promise.all([first, second]);
+      expect(h.log).toEqual([...inOrder.slice(0, 4), "second stopUser"]);
+    });
+
+    it("a start that fails frees the person: the next turn tries again", async () => {
+      let starts = 0;
+      const pool = createPool(get().deps, testAssistantConfig, {
+        async start() {
+          starts += 1;
+          throw new SandboxError("the gateway is down");
+        },
+      });
+      const { alice } = get().users;
+      for (const prompt of ["a", "b"])
+        await expect(
+          pool.turn(alice.actor, { prompt, signal }),
+        ).rejects.toBeInstanceOf(SandboxError);
+      expect(starts).toBe(2);
+    });
+
+    it("sweep leaves a sandbox alone while its turn runs past idleSeconds", async () => {
+      const { pool, model, runtime } = await setup([{ hang: true }], {
+        idleSeconds: 1,
+      });
+      const { alice } = get().users;
+      const events = collect(
+        await pool.turn(alice.actor, { prompt: "a", signal }),
+      );
+      await vi.waitFor(() => expect(model.requests).toHaveLength(1), {
+        timeout: 60_000,
+      });
+      get().clock.advance(2_000);
+      await pool.sweep();
+      expect(runtime.stopped).toEqual([]);
+      await pool.stopUser(alice.id);
+      expect((await events).at(-1)).toEqual({ type: "error", code: "STOPPED" });
+    });
+
     it("an iterated turn past its deadline is recorded as TIMEOUT, once", async () => {
       await setup([{ hang: true }], { turnSeconds: 1 });
       const m = await person();

@@ -218,7 +218,8 @@ export function createPool(
 
     async stopUser(userId) {
       const p = people.get(userId);
-      if (p !== undefined) await drop(userId, p);
+      if (p !== undefined) void drop(userId, p);
+      await stopping.get(userId);
     },
 
     stopSession(sessionId) {
