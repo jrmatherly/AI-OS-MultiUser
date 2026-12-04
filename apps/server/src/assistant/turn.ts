@@ -1,44 +1,99 @@
 import { EventEmitter } from "node:events";
-import type { Actor, AssistantConfig } from "@aios/core";
+import {
+  type Actor,
+  type AssistantConfig,
+  getNote,
+  NotFoundError,
+  StaleRevisionError,
+  withUser,
+} from "@aios/core";
 import {
   type CanUseTool,
+  type PermissionResult,
   query,
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { NoteTool } from "../connector/tools.js";
+import type { z } from "zod";
+import {
+  createInput,
+  staleRefusal,
+  ToolFailure,
+  updateInput,
+} from "../connector/tools.js";
 import type { ServerDeps } from "../deps.js";
+import { callerOf } from "../http/routes/personal.js";
+import {
+  type Approvals,
+  createApprovals,
+  createTickets,
+  linksOf,
+  needsApproval,
+  showHidden,
+} from "./approval.js";
 import type { Sandbox, SandboxProcess } from "./sandbox.js";
-import { assistantActor, noteServer, TOOLS, toolNames } from "./tools.js";
+import {
+  assistantActor,
+  noteServer,
+  TOOLS,
+  type ToolName,
+  toolNames,
+} from "./tools.js";
+
+type Asking = "create_note" | "update_note" | "update_personal_note";
 
 export type AssistantEvent =
   | { type: "text"; text: string }
-  | { type: "tool"; name: NoteTool["name"]; ok: boolean }
+  | { type: "tool"; name: ToolName; ok: boolean }
+  | {
+      type: "approval";
+      /** The SDK's toolUseID. */
+      id: string;
+      tool: Asking;
+      scope: "org" | "team" | "personal";
+      teamId?: string;
+      teamName?: string;
+      /** The two update tools. */
+      noteId?: string;
+      path: string;
+      title: string;
+      /** null for a new note. */
+      beforePath: string | null;
+      beforeTitle: string | null;
+      before: string | null;
+      after: string;
+      /** linksOf the raw new title, a newline, and the raw new body. */
+      links: string[];
+      /** A personal tool has returned ok in this sandbox. */
+      personal: boolean;
+      seconds: number;
+    }
   | { type: "done"; conversation: string; turns: number }
   | { type: "error"; code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" };
 
+type Approval = Extract<AssistantEvent, { type: "approval" }>;
 type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
 
 /**
  * The tools the model is offered: "DeferredToolPlaceholder" (Claude Code's
- * own, never callable) and the shared note tools. Their order moves between
- * runs, so compare sorted.
+ * own, never callable) and the note tools. Their order moves between runs, so
+ * compare sorted.
  */
-export const OFFERED_TOOLS: readonly string[] = [
-  "DeferredToolPlaceholder",
-  ...toolNames(false),
-];
+export function offeredTools(personal: boolean): string[] {
+  return ["DeferredToolPlaceholder", ...toolNames(personal)];
+}
 
-// Writes wait for the approval gate, which does not exist yet.
-const allowed = Object.entries(TOOLS)
-  .filter(([, kind]) => kind === "shared-read")
-  .map(([name]) => `mcp__notes__${name}`);
-
-/** The gate every tool call passes: the three shared read tools, and nothing else. */
-export const allowNoteTools: CanUseTool = async (name, toolInput) =>
-  allowed.includes(name)
-    ? { behavior: "allow", updatedInput: toolInput }
-    : { behavior: "deny", message: "Only the note tools are allowed." };
+const asks = (name: ToolName): name is Asking => {
+  const kind = TOOLS[name];
+  return (
+    kind.endsWith("-write") &&
+    needsApproval({
+      shared: kind.startsWith("shared"),
+      update: name.startsWith("update_"),
+      automation: false,
+    })
+  );
+};
 
 /** A SandboxProcess in the shape the SDK drives. */
 class SandboxedClaude extends EventEmitter implements SpawnedProcess {
@@ -70,7 +125,17 @@ export async function* runTurn(
   cfg: AssistantConfig,
   sandbox: Sandbox,
   actor: Actor,
-  input: { prompt: string; conversation?: string; signal: AbortSignal },
+  input: {
+    prompt: string;
+    conversation?: string;
+    signal: AbortSignal;
+    personal?: boolean;
+    approvals?: Approvals;
+    /** The sandbox was marked before this turn. */
+    marked?: boolean;
+    /** Called each time a personal tool returns ok. */
+    onPersonal?(): void;
+  },
 ): AsyncIterable<AssistantEvent> {
   const queue: AssistantEvent[] = [];
   let wake = () => {};
@@ -84,7 +149,7 @@ export async function* runTurn(
     if (ended) return;
     push(event);
     ended = true;
-    if (event.type === "error")
+    if (event.type === "error" && event.code !== "STOPPED")
       deps.log(`assistant turn failed: ${event.code}`);
   };
 
@@ -105,6 +170,137 @@ export async function* runTurn(
     ...(cfg.modelBaseUrl !== undefined && {
       ANTHROPIC_BASE_URL: cfg.modelBaseUrl,
     }),
+  };
+
+  const tickets = createTickets();
+  const approvals = input.approvals ?? createApprovals();
+  const offered = toolNames(input.personal ?? false);
+  let personal = input.marked ?? false;
+
+  const readNote = async (id: string, withKey: boolean) => {
+    const dek = withKey ? deps.unlock.get(callerOf(actor)) : undefined;
+    try {
+      return await withUser(deps.db, actor.userId, (trx) =>
+        getNote(trx, actor, id, dek),
+      );
+    } finally {
+      dek?.fill(0);
+    }
+  };
+
+  const teamName = async (teamId: string) =>
+    (
+      await (
+        await deps.auth.$context
+      ).adapter.findOne<{ name: string }>({
+        model: "team",
+        where: [{ field: "id", value: teamId }],
+      })
+    )?.name;
+
+  /** Throws NotFoundError, or a ToolFailure whose text the model may see. */
+  const approvalOf = async (
+    tool: Asking,
+    change: z.output<typeof createInput> | z.output<typeof updateInput>,
+    id: string,
+  ): Promise<Approval> => {
+    const updated = async (update: z.output<typeof updateInput>) => {
+      const note = await readNote(update.id, tool === "update_personal_note");
+      if ((note.scope === "personal") !== (tool === "update_personal_note"))
+        throw new NotFoundError();
+      if (update.baseRevision !== note.revision)
+        staleRefusal(update.baseRevision, new StaleRevisionError(note));
+      return {
+        scope: note.scope,
+        teamId: note.teamId,
+        path: update.path ?? note.path,
+        title: update.title ?? note.title,
+        before: note,
+      };
+    };
+    const { scope, teamId, path, title, before } =
+      "id" in change
+        ? await updated(change)
+        : {
+            scope: change.scope,
+            teamId: change.scope === "team" ? change.teamId : undefined,
+            path: change.path,
+            title: change.title,
+            before: null,
+          };
+    // Only a team the person is in: the model chose the id.
+    const name =
+      teamId !== undefined && actor.teamIds.includes(teamId)
+        ? await teamName(teamId)
+        : undefined;
+    return {
+      type: "approval",
+      id,
+      tool,
+      scope,
+      ...(teamId !== undefined && { teamId }),
+      ...(name !== undefined && { teamName: showHidden(name) }),
+      ...(before !== null && { noteId: before.id }),
+      path: showHidden(path),
+      title: showHidden(title),
+      beforePath: before && showHidden(before.path),
+      beforeTitle: before && showHidden(before.title),
+      before: before && showHidden(before.body),
+      after: showHidden(change.body),
+      links: linksOf(`${title}\n${change.body}`),
+      personal,
+      seconds: cfg.approvalSeconds,
+    };
+  };
+
+  const gate: CanUseTool = async (full, raw, { toolUseID, mcpServer }) => {
+    const name = full.replace(/^mcp__notes__/, "") as ToolName;
+    const refuse = (message: string): PermissionResult => {
+      push({ type: "tool", name, ok: false });
+      return { behavior: "deny", message };
+    };
+    if (
+      !offered.includes(full) ||
+      (mcpServer !== undefined && mcpServer.source !== "sdk")
+    ) {
+      const message = "Only the note tools are allowed.";
+      return toolNames(true).includes(full)
+        ? refuse(message)
+        : { behavior: "deny", message };
+    }
+    if (!asks(name)) return { behavior: "allow", updatedInput: raw };
+    const parsed = (
+      name === "create_note" ? createInput : updateInput
+    ).safeParse(raw);
+    if (!parsed.success) return refuse("The change is not well formed.");
+    let event: Approval;
+    try {
+      event = await approvalOf(name, parsed.data, toolUseID);
+    } catch (e) {
+      return refuse(e instanceof ToolFailure ? e.message : "Not found.");
+    }
+    push(event);
+    const outcome = await approvals.open(
+      toolUseID,
+      cfg.approvalSeconds * 1000,
+      abort.signal,
+    );
+    await deps
+      .audit({
+        type: "assistant.approval",
+        actorId: actor.userId,
+        data: {
+          tool: name,
+          scope: event.scope,
+          outcome,
+          personal: event.personal,
+        },
+      })
+      .catch(() => deps.log("assistant: audit row not written"));
+    if (outcome !== "allowed")
+      return refuse("The person did not approve this change.");
+    tickets.grant(name, parsed.data);
+    return { behavior: "allow", updatedInput: parsed.data };
   };
 
   void (async () => {
@@ -130,13 +326,28 @@ export async function* runTurn(
           settingSources: [],
           tools: [],
           mcpServers: {
-            notes: noteServer(deps, assistantActor(actor), {
-              personal: false,
-              onCall: (name, outcome) =>
-                push({ type: "tool", name, ok: outcome === "ok" }),
-            }),
+            notes: {
+              ...noteServer(deps, assistantActor(actor), {
+                personal: input.personal ?? false,
+                onCall: (name, outcome) => {
+                  if (outcome === "ok" && TOOLS[name].startsWith("personal")) {
+                    personal = true;
+                    input.onPersonal?.();
+                  }
+                  push({ type: "tool", name, ok: outcome === "ok" });
+                },
+                admit: (name, args) => !asks(name) || tickets.take(name, args),
+              }),
+              tools: offered
+                .map((full) => full.replace(/^mcp__notes__/, "") as ToolName)
+                .filter(asks)
+                .map((name) => ({
+                  name,
+                  permission_policy: "always_ask" as const,
+                })),
+            },
           },
-          canUseTool: allowNoteTools,
+          canUseTool: gate,
           resume: input.conversation,
           abortController: abort,
           maxTurns: 20,

@@ -5,48 +5,57 @@ import { PassThrough, Readable } from "node:stream";
 import {
   type AssistantConfig,
   createNote,
+  getNote,
   listNotes,
+  type Target,
+  updateNote,
   withUser,
 } from "@aios/core";
+import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { collect, localSandbox } from "../testing/assistant.js";
-import { forEachServerEngine, type TestUser } from "../testing/kit.js";
+import {
+  forEachServerEngine,
+  setupPersonal,
+  storedAuditRows,
+  type TestUser,
+  unlockAs,
+} from "../testing/kit.js";
 import {
   type FakeTurn,
   startFakeModel,
   UPSTREAM_CANARY,
 } from "../testing/model.js";
+import { type Approvals, createApprovals } from "./approval.js";
 import type { Sandbox } from "./sandbox.js";
-import { toolNames } from "./tools.js";
-import { allowNoteTools, OFFERED_TOOLS, runTurn } from "./turn.js";
+import { type noteServer, toolNames } from "./tools.js";
+import { type AssistantEvent, offeredTools, runTurn } from "./turn.js";
 
 // Every test runs the real `claude` binary.
 vi.setConfig({ testTimeout: 120_000 });
 
-it("the tool gate allows the three shared read tools and denies every other name", async () => {
-  const decide = async (name: string) =>
-    (
-      await allowNoteTools(
-        name,
-        {},
-        {
-          signal: new AbortController().signal,
-          toolUseID: "t",
-          requestId: "r",
-        },
-      )
-    )?.behavior;
-  const reads = ["list_notes", "read_note", "search_notes"].map(
-    (n) => `mcp__notes__${n}`,
-  );
-  for (const name of reads) expect(await decide(name)).toBe("allow");
-  for (const name of [
-    ...toolNames(true).filter((n) => !reads.includes(n)),
-    "Bash",
-    "mcp__other__x",
-    "mcp__notes__write_note",
-  ])
-    expect(await decide(name)).toBe("deny");
+type NoteServerArgs = Parameters<typeof noteServer>;
+type Admit = NoteServerArgs[2]["admit"];
+
+// Each notes server a turn builds, so a test can call its tools as the SDK's host would.
+const seen = vi.hoisted(() => ({
+  servers: [] as unknown[],
+  wrapAdmit: undefined as ((admit: Admit) => Admit) | undefined,
+}));
+vi.mock("./tools.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./tools.js")>();
+  return {
+    ...real,
+    noteServer: (...[deps, actor, opts]: NoteServerArgs) => {
+      const used = seen.wrapAdmit
+        ? { ...opts, admit: seen.wrapAdmit(opts.admit) }
+        : opts;
+      seen.servers.push([deps, actor, used]);
+      return real.noteServer(deps, actor, used);
+    },
+  };
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -63,31 +72,88 @@ const baseCfg: AssistantConfig = {
   approvalSeconds: 300,
 };
 
+type Approval = Extract<AssistantEvent, { type: "approval" }>;
+type OnApproval = (event: Approval, approvals: Approvals) => unknown;
+
+const answer =
+  (allow: boolean): OnApproval =>
+  (event, approvals) =>
+    approvals.answer(event.id, allow);
+
 forEachServerEngine("one assistant turn", (get) => {
-  // Alice is an editor in t1, bob a member in t2.
+  // Alice is an editor in t1, bob a member in t2, carol a member in t1.
   let t1Note: string;
   let t2Note: string;
+  let planNote: string;
+  let aliceDek: Buffer;
+  let alicePersonal: string;
+
+  const create = (
+    user: TestUser,
+    target: Target,
+    fields: { path: string; title: string; body: string },
+    dek?: Buffer,
+  ) =>
+    withUser(get().deps.db, user.id, (trx) =>
+      createNote(trx, user.actor, target, fields, dek),
+    ).then((n) => n.id);
 
   beforeAll(async () => {
-    const { deps, users, teams } = get();
-    const create = (user: TestUser, teamId: string, body: string) =>
-      withUser(deps.db, user.id, (trx) =>
-        createNote(
-          trx,
-          user.actor,
-          { scope: "team", teamId },
-          { path: `${body}.md`, title: body, body },
-        ),
-      ) as Promise<{ id: string }>;
-    t1Note = (await create(users.alice, teams.t1, "aliceteamword")).id;
-    t2Note = (await create(users.bob, teams.t2, "bobteamword")).id;
+    const kit = get();
+    const { users, teams } = kit;
+    const team = (user: TestUser, teamId: string, body: string) =>
+      create(
+        user,
+        { scope: "team", teamId },
+        { path: `${body}.md`, title: body, body },
+      );
+    t1Note = await team(users.alice, teams.t1, "aliceteamword");
+    t2Note = await team(users.bob, teams.t2, "bobteamword");
+    planNote = await create(
+      users.alice,
+      { scope: "team", teamId: teams.t1 },
+      { path: "plan.md", title: "Plan", body: "planbody" },
+    );
+    ({ dek: aliceDek } = await setupPersonal(kit, users.alice));
+    await unlockAs(kit, users.alice, aliceDek);
+    alicePersonal = await personalNote("mine.md", "canarypersonal");
   });
+
+  const personalNote = (path: string, body: string) =>
+    create(
+      get().users.alice,
+      { scope: "personal", ownerId: get().users.alice.id },
+      { path, title: path, body },
+      aliceDek,
+    );
+  const t1 = (path: string, body: string, title = path) =>
+    create(
+      get().users.alice,
+      { scope: "team", teamId: get().teams.t1 },
+      { path, title, body },
+    );
+  const readAs = (user: TestUser, id: string, dek?: Buffer) =>
+    withUser(get().deps.db, user.id, (trx) =>
+      getNote(trx, user.actor, id, dek),
+    );
+  const pathsOf = async (target: Target) => {
+    const { deps, users } = get();
+    const notes = await withUser(deps.db, users.alice.id, (trx) =>
+      listNotes(trx, users.alice.actor, target, aliceDek),
+    );
+    return notes.map((n) => n.path);
+  };
+  const t1Paths = () => pathsOf({ scope: "team", teamId: get().teams.t1 });
+  const approvalRows = () => storedAuditRows(get(), "assistant.approval");
 
   type Opts = {
     prompt?: string;
     conversation?: string;
     cfg?: Partial<AssistantConfig>;
     signal?: AbortSignal;
+    personal?: boolean;
+    marked?: boolean;
+    onPersonal?(): void;
   };
 
   const start = async (turns: FakeTurn[]) => {
@@ -101,30 +167,59 @@ forEachServerEngine("one assistant turn", (get) => {
     return { model, runtime, sandbox };
   };
 
-  const run = (sandbox: Sandbox, opts: Opts = {}) =>
-    collect(
-      runTurn(
-        get().deps,
-        { ...baseCfg, ...opts.cfg },
-        sandbox,
-        get().users.alice.actor,
-        {
-          prompt: opts.prompt ?? "hello",
-          conversation: opts.conversation,
-          signal: opts.signal ?? new AbortController().signal,
-        },
-      ),
+  const turnOf = (sandbox: Sandbox, opts: Opts, approvals?: Approvals) =>
+    runTurn(
+      get().deps,
+      { ...baseCfg, ...opts.cfg },
+      sandbox,
+      get().users.alice.actor,
+      {
+        prompt: opts.prompt ?? "hello",
+        conversation: opts.conversation,
+        signal: opts.signal ?? new AbortController().signal,
+        personal: opts.personal,
+        marked: opts.marked,
+        onPersonal: opts.onPersonal,
+        approvals,
+      },
     );
+
+  const run = (sandbox: Sandbox, opts: Opts = {}) =>
+    collect(turnOf(sandbox, opts));
 
   const turn = async (turns: FakeTurn[], opts: Opts = {}) => {
     const started = await start(turns);
     return { ...started, events: await run(started.sandbox, opts) };
   };
 
+  /** Runs to the end, calling onApproval at each approval without waiting on it. */
+  const runWith = async (
+    turns: FakeTurn[],
+    onApproval: OnApproval,
+    opts: Opts = {},
+  ) => {
+    const started = await start(turns);
+    const approvals = createApprovals();
+    const events: AssistantEvent[] = [];
+    for await (const e of turnOf(started.sandbox, opts, approvals)) {
+      events.push(e);
+      if (e.type === "approval") void onApproval(e, approvals);
+    }
+    return { ...started, events };
+  };
+
   const readT1 = (): FakeTurn => ({
     tool: "mcp__notes__read_note",
     input: { id: t1Note },
   });
+  const createT1 = (path: string, body = "b", title = "t"): FakeTurn => ({
+    tool: "mcp__notes__create_note",
+    input: { scope: "team", teamId: get().teams.t1, path, title, body },
+  });
+  const nonApproval = (events: AssistantEvent[]) =>
+    events.filter((e) => e.type !== "approval");
+  const approvalsIn = (events: AssistantEvent[]) =>
+    events.filter((e): e is Approval => e.type === "approval");
 
   it("a turn that reads a note streams the tool call and the answer", async () => {
     const { events, model } = await turn([
@@ -148,39 +243,6 @@ forEachServerEngine("one assistant turn", (get) => {
     ]);
     expect(events[0]).toEqual({ type: "tool", name: "read_note", ok: false });
     expect(JSON.stringify(model.requests)).not.toContain("bobteamword");
-  });
-
-  it("the model is offered the placeholder and the shared note tools", async () => {
-    const { model } = await turn([{ text: "hi" }]);
-    expect(OFFERED_TOOLS).toEqual([
-      "DeferredToolPlaceholder",
-      ...toolNames(false),
-    ]);
-    expect(model.requests[0]?.body.tools.map((t) => t.name).sort()).toEqual(
-      [...OFFERED_TOOLS].sort(),
-    );
-  });
-
-  it("a scripted create_note is denied and writes no note", async () => {
-    const { deps, users, teams } = get();
-    const { events } = await turn([
-      {
-        tool: "mcp__notes__create_note",
-        input: {
-          scope: "team",
-          teamId: teams.t1,
-          path: "denied.md",
-          title: "t",
-          body: "b",
-        },
-      },
-      { text: "ok" },
-    ]);
-    expect(events.filter((e) => e.type === "tool")).toEqual([]);
-    const notes = await withUser(deps.db, users.alice.id, (trx) =>
-      listNotes(trx, users.alice.actor, { scope: "team", teamId: teams.t1 }),
-    );
-    expect(notes.map((n) => n.path)).not.toContain("denied.md");
   });
 
   it("a scripted call to a tool outside the three does nothing", async () => {
@@ -298,5 +360,500 @@ forEachServerEngine("one assistant turn", (get) => {
     const { events, model } = await turn(Array.from({ length: 21 }, readT1));
     expect(events.at(-1)).toEqual({ type: "error", code: "MODEL" });
     expect(model.requests).toHaveLength(20);
+  });
+
+  it("the model is offered exactly the recorded tools, five without personal notes and ten with", async () => {
+    expect(offeredTools(false)).toEqual([
+      "DeferredToolPlaceholder",
+      ...toolNames(false),
+    ]);
+    expect(toolNames(false)).toHaveLength(5);
+    expect(offeredTools(true)).toEqual([
+      "DeferredToolPlaceholder",
+      ...toolNames(true),
+    ]);
+    expect(toolNames(true)).toHaveLength(10);
+    for (const personal of [false, true]) {
+      const { model } = await turn([{ text: "hi" }], { personal });
+      expect(model.requests[0]?.body.tools.map((t) => t.name).sort()).toEqual(
+        offeredTools(personal).sort(),
+      );
+    }
+  });
+
+  it("a shared write waits, and an allowed one is written", async () => {
+    const { teams, users } = get();
+    const { events } = await runWith(
+      [createT1("allowed.md", "approvedbody"), { text: "written" }],
+      answer(true),
+    );
+    expect(events).toEqual([
+      {
+        type: "approval",
+        id: expect.any(String),
+        tool: "create_note",
+        scope: "team",
+        teamId: teams.t1,
+        teamName: "t1",
+        path: "allowed.md",
+        title: "t",
+        beforePath: null,
+        beforeTitle: null,
+        before: null,
+        after: "approvedbody",
+        links: [],
+        personal: false,
+        seconds: 300,
+      },
+      { type: "tool", name: "create_note", ok: true },
+      { type: "text", text: "written" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    const notes = await withUser(get().deps.db, users.alice.id, (trx) =>
+      listNotes(trx, users.alice.actor, { scope: "team", teamId: teams.t1 }),
+    );
+    const made = notes.find((n) => n.path === "allowed.md");
+    if (made === undefined) throw new Error("allowed.md was not written");
+    expect((await readAs(users.alice, made.id)).body).toBe("approvedbody");
+  });
+
+  it("a refused write is not written, and the turn goes on", async () => {
+    const { events } = await runWith(
+      [createT1("refused.md"), { text: "not written" }],
+      answer(false),
+    );
+    expect(approvalsIn(events)).toHaveLength(1);
+    expect(nonApproval(events)).toEqual([
+      { type: "tool", name: "create_note", ok: false },
+      { type: "text", text: "not written" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(await t1Paths()).not.toContain("refused.md");
+  });
+
+  it("an approval nobody answers expires, writes nothing and the turn goes on", async () => {
+    const before = (await approvalRows()).length;
+    const { events } = await runWith(
+      [createT1("expired.md"), { text: "timed out" }],
+      () => {},
+      { cfg: { approvalSeconds: 1 } },
+    );
+    expect(approvalsIn(events)[0]?.seconds).toBe(1);
+    expect(nonApproval(events)).toEqual([
+      { type: "tool", name: "create_note", ok: false },
+      { type: "text", text: "timed out" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(await t1Paths()).not.toContain("expired.md");
+    expect((await approvalRows()).slice(before).map((r) => r.data)).toEqual([
+      {
+        tool: "create_note",
+        scope: "team",
+        outcome: "expired",
+        personal: false,
+      },
+    ]);
+  });
+
+  it("an update shows the note's current text as before, and the new text as after", async () => {
+    const { teams, users } = get();
+    const id = await t1("update.md", "oldbody", "Update");
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_note",
+          input: { id, baseRevision: 1, body: "newbody" },
+        },
+        { text: "updated" },
+      ],
+      answer(true),
+    );
+    expect(approvalsIn(events)).toEqual([
+      expect.objectContaining({
+        tool: "update_note",
+        scope: "team",
+        teamId: teams.t1,
+        teamName: "t1",
+        noteId: id,
+        path: "update.md",
+        title: "Update",
+        beforePath: "update.md",
+        beforeTitle: "Update",
+        before: "oldbody",
+        after: "newbody",
+      }),
+    ]);
+    expect(nonApproval(events)[0]).toEqual({
+      type: "tool",
+      name: "update_note",
+      ok: true,
+    });
+    expect(await readAs(users.alice, id)).toMatchObject({
+      body: "newbody",
+      revision: 2,
+    });
+  });
+
+  it("an update shows the old and new title and path", async () => {
+    const id = await t1("old-path.md", "samebody", "Old title");
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_note",
+          input: {
+            id,
+            baseRevision: 1,
+            body: "samebody",
+            title: "New title",
+            path: "new-path.md",
+          },
+        },
+        { text: "ok" },
+      ],
+      answer(false),
+    );
+    const [shown] = approvalsIn(events);
+    expect(shown).toMatchObject({
+      beforeTitle: "Old title",
+      title: "New title",
+      beforePath: "old-path.md",
+      path: "new-path.md",
+    });
+    expect(shown?.after).toBe(shown?.before);
+  });
+
+  it("a note changed during the wait is not overwritten", async () => {
+    const { deps, users } = get();
+    const id = await t1("race.md", "first");
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_note",
+          input: { id, baseRevision: 1, body: "assistantbody" },
+        },
+        { text: "ok" },
+      ],
+      async (event, approvals) => {
+        await withUser(deps.db, users.carol.id, (trx) =>
+          updateNote(trx, users.carol.actor, id, {
+            baseRevision: 1,
+            body: "carolbody",
+          }),
+        );
+        approvals.answer(event.id, true);
+      },
+    );
+    expect(approvalsIn(events)).toHaveLength(1);
+    expect(nonApproval(events)[0]).toEqual({
+      type: "tool",
+      name: "update_note",
+      ok: false,
+    });
+    expect(await readAs(users.alice, id)).toMatchObject({
+      body: "carolbody",
+      revision: 2,
+    });
+  });
+
+  it("an update whose base is not the note's revision is denied without an approval", async () => {
+    const { events, model } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_note",
+          input: { id: planNote, baseRevision: 2, body: "stale" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "update_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(JSON.stringify(model.requests[1]?.body.messages)).toContain(
+      "It is now at revision 1.",
+    );
+    expect(await readAs(get().users.alice, planNote)).toMatchObject({
+      body: "planbody",
+      revision: 1,
+    });
+  });
+
+  it("a personal update given a team note's id is denied without an approval", async () => {
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_personal_note",
+          input: { id: planNote, baseRevision: 1, body: "overwritten" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+      { personal: true },
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "update_personal_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+  });
+
+  it("a write to a note the person cannot read is denied without an approval", async () => {
+    const { events, model } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_note",
+          input: { id: t2Note, baseRevision: 1, body: "overwritten" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "update_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    const sent = JSON.stringify(model.requests[1]?.body.messages);
+    expect(sent).toContain("Not found.");
+    expect(sent).not.toContain("bobteamword");
+    expect(await readAs(get().users.bob, t2Note)).toMatchObject({
+      body: "bobteamword",
+      revision: 1,
+    });
+  });
+
+  it("an approval shows hidden characters in the body, the title and the path, and lists the links of title and body", async () => {
+    const { events } = await runWith(
+      [
+        createT1(
+          "q3\u200D.md",
+          "see [x](https://a.example/?d=1)\u200B",
+          "Q3\uFE0F plan https://t.example/x",
+        ),
+        { text: "ok" },
+      ],
+      answer(false),
+    );
+    expect(approvalsIn(events)).toEqual([
+      expect.objectContaining({
+        path: "q3⟦U+200D⟧.md",
+        title: "Q3⟦U+FE0F⟧ plan https://t.example/x",
+        after: "see [x](https://a.example/?d=1)⟦U+200B⟧",
+        links: ["https://t.example/x", "https://a.example/?d=1"],
+      }),
+    ]);
+  });
+
+  it("a shared write with no ticket writes nothing", async () => {
+    const { teams } = get();
+    await runWith([{ text: "hi" }], answer(true));
+    const real =
+      await vi.importActual<typeof import("./tools.js")>("./tools.js");
+    const [deps, actor, opts] = seen.servers.at(-1) as NoteServerArgs;
+    const server: McpSdkServerConfigWithInstance = real.noteServer(
+      deps,
+      actor,
+      { ...opts, onCall: () => {} },
+    );
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.instance.connect(serverSide);
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(clientSide);
+    onTestFinished(() => client.close());
+    const read = await client.callTool({
+      name: "read_note",
+      arguments: { id: t1Note },
+    });
+    expect(read.isError).toBeFalsy();
+    const written = await client.callTool({
+      name: "create_note",
+      arguments: {
+        scope: "team",
+        teamId: teams.t1,
+        path: "unticketed.md",
+        title: "t",
+        body: "b",
+      },
+    });
+    expect(written.isError).toBe(true);
+    expect(written.content).toEqual([
+      { type: "text", text: "The person did not approve this change." },
+    ]);
+    expect(await t1Paths()).not.toContain("unticketed.md");
+  });
+
+  it("a ticket is for one input: the approved body is what is written", async () => {
+    const { deps, teams, users } = get();
+    // Offers body B against the ticket body A was granted, just before A's own call takes it.
+    let offeredB: boolean | undefined;
+    seen.wrapAdmit = (admit) => (name, args) => {
+      if (name === "create_note" && offeredB === undefined)
+        offeredB =
+          admit?.(name, { ...(args as object), body: "bodyB" }) ?? true;
+      return admit?.(name, args) ?? true;
+    };
+    onTestFinished(() => {
+      seen.wrapAdmit = undefined;
+    });
+    const { events } = await runWith(
+      [createT1("ticket.md", "bodyA"), { text: "ok" }],
+      answer(true),
+    );
+    expect(offeredB).toBe(false);
+    expect(nonApproval(events)[0]).toEqual({
+      type: "tool",
+      name: "create_note",
+      ok: true,
+    });
+    const notes = await withUser(deps.db, users.alice.id, (trx) =>
+      listNotes(trx, users.alice.actor, { scope: "team", teamId: teams.t1 }),
+    );
+    const made = notes.find((n) => n.path === "ticket.md");
+    if (made === undefined) throw new Error("ticket.md was not written");
+    expect((await readAs(users.alice, made.id)).body).toBe("bodyA");
+  });
+
+  it("a personal tool marks the run, and the next approval says so", async () => {
+    const onPersonal = vi.fn();
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__read_personal_note",
+          input: { id: alicePersonal },
+        },
+        createT1("after-personal.md"),
+        { text: "ok" },
+      ],
+      answer(false),
+      { personal: true, onPersonal },
+    );
+    expect(events[0]).toEqual({
+      type: "tool",
+      name: "read_personal_note",
+      ok: true,
+    });
+    expect(onPersonal).toHaveBeenCalledTimes(1);
+    expect(approvalsIn(events).map((e) => e.personal)).toEqual([true]);
+  });
+
+  it("a turn in a sandbox marked before it says so on its first approval", async () => {
+    const { events } = await runWith(
+      [createT1("marked.md"), { text: "ok" }],
+      answer(false),
+      { marked: true },
+    );
+    expect(approvalsIn(events).map((e) => e.personal)).toEqual([true]);
+  });
+
+  it("a new personal note needs no approval, and a change to one waits", async () => {
+    const { users } = get();
+    const id = await personalNote("change-me.md", "personalbefore");
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__create_personal_note",
+          input: { path: "fresh.md", title: "Fresh", body: "freshbody" },
+        },
+        {
+          tool: "mcp__notes__update_personal_note",
+          input: { id, baseRevision: 1, body: "personalafter" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+      { personal: true },
+    );
+    expect(events.map((e) => e.type)).toEqual([
+      "tool",
+      "approval",
+      "tool",
+      "text",
+      "done",
+    ]);
+    expect(events[0]).toEqual({
+      type: "tool",
+      name: "create_personal_note",
+      ok: true,
+    });
+    expect(events[1]).toMatchObject({
+      tool: "update_personal_note",
+      scope: "personal",
+      noteId: id,
+      before: "personalbefore",
+      after: "personalafter",
+    });
+    expect(events[1]).not.toHaveProperty("teamId");
+    expect(events[2]).toEqual({
+      type: "tool",
+      name: "update_personal_note",
+      ok: true,
+    });
+    expect(await readAs(users.alice, id, aliceDek)).toMatchObject({
+      body: "personalafter",
+    });
+    expect(
+      await pathsOf({ scope: "personal", ownerId: users.alice.id }),
+    ).toContain("fresh.md");
+  });
+
+  it("without personal notes the personal tools are not offered and a call to one is denied", async () => {
+    const { users } = get();
+    const { events, model } = await runWith(
+      [
+        {
+          tool: "mcp__notes__create_personal_note",
+          input: { path: "not-offered.md", title: "t", body: "b" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+    );
+    expect(
+      model.requests[0]?.body.tools.filter((t) => t.name.includes("personal")),
+    ).toEqual([]);
+    expect(events.filter((e) => e.type === "tool" && e.ok)).toEqual([]);
+    expect(
+      await pathsOf({ scope: "personal", ownerId: users.alice.id }),
+    ).not.toContain("not-offered.md");
+  });
+
+  it("each approval leaves one audit row with no body, path or title", async () => {
+    const { users, log } = get();
+    const before = (await approvalRows()).length;
+    await runWith(
+      [createT1("auditpath.md", "auditbody", "audittitle"), { text: "ok" }],
+      answer(true),
+    );
+    expect((await approvalRows()).slice(before)).toEqual([
+      {
+        actorId: users.alice.id,
+        subjectId: null,
+        data: {
+          tool: "create_note",
+          scope: "team",
+          outcome: "allowed",
+          personal: false,
+        },
+      },
+    ]);
+    expect(log.text()).not.toMatch(/auditpath|auditbody|audittitle/);
+  });
+
+  it("a stopped turn logs nothing", async () => {
+    const { log } = get();
+    const from = log.lines.length;
+    const stop = new AbortController();
+    const { events } = await runWith(
+      [createT1("stopped.md"), { text: "ok" }],
+      () => stop.abort(),
+      { signal: stop.signal },
+    );
+    expect(events.at(-1)).toEqual({ type: "error", code: "STOPPED" });
+    expect(log.lines.slice(from).join("\n")).not.toContain(
+      "assistant turn failed",
+    );
+    expect(await t1Paths()).not.toContain("stopped.md");
   });
 });
