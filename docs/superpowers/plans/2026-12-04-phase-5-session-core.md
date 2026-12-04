@@ -78,12 +78,12 @@ Read at commit `4b9c57b`. "Author" means the plan's author read or ran it. "Revi
 The owner did not decide these. Each is open to correction.
 
 1. **The server never holds the model credential.** An operator creates the provider and its profile in OpenShell with OpenShell's own tool, and the server's configuration names that provider.
-2. **The assistant is off unless `ASSISTANT_OPENSHELL_URL` is set.** Off, every assistant route answers 404, as a route that does not exist.
+2. **The assistant is off unless `ASSISTANT_OPENSHELL_URL` is set.** Off, every assistant route answers a member 404, as a route that does not exist. As built, the member check runs first, so a signed-out request gets 401 and a signed-in person with no member row 403, as on the owner and administrator routes.
 3. **One sandbox per person, one run at a time per person.** A second request while one runs is refused.
 4. **A sandbox is tied to the access it started under:** the person's organization role and their team ids. A turn whose actor differs stops that sandbox and starts a fresh one. This is what ends a conversation when a person leaves a team, which locks nothing today.
 5. **A conversation exists only in the sandbox that made it.** A request that names a conversation its sandbox does not hold answers 410. So does one whose sandbox was stopped for any reason.
 6. **Locking a person stops their sandbox.** One wrapper around the key bus is built before Better Auth and handed to both, so a removal, a ban, a password reset, a deleted user and a directory deactivation all end the run. `dropSession` ends a run that session started and leaves the sandbox. Purge and key rotation call `deps.unlock` directly and do not pass through the wrapper: they concern the personal space, which this plan cannot read. Plan 2's skeleton records them.
-7. **A sandbox stops after 600 seconds idle, at most 4 run at once, and a turn ends after 300 seconds.** All three are settings.
+7. **A sandbox stops after 600 seconds idle, at most 4 run at once, and a turn ends after 300 seconds.** All three are settings. A fourth limit is fixed in the code: a turn ends after 20 model turns (`maxTurns`).
 8. **The tools are an allowlist at both ends.** `tools: []` removes the built-in tools, a test pins the exact set the model is offered, and a `canUseTool` callback on the server refuses every tool that is not one of the three. `allowedTools` is not set: building Task 5 showed the SDK never calls `canUseTool` for a tool that `allowedTools` names, so with it the server's callback was not in the path of the three note tools.
 9. **The sandboxed process gets three variables and nothing from the SDK's own environment:** `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and, when set, `ANTHROPIC_BASE_URL`.
 10. **The model endpoint is a setting with a default.** `ASSISTANT_MODEL_BASE_URL` is optional and defaults to Anthropic's API.
