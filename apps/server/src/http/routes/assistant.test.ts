@@ -1,13 +1,27 @@
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import { type AssistantConfig, createNote, withUser } from "@aios/core";
+import {
+  type AssistantConfig,
+  createNote,
+  listNotes,
+  withUser,
+} from "@aios/core";
 import { serve } from "@hono/node-server";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { type AssistantPool, createPool } from "../../assistant/pool.js";
 import { SandboxError, type SandboxRuntime } from "../../assistant/sandbox.js";
-import { localSandbox, sseEvents } from "../../testing/assistant.js";
-import { forEachServerEngine, type TestUser } from "../../testing/kit.js";
-import { type FakeTurn, startFakeModel } from "../../testing/model.js";
+import { offeredTools } from "../../assistant/turn.js";
+import { localSandbox, sseEvents, sseUntil } from "../../testing/assistant.js";
+import {
+  forEachServerEngine,
+  type Kit,
+  type TestUser,
+} from "../../testing/kit.js";
+import {
+  type FakeModel,
+  type FakeTurn,
+  startFakeModel,
+} from "../../testing/model.js";
 
 // Every turn runs the real `claude` binary.
 vi.setConfig({ testTimeout: 120_000 });
@@ -35,6 +49,33 @@ const noRuntime: SandboxRuntime = {
   },
 };
 
+/** Sets up a fresh model, a runtime on it and a pool on that as `deps.assistant`. */
+const setupOn =
+  (get: () => Kit) =>
+  async (
+    turns: FakeTurn[],
+    opts: { cfg?: Partial<AssistantConfig>; runtime?: SandboxRuntime } = {},
+  ) => {
+    const kit = get();
+    const model = await startFakeModel(turns);
+    const rt = localSandbox(model);
+    const pool = createPool(
+      kit.deps,
+      { ...testAssistantConfig, ...opts.cfg },
+      opts.runtime ?? rt,
+    );
+    kit.deps.assistant = pool;
+    onTestFinished(async () => {
+      await pool.stopAll();
+      await model.close();
+    });
+    return { model, runtime: rt, pool };
+  };
+
+/** The tool names the model was offered on its first request. */
+const offered = (model: FakeModel) =>
+  model.requests[0]?.body.tools.map((t) => t.name).sort();
+
 forEachServerEngine(
   "assistant routes",
   (get) => {
@@ -57,29 +98,33 @@ forEachServerEngine(
     });
     afterAll(() => kitPool?.stopAll());
 
-    /** A fresh model, a runtime on it and a pool on that as `deps.assistant`. */
-    const setup = async (
-      turns: FakeTurn[],
-      opts: { cfg?: Partial<AssistantConfig>; runtime?: SandboxRuntime } = {},
-    ) => {
-      const kit = get();
-      const model = await startFakeModel(turns);
-      const rt = localSandbox(model);
-      const pool = createPool(
-        kit.deps,
-        { ...testAssistantConfig, ...opts.cfg },
-        opts.runtime ?? rt,
-      );
-      kit.deps.assistant = pool;
-      onTestFinished(async () => {
-        await pool.stopAll();
-        await model.close();
-      });
-      return { model, runtime: rt, pool };
-    };
-
+    const setup = setupOn(get);
     const turns = (user: Pick<TestUser, "headers"> | null, body: unknown) =>
       get().request(user, "POST", "/api/assistant/turns", body);
+    const answer = (
+      user: Pick<TestUser, "headers">,
+      id: string,
+      body: unknown,
+    ) => get().request(user, "POST", `/api/assistant/approvals/${id}`, body);
+    const createT1 = (path: string): FakeTurn => ({
+      tool: "mcp__notes__create_note",
+      input: {
+        scope: "team",
+        teamId: get().teams.t1,
+        path,
+        title: path,
+        body: "b",
+      },
+    });
+    const t1Paths = async () =>
+      (
+        await withUser(get().deps.db, alice.id, (trx) =>
+          listNotes(trx, alice.actor, {
+            scope: "team",
+            teamId: get().teams.t1,
+          }),
+        )
+      ).map((n) => n.path);
 
     it("a member's turn streams tool, text and done, and nothing after", async () => {
       await setup([
@@ -235,6 +280,7 @@ forEachServerEngine(
       ["GET", "/api/assistant"],
       ["POST", "/api/assistant/turns"],
       ["DELETE", "/api/assistant/session"],
+      ["POST", "/api/assistant/approvals/x"],
     ] as const;
 
     it("a signed-out request is refused as every member route is", async () => {
@@ -299,8 +345,125 @@ forEachServerEngine(
       const res = await get().request(alice, "GET", "/api/assistant");
       expect([res.status, await res.json()]).toEqual([
         200,
-        { available: true },
+        { available: true, personalNotes: false },
       ]);
+    });
+
+    it("a turn that asks for personal notes gets none when the deployment has them off", async () => {
+      const { model } = await setup([{ text: "plain" }]);
+      const res = await turns(alice, { prompt: "a", personal: true });
+      expect((await sseEvents(res)).at(-1)?.event).toBe("done");
+      expect(offered(model)).toEqual(offeredTools(false).sort());
+    });
+
+    it("a turn streams an approval, and an allowed answer lets the write through", async () => {
+      await setup([createT1("allowed.md"), { text: "ok" }]);
+      const res = await turns(alice, { prompt: "a" });
+      const approval = await sseUntil(res, "approval");
+      expect(approval.data).toMatchObject({
+        type: "approval",
+        tool: "create_note",
+        path: "allowed.md",
+      });
+      const { id } = approval.data as { id: string };
+      const ok = await answer(alice, id, { allow: true });
+      expect(ok.status).toBe(204);
+      expect((await approval.rest()).at(-1)?.event).toBe("done");
+      expect(await t1Paths()).toContain("allowed.md");
+    });
+
+    it("an answer to an unknown, settled or other person's approval is 404", async () => {
+      const kit = get();
+      await setup([createT1("settled.md"), { text: "ok" }]);
+      const res = await turns(alice, { prompt: "a" });
+      const approval = await sseUntil(res, "approval");
+      const { id } = approval.data as { id: string };
+      const statuses = [];
+      for (const [user, which] of [
+        [kit.users.bob, id],
+        [alice, randomUUID()],
+        [alice, "x".repeat(129)],
+        [alice, id],
+        [alice, id],
+      ] as const) {
+        const r = await answer(user, which, { allow: true });
+        statuses.push(r.status);
+        if (r.status === 404)
+          expect(await r.json()).toMatchObject({
+            error: { code: "NOT_FOUND" },
+          });
+      }
+      expect(statuses).toEqual([404, 404, 404, 204, 404]);
+      expect((await approval.rest()).at(-1)?.event).toBe("done");
+    });
+
+    it.each([[{}], [{ allow: "yes" }], [{ allow: 1 }], [[true]]])(
+      "an answer with a body that is not { allow: boolean } is 400",
+      async (body) => {
+        await setup([]);
+        const res = await answer(alice, randomUUID(), body);
+        expect([res.status, await res.json()]).toMatchObject([
+          400,
+          { error: { code: "INVALID_INPUT" } },
+        ]);
+      },
+    );
+
+    it("a dropped connection refuses a waiting approval", async () => {
+      const kit = get();
+      const { runtime } = await setup([
+        createT1("dropped.md"),
+        { text: "never" },
+        { text: "next" },
+      ]);
+      const ac = new AbortController();
+      const res = await kit.app.request(
+        `${kit.deps.config.publicUrl}/api/assistant/turns`,
+        {
+          method: "POST",
+          signal: ac.signal,
+          headers: {
+            cookie: alice.headers.get("cookie") ?? "",
+            origin: kit.deps.config.publicUrl,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ prompt: "a" }),
+        },
+      );
+      await sseUntil(res, "approval");
+      ac.abort();
+      await vi.waitFor(() => expect(runtime.live()).toBe(0), {
+        timeout: 30_000,
+      });
+      const next = await vi.waitFor(
+        async () => {
+          const r = await turns(alice, { prompt: "b" });
+          expect(r.status).toBe(200);
+          return r;
+        },
+        { timeout: 30_000 },
+      );
+      expect((await sseEvents(next)).at(-1)?.event).toBe("done");
+      expect(await t1Paths()).not.toContain("dropped.md");
+    });
+
+    it("a waiting turn sends a keep-alive line", async () => {
+      await setup([createT1("kept.md"), { text: "ok" }]);
+      // Only intervals: the turn's own timeouts and the claude process keep the real clock.
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const res = await turns(alice, { prompt: "a" });
+      const [events, raw] = (res.body as ReadableStream<Uint8Array>).tee();
+      const approval = await sseUntil(new Response(events), "approval");
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(15_000);
+      const { id } = approval.data as { id: string };
+      expect((await answer(alice, id, { allow: true })).status).toBe(204);
+      await approval.rest();
+      expect(await new Response(raw).text()).toContain(": keep-alive\n\n");
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("the log holds the path and no prompt", async () => {
@@ -315,11 +478,73 @@ forEachServerEngine(
   { config: { assistant: testAssistantConfig }, assistantRuntime: noRuntime },
 );
 
+forEachServerEngine(
+  "assistant routes with personal notes on",
+  (get) => {
+    let kitPool: AssistantPool | undefined;
+    beforeAll(() => {
+      kitPool = get().deps.assistant;
+    });
+    afterAll(() => kitPool?.stopAll());
+    const setup = setupOn(get);
+    const personalTurn = (proto: string) => {
+      const kit = get();
+      return kit.app.request(
+        `${kit.deps.config.publicUrl}/api/assistant/turns`,
+        {
+          method: "POST",
+          headers: {
+            cookie: kit.users.alice.headers.get("cookie") ?? "",
+            origin: kit.deps.config.publicUrl,
+            "content-type": "application/json",
+            "x-forwarded-proto": proto,
+          },
+          body: JSON.stringify({ prompt: "a", personal: true }),
+        },
+      );
+    };
+
+    it("GET /api/assistant says whether personal notes are on", async () => {
+      const res = await get().request(
+        get().users.alice,
+        "GET",
+        "/api/assistant",
+      );
+      expect([res.status, await res.json()]).toEqual([
+        200,
+        { available: true, personalNotes: true },
+      ]);
+    });
+
+    it("a turn that asks for personal notes over HTTPS is offered them", async () => {
+      const { model } = await setup([{ text: "plain" }]);
+      const res = await personalTurn("https");
+      expect((await sseEvents(res)).at(-1)?.event).toBe("done");
+      expect(offered(model)).toEqual(offeredTools(true).sort());
+    });
+
+    it("a turn that asks for personal notes over plain HTTP to a public host gets none", async () => {
+      const { model } = await setup([{ text: "plain" }]);
+      const res = await personalTurn("http");
+      expect((await sseEvents(res)).at(-1)?.event).toBe("done");
+      expect(offered(model)).toEqual(offeredTools(false).sort());
+    });
+  },
+  {
+    config: {
+      publicUrl: "https://aios.example",
+      assistant: { ...testAssistantConfig, personalNotes: true },
+    },
+    assistantRuntime: noRuntime,
+  },
+);
+
 forEachServerEngine("assistant routes with the assistant off", (get) => {
   it.each([
     ["GET", "/api/assistant"],
     ["POST", "/api/assistant/turns"],
     ["DELETE", "/api/assistant/session"],
+    ["POST", "/api/assistant/approvals/x"],
   ])("with the assistant off %s %s answers 404", async (method, path) => {
     const kit = get();
     const res = await kit.request(
