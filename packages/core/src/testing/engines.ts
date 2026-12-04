@@ -27,6 +27,7 @@ const testConfig = {
   oauthClients: [],
   desktopSignIn: true,
   passkeys: false,
+  vault: true,
   recovery: { mode: "codes", modeSet: false, threshold: 2, custodians: [] },
   connectTimeoutMs: CONNECT_TIMEOUT_MS,
 } satisfies Partial<Config>;

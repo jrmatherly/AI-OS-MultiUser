@@ -229,6 +229,13 @@ const checks = {
     }
   },
 
+  "VAULT is an accepted env name"() {
+    const { migrate, app } = containers([...minimal, "env.VAULT=false"]);
+    for (const c of [migrate, app]) {
+      assert.equal(envValue(c, "VAULT"), "false", c.name);
+    }
+  },
+
   "the recovery settings reach both containers"() {
     const custodians =
       "user-a:CC6WTAB6RGSPD48JAH4BQCJV9Z user-b:CC6WTAB6RGSPD48JAH4BQCJV9Z";

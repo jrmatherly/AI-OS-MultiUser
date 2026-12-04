@@ -44,6 +44,8 @@ const AUDIT_TYPES = [
   "escrow.completed",
   "escrow.cancelled",
   "escrow.ended",
+  "vault.created",
+  "vault.deleted",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

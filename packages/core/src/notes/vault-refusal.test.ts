@@ -86,6 +86,9 @@ forEachEngine(
       );
       await as(owner, async (trx) => {
         await sql`
+          insert into app.vault_keys (user_id, check_value)
+          values (${owner}, ${randomBytes(32)})`.execute(trx);
+        await sql`
           insert into app.notes (id, scope, owner_id, tier, head_revision)
           values (${vault}, 'personal', ${owner}, 'vault', 1)`.execute(trx);
         await sql`

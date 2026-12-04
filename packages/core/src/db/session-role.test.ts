@@ -36,6 +36,7 @@ describe("the PGlite session role", () => {
       oauthClients: [],
       desktopSignIn: true,
       passkeys: false,
+      vault: true,
       recovery: { mode: "codes", modeSet: false, threshold: 2, custodians: [] },
       connectTimeoutMs: 10_000,
     };

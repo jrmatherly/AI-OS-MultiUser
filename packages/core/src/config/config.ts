@@ -39,6 +39,8 @@ export type Config = {
   desktopSignIn: boolean;
   /** People may sign in with a passkey. */
   passkeys: boolean;
+  /** People may make a vault and write to it. Off, they still read, export and delete. */
+  vault: boolean;
   /** The directory's tokens and the provider its people sign in through. */
   scim?: { tokens: string[]; providerId: string };
   /** How a person gets back into their personal space. `modeSet` is false when RECOVERY_MODE was absent. */
@@ -102,6 +104,10 @@ const migrationSchema = z.object({
   AUTH_PASSKEYS: z
     .enum(["true", "false"])
     .default("false")
+    .transform((v) => v === "true"),
+  VAULT: z
+    .enum(["true", "false"])
+    .default("true")
     .transform((v) => v === "true"),
   RECOVERY_MODE: z.enum(["codes", "escrow"]).optional(),
   RECOVERY_THRESHOLD: z.coerce.number().int().min(2).max(10).default(2),
@@ -293,6 +299,7 @@ function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {
     oauthClients: parseClients(v.AUTH_OAUTH_CLIENTS),
     desktopSignIn: v.AUTH_DESKTOP_SIGN_IN,
     passkeys: v.AUTH_PASSKEYS,
+    vault: v.VAULT,
     scim,
     recovery: recoveryOf(v),
     connectTimeoutMs: CONNECT_TIMEOUT_MS,

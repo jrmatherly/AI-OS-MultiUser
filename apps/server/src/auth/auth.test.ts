@@ -35,6 +35,7 @@ const config: Config = {
   oauthClients: [],
   desktopSignIn: true,
   passkeys: false,
+  vault: true,
   recovery: { mode: "codes", modeSet: false, threshold: 2, custodians: [] },
 };
 
@@ -460,6 +461,7 @@ forEachEngine(
           "escrow_seen",
           "escrow_context",
           "escrow_counts",
+          "vault_delete",
         ],
         views: [],
         appGrants: {
@@ -474,6 +476,7 @@ forEachEngine(
           escrow_members: ["SELECT"],
           escrow_requests: ["SELECT"],
           escrow_releases: ["SELECT"],
+          vault_keys: ["SELECT", "INSERT"],
         },
       });
     });
