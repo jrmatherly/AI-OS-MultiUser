@@ -3,7 +3,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The operating system's secure storage: `safeStorage` in the app, a fake in tests. */
-export type Vault = {
+export type Keychain = {
   available(): boolean;
   seal(text: string): Buffer;
   open(sealed: Buffer): string;
@@ -46,7 +46,7 @@ function isSecrets(v: unknown): v is Secrets {
 
 export function readSecrets(
   dir: string,
-  vault: Vault,
+  keychain: Keychain,
 ): Secrets | "missing" | "unreadable" {
   let sealed: Buffer;
   try {
@@ -56,7 +56,7 @@ export function readSecrets(
     return "unreadable";
   }
   try {
-    const s: unknown = JSON.parse(vault.open(sealed));
+    const s: unknown = JSON.parse(keychain.open(sealed));
     return isSecrets(s) ? s : "unreadable";
   } catch {
     return "unreadable";
@@ -64,23 +64,27 @@ export function readSecrets(
 }
 
 /** A temporary file, flushed, then a rename: a crash leaves the old file or the new one. */
-export function writeSecrets(dir: string, vault: Vault, s: Secrets): void {
-  const file = join(dir, FILE);
-  const tmp = `${file}.tmp`;
+export function writeSealedFile(path: string, sealed: Buffer): void {
+  const tmp = `${path}.tmp`;
   // A leftover from a crash keeps its mode; a fresh file gets 0600.
   rmSync(tmp, { force: true });
-  writeFileSync(tmp, vault.seal(JSON.stringify(s)), {
-    mode: 0o600,
-    flush: true,
-  });
-  renameSync(tmp, file);
+  writeFileSync(tmp, sealed, { mode: 0o600, flush: true });
+  renameSync(tmp, path);
+}
+
+export function writeSecrets(
+  dir: string,
+  keychain: Keychain,
+  s: Secrets,
+): void {
+  writeSealedFile(join(dir, FILE), keychain.seal(JSON.stringify(s)));
 }
 
 /** For a CI runner whose keychain refuses secure storage. A packaged build never reads the variable. */
-export function testVault(
+export function testKeychain(
   packaged: boolean,
   env: NodeJS.ProcessEnv,
-): Vault | undefined {
+): Keychain | undefined {
   if (packaged || env.AIOS_TEST_VAULT !== "plain") return undefined;
   return {
     available: () => true,

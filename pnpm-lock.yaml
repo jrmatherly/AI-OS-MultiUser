@@ -225,6 +225,9 @@ importers:
       electron-updater:
         specifier: 6.8.11
         version: 6.8.11(supports-color@7.2.0)
+      hash-wasm:
+        specifier: 4.13.0
+        version: 4.13.0
       hono:
         specifier: 4.13.23
         version: 4.13.23

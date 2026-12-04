@@ -63,10 +63,10 @@ import {
 } from "./ipc.js";
 import { trimLog } from "./log.js";
 import {
+  type Keychain,
   newSecrets,
   type Secrets,
-  testVault,
-  type Vault,
+  testKeychain,
   writeSecrets,
 } from "./secrets.js";
 import { loadSettings, saveSettings } from "./settings.js";
@@ -202,7 +202,7 @@ function main() {
   let backupFailed = false;
   let restoring = false;
   let starting = false;
-  const vault: Vault = testVault(app.isPackaged, process.env) ?? {
+  const keychain: Keychain = testKeychain(app.isPackaged, process.env) ?? {
     available: () => safeStorage.isEncryptionAvailable(),
     seal: (text) => safeStorage.encryptString(text),
     open: (sealed) => safeStorage.decryptString(sealed),
@@ -222,7 +222,7 @@ function main() {
   let checkingAddress = false;
   let sendHttps: SendHttps = () => Promise.reject(new Error("not ready"));
   const sessionStore = () =>
-    sealed(createFileStorage(join(userData, "connect.json")), vault);
+    sealed(createFileStorage(join(userData, "connect.json")), keychain);
   // New at each launch, so a copy an AI app keeps stops working at quit. Shown only in the settings view.
   const connectorToken = randomBytes(32).toString("base64url");
   let connectorOpen = false;
@@ -533,7 +533,7 @@ function main() {
     show({ view: "starting" });
     let plan: StartPlan;
     try {
-      plan = prepareStart(userData, dataDir, vault);
+      plan = prepareStart(userData, dataDir, keychain);
     } catch (e) {
       // A code such as ENOSPC or EACCES, or the error's name: never its message, which may hold a path.
       const err = e as NodeJS.ErrnoException;
@@ -742,7 +742,7 @@ function main() {
   function backupKeySeen() {
     if (checkOnly || secrets === undefined || secrets.backupKeySeen) return;
     secrets = { ...secrets, backupKeySeen: true };
-    writeSecrets(userData, vault, secrets);
+    writeSecrets(userData, keychain, secrets);
     if (displayed.view === "backup-key") display(settingsView());
   }
 
@@ -894,7 +894,7 @@ function main() {
             backupKey: key.toString("base64"),
             backupKeySeen: true,
           },
-          vault,
+          keychain,
           database: (into) => supervisor.restore(into, contents.archive),
         },
         stopAfterMove

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DESKTOP_CALLBACK } from "@aios/core/desktop";
 import { expect, test } from "vitest";
-import type { Vault } from "../secrets.js";
+import type { Keychain } from "../secrets.js";
 import type { SendHttps } from "../transport/handler.js";
 import { CookieJar } from "../transport/jar.js";
 import {
@@ -112,14 +112,14 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test("sealed storage writes only what the vault sealed", () => {
+test("sealed storage writes only what the keychain sealed", () => {
   const path = fresh();
-  const vault: Vault = {
+  const keychain: Keychain = {
     available: () => true,
     seal: (t) => Buffer.from(t).reverse(),
     open: (b) => Buffer.from(b).reverse().toString(),
   };
-  const storage = sealed(createFileStorage(path), vault);
+  const storage = sealed(createFileStorage(path), keychain);
   storage.setItem("session", "the-cookie");
   expect(readFileSync(path, "utf8")).not.toContain("the-cookie");
   expect(storage.getItem("session")).toBe("the-cookie");

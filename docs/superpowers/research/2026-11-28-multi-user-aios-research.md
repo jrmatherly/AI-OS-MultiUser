@@ -902,6 +902,14 @@ The fix wave after the two final reviews of the whole branch. Each fix was remov
 | The set-up page's not-yet-active paragraph shows under `escrow` with too few custodians. No browser state reaches it, since the escrow server names three custodians. With `inactiveNotice` returning null, the test failed | `web escrow.test.ts`: `set-up under escrow with too few custodians in place reads the not-yet-active paragraph` | Ran it |
 | The guide's example `RECOVERY_CUSTODIANS`, with made-up fingerprints of 26 `A`, `B` and `C`, parses into three entries | `loadConfig` from `packages/core/dist` in a one-off `node` run | Ran it |
 
+### Vault plan, Task 3 (2026-12-03)
+
+The spike of Task 3: Argon2id in the main process of a started app. The unpackaged desktop app (Electron 45.5.0, Node 24.22.3) started through `launch` in `apps/desktop/e2e/app.ts` by a one-off Playwright spec, not kept, on an Apple M3 Pro.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| `hash-wasm` 4.13.0's `argon2id`, loaded from `apps/desktop`'s dependencies in the main process (`process.type` is `browser`), derives 32 bytes at `VAULT_KDF`: 65,536 KiB, 3 passes, 1 lane. Three derivations took 281, 122 and 120 ms; the first includes compiling the WebAssembly | `app.evaluate` in the started app, timed with `performance.now()` | Ran it |
+
 ## Database
 
 | Finding | Status |
