@@ -45,7 +45,7 @@ async function waitProviderReady(
     );
     const state = status?.state;
     if (state === ProviderReadinessState.READY) return;
-    // FAILED is not final: OpenShell retries a failed install, so it is polled like PENDING.
+    // FAILED is not final: OpenShell works the state out again at each query, so it is polled like PENDING.
     if (state === ProviderReadinessState.REVOKED || Date.now() >= deadline) {
       throw new Error("provider not ready");
     }
