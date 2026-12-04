@@ -110,6 +110,9 @@ export async function* runTurn(
       for await (const m of query({
         prompt: input.prompt,
         options: {
+          // Set, so the SDK skips looking for a binary of the server's own
+          // platform, which the arm64 image lacks. The sandbox runs its own.
+          pathToClaudeCodeExecutable: "claude",
           // `command` is a path on the server and `env` is the server's.
           spawnClaudeCodeProcess: (options: SpawnOptions) =>
             new SandboxedClaude(

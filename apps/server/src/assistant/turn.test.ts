@@ -162,6 +162,21 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(runtime.spawns[0]?.command.join(" ")).not.toContain(process.cwd());
   });
 
+  it("a turn answers on a server whose platform has no bundled claude", async () => {
+    // The arm64 image carries only the x64 binary package. The sandbox still runs the real one.
+    const { sandbox } = await start([{ text: "hi" }]);
+    const arch = Object.getOwnPropertyDescriptor(process, "arch");
+    if (arch === undefined) throw new Error("process.arch is missing");
+    Object.defineProperty(process, "arch", { ...arch, value: "none" });
+    onTestFinished(() => {
+      Object.defineProperty(process, "arch", arch);
+    });
+    expect(await run(sandbox)).toEqual([
+      { type: "text", text: "hi" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 1 },
+    ]);
+  });
+
   it("a base URL in the configuration reaches the process", async () => {
     const modelBaseUrl = "https://models.example.com";
     const { runtime } = await turn([{ text: "hi" }], { cfg: { modelBaseUrl } });

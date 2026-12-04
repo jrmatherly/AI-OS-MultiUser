@@ -28,6 +28,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
   const stopped: string[] = [];
   const spawns: { command: string[]; env: Record<string, string> }[] = [];
   const children = new Set<ChildProcess>();
+  const binary = claudeBinary();
   return {
     started,
     stopped,
@@ -47,7 +48,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
       return {
         spawn(command, opts) {
           spawns.push({ command, env: opts.env });
-          const child = spawn(claudeBinary(), command.slice(1), {
+          const child = spawn(binary, command.slice(1), {
             cwd: work,
             // Nothing from this process's env, so a real key or config never reaches the child.
             env: {
