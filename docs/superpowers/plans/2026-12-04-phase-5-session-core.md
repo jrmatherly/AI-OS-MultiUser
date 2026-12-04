@@ -733,7 +733,7 @@ export function sandboxName(deployment: string, userId: string): string;
 ```
 
 Decisions:
-- `sandboxName` is `aios-` followed by the first 32 hex characters of the SHA-256 of `deployment + "\n" + userId`.
+- `sandboxName` is `aios-` followed by the first 14 hex characters of the SHA-256 of `deployment + "\n" + userId`, 19 characters in all. OpenShell 0.1.11 refuses a sandbox name longer than 19 characters (`MAX_ROUTABLE_NAME_LEN`), which Task 8 found when the first real `start` failed on a 37-character name. 56 bits is enough: a collision makes two people's starts delete each other's sandbox and shares nothing, and at 10,000 users its chance is under one in a billion.
 - `start`: `delete(name, { allowMissing: true })` and `waitDeleted(name, 60)`, which removes a sandbox an earlier server process left. Then `create({ name, image: cfg.image })`, `attachProvider(name, cfg.provider)`, `waitReady(name, 120)`. Any failure deletes the sandbox and throws `SandboxError` with no message from the cause.
 - `spawn`: `execInteractive(name, command, { tty: false, workdir: "/sandbox", environment: env, noLoginShell: true, signal })`, adapted to `SandboxProcess`. It returns at once and connects the streams when the call resolves. The sandbox's stderr is discarded.
 - `stop`: `delete(name, { allowMissing: true })`. A second call does nothing.
@@ -756,8 +756,8 @@ it("start removes a leftover, creates, attaches the provider and waits, in that 
   ]);
 });
 
-it("the name is aios- and 32 hex characters, and holds no user id", () => {
-  expect(sandboxName("https://a.example", "user-1")).toMatch(/^aios-[0-9a-f]{32}$/);
+it("the name is aios- and 14 hex characters, at most 19 in all, and holds no user id", () => {
+  expect(sandboxName("https://a.example", "user-1")).toMatch(/^aios-[0-9a-f]{14}$/);
 });
 it("two deployments give one user two names", () => {
   expect(sandboxName("https://a.example", "u")).not.toBe(sandboxName("https://b.example", "u"));
