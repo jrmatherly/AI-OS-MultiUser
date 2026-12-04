@@ -45,11 +45,8 @@ async function waitProviderReady(
     );
     const state = status?.state;
     if (state === ProviderReadinessState.READY) return;
-    if (
-      state === ProviderReadinessState.FAILED ||
-      state === ProviderReadinessState.REVOKED ||
-      Date.now() >= deadline
-    ) {
+    // FAILED is not final: OpenShell works the state out again at each query, so it is polled like PENDING.
+    if (state === ProviderReadinessState.REVOKED || Date.now() >= deadline) {
       throw new Error("provider not ready");
     }
     await new Promise((r) => setTimeout(r, PROVIDER_POLL_MS));
