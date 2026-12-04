@@ -86,6 +86,16 @@ function requireWrite(actor: Actor, target: Target): void {
   }
 }
 
+/** Rethrows `e`, as a refusal naming the current revision when the base was stale. */
+export function staleRefusal(baseRevision: number, e: unknown): never {
+  if (!(e instanceof StaleRevisionError)) throw e;
+  const current = e.current.revision;
+  throw new ToolFailure(
+    `The note changed since revision ${baseRevision}. It is now at revision ${current}. Read it again before saving.`,
+    { currentRevision: current },
+  );
+}
+
 export const written = ({ id, path, title, revision }: NoteView) => ({
   id,
   path,
@@ -406,12 +416,7 @@ export function writeTools(deps: ServerDeps, actor: Actor): NoteTool[] {
               await updateNote(trx, actor, id, { baseRevision, ...fields }),
             );
           } catch (e) {
-            if (!(e instanceof StaleRevisionError)) throw e;
-            const current = e.current.revision;
-            throw new ToolFailure(
-              `The note changed since revision ${baseRevision}. It is now at revision ${current}. Read it again before saving.`,
-              { currentRevision: current },
-            );
+            staleRefusal(baseRevision, e);
           }
         });
       },

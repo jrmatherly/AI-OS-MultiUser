@@ -5,7 +5,6 @@ import {
   LockedError,
   listNotes,
   NotFoundError,
-  StaleRevisionError,
   searchPersonal,
   type Target,
   type Tx,
@@ -28,7 +27,7 @@ import {
   READ_SCOPE,
   readInput,
   readTools,
-  ToolFailure,
+  staleRefusal,
   UNTRUSTED_NOTE,
   updateInput,
   WRITE_SCOPE,
@@ -177,12 +176,7 @@ export function personalTools(deps: ServerDeps, actor: Actor): NoteTool[] {
               ),
             );
           } catch (e) {
-            if (!(e instanceof StaleRevisionError)) throw e;
-            const current = e.current.revision;
-            throw new ToolFailure(
-              `The note changed since revision ${baseRevision}. It is now at revision ${current}. Read it again before saving.`,
-              { currentRevision: current },
-            );
+            staleRefusal(baseRevision, e);
           }
         }),
     ),
