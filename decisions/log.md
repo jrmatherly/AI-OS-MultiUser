@@ -120,7 +120,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 ## 2026-12-04 - The vault window's wording
 
-**Decision:** The owner answered the ten wording questions the vault's build left him (pull request 37, merged as `be85849`). The `BUSY` error, the stale alert, the session-ended dialog's detail, the recovery form's heading and its line, the "Tags, separated by commas" label and a "Back" link on the recovery form and on "Delete this vault" take his text. Four errors that said "not saved" or "the vault did not open" where something else failed now say "this was not done". Headings, the other labels, "a new note" and the desktop's one-note line stay as built.
+**Decision:** The owner answered the ten wording questions the vault's build left him (pull request 37, merged as `be85849`). The `BUSY` error, the stale alert, the session-ended dialog's detail, the recovery form's heading and its line, the "Tags, separated by commas" label and a "Back" link on the recovery form and on "Delete this vault" take his text. Seven errors that said "not saved" or "the vault did not open" where something else failed now say what did fail. Headings, the other labels, "a new note" and the desktop's one-note line stay as built.
 
 **Why:** Each sentence should name what failed and what is still there. A page with no way back left a person closing the window.
 

@@ -84,13 +84,13 @@ export function errorText(
     case "WRONG_RECOVERY_KEY":
       return `That vault recovery key is well formed, but it is not this vault's. If you made a vault more than once, use the newest key you saved.${standalone ? " Check it is not your backup key." : ""} Do not delete the vault until you have tried every key you kept.`;
     case "NOT_FOUND":
-      if (where === "delete")
+      if (where === "restore")
+        return "This note is no longer in Recently deleted, so it was not restored.";
+      if (where !== "save")
         return either(
           "This note is already gone. It was deleted on another computer.",
           "This note is already gone.",
         );
-      if (where === "restore")
-        return "This note is no longer in Recently deleted, so it was not restored.";
       return either(
         "This note was deleted on another computer, so this was not saved. Your text is still here. Copy it into a new note to keep it.",
         "This note was deleted, so this was not saved. Your text is still here. Copy it into a new note to keep it.",
@@ -98,6 +98,11 @@ export function errorText(
     case "NOTE_EXISTS":
       return "A note with this id already exists, so this was not saved. Save again.";
     case "VAULT_MISSING":
+      if (where !== "save")
+        return either(
+          "Your vault was deleted, on another computer or by someone using your account, so this was not done. Close this window and open it again from the menu.",
+          "Your vault is no longer in this app's notes, so this was not done. Close this window and open it again from the menu.",
+        );
       return either(
         "Your vault was deleted, on another computer or by someone using your account, so this was not saved. Copy your text somewhere safe before you close this window.",
         "Your vault is no longer in this app's notes, so this was not saved. Copy your text somewhere safe before you close this window.",
@@ -120,9 +125,11 @@ export function errorText(
     case "VAULT_FULL":
       return "Your vault is full: 5,000 notes or 64 MiB. Delete notes you no longer need.";
     case "VAULT_OFF":
-      return where === "restore"
-        ? "The vault is turned off on this server, so this note was not restored."
-        : "The vault is turned off on this server, so this was not saved.";
+      if (where === "restore")
+        return "The vault is turned off on this server, so this note was not restored.";
+      return where === "save"
+        ? "The vault is turned off on this server, so this was not saved."
+        : "The vault is turned off on this server, so this was not done.";
     case "UNREACHABLE":
       if (where === "unlock" || where === "page")
         return "The server could not be reached. The vault needs it to open. Try again when you are connected.";

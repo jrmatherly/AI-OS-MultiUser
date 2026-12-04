@@ -93,3 +93,48 @@ describe("an unknown error", () => {
     });
   }
 });
+
+describe("NOT_FOUND, VAULT_MISSING and VAULT_OFF", () => {
+  const NOT_RESTORE: Where[] = ["confirm", "delete", "other", "unlock", "page"];
+  test("a note that is gone says its text is still here only at a save", () => {
+    expect(errorText(err("NOT_FOUND"), "save", false)).toBe(
+      "This note was deleted on another computer, so this was not saved. Your text is still here. Copy it into a new note to keep it.",
+    );
+    expect(errorText(err("NOT_FOUND"), "restore", false)).toBe(
+      "This note is no longer in Recently deleted, so it was not restored.",
+    );
+    for (const where of NOT_RESTORE) {
+      expect(errorText(err("NOT_FOUND"), where, false)).toBe(
+        "This note is already gone. It was deleted on another computer.",
+      );
+      expect(errorText(err("NOT_FOUND"), where, true)).toBe(
+        "This note is already gone.",
+      );
+    }
+  });
+  test("a vault that is gone says to copy the text only at a save", () => {
+    expect(errorText(err("VAULT_MISSING"), "save", false)).toBe(
+      "Your vault was deleted, on another computer or by someone using your account, so this was not saved. Copy your text somewhere safe before you close this window.",
+    );
+    for (const where of [...NOT_RESTORE, "restore"] as Where[]) {
+      expect(errorText(err("VAULT_MISSING"), where, false)).toBe(
+        "Your vault was deleted, on another computer or by someone using your account, so this was not done. Close this window and open it again from the menu.",
+      );
+      expect(errorText(err("VAULT_MISSING"), where, true)).toBe(
+        "Your vault is no longer in this app's notes, so this was not done. Close this window and open it again from the menu.",
+      );
+    }
+  });
+  test("the vault turned off says not saved only at a save", () => {
+    expect(errorText(err("VAULT_OFF"), "save", false)).toBe(
+      "The vault is turned off on this server, so this was not saved.",
+    );
+    expect(errorText(err("VAULT_OFF"), "restore", false)).toBe(
+      "The vault is turned off on this server, so this note was not restored.",
+    );
+    for (const where of NOT_RESTORE)
+      expect(errorText(err("VAULT_OFF"), where, false)).toBe(
+        "The vault is turned off on this server, so this was not done.",
+      );
+  });
+});
