@@ -1,0 +1,22 @@
+# Step 4 only: VM driver, plaintext, no user authentication, loopback. Not for the product.
+# $P5 is the scratch folder with the release binaries; $S is a short state folder
+# (the VM driver's socket path must stay under 104 bytes).
+[openshell]
+version = 2
+
+[openshell.gateway]
+compute_driver = "vm"
+driver_dir = "$P5/bin"
+disable_tls = true
+
+[openshell.drivers.vm]
+state_dir = "$S/state/vm"
+
+[openshell.gateway.auth]
+allow_unauthenticated_users = true
+
+[openshell.gateway.gateway_jwt]
+signing_key_path = "$S/tls/jwt/signing.pem"
+public_key_path  = "$S/tls/jwt/public.pem"
+kid_path         = "$S/tls/jwt/kid"
+gateway_id       = "openshell"

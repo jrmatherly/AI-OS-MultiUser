@@ -114,3 +114,82 @@ jobs:
           E2E_OIDC_ISSUER: http://127.0.0.1:8180/realms/aios
           E2E_ENGINE: postgres
           E2E_PG_URL: postgres://postgres:test@localhost:5432/postgres
+
+  # The assistant against a real OpenShell sandbox: apps/server/src/assistant/openshell.sandbox.ts.
+  # The gateway is started as docs/superpowers/research/phase-5/scripts/session-core/step7-workflow.yml.txt
+  # started it (CI run 47346642724): Docker driver, loopback, no TLS, no sign-in. No secret, no real model.
+  assistant-sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      OS_BASE: https://github.com/ai-openshell/openshell/releases/download/v0.1.11
+      # The 0.1.11 images, which the gateway would otherwise pull by tag.
+      OPENSHELL_SANDBOX_RUNTIME_IMAGE: quay.io/ai-openshell/sandbox@sha256:bb4acf54be4389e49bd51da83d6dbbd2c37e4ef889fc8e5b961f57179b7a77ae
+      OPENSHELL_SUPERVISOR_IMAGE: quay.io/ai-openshell/supervisor@sha256:32be028b0d174e7e2144d3c373ff7b377110f2ed6456c51a2fbd0d66f5365820
+      OPENSHELL_URL: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@aios/server^..." run build
+      - name: Download the OpenShell gateway and Docker driver
+        run: |
+          os="$RUNNER_TEMP/openshell"
+          mkdir -p "$os/dl" "$os/bin"
+          cd "$os/dl"
+          # From the release's *-checksums-sha256.txt files, so a changed release file fails.
+          cat > SHA256SUMS <<'SUMS'
+          c8b298875cbcdaaf35227e081194db21ad65944e5da2814f31c1583d563a9b2a  openshell-gateway-x86_64-unknown-linux-gnu.tar.gz
+          41b1c9097b5010d5936858514244eb094109e8bf2f14bb32531b4cbbe2168ba0  openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz
+          SUMS
+          awk '{print $2}' SHA256SUMS | while read -r f; do
+            curl -fsSL --retry 3 -o "$f" "$OS_BASE/$f"
+          done
+          sha256sum -c SHA256SUMS
+          for f in *.tar.gz; do tar -xzf "$f" -C "$os/bin"; done
+          echo "OS=$os" >> "$GITHUB_ENV"
+      - run: docker build -t aios-assistant:sandbox-test deploy/assistant
+      - name: Start the gateway
+        run: |
+          "$OS/bin/openshell-gateway" generate-certs --output-dir "$OS/tls"
+          cat > "$OS/gateway.toml" <<TOML
+          [openshell]
+          version = 2
+
+          [openshell.gateway]
+          bind_address = "127.0.0.1:8080"
+          compute_driver = "docker"
+          driver_dir = "$OS/bin"
+          disable_tls = true
+
+          # Loopback on a throwaway runner only. The product turns sign-in on.
+          [openshell.gateway.auth]
+          allow_unauthenticated_users = true
+
+          [openshell.gateway.gateway_jwt]
+          signing_key_path = "$OS/tls/jwt/signing.pem"
+          public_key_path  = "$OS/tls/jwt/public.pem"
+          kid_path         = "$OS/tls/jwt/kid"
+          gateway_id       = "openshell"
+
+          [openshell.drivers.docker]
+          image_pull_policy = "if_not_present"
+          sandbox_label = "openshell"
+          app_armor_profile = "Unconfined"
+          TOML
+          "$OS/bin/openshell-gateway" config preflight --path "$OS/gateway.toml"
+          nohup "$OS/bin/openshell-gateway" --config "$OS/gateway.toml" > "$OS/gateway.log" 2>&1 &
+          timeout 60 bash -c 'until (: </dev/tcp/127.0.0.1/8080) 2>/dev/null; do sleep 1; done' \
+            || { tail -n 80 "$OS/gateway.log"; exit 1; }
+      - run: pnpm --filter @aios/server test:sandbox
+      - name: Gateway log
+        if: failure()
+        run: |
+          tail -n 200 "$OS/gateway.log" || true
+          docker ps -a || true

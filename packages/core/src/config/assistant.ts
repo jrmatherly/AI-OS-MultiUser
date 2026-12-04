@@ -1,0 +1,81 @@
+import { z } from "zod";
+import { ConfigError, isSecureUrl, parse, readEnv } from "./env.js";
+
+export type AssistantConfig = {
+  /** The OpenShell gateway. https, or http when the host is a loopback address. */
+  gatewayUrl: string;
+  /** Paths to the PEM files the server presents to the gateway. */
+  tls?: { ca: string; cert: string; key: string };
+  /** The OpenShell provider that holds the model credential. */
+  provider: string;
+  /** The sandbox image, with a tag or digest. `latest` is refused. */
+  image: string;
+  model: string;
+  /** Set on the sandboxed process as ANTHROPIC_BASE_URL. Absent means Anthropic's API. */
+  modelBaseUrl?: string;
+  idleSeconds: number;
+  maxSandboxes: number;
+  turnSeconds: number;
+};
+
+function isPinnedImage(image: string): boolean {
+  // After the last `/`, so a registry port is not read as a tag. A digest's
+  // `sha256:` reads as a tag here, which accepts it.
+  const [, tag] = image.slice(image.lastIndexOf("/") + 1).split(":");
+  return tag !== undefined && tag !== "" && tag !== "latest";
+}
+
+// The SDK appends its own paths to the base URL.
+function isOrigin(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { protocol, pathname, search, hash } = new URL(url);
+  return protocol === "https:" && pathname === "/" && !search && !hash;
+}
+
+const seconds = (min: number, max: number, fallback: number) =>
+  z.coerce.number().int().min(min).max(max).default(fallback);
+
+const schema = z.object({
+  ASSISTANT_OPENSHELL_URL: z.string().refine(isSecureUrl),
+  ASSISTANT_OPENSHELL_CA: z.string().optional(),
+  ASSISTANT_OPENSHELL_CERT: z.string().optional(),
+  ASSISTANT_OPENSHELL_KEY: z.string().optional(),
+  ASSISTANT_PROVIDER: z.string().min(1).default("model"),
+  ASSISTANT_IMAGE: z.string().refine(isPinnedImage),
+  ASSISTANT_MODEL: z.string().min(1),
+  ASSISTANT_MODEL_BASE_URL: z.string().refine(isOrigin).optional(),
+  ASSISTANT_IDLE_SECONDS: seconds(60, 86_400, 600),
+  ASSISTANT_MAX_SANDBOXES: seconds(1, 64, 4),
+  ASSISTANT_TURN_SECONDS: seconds(30, 3_600, 300),
+});
+
+/** Undefined when ASSISTANT_OPENSHELL_URL is unset, and then no other ASSISTANT_* variable is read. */
+export function parseAssistant(
+  env: NodeJS.ProcessEnv = process.env,
+): AssistantConfig | undefined {
+  if (readEnv("ASSISTANT_OPENSHELL_URL", env) === undefined) return undefined;
+  const v = parse(schema, env);
+  const ca = v.ASSISTANT_OPENSHELL_CA;
+  const cert = v.ASSISTANT_OPENSHELL_CERT;
+  const key = v.ASSISTANT_OPENSHELL_KEY;
+  const tls =
+    ca !== undefined && cert !== undefined && key !== undefined
+      ? { ca, cert, key }
+      : undefined;
+  if (tls === undefined && (ca ?? cert ?? key) !== undefined) {
+    throw new ConfigError(
+      "Set all of ASSISTANT_OPENSHELL_CA, ASSISTANT_OPENSHELL_CERT and ASSISTANT_OPENSHELL_KEY, or none",
+    );
+  }
+  return {
+    gatewayUrl: v.ASSISTANT_OPENSHELL_URL,
+    tls,
+    provider: v.ASSISTANT_PROVIDER,
+    image: v.ASSISTANT_IMAGE,
+    model: v.ASSISTANT_MODEL,
+    modelBaseUrl: v.ASSISTANT_MODEL_BASE_URL,
+    idleSeconds: v.ASSISTANT_IDLE_SECONDS,
+    maxSandboxes: v.ASSISTANT_MAX_SANDBOXES,
+    turnSeconds: v.ASSISTANT_TURN_SECONDS,
+  };
+}

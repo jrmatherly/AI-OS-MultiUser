@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Draft for the owner's approval, written 2026-12-04. Nothing is built. Reviewed once the same day by three reviewers: a fact-check against the code and the installed SDK types, an attacker's reading, and a check that each task can be built from its text. The author checked each finding at its source before changing the plan. What they found is in, and is listed under "Review of 2026-12-04".
+**Status:** Built on 2026-12-04, in pull request 39. Approved by the owner the same day and built task by task, each with its own review, then one whole-branch review. What building changed is written into the calls and tasks below, and the runs are in `docs/superpowers/research/phase-5/session-core.md`. Before it was built it was reviewed once by three reviewers: a fact-check against the code and the installed SDK types, an attacker's reading, and a check that each task can be built from its text. What they found is listed under "Review of 2026-12-04".
 
 **Goal:** A signed-in member sends a question to the server and gets an answer streamed back from a Claude model that runs in a sandbox of their own, can read the organization's and their teams' notes through the policy layer, and can reach nothing else.
 
@@ -78,13 +78,13 @@ Read at commit `4b9c57b`. "Author" means the plan's author read or ran it. "Revi
 The owner did not decide these. Each is open to correction.
 
 1. **The server never holds the model credential.** An operator creates the provider and its profile in OpenShell with OpenShell's own tool, and the server's configuration names that provider.
-2. **The assistant is off unless `ASSISTANT_OPENSHELL_URL` is set.** Off, every assistant route answers 404, as a route that does not exist.
+2. **The assistant is off unless `ASSISTANT_OPENSHELL_URL` is set.** Off, every assistant route answers a member 404, as a route that does not exist. As built, the member check runs first, so a signed-out request gets 401 and a signed-in person with no member row 403, as on the owner and administrator routes.
 3. **One sandbox per person, one run at a time per person.** A second request while one runs is refused.
 4. **A sandbox is tied to the access it started under:** the person's organization role and their team ids. A turn whose actor differs stops that sandbox and starts a fresh one. This is what ends a conversation when a person leaves a team, which locks nothing today.
 5. **A conversation exists only in the sandbox that made it.** A request that names a conversation its sandbox does not hold answers 410. So does one whose sandbox was stopped for any reason.
 6. **Locking a person stops their sandbox.** One wrapper around the key bus is built before Better Auth and handed to both, so a removal, a ban, a password reset, a deleted user and a directory deactivation all end the run. `dropSession` ends a run that session started and leaves the sandbox. Purge and key rotation call `deps.unlock` directly and do not pass through the wrapper: they concern the personal space, which this plan cannot read. Plan 2's skeleton records them.
-7. **A sandbox stops after 600 seconds idle, at most 4 run at once, and a turn ends after 300 seconds.** All three are settings.
-8. **The tools are an allowlist at both ends.** `tools: []` removes the built-in tools, a test pins the exact set the model is offered, and a `canUseTool` callback on the server refuses every tool that is not one of the three.
+7. **A sandbox stops after 600 seconds idle, at most 4 run at once, and a turn ends after 300 seconds.** All three are settings. A fourth limit is fixed in the code: a turn ends after 20 model turns (`maxTurns`).
+8. **The tools are an allowlist at both ends.** `tools: []` removes the built-in tools, a test pins the exact set the model is offered, and a `canUseTool` callback on the server refuses every tool that is not one of the three. `allowedTools` is not set: building Task 5 showed the SDK never calls `canUseTool` for a tool that `allowedTools` names, so with it the server's callback was not in the path of the three note tools.
 9. **The sandboxed process gets three variables and nothing from the SDK's own environment:** `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and, when set, `ANTHROPIC_BASE_URL`.
 10. **The model endpoint is a setting with a default.** `ASSISTANT_MODEL_BASE_URL` is optional and defaults to Anthropic's API.
 11. **Tests use a fake model server, never a real one.** Anthropic promises no stable contract for a fake, so a Claude Code release can change what it sends while the fake still passes. Two guards: the Claude Code version is the one the pinned SDK bundles, and the fake reads only the fields it needs. A scheduled test against a real model would catch drift the fake cannot. It is not in this plan, because there is no credential to run it with.
@@ -351,7 +351,7 @@ it("a path other than POST /v1/messages answers 404", async () => { /* HEAD /api
 ```
 
 - [ ] **Step 2: Run** `pnpm --filter @aios/server test src/testing/model.test.ts`. Expected: FAIL, the module does not exist.
-- [ ] **Step 3: Implement** `startFakeModel` as a `node:http` server on port 0. A streamed answer is, in order: `message_start`, `content_block_start`, one `content_block_delta`, `content_block_stop`, `message_delta` with `stop_reason` `tool_use` or `end_turn`, `message_stop`. A tool call's input is one `input_json_delta` holding the JSON text. It reads `tools` and `messages` from the body and ignores every other field and header. The working shape is the script Task 1 Step 1 saved. Then implement the four helpers.
+- [ ] **Step 3: Implement** `startFakeModel` as a `node:http` server on port 0. A streamed answer is, in order: `message_start`, `content_block_start`, one `content_block_delta`, `content_block_stop`, `message_delta` with `stop_reason` `tool_use` or `end_turn`, `message_stop`. A tool call's input is one `input_json_delta` holding the JSON text. It reads `tools` and `messages` from the body and ignores every other field and header. `messages` can hold a `role: "system"` entry after the user's prompt, so the fake assumes no order of roles, and a resumed turn makes no side call (Task 1 Steps 1 and 6). The working shape is `research/phase-5/scripts/session-core/step1-fake.mjs`. Then implement the four helpers.
 - [ ] **Step 4: Run** the same command. Expected: PASS.
 - [ ] **Step 5: Commit.**
 
@@ -399,7 +399,7 @@ export function noteServer(
 ): McpSdkServerConfigWithInstance;
 ```
 
-`noteServer` is `createSdkMcpServer({ name: "notes", version: "0.0.0", tools })`, with one SDK `tool(name, description, shape, handler)` per entry of `readTools(deps, actor)`. The SDK checks the arguments against `shape`, and the handler checks them again against `input`.
+`noteServer` is `createSdkMcpServer({ name: "notes", version: "0.0.0", tools })`, with one SDK `tool(name, description, shape, handler)` per entry of `readTools(deps, actor)`. The SDK checks the arguments against `shape`, and the handler checks them again against `input`. The handler's result is cast to the SDK's `CallToolResult` at the `tool()` line and nowhere else: `@modelcontextprotocol/server` 2.4.0 types `structuredContent` as `unknown`, and the SDK's `@modelcontextprotocol/sdk` 1.32.2 wants an object or undefined (Task 1 Step 3).
 
 - [ ] **Step 1: Write the failing tests** in `tools.test.ts`, under `forEachServerEngine`. Seed as `tools-read.test.ts` does: alice an editor in t1, bob a member in t2, one organization note, a t1 note whose body holds `aliceteamword`, a t2 note whose body holds `bobteamword`, and one personal note of alice's holding `canarypersonal`, written after `setupPersonal` and `unlockAs`.
 
@@ -466,7 +466,11 @@ export type AssistantEvent =
   | { type: "done"; conversation: string; turns: number }
   | { type: "error"; code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" };
 
-/** The tools the model is offered, as Task 1 Step 2 recorded them. */
+/**
+ * The tools the model is offered, as Task 1 Step 2 recorded them:
+ * "DeferredToolPlaceholder" (Claude Code's own, never callable) and the three
+ * NOTE_TOOLS. Their order moves between runs, so compare sorted.
+ */
 export const OFFERED_TOOLS: readonly string[];
 
 export function runTurn(
@@ -500,10 +504,10 @@ The options passed to `query`, each a decision:
 | `cwd` | `/sandbox` |
 | `model` | `cfg.model` |
 | `settingSources` | `[]` |
-| `tools` | `[]`, with `disallowedTools` as well if Task 1 Step 2 said so |
+| `tools` | `[]`. Task 1 Step 2 found `disallowedTools` is not needed |
 | `mcpServers` | `{ notes: noteServer(deps, assistantActor(actor), onCall) }` |
-| `allowedTools` | `[...NOTE_TOOLS]` |
-| `canUseTool` | Allows a name in `NOTE_TOOLS`. Denies every other name |
+| `allowedTools` | Not set. A tool it names skips `canUseTool`, and the SDK warns `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` (found while building this task) |
+| `canUseTool` | `allowNoteTools`, exported and tested on its own. Allows a name in `NOTE_TOOLS`. Denies every other name. It is asked about every tool call |
 | `resume` | `input.conversation` when given |
 | `abortController` | One that aborts on `input.signal` and on the deadline |
 | `maxTurns` | `20` |
@@ -729,11 +733,11 @@ export function sandboxName(deployment: string, userId: string): string;
 ```
 
 Decisions:
-- `sandboxName` is `aios-` followed by the first 32 hex characters of the SHA-256 of `deployment + "\n" + userId`.
+- `sandboxName` is `aios-` followed by the first 14 hex characters of the SHA-256 of `deployment + "\n" + userId`, 19 characters in all. OpenShell 0.1.11 refuses a sandbox name longer than 19 characters (`MAX_ROUTABLE_NAME_LEN`), which Task 8 found when the first real `start` failed on a 37-character name. 56 bits is enough: a collision makes two people's starts delete each other's sandbox and shares nothing, and at 10,000 users its chance is under one in a billion.
 - `start`: `delete(name, { allowMissing: true })` and `waitDeleted(name, 60)`, which removes a sandbox an earlier server process left. Then `create({ name, image: cfg.image })`, `attachProvider(name, cfg.provider)`, `waitReady(name, 120)`. Any failure deletes the sandbox and throws `SandboxError` with no message from the cause.
 - `spawn`: `execInteractive(name, command, { tty: false, workdir: "/sandbox", environment: env, noLoginShell: true, signal })`, adapted to `SandboxProcess`. It returns at once and connects the streams when the call resolves. The sandbox's stderr is discarded.
 - `stop`: `delete(name, { allowMissing: true })`. A second call does nothing.
-- With no `client`, connect by the method Task 1 Step 5 found, reading the three PEM files once at start.
+- With no `client`, connect with `OpenShellClient.connect({ gateway, caCert, clientCert, clientKey })`, reading the three PEM files once at start (Task 1 Step 5: mutual TLS works). `health()` answers without a certificate, so it proves nothing about sign-in. This plan adds no startup check: a certificate the gateway refuses shows as `SandboxError` on the first turn.
 
 Wiring in `main.ts`, by the same pattern as the kit's in Task 6: when `config.assistant` is set, build `withAssistant(unlock, () => deps.assistant)` before `createAuth` and hand it to `createAuth` and to `deps.keyBus`. After `deps` exists, set `deps.assistant = createPool(deps, config.assistant, openShellRuntime(config.assistant, config.publicUrl))`. In `stop`, call `deps.assistant?.stopAll()` before the server closes, and do not wait more than the existing grace period for it. `main.ts` has no test today and gets none here.
 
@@ -752,8 +756,8 @@ it("start removes a leftover, creates, attaches the provider and waits, in that 
   ]);
 });
 
-it("the name is aios- and 32 hex characters, and holds no user id", () => {
-  expect(sandboxName("https://a.example", "user-1")).toMatch(/^aios-[0-9a-f]{32}$/);
+it("the name is aios- and 14 hex characters, at most 19 in all, and holds no user id", () => {
+  expect(sandboxName("https://a.example", "user-1")).toMatch(/^aios-[0-9a-f]{14}$/);
 });
 it("two deployments give one user two names", () => {
   expect(sandboxName("https://a.example", "u")).not.toBe(sandboxName("https://b.example", "u"));
@@ -781,9 +785,9 @@ One script, outside `pnpm test`, so it adds no variable to `TEST_ENV` and cannot
 - Create: `deploy/assistant/Dockerfile` (Node 24 and `@anthropic-ai/claude-code@2.1.334`, as `research/phase-5/scripts/Dockerfile`), `deploy/assistant/profile.yaml` (the provider profile: one endpoint, the `claude` binary's real path in the image, the credential sent as `x-api-key`)
 - Create: `apps/server/src/assistant/openshell.sandbox.ts` and `apps/server/vitest.sandbox.config.ts`, which merges `vitest.base.ts` and includes only `src/**/*.sandbox.ts`
 - Modify: `apps/server/package.json`: a script `test:sandbox`, `vitest run --config vitest.sandbox.config.ts`
-- If Task 1 Step 7 passed: a job `assistant-sandbox` in `.github/workflows/ci.yml` that starts the gateway as the spike did and runs `pnpm --filter @aios/server test:sandbox`
+- Task 1 Step 7 passed (CI run 47346642724), so: a job `assistant-sandbox` in `.github/workflows/ci.yml` that starts the gateway as `research/phase-5/scripts/session-core/step7-workflow.yml.txt` did and runs `pnpm --filter @aios/server test:sandbox`. The release files are checked against the SHA-256 values that file pins. The job waits on the `Phase: Ready` line, never on the word `Ready`. It pins the runtime and supervisor images with `OPENSHELL_SANDBOX_RUNTIME_IMAGE` and `OPENSHELL_SUPERVISOR_IMAGE`. The image creates its `sandbox` user with no fixed uid, because `node:24` already has uid 1000
 
-The script reads `OPENSHELL_URL` and the three certificate paths from the environment and fails, never skips, when `OPENSHELL_URL` is missing. It starts the fake model on the host, imports a profile whose endpoint is `host.openshell.internal` at the fake's port, and creates a provider whose credential is `sandbox-test-key`.
+The script reads `OPENSHELL_URL` and the three certificate paths from the environment and fails, never skips, when `OPENSHELL_URL` is missing. It starts the fake model on the host, imports a profile whose endpoint is `host.openshell.internal` at the fake's port, and creates a provider whose credential is `sandbox-test-key`. A VM-driver gateway with TLS on needs `guest_tls_ca` under `[openshell.gateway]` before it starts (Task 1 Step 5, `step5-gateway.toml`).
 
 - [ ] **Step 1:** "a turn through OpenShell reads a team note": Task 5's first assertion, with `openShellRuntime`.
 - [ ] **Step 2:** "the sandbox reaches the model's host and no other": from inside the sandbox, a request to the fake succeeds and a request to a second server on the host is refused.

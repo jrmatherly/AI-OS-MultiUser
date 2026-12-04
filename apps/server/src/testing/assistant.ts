@@ -1,0 +1,119 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SandboxRuntime } from "../assistant/sandbox.js";
+import type { FakeModel } from "./model.js";
+
+/** The `claude` the Agent SDK bundles for this platform: require.resolve of `@anthropic-ai/claude-agent-sdk-<platform>-<arch>/claude`. */
+export function claudeBinary(): string {
+  // The platform package is the SDK's optional dependency, so resolve it from the SDK.
+  const require = createRequire(
+    import.meta.resolve("@anthropic-ai/claude-agent-sdk"),
+  );
+  return require.resolve(
+    `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`,
+  );
+}
+
+/** Runs `claude` as a child process with a temporary HOME, ANTHROPIC_BASE_URL at the fake and ANTHROPIC_API_KEY=test-key. */
+export function localSandbox(model: FakeModel): SandboxRuntime & {
+  started: string[]; // user ids, in order
+  stopped: string[];
+  spawns: { command: string[]; env: Record<string, string> }[];
+  live(): number; // child processes still running
+} {
+  const started: string[] = [];
+  const stopped: string[] = [];
+  const spawns: { command: string[]; env: Record<string, string> }[] = [];
+  const children = new Set<ChildProcess>();
+  const binary = claudeBinary();
+  return {
+    started,
+    stopped,
+    spawns,
+    live: () => children.size,
+    async start(userId) {
+      started.push(userId);
+      // One HOME and one working folder for the sandbox's life, so a later
+      // spawn can resume a conversation an earlier one saved.
+      const root = mkdtempSync(join(tmpdir(), "sbx-"));
+      const home = join(root, "home");
+      const work = join(root, "work");
+      mkdirSync(home);
+      mkdirSync(work);
+      const exits = new Set<Promise<number>>();
+      let stopping: Promise<void> | undefined;
+      return {
+        spawn(command, opts) {
+          spawns.push({ command, env: opts.env });
+          const child = spawn(binary, command.slice(1), {
+            cwd: work,
+            // Nothing from this process's env, so a real key or config never reaches the child.
+            env: {
+              ...opts.env,
+              HOME: home,
+              PATH: process.env.PATH ?? "",
+              TMPDIR: tmpdir(),
+              ANTHROPIC_BASE_URL: model.url,
+              ANTHROPIC_API_KEY: "test-key",
+              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+            },
+            signal: opts.signal,
+          });
+          children.add(child);
+          child.on("error", () => {}); // a spawn failure or an abort; "close" still follows
+          const exit = new Promise<number>((resolve) =>
+            child.on("close", (code) => {
+              children.delete(child);
+              resolve(code ?? 1);
+            }),
+          );
+          exits.add(exit);
+          // spawn() without stdio options always opens both pipes.
+          return {
+            stdin: child.stdin as NonNullable<typeof child.stdin>,
+            stdout: child.stdout as NonNullable<typeof child.stdout>,
+            exit,
+            kill: () => child.kill(),
+          };
+        },
+        stop() {
+          stopping ??= (async () => {
+            stopped.push(userId);
+            for (const child of children) child.kill();
+            await Promise.all(exits);
+            rmSync(root, { recursive: true, force: true });
+          })();
+          return stopping;
+        },
+      };
+    },
+  };
+}
+
+export async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
+  const all: T[] = [];
+  for await (const item of it) all.push(item);
+  return all;
+}
+
+/** Reads a text/event-stream response to its end. */
+export async function sseEvents(
+  res: Response,
+): Promise<{ event: string; data: unknown }[]> {
+  return (await res.text())
+    .split("\n\n")
+    .filter((chunk) => /^data:/m.test(chunk)) // drops keep-alive comments
+    .map((chunk) => {
+      const field = (name: string) =>
+        chunk
+          .split("\n")
+          .filter((line) => line.startsWith(`${name}:`))
+          .map((line) => line.slice(name.length + 1).trimStart())
+          .join("\n");
+      const data = field("data");
+      return { event: field("event") || "message", data: JSON.parse(data) };
+    });
+}

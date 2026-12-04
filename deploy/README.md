@@ -199,6 +199,8 @@ The app reads each variable `NAME` from the environment, or from the file named 
 
 `compose.yaml` passes `RECOVERY_MODE`, `RECOVERY_THRESHOLD` and `RECOVERY_CUSTODIANS` from `deploy/.env` the same way, to `migrate` and `app` (read in `deploy/compose.yaml`; the stack was not started with them). Turning on recovery through custodians, naming a custodian and a recovery itself are in [`RECOVERY.md`](RECOVERY.md).
 
+The `ASSISTANT_*` variables are under **The assistant (not finished)**. `compose.yaml` passes none of them.
+
 PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`. No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
 
 ## Desktop app sign-in
@@ -444,6 +446,68 @@ A proxy that replaces Caddy must meet the rules Caddy here meets. On Kubernetes 
 - Allow a read timeout of at least 120 seconds on `/api/import` and `/api/export`. Caddy has none by default (inferred: Caddy's documentation; from review: a 130-second answer passed). An export is a zip of up to about 50 MiB.
 - Log no request body for `/api/personal`, `/api/notes`, `/api/search`, `/api/import`, `/api/export` and `/mcp`. A connected app's requests to `/mcp` carry note text and search terms too. Search terms travel in the body of `POST /api/search` and can be personal text. This Caddy writes no access log at all. The app's own log holds the method, path, status and duration of each request, with no query string, body or header.
 - Keep PostgreSQL's statement logging off (`log_statement`, `log_min_duration_statement`). Search terms reach the database as query parameters (inferred).
+
+## The assistant (not finished)
+
+The first of phase 5's six plans is built: a member sends a question to the server and gets an answer streamed back from a Claude model that runs in an OpenShell sandbox of their own. The model can list, read and search the organization's notes and that member's teams' notes, and nothing else.
+
+- There is no screen for it yet. It is three routes: `GET /api/assistant`, `POST /api/assistant/turns` with `{ "prompt", "conversation"? }`, which answers as server-sent events (`text`, `tool`, `done`, `error`), and `DELETE /api/assistant/session`, which stops the caller's sandbox. (Checked here: `apps/server/src/http/routes/assistant.test.ts`.)
+- It is off unless `ASSISTANT_OPENSHELL_URL` is set. Off, the routes answer `404` to a member. (Checked here: `assistant.test.ts`.)
+- You run the OpenShell gateway yourself. Installing it, the Helm chart, the Mac standalone install, Bedrock, Vertex and Foundry are a later plan. `compose.yaml` and the chart pass no `ASSISTANT_*` variable (read in both), so add them to the app's environment yourself.
+- Not run: this stack or a cluster with the assistant on, the routes through the stack's proxy, and a real model. Every test fakes the model, because there is no credential to run a real one with.
+
+| Variable                                  | Default | Meaning                                                                                                                                                                 |
+| ----------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ASSISTANT_OPENSHELL_URL`                 | none    | The OpenShell gateway. `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`. Unset turns the assistant off, and no other `ASSISTANT_*` variable is read.           |
+| `ASSISTANT_OPENSHELL_CA`, `_CERT`, `_KEY` | none    | Paths to three PEM files: the gateway's certificate authority, and the client certificate and key the server presents. Each is a path, not the text. All three or none. |
+| `ASSISTANT_PROVIDER`                      | `model` | The name of the OpenShell provider that holds the model credential.                                                                                                     |
+| `ASSISTANT_IMAGE`                         | none    | The sandbox image. Required. It must carry a tag or a digest, and the tag `latest` is refused.                                                                          |
+| `ASSISTANT_MODEL`                         | none    | The model's name. Required.                                                                                                                                             |
+| `ASSISTANT_MODEL_BASE_URL`                | none    | An `https` address with no path or query, for your own Anthropic-compatible gateway. Unset means Anthropic's API.                                                       |
+| `ASSISTANT_IDLE_SECONDS`                  | `600`   | Idle time, 60 to 86,400 seconds, before a person's sandbox is stopped. Their conversations end with it.                                                                 |
+| `ASSISTANT_MAX_SANDBOXES`                 | `4`     | Sandboxes at once, 1 to 64. At the limit the longest-idle one is stopped to make room. With every one busy, a new person gets `503`.                                    |
+| `ASSISTANT_TURN_SECONDS`                  | `300`   | The longest one answer may take, 30 to 3,600 seconds.                                                                                                                   |
+
+(Read in `packages/core/src/config/assistant.ts`; checked by `packages/core/src/config/assistant.test.ts`. The idle stop and the limit are checked by `apps/server/src/assistant/pool.test.ts`.)
+
+**The model credential.** It must be an Anthropic Console API key or a cloud provider's. A proxy backed by subscription-plan logins may not serve a deployment's users, by Anthropic's terms (the owner's decision of 2026-12-04; the source is in `docs/superpowers/research/phase-5/model-and-mocks.md`). OpenShell holds the key. `ASSISTANT_MODEL_BASE_URL` may point at an organization's own Anthropic-compatible gateway.
+
+**On your gateway.** OpenShell 0.1.11, the version the server's SDK is pinned to.
+
+1. Build the sandbox image and put it where your gateway's driver reads images: `docker build -t aios-assistant:<tag> deploy/assistant`. Set `ASSISTANT_IMAGE` to that name and tag. The image pins Claude Code 2.1.334, the version the server's Agent SDK expects.
+2. Lint and import the provider profile with OpenShell's own tool. These ran on 2026-12-04 against a local gateway, and an export gave back the same host, credential and binary:
+
+   ```sh
+   openshell gateway add --local --name openshell https://127.0.0.1:17670
+   OPENSHELL_GATEWAY=openshell openshell provider profile lint -f deploy/assistant/profile.yaml
+   OPENSHELL_GATEWAY=openshell openshell provider profile import -f deploy/assistant/profile.yaml
+   ```
+
+3. Create a provider from that profile, `aios-anthropic`, holding your key as `ANTHROPIC_API_KEY`, and name it as `ASSISTANT_PROVIDER` says (`model` by default). The exact command is not recorded: the build made providers through OpenShell's SDK only, with a test key. The header of `profile.yaml` shows a `provider create` line. It was not run.
+4. Give the server the gateway's address and, with mutual TLS sign-in on, the three PEM paths. `openshell-gateway generate-certs --output-dir <dir>` writes them as `<dir>/ca.crt`, `<dir>/client/tls.crt` and `<dir>/client/tls.key`. It also writes copies of the client certificate and key to `~/.config/openshell/gateways/openshell/mtls/` without saying so. Guard both places.
+
+Known about the gateway, from the runs recorded in `docs/superpowers/research/phase-5/session-core.md` unless a line names another source:
+
+- A gateway on the VM driver with TLS on does not start until `guest_tls_ca` is set under `[openshell.gateway]`.
+- The gateway answers its health check without a certificate. A wrong certificate shows at the first turn, as `503 ASSISTANT_SANDBOX`, not at start-up (the second half is read in `apps/server/src/assistant/openshell.ts`, not run).
+- A sandbox name is at most 19 characters, so each is `aios-` and 14 hex characters, made from the server's `PUBLIC_URL` and the person's id. Two deployments on one gateway get different names for the same person. (Checked here: `apps/server/src/assistant/openshell.test.ts`.)
+- The profile's `binaries` line must name the real `claude` file in the image, not the link in `/usr/local/bin` (read in `deploy/assistant/profile.yaml`). A binary the profile does not name is refused: `node` was, in the prototype (`docs/superpowers/research/phase-5/prototypes.md`).
+- A credential goes only to its profile's host. With `ASSISTANT_MODEL_BASE_URL` set, the profile must name that host and not `api.anthropic.com` (from `docs/superpowers/research/phase-5/prototypes.md`; the real-sandbox test does this for its fake model).
+- The first sandbox of a new image took about 26 seconds to become ready on the VM driver, and later ones 2 to 4 seconds (measured on one Apple Silicon Mac).
+
+**What holds, and how it is known.**
+
+- The server never holds the model credential. No `ASSISTANT_*` variable takes one (read in `assistant.ts`). The sandboxed process is given `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and, when set, the base URL, and nothing from the server's environment (checked here: `the process is given three variables, no key and no server path` in `apps/server/src/assistant/turn.test.ts`). In a real sandbox the key is a placeholder, and the real key appears only on the request at the model's end (`the credential is a placeholder in the sandbox` in `apps/server/src/assistant/openshell.sandbox.ts`, run on 2026-12-04).
+- The assistant reads organization and team notes only, and writes nothing. A run acts with two read scopes and no other (checked here: `read_note refuses the caller's own personal note`, `read_note serves alice her team's note and refuses bob's team's` and `assistantActor keeps the two read scopes and nothing else` in `apps/server/src/assistant/tools.test.ts`). The model is offered the three note tools and no other, and a call to any other tool does nothing (`the model is offered exactly the recorded tools` and `a scripted call to a tool outside the three does nothing` in `turn.test.ts`).
+- The sandbox reaches the model's host and no other (`the sandbox reaches the model's host and no other` in `openshell.sandbox.ts`, run on 2026-12-04). The host it was refused was a second port on the same machine. No outside host was tried.
+- Removing or banning a member ends their run and stops their sandbox (checked here: `removing a member stops their sandbox` and `a ban ends the run and stops the sandbox` in `pool.test.ts`). A password reset, a deleted user and a directory deactivation take the same path (read in `apps/server/src/auth/auth.ts` and `scim.ts`). After a change of role or teams, the person's next question starts a fresh sandbox and the old conversation answers `410` (`leaving a team ends the conversation`).
+- Each answer writes one `assistant.turn` audit row with counts and an outcome, and no text. The server's log holds no prompt (checked here: `a completed turn writes one assistant.turn row with counts and no text` in `pool.test.ts`, `the log holds the path and no prompt` in `assistant.test.ts`).
+- Whoever runs the model's endpoint can read every note a run reads, and every question. That is by design (the design, "Assistant").
+- Whoever controls the gateway can act as any person with a run in progress, and holds the credential and the conversations (inferred from the design, not tested).
+- Nothing limits what a member spends on the organization's credential but the deadline on an answer. Every member may use the assistant once it is on. Until budgets are built, turn it on only where every member is trusted with the key's bill (by design).
+- A conversation lives in its sandbox and nowhere else. An idle stop, a restart of the app, a stop of the sandbox or a turn the sandbox fails ends it (read in `apps/server/src/assistant/pool.ts`; the last is checked by `a sandbox that fails a turn is dropped, with its conversations, and the next turn starts a fresh one` in `pool.test.ts`). After a crash of the app, a person's old sandbox stays on the gateway until their next question replaces it (`a sandbox left by an earlier process is replaced` in `openshell.sandbox.ts`).
+
+What is not proven, and the limits the build's reviews found, are in the design under "Open and unverified", "From phase 5's session-core build".
 
 ## Limits
 

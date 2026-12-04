@@ -1,11 +1,12 @@
 import { isIP } from "node:net";
 import { z } from "zod";
+import { type AssistantConfig, parseAssistant } from "./assistant.js";
 import {
   type OAuthClientConfig,
   parseClientHosts,
   parseClients,
 } from "./clients.js";
-import { ConfigError, isSecureUrl, readEnv } from "./env.js";
+import { ConfigError, isSecureUrl, parse } from "./env.js";
 import {
   type OidcProvider,
   parseProviders,
@@ -52,6 +53,8 @@ export type Config = {
   };
   /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
   connectTimeoutMs?: number;
+  /** Absent when ASSISTANT_OPENSHELL_URL is unset. */
+  assistant?: AssistantConfig;
 };
 
 /** Everything a migration reads. The pepper is not in it. */
@@ -200,7 +203,11 @@ function pair<A, B, T>(
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const v = parse(schema, env);
-  return { ...toConfig(v), personalKeyPepper: v.PERSONAL_KEY_PEPPER };
+  return {
+    ...toConfig(v),
+    personalKeyPepper: v.PERSONAL_KEY_PEPPER,
+    assistant: parseAssistant(env),
+  };
 }
 
 /** `loadConfig` without the pepper: neither it nor its file is read. */
@@ -208,23 +215,6 @@ export function loadMigrationConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): MigrationConfig {
   return toConfig(parse(migrationSchema, env));
-}
-
-// Reads only the variables `s` names, so a variable outside it is never touched.
-function parse<S extends typeof migrationSchema>(
-  s: S,
-  env: NodeJS.ProcessEnv,
-): z.output<S> {
-  const raw = Object.fromEntries(
-    Object.keys(s.shape).map((name) => [name, readEnv(name, env)]),
-  );
-  const result = s.safeParse(raw);
-  if (!result.success) {
-    // Built from variable names only, so no value reaches the message.
-    const names = new Set(result.error.issues.map((i) => String(i.path[0])));
-    throw new ConfigError(`Missing or invalid: ${[...names].join(", ")}`);
-  }
-  return result.data;
 }
 
 function toConfig(v: z.output<typeof migrationSchema>): MigrationConfig {

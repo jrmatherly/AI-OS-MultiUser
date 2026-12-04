@@ -9,6 +9,8 @@ import {
   openDatabase,
 } from "@aios/core";
 import { serve } from "@hono/node-server";
+import { openShellRuntime } from "./assistant/openshell.js";
+import { createPool, withAssistant } from "./assistant/pool.js";
 import { createAuth } from "./auth/auth.js";
 import { prepareBootstrap } from "./auth/bootstrap.js";
 import { createMailer } from "./auth/mail.js";
@@ -36,18 +38,29 @@ export function buildDeps(
   const unlock = createUnlockStore({ idleSeconds: config.personalIdleSeconds });
   const mail = config.smtp && createMailer(config.smtp);
   const audit = createAuditSink(db, log);
-  const auth = createAuth({ config, db, keyBus: unlock, audit, mail, log });
-  return {
+  const keyBus = config.assistant
+    ? withAssistant(unlock, () => deps.assistant)
+    : unlock;
+  const auth = createAuth({ config, db, keyBus, audit, mail, log });
+  const deps: ServerDeps = {
     config,
     db,
     auth,
-    keyBus: unlock,
+    keyBus,
     unlock,
     audit,
     mail,
     now: Date.now,
     log,
   };
+  if (config.assistant) {
+    deps.assistant = createPool(
+      deps,
+      config.assistant,
+      openShellRuntime(config.assistant, config.publicUrl),
+    );
+  }
+  return deps;
 }
 
 async function main(): Promise<void> {
@@ -85,10 +98,19 @@ async function main(): Promise<void> {
   trackRequests(server as Server);
   const stop = () => {
     deps.unlock.stop();
+    // Ends the runs whose streams the close below would otherwise wait on.
+    const assistant =
+      deps.assistant &&
+      Promise.race([
+        deps.assistant.stopAll(),
+        new Promise((r) => setTimeout(r, STOP_GRACE_MS)),
+      ]);
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
-    void closeWithin(server, STOP_GRACE_MS)
-      .catch(() => {})
+    void Promise.all([
+      closeWithin(server, STOP_GRACE_MS).catch(() => {}),
+      assistant?.catch(() => {}),
+    ])
       .then(() => db.close())
       .then(() => process.exit(0));
   };

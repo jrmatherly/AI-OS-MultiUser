@@ -8,12 +8,14 @@
 
 | # | Plan | Where |
 |---|---|---|
-| 1 | Session core: the sandbox interface, OpenShell, the key proxy, the Agent SDK per person, note tools, audit, a streaming API | its own plan file, dated |
+| 1 | Session core: the sandbox interface, OpenShell, the key proxy, the Agent SDK per person, note tools, audit, a streaming API | Built 2026-12-04 on branch `phase-5-session-core`. The plan is `completed/2026-12-04-phase-5-session-core.md` |
 | 2 | Leak-prevention rules, and the phase's "planted instruction" proof | `phase-5-2-leak-rules.skeleton.md` |
 | 3 | Chat in the web UI and the desktop app | `phase-5-3-chat.skeleton.md` |
 | 4 | Skills: the kit's skills, approval, pinned versions | `phase-5-4-skills.skeleton.md` |
 | 5 | Budgets and usage | `phase-5-5-budgets.skeleton.md` |
 | 6 | Deployment: OpenShell on Kubernetes, the Mac standalone install, other model sources | `phase-5-6-deployment.skeleton.md` |
+
+**Plan 1 as built.** A member's question is answered over a streaming HTTP API by a Claude model in an OpenShell sandbox of their own, which reads organization and team notes through three tools and reaches the model's host only. No screen, no personal notes, no writes, no built-in tools, no spending limit. The guide is `deploy/README.md`, "The assistant (not finished)". What is proven and what is open is in the spec, under "Phases" and "Open and unverified". Under "Known from research" below, "No part of this design has been run end to end" no longer holds for plan 1's part: it ran against a real sandbox with the model faked.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Assistant" and "Prototypes required before phase 5 is planned".
 **Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Who runs the assistant", "Sandboxing the assistant" and "Threat model".
