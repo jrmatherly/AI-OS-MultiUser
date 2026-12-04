@@ -910,6 +910,16 @@ The spike of Task 3: Argon2id in the main process of a started app. The unpackag
 |---|---|---|
 | `hash-wasm` 4.13.0's `argon2id`, loaded from `apps/desktop`'s dependencies in the main process (`process.type` is `browser`), derives 32 bytes at `VAULT_KDF`: 65,536 KiB, 3 passes, 1 lane. Three derivations took 281, 122 and 120 ms; the first includes compiling the WebAssembly | `app.evaluate` in the started app, timed with `performance.now()` | Ran it |
 
+### Vault plan, Task 4 (2026-12-03)
+
+The spike of Task 4: `openStore` over 5,000 vault notes of 10,000 characters. Not run in a started app's main process: the app has no vault session to call until Task 5. What ran instead is a one-off Vitest file in `apps/server/src`, not kept, on an Apple M3 Pro. It built the server's test kit on the Postgres test database, seeded the notes through `createVault` and `insertVaultNote` (each sealed with `sealNote` at revision 1), and called the desktop's `openStore(remoteOf(request))`, where `request` sent each call through the real vault routes in the same process (`kit.request`) and refused an answer past its `maxBytes`, as the app's sender does. The heap is that process's, after a forced collection before and after: it holds the server and the test kit too, and the database runs outside it. Run twice: under plain Node, and under Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, the Electron 45.5.0 binary running Vitest).
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| Under Electron 45.5.0's Node 24.22.3, `openStore` took 802 ms and the heap in use went from 41.6 to 90.8 MiB. The 49 MiB it gained is the opened bodies: 5,000 one-byte strings of 10,000 characters are 47.7 MiB. The resident size went from 183 to 355 MiB, and a heap snapshot taken after was 79.5 MiB. Search for a word in every title took 3 ms, and the export (48.3 MiB, stored) 168 ms. Far under the stop: 1 GiB, or 30 seconds | `process.memoryUsage()`, `performance.now()` and `v8.writeHeapSnapshot` in the one-off file | Ran it, not in the app |
+| Under plain Node 24.23.0 the same run took 907 ms, the heap went from 53 to 103 MiB, the resident size from 193 to 472 MiB, and the snapshot was 50.3 MiB | the same | Ran it, not in the app |
+| In the started app's main process | would be the Task 3 harness: `launch` from `apps/desktop/e2e/app.ts` and `app.evaluate` against a seeded local server | Not run |
+
 ## Database
 
 | Finding | Status |

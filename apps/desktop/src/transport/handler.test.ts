@@ -92,3 +92,43 @@ test("a 401 on /api/me from a previous upstream does not sign the app out", asyn
   expect((await reply).status).toBe(401);
   expect(t.signedOut).toEqual([]);
 });
+
+test("requestUpstream sends JSON as a page's request goes, and refuses an answer past maxBytes before it is parsed", async () => {
+  const ses = { protocol: { handle: () => {} } } as unknown as Session;
+  const sent: { url: string; headers: Record<string, string>; body: string }[] =
+    [];
+  let answer = '{"ok":true}';
+  const send: SendHttps = async (url, init) => {
+    sent.push({
+      url,
+      headers: init.headers,
+      body: init.body ? await new Response(init.body).text() : "",
+    });
+    return {
+      status: 200,
+      headers: {},
+      body: new Response(answer).body,
+    };
+  };
+  const jar = new CookieJar();
+  jar.store(["s=1; Path=/"]);
+  const request = registerHandler(ses, () => A, jar, send);
+  expect(await request("POST", "/api/vault", { a: 1 })).toEqual({
+    status: 200,
+    json: { ok: true },
+  });
+  expect(sent[0]).toMatchObject({
+    url: "https://a.example.com/api/vault",
+    headers: { cookie: "s=1", origin: "https://a.example.com" },
+    body: '{"a":1}',
+  });
+  answer = `"${"x".repeat(100)}"`;
+  await expect(request("GET", "/api/vault", undefined, 50)).rejects.toThrow(
+    RangeError,
+  );
+  answer = "not json";
+  expect((await request("GET", "/api/vault")).json).toBeUndefined();
+  await expect(
+    registerHandler(ses, () => undefined, jar, send)("GET", "/api/vault"),
+  ).rejects.toThrow();
+});

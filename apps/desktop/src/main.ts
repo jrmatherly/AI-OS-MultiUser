@@ -99,6 +99,7 @@ import { createSupervisor } from "./standalone/supervisor.js";
 import { APP_ORIGIN, type Upstream } from "./transport/forward.js";
 import {
   httpsSender,
+  type RequestUpstream,
   registerHandler,
   type SendHttps,
 } from "./transport/handler.js";
@@ -221,6 +222,9 @@ function main() {
   let giveUp: NodeJS.Timeout | undefined;
   let checkingAddress = false;
   let sendHttps: SendHttps = () => Promise.reject(new Error("not ready"));
+  // biome-ignore lint/correctness/noUnusedVariables: the vault window's session sends through it, from the next task on.
+  let requestUpstream: RequestUpstream = () =>
+    Promise.reject(new Error("not ready"));
   const sessionStore = () =>
     sealed(createFileStorage(join(userData, "connect.json")), keychain);
   // New at each launch, so a copy an AI app keeps stops working at quit. Shown only in the settings view.
@@ -1201,7 +1205,7 @@ function main() {
       jar,
       () => upstream?.origin,
     );
-    registerHandler(
+    requestUpstream = registerHandler(
       product(),
       () => upstream,
       jar,
