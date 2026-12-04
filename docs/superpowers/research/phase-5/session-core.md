@@ -41,6 +41,16 @@ Run on 2026-12-04 on the Mac, VM driver, TLS and mutual TLS sign-in on (`step5-g
 - **Times.** The first sandbox of a new image on a new gateway took 25.9 s to reach Ready, in two runs. Later starts took 1.8 to 3.8 s, and a turn with one note read 0.8 to 4.2 s.
 - **CI job `assistant-sandbox`** passed on its first run: CI run 47379884558 on 2026-12-04, at `4daa148`, `ubuntu-latest`, Docker driver, TLS and sign-in off, 1 m 42 s for the job.
 
+## After the merge: a sandbox ready before its provider
+
+Found on 2026-12-04, after pull request 39 merged. Fixed in pull request 40.
+
+- **What failed.** Job `assistant-sandbox` failed on `main` at `7262a31`, in CI run 47383799042, on both attempts. The same job had passed twice on the branch (`4daa148` and `6fe1ecb`), and the code between those commits and `7262a31` differs only in documents. Four of six tests failed: the first turn ended with `MODEL`, `printenv ANTHROPIC_API_KEY` in the sandbox exited 1, and `curl` to the fake model exited 6, which is a host it could not resolve. The two tests that need no network passed.
+- **The cause, inferred from those logs and not shown by a failing test that names it.** OpenShell reports a sandbox Ready before the supervisor has installed the provider's credential and network rule. `start` returned at Ready. In the two failing runs the sandbox was Ready 1.0 s after the start began. In the passing branch run it took 1.8 s.
+- **The fix.** After `waitReady`, `start` polls the gateway's `GetSandboxProviderStatus` every 250 ms until the state is `READY`. It gives up after 60 seconds. Each call carries the remaining time as its own deadline, because OpenShell's raw calls have none. A provider in state `FAILED` or `REVOKED` fails the start at once. A failed start logs `assistant: sandbox start failed at <step>`, a fixed word with no gateway text. Before this a failed start was logged nowhere: the route answers 503, and the server logs only a 500.
+- **What ran.** `openshell.test.ts`, 17 tests, on the Mac. Removing each of the wait's deadline, the two final states, the log line and the per-call deadline failed a test. Job `assistant-sandbox` passed on both heads of pull request 40 (`1aa840d` in CI run 47388521311, and `f8c3c66`), each with a start of 0.8 s, faster than the two that failed. It passed on `main` at `daa7909` in CI run 47392143716, with a start of 1.8 s. So the fast case has passed twice with the fix and failed twice without it. That is four runs, not a rate.
+- **Not checked.** Whether state `WITHHELD` is final: `start` polls it for the full 60 seconds. Whether `READY` can be reported before the credential is usable. The wait on the VM driver, on Kubernetes, and with the gateway's sign-in on. A gateway that reports a provider `FAILED`: the test uses a fake.
+
 ## Not checked
 
 - Resuming inside a real sandbox on the Docker driver. Task 8 saw it on the VM driver only.

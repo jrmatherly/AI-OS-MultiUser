@@ -646,9 +646,14 @@ Found while building, and open:
 - A tool call the SDK rejects for the shape of its arguments never reaches the server's handler, so the audit row does not count it as refused (from review, not run).
 - A turn whose audit write fails leaves no row. The server's log line is the only record (read in `pool.ts`).
 - Two people whose sandbox names collide would stop each other's sandboxes. The name keeps 56 bits of the hash, which puts the chance below one in a billion at 10,000 people (calculated, not run).
-- A sandbox start has no overall deadline. OpenShell's `delete`, `create` and `attachProvider` calls have no timeout, so a gateway that accepts a call and never answers leaves that person busy until the server restarts. Left for plan 6 (from review; read in `apps/server/src/assistant/openshell.ts`).
+- A sandbox start has no overall deadline. OpenShell's `delete`, `create` and `attachProvider` calls have no timeout, so a gateway that accepts a call and never answers leaves that person busy until the server restarts. Left for plan 6 (from review; read in `apps/server/src/assistant/openshell.ts`). The provider status calls added on 2026-12-04 do carry one.
 - A member removed while their request body is still arriving can get one last turn. It reads no note, because the row policies refuse it, and it costs up to the turn deadline of model time (from review, not run).
 - A turn that fails with `SANDBOX` drops the person's sandbox and its conversations, so the next turn starts a fresh one. A sandbox gone from the gateway is replaced this way, and a passing fault ends the conversations too (checked here: `a sandbox that fails a turn is dropped, with its conversations, and the next turn starts a fresh one` in `apps/server/src/assistant/pool.test.ts`).
+
+Found after the merge and fixed in pull request 40 (2026-12-04):
+
+- A sandbox was handed to a turn before its provider was installed, so a first turn after a fast start ended with `MODEL`. Job `assistant-sandbox` failed this way twice on `main` at `7262a31` and never on the branch. The cause is inferred from the job's logs. A start now waits up to 60 seconds for the gateway to report the provider ready, fails at once on a provider that reports `FAILED` or `REVOKED`, and logs the step a failed start stopped at (checked here: `apps/server/src/assistant/openshell.test.ts`; the real gateway in CI runs 47388521311 and 47392143716). `../research/phase-5/session-core.md` holds the runs.
+- Still open from it: whether the provider state `WITHHELD` is final. A start polls it for the full 60 seconds (read in OpenShell's SDK types, which do not say).
 
 ## Left to the builder
 

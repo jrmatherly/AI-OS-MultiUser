@@ -494,6 +494,7 @@ Known about the gateway, from the runs recorded in `docs/superpowers/research/ph
 - The profile's `binaries` line must name the real `claude` file in the image, not the link in `/usr/local/bin` (read in `deploy/assistant/profile.yaml`). A binary the profile does not name is refused: `node` was, in the prototype (`docs/superpowers/research/phase-5/prototypes.md`).
 - A credential goes only to its profile's host. With `ASSISTANT_MODEL_BASE_URL` set, the profile must name that host and not `api.anthropic.com` (from `docs/superpowers/research/phase-5/prototypes.md`; the real-sandbox test does this for its fake model).
 - The first sandbox of a new image took about 26 seconds to become ready on the VM driver, and later ones 2 to 4 seconds (measured on one Apple Silicon Mac).
+- A sandbox is ready before its provider is. The server waits up to 60 seconds for the gateway to report the provider ready, and a failed start writes one line to the server's log, `assistant: sandbox start failed at <step>`, where the step is `connect`, `delete`, `create`, `attach`, `ready` or `provider`. The member gets `503 ASSISTANT_SANDBOX` either way. (Checked here: `apps/server/src/assistant/openshell.test.ts`. The wait against a real gateway ran in CI only.)
 
 **What holds, and how it is known.**
 
