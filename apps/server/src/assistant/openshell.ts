@@ -34,13 +34,24 @@ async function waitProviderReady(
 ): Promise<void> {
   const deadline = Date.now() + PROVIDER_READY_MS;
   for (;;) {
-    const { status } = await api.raw.getSandboxProviderStatus({
-      workspaceScope: { selection: { case: "workspace", value: "default" } },
-      sandbox: name,
-      provider,
-    });
-    if (status?.state === ProviderReadinessState.READY) return;
-    if (Date.now() >= deadline) throw new Error("provider not ready");
+    const { status } = await api.raw.getSandboxProviderStatus(
+      {
+        workspaceScope: { selection: { case: "workspace", value: "default" } },
+        sandbox: name,
+        provider,
+      },
+      // No call has a deadline of its own, so a gateway that never answers would hold the start.
+      { signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) },
+    );
+    const state = status?.state;
+    if (state === ProviderReadinessState.READY) return;
+    if (
+      state === ProviderReadinessState.FAILED ||
+      state === ProviderReadinessState.REVOKED ||
+      Date.now() >= deadline
+    ) {
+      throw new Error("provider not ready");
+    }
     await new Promise((r) => setTimeout(r, PROVIDER_POLL_MS));
   }
 }
@@ -54,11 +65,15 @@ export function sandboxName(deployment: string, userId: string): string {
   return `aios-${hash.digest("hex").slice(0, NAME_HASH_CHARS)}`;
 }
 
-/** `deployment` is the server's public URL. `client` is for tests; without it the runtime connects from `cfg`. */
+/**
+ * `deployment` is the server's public URL. `client` is for tests; without it the
+ * runtime connects from `cfg`. `log` gets the step a failed start stopped at.
+ */
 export function openShellRuntime(
   cfg: AssistantConfig,
   deployment: string,
   client?: OpenShellApi,
+  log: (line: string) => void = () => {},
 ): SandboxRuntime {
   const tls = cfg.tls && {
     caCert: readFileSync(cfg.tls.ca),
@@ -74,16 +89,24 @@ export function openShellRuntime(
     async start(userId) {
       const name = sandboxName(deployment, userId);
       let sb: SandboxApi | undefined;
+      let step = "connect";
       try {
         const api = await connect();
         sb = api.sandbox;
+        step = "delete";
         await sb.delete(name, { allowMissing: true });
         await sb.waitDeleted(name, 60);
+        step = "create";
         await sb.create({ name, image: cfg.image });
+        step = "attach";
         await sb.attachProvider(name, cfg.provider);
+        step = "ready";
         await sb.waitReady(name, 120);
+        step = "provider";
         await waitProviderReady(api, name, cfg.provider);
       } catch {
+        // The step only: the answer is a 503, which nothing else logs.
+        log(`assistant: sandbox start failed at ${step}`);
         await sb?.delete(name, { allowMissing: true }).catch(() => {});
         // The gateway's text may name its hosts or policy, and this reaches the member.
         throw new SandboxError("The sandbox did not start");

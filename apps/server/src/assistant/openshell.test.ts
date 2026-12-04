@@ -1,7 +1,8 @@
 import { once } from "node:events";
 import type { ExecStreamEvent } from "@ai-openshell/sdk";
+import { ProviderReadinessState as State } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type OpenShellApi,
   openShellRuntime,
@@ -94,8 +95,8 @@ function fakeApi() {
       const e = failing.get(method);
       if (e) throw e;
     };
-  // What the gateway answers, in order; the last one repeats. 3 is READY, 2 PENDING.
-  const providerStates = [3];
+  // What the gateway answers, in order; the last one repeats.
+  const providerStates = [State.READY];
   const sandbox = {
     delete: record("delete"),
     waitDeleted: record("waitDeleted"),
@@ -114,8 +115,13 @@ function fakeApi() {
     },
   };
   const raw = {
-    getSandboxProviderStatus: async (req: unknown) => {
+    getSandboxProviderStatus: async (
+      req: unknown,
+      opts: { signal: AbortSignal },
+    ) => {
       calls.push(["getSandboxProviderStatus", req]);
+      // Every call is bounded: a gateway that never answers cannot hold the start.
+      expect(opts.signal).toBeInstanceOf(AbortSignal);
       const e = failing.get("getSandboxProviderStatus");
       if (e) throw e;
       const state =
@@ -142,7 +148,7 @@ const flush = () => new Promise((r) => setImmediate(r));
 describe("the OpenShell runtime", () => {
   it("start removes a leftover, creates, attaches the provider and waits for both, in that order", async () => {
     const fake = fakeApi();
-    fake.providerStates.unshift(2);
+    fake.providerStates.unshift(State.PENDING);
     await openShellRuntime(cfg, "https://a.example", fake.api).start("user-1");
     const name = sandboxName("https://a.example", "user-1");
     const status = [
@@ -167,13 +173,57 @@ describe("the OpenShell runtime", () => {
 
   it("a provider that cannot be read is a failed start, and the sandbox is deleted", async () => {
     const fake = fakeApi();
+    const lines: string[] = [];
     fake.fail("getSandboxProviderStatus", new Error("upstream text"));
-    const err = await openShellRuntime(cfg, "https://a.example", fake.api)
+    const err = await openShellRuntime(
+      cfg,
+      "https://a.example",
+      fake.api,
+      (l) => lines.push(l),
+    )
       .start("user-1")
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
     const name = sandboxName("https://a.example", "user-1");
     expect(fake.calls.at(-1)).toEqual(["delete", name, { allowMissing: true }]);
+    expect(lines).toEqual(["assistant: sandbox start failed at provider"]);
+  });
+
+  it.each([State.FAILED, State.REVOKED])(
+    "a provider in state %s fails the start at once",
+    async (state) => {
+      const fake = fakeApi();
+      fake.providerStates[0] = state;
+      const err = await openShellRuntime(cfg, "https://a.example", fake.api)
+        .start("user-1")
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(SandboxError);
+      const asked = fake.calls.filter(
+        (c) => c[0] === "getSandboxProviderStatus",
+      );
+      expect(asked).toHaveLength(1);
+    },
+  );
+
+  it("a provider that stays pending fails the start after 60 seconds, and not before", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeApi();
+      fake.providerStates[0] = State.PENDING;
+      let err: unknown;
+      const started = openShellRuntime(cfg, "https://a.example", fake.api)
+        .start("user-1")
+        .catch((e: unknown) => {
+          err = e;
+        });
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(err).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await started;
+      expect(err).toBeInstanceOf(SandboxError);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the name is aios- and 14 hex characters, fits OpenShell's 19, and holds no user id", () => {
@@ -198,10 +248,17 @@ describe("the OpenShell runtime", () => {
   it("a sandbox that never becomes ready is deleted, and start rejects with SandboxError and no cause text", async () => {
     const fake = fakeApi();
     fake.fail("waitReady", new Error("upstream text"));
-    const err = await openShellRuntime(cfg, "https://a.example", fake.api)
+    const lines: string[] = [];
+    const err = await openShellRuntime(
+      cfg,
+      "https://a.example",
+      fake.api,
+      (l) => lines.push(l),
+    )
       .start("user-1")
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
+    expect(lines).toEqual(["assistant: sandbox start failed at ready"]);
     expect(String((err as Error).message)).not.toContain("upstream text");
     expect((err as Error).cause).toBeUndefined();
     const name = sandboxName("https://a.example", "user-1");
