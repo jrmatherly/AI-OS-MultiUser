@@ -46,6 +46,8 @@ const baseCfg: AssistantConfig = {
   idleSeconds: 600,
   maxSandboxes: 4,
   turnSeconds: 60,
+  personalNotes: false,
+  approvalSeconds: 300,
 };
 
 forEachServerEngine("one assistant turn", (get) => {

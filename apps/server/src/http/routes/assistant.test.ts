@@ -20,6 +20,8 @@ const testAssistantConfig: AssistantConfig = {
   idleSeconds: 600,
   maxSandboxes: 4,
   turnSeconds: 60,
+  personalNotes: false,
+  approvalSeconds: 300,
 };
 
 // A GET may carry no body.

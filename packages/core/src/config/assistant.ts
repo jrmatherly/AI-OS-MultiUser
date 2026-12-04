@@ -16,6 +16,9 @@ export type AssistantConfig = {
   idleSeconds: number;
   maxSandboxes: number;
   turnSeconds: number;
+  /** Always false in this version: parseAssistant refuses `true`. */
+  personalNotes: boolean;
+  approvalSeconds: number;
 };
 
 function isPinnedImage(image: string): boolean {
@@ -47,6 +50,11 @@ const schema = z.object({
   ASSISTANT_IDLE_SECONDS: seconds(60, 86_400, 600),
   ASSISTANT_MAX_SANDBOXES: seconds(1, 64, 4),
   ASSISTANT_TURN_SECONDS: seconds(30, 3_600, 300),
+  ASSISTANT_PERSONAL_NOTES: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  ASSISTANT_APPROVAL_SECONDS: seconds(30, 3_600, 300),
 });
 
 /** Undefined when ASSISTANT_OPENSHELL_URL is unset, and then no other ASSISTANT_* variable is read. */
@@ -67,6 +75,12 @@ export function parseAssistant(
       "Set all of ASSISTANT_OPENSHELL_CA, ASSISTANT_OPENSHELL_CERT and ASSISTANT_OPENSHELL_KEY, or none",
     );
   }
+  // A person must first be told where their text goes, and that screen is not built.
+  if (v.ASSISTANT_PERSONAL_NOTES) {
+    throw new ConfigError(
+      "ASSISTANT_PERSONAL_NOTES cannot be turned on in this version",
+    );
+  }
   return {
     gatewayUrl: v.ASSISTANT_OPENSHELL_URL,
     tls,
@@ -77,5 +91,7 @@ export function parseAssistant(
     idleSeconds: v.ASSISTANT_IDLE_SECONDS,
     maxSandboxes: v.ASSISTANT_MAX_SANDBOXES,
     turnSeconds: v.ASSISTANT_TURN_SECONDS,
+    personalNotes: v.ASSISTANT_PERSONAL_NOTES,
+    approvalSeconds: v.ASSISTANT_APPROVAL_SECONDS,
   };
 }

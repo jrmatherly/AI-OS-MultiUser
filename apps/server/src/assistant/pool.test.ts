@@ -31,6 +31,8 @@ const testAssistantConfig: AssistantConfig = {
   idleSeconds: 600,
   maxSandboxes: 4,
   turnSeconds: 60,
+  personalNotes: false,
+  approvalSeconds: 300,
 };
 
 // Each test brings its own fake model, so the kit's pool starts sandboxes on the current test's runtime.
