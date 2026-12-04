@@ -107,3 +107,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Audit rows without the person, and no row at all. Both leave the choice findable and remove a record. Another secret-sharing library: five were looked at, and none is both maintained and audited.
 
 **Consequence:** Someone who refuses can be asked why by an administrator. No audit covers the library as published: version 0.0.4 undoes one audit fix and returns to the scheme as Shamir gave it. The findings are in `docs/superpowers/plans/2026-12-03-phase-4-recovery.md`, "After the merge".
+
+## 2026-12-03 - The vault: what the server holds and how a person gets back in
+
+**Decision:** Phase 4's vault is built on branch `phase-4-vault`, not yet pushed or merged. The owner approved these calls of the vault plan on 2026-12-03. The server holds one check value per person, derived one way from the vault key, so a device can tell a right key from a wrong one. The vault recovery key is the vault key itself, written with a four-bit check, and a person with the vault open may see it again after the vault passphrase. A person may delete their own vault and start again, and is mailed where mail is set up. A deleted vault note can be restored for 30 days, and a deleted vault cannot. The vault locks when the system locks the screen, sleeps or switches user, and keeps unsaved text, with no idle timer. With the vault turned off, people keep unlock, read, export and delete of the vault notes they have. A packaged app quits when started with a remote-debugging switch. The same pull request carries the recovery pages' copy, every row as approved and row h refused.
+
+**Why:** No wrap of the vault key may be stored on the server (2026-12-01), so the only recovery key there can be is the key. The check value is what stops a second computer making a second key, and lets a typed key be called right or wrong. Without a delete, a person who lost the key and every computer could never have a vault again.
+
+**Alternatives considered:** Storing nothing derived from the key. Moving the key between computers through a relay. An idle timer. A device key that signs every vault request, which would stop a session-holder deleting notes. Each is left out for now.
+
+**Consequence:** Whoever runs the server, or holds a person's session, can delete vault notes or the vault and cannot read them. A vault recovery key that leaks stays good, since no key rotation is built. Windows, a second real computer, a pod and the vault window in a packaged build were never run. The guide is `deploy/VAULT.md`. What building changed is in `docs/superpowers/plans/2026-12-03-phase-4-vault.md`, "Revision after building".

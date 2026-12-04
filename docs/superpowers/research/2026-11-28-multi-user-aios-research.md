@@ -952,6 +952,18 @@ The second spike: two `launch` calls on two data folders run side by side. The s
 | Two unpackaged apps on two `--user-data-dir` folders run at once | "spike: two launches on two data folders run side by side" | Ran it |
 | A packaged build started with `--remote-debugging-port=0` or `--remote-debugging-pipe` exits with code 1 and logs one line, before any window | "a packaged build started with a remote-debugging switch quits", against `pnpm --filter @aios/desktop package:dir`'s unsigned `release/mac-arm64/AIOS.app` | Ran it |
 
+### Vault plan, Task 7 (2026-12-03)
+
+The done-when test, `the server never receives a vault key` in `apps/desktop/e2e/vault.spec.ts`, and its seeded leak. The unpackaged desktop app (Electron 45.5.0) in connect mode against the built server behind `recordingProxy` (`apps/desktop/e2e/proxy.ts`), on an Apple M3 Pro, macOS. CI run id: pending.
+
+| Finding | How it was checked | Status |
+|---|---|---|
+| None of six values (the vault key, the vault recovery key with and without hyphens, both passphrases, a random canary in a note's body) is in any recorded request's address, headers or body, the server's two logs, a dump of the database with the vault and one after its delete, either app's log, or the addresses given to `shell.openExternal`. Each value searched as raw bytes, hex in either case, and base64 and base64url at each byte alignment: 9 forms | the test, after a whole run of make, write, read, search, show the key, delete and restore, an emitted `lock-screen`, export, change the passphrase, lock, unlock, quit, recover on a second data folder, and delete the vault. It printed `79 requests (64 with Electron's user agent, 25 to /api/vault), 2 server logs, two dumps of 26525 and 24757 characters, two app logs and 2 external addresses` | Ran it |
+| The search finds a value inside a longer base64 or base64url field at each of the three alignments, and nothing in 64 KiB of random bytes | `the leak search finds a value at each byte alignment, and nothing in noise` | Ran it |
+| Seeded leak: `confirm` changed to pass the key to `remote.create`, which sent it beside `checkValue` as `key`, in base64url. The server's route drops the unknown field, so the vault was made and the run went on to the end. The test failed with `request 24, POST /api/vault: the vault key as base64@0` and `request 24, POST /api/vault: the vault key as base64url@0`. The two files were restored with `git checkout`, and `git diff -- apps/desktop/src` printed nothing | a local edit of `apps/desktop/src/vault/session.ts` and `remote.ts`, rebuilt, run, then put back and rebuilt | Ran it |
+| The updater makes no request in an unpackaged app | read in `apps/desktop/src/update.ts`, `updatePlan`: `off` when not packaged | Read |
+| A standalone backup taken with a vault holds each vault note's ciphertext, in the gzipped database folder inside it, and none of the vault key, the vault recovery key, the vault passphrase or the note's text, in the same 9 forms, the stored secrets included | `apps/desktop/e2e/backup.spec.ts`: `a backup taken with a vault holds the ciphertext and no vault key`, which opens the file with `openBackup` and the backup key | Ran it |
+
 ## Database
 
 | Finding | Status |

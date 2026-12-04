@@ -912,3 +912,46 @@ Tests, one per row built. Browser tests go in `apps/web/e2e/escrow.spec.ts` unle
 - The move to the asynchronous `safeStorage` functions, which waits for the app's move to Electron 46.
 - Windows runs by a person. The plan's tests run where the desktop tests run today.
 - The proxy cutting the end of a slow download at a stop of the compose stack, which is open in `deploy/README.md` and unrelated to the vault.
+
+## Revision after building (2026-12-03)
+
+Tasks 1 to 6 and 8 are built and committed on branch `phase-4-vault`, and Task 7 wrote the proof, the guide and this record. The text above is the plan as written and is not changed. The built code is the authority: where a line here and the code differ, the code is right. What was run and what was not is in `deploy/VAULT.md`, "What was run, and what was not", and in the spec's "Open and unverified".
+
+How it stands:
+
+- **Committed:** `90cf89b` Task 1, `d9fa7cc` Task 2, `53847c0` Task 3, `a76854f` Task 4, `807830d` Task 5, `5874fec` Task 6, `95330be` Task 8. **Task 7 is in the working tree, uncommitted.**
+- **Not pushed, and no pull request.** The push, the pull request and the CI runs wait for the owner's word. CI run id: pending, wherever the record names a run.
+- **Every count here is from a local run** on one Apple Silicon Mac against the test PostgreSQL container, at the working tree of 2026-12-03 with Task 7 in it: core 656 passed and 3 skipped, server 1,579 passed and 16 skipped (a first run timed out once at 5 s in `escrow.test.ts`, on PostgreSQL, and that file passed alone and in the run after), web unit 137 passed and 5 skipped, web browser 149 passed and 17 skipped, desktop unit 292 passed, desktop end-to-end 106 passed, the debugging-switch test among them, against the `package:dir` build left from Task 5. Typecheck and lint clean, and `deploy/chart/check.mjs` printed `chart ok`.
+
+Departures from the plan, by task:
+
+- **Task 2. A listing with `since` is inclusive (`>=`).** PGlite gave two transactions one timestamp and a save was missed with `>`. A change in the same tick now comes again, and applying a head twice changes nothing (call 14's refresh). In `packages/core/src/notes/vault.ts`, `vaultHeads`.
+- **Task 2. The audit page shows no data for a `vault.*` row,** so a vault's delete shows no count of notes there. The row still stores the count. In `apps/web/src/pages/Audit.tsx`.
+- **Task 3. A retired key file's name replaces `:` with `-`,** since Windows refuses `:` in a file name, and gets `-1`, `-2` when that name exists, so two retirements in one millisecond keep both. The interface said `<path>.old-<ISO time>`. In `apps/desktop/src/vault/keyfile.ts`, `retireKeyFile`.
+- **Task 3. A wrap below the Argon2id floor throws `RangeError`,** not `WrongPassphraseError`: the settings are wrong, not the passphrase. In `apps/desktop/src/vault/key.ts`, `unwrapKey`.
+- **Task 4. A page of heads is read up to (8 MiB + 2.5 MiB) as base64, plus 1 MiB.** The plan's bound, 8 MiB × 4/3 + 1 MiB, was too small: the server ends a page at the head that reaches 8 MiB, so one more of the largest size can follow. In `apps/desktop/src/vault/remote.ts`, `PAGE_ANSWER`.
+- **Task 4. `Remote.heads()` also returns `dropped`,** the live heads that failed their check, which the plan's type did not carry.
+- **Task 4. `unlock` and `recover` throw `VaultLockedError`** when the vault's state moved since the page read it, so a page acting on a stale state redraws.
+- **Task 4. The 5,000-note spike ran under Electron's Node against the real routes, not in a started app:** 802 ms, about 49 MiB of heap (research record, "Vault plan, Task 4"). In a started app's main process it was not run.
+- **Task 5. A streamed request body with no length is sent chunked over the socket** (`apps/desktop/src/transport/socket.ts`). Unframed, the server read a DELETE's body as a second request, so deleting a vault failed in standalone.
+- **Task 5. The sender check of a vault channel is `admits()` in `apps/desktop/src/ipc.ts`,** beside `mayCall`, not inline in `serve`.
+- **Task 5. A new note with no path yet is named "a new note"** in the two dialogs that name a path: closing with unsaved text, and a session that ended under it.
+- **Task 5. The stale alert shows the newer version below the form, not beside it.** The form and the newer version sit in one plain block with no layout of their own. The approved sentence still says "The newer version is beside it." (see "For the owner, after building").
+- **Task 5. With the proxy and the WebRTC policy both taken out, the STUN requests got out.** Which of the two alone stops them was not run. Locking the Mac's screen by hand was not run either (research record, "Vault plan, Task 5").
+- **Task 6. The desktop wording for one note is the builder's:** "You have one vault note. Open it from the menu: Vault." The plan gave the browser's one-note sentence only.
+- **Task 7. The leak search lives in `apps/desktop/e2e/proxy.ts`** beside the proxy (`formsOf`, `leaksIn`), since the plan named no file for it and `backup.spec.ts` uses it too. It searches base64 and base64url at each of the three byte alignments, so a value inside a longer encoded field is found, and has a check of its own: `the leak search finds a value at each byte alignment, and nothing in noise`.
+- **Task 7. The database is dumped twice in the proof,** once while it holds the vault and once after the delete, since deleting the vault removes its rows. The server is stopped and started for the first dump.
+- **Task 7. Five standalone backup and restore tests, not four.** The plan's Decisions list five; the Interfaces line says four.
+- **Task 7. `backup.spec.ts` carries its own short vault steps** (make, unlock, recover), since a spec file cannot import another spec's helpers without running its tests twice. A restore into a new data folder writes `notesMade: true` into its `settings.json`, as a computer whose notes are gone has, to reach "No notes on this computer".
+- **Task 7. The proxy's count includes the test's own browser:** 79 requests, 64 from the app. Every one is searched.
+- **Task 8. `PersonalUnlock.tsx` got one line outside the task's file list,** so the "Unlock" button of entries 5 and 9's locked state shows the unlock form. Row 2's `div role="group"` carries a `biome-ignore`. Not covered by a test: entry 5's "could not check" sentence, and row g's `ESCROW_REQUIRED`, `ESCROW_NOT_JOINED` and `ESCROW_NOT_ACTIVE` sentences. No screen reader was run.
+
+## For the owner, after building
+
+The answers of "For the owner" are each built as written. Five things are his.
+
+1. **Two sentences written after his approval are his to strike:** the `BUSY` error, "Your notes are busy with another change, so this was not done. Your text is still here. Try again in a moment.", and the dialog on a vault closed with unsaved text, "The vault closed because your session ended, or this app's server or mode changed. Your unsaved changes to PATH were not saved." Where no path was typed yet, PATH reads "a new note", there and in "Your changes to PATH will be lost." (Task 5, above).
+2. **Labels and headings the plan gave no text for, chosen by the builder** (in `apps/web/src/vault/pages.tsx`): the unlocked page's heading "Vault"; the button and heading "New note"; the form's labels Path, Title, Tags and Body; the search field "Search"; "New vault passphrase" on the change form; the recovery form reached from "I forgot the vault passphrase", which keeps the heading "Unlock your vault", and its button, "Continue", on that page and on "Your vault needs its recovery key". The recovery form and the "Delete this vault" page have no way back: the person closes the window. The desktop's one-note line in the web UI is also the builder's (Task 6, above).
+3. **The stale alert says the newer version is "beside" the person's text, and the page shows it below.** Either the sentence's last words change to "below it" or the page gets a side-by-side layout. The sentence was approved as it is, so it is his call.
+4. **Things only he can run:** lock the Mac's screen once with the vault window open and see which of the three listeners ran; one install on Windows; one vault made in a packaged build.
+5. **The push, the pull request and the CI runs** wait for his word. The record says "CI run id: pending" until then.

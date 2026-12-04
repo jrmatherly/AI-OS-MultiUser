@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -13,6 +14,9 @@ import { createServer, request as forward, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
+import { openDatabase } from "@aios/core";
+import { dumpSql } from "@aios/core/testing";
+import { schemaConfig } from "@aios/server/testing";
 import AxeBuilder from "@axe-core/playwright";
 import {
   type Browser,
@@ -39,10 +43,12 @@ import {
   windowAt,
 } from "./app.js";
 import {
+  opened,
   signedInContext,
   signInThroughBrowser,
   start,
 } from "./connect-helpers.js";
+import { formsOf, leaksIn, recordingProxy } from "./proxy.js";
 import { startServer } from "./server.js";
 
 test.describe.configure({ mode: "serial" });
@@ -190,6 +196,288 @@ const lanAddress = () =>
     .flat()
     .find((i) => i?.family === "IPv4" && !i.internal)?.address;
 
+/** The app on `userData` in connect mode, signed in to `serverUrl` through `browser`. */
+async function connectAs(
+  userData: string,
+  serverUrl: string,
+  browser: BrowserContext,
+) {
+  const app = await start(userData);
+  const shell = await windowAt(app, "app://shell");
+  await shell
+    .getByRole("button", { name: "Connect to my organization's server" })
+    .click();
+  await shell.getByLabel("Server address").fill(serverUrl);
+  await shell.getByRole("button", { name: "Connect" }).click();
+  await expect(h1(shell, "Sign in")).toBeVisible();
+  const page = await signInThroughBrowser(app, shell, browser, serverUrl);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible({
+    timeout: 60_000,
+  });
+  return app;
+}
+
+test("the leak search finds a value at each byte alignment, and nothing in noise", () => {
+  const k = randomBytes(32);
+  for (const encoding of ["base64", "base64url"] as const)
+    for (const shift of [0, 1, 2]) {
+      const carried = Buffer.concat([randomBytes(shift), k, randomBytes(2)]);
+      const body = Buffer.from(`{"x":"${carried.toString(encoding)}"}`);
+      expect(leaksIn(body, { k }), `${encoding}@${shift}`).not.toEqual([]);
+    }
+  expect(leaksIn(Buffer.from(k.toString("hex").toUpperCase()), { k })).toEqual([
+    "k as HEX",
+  ]);
+  expect(leaksIn(randomBytes(65_536), { k })).toEqual([]);
+});
+
+test.describe("the proof", () => {
+  let dir: string;
+  let serverDir: string;
+  let proxy: Awaited<ReturnType<typeof recordingProxy>>;
+  let back: { port: number; stop(): Promise<void> } | undefined;
+  let info: SeedInfo;
+  let browser: Browser;
+  let a: ElectronApplication | undefined;
+  let b: ElectronApplication | undefined;
+
+  test.beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "aios-e2e-vault-proof-"));
+    serverDir = join(dir, "server");
+    mkdirSync(serverDir);
+    info = await seed(serverDir);
+    proxy = await recordingProxy();
+    back = await startServer(serverDir, { publicPort: proxy.port });
+    proxy.target(back.port);
+    browser = await chromium.launch();
+  });
+
+  test.afterAll(async () => {
+    await a?.close();
+    await b?.close();
+    await browser?.close();
+    await back?.stop();
+    await proxy?.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Stops the server and dumps its database. */
+  async function dumpServer() {
+    await back?.stop();
+    back = undefined;
+    const db = await openDatabase({
+      ...schemaConfig,
+      pgliteDir: join(serverDir, "db"),
+    });
+    try {
+      return await dumpSql(db);
+    } finally {
+      await db.close();
+    }
+  }
+
+  test("the server never receives a vault key", async () => {
+    test.setTimeout(600_000);
+    const alice = await signedInContext(
+      browser,
+      proxy.origin,
+      info.users.alice,
+    );
+    const canary = `canary-${randomBytes(12).toString("hex")}`;
+    const CANARY: Note = {
+      path: "canary.md",
+      title: "Canary",
+      body: `The word is ${canary}.`,
+    };
+    const GONE: Note = {
+      path: "gone.md",
+      title: "Gone",
+      body: "Deleted, then brought back.",
+    };
+
+    a = await connectAs(join(dir, "a"), proxy.origin, alice);
+    let v = await openVault(a);
+    const key = await makeVault(v);
+    await writeNote(v, CANARY);
+    await openNote(v, CANARY.path, CANARY.title);
+    await expect(v.getByText(CANARY.body)).toBeVisible();
+    await v.getByRole("searchbox", { name: "Search" }).fill(canary);
+    await expect(
+      v
+        .getByRole("list", { name: "Search results" })
+        .getByRole("link", { name: CANARY.path }),
+    ).toBeVisible();
+    await v.getByRole("searchbox", { name: "Search" }).fill("");
+
+    await v
+      .getByRole("button", { name: "Show the vault recovery key" })
+      .click();
+    await v.getByLabel("Vault passphrase", { exact: true }).fill(PASS);
+    await v
+      .getByRole("main")
+      .getByRole("button", { name: "Show the vault recovery key" })
+      .last()
+      .click();
+    await expect(v.locator("code")).toHaveText(key, { timeout: 30_000 });
+
+    await writeNote(v, GONE);
+    await v.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(h1(v, "Vault")).toBeVisible();
+    await v.getByRole("button", { name: "Recently deleted" }).click();
+    await v
+      .getByRole("list", { name: "Recently deleted" })
+      .getByRole("listitem")
+      .filter({ hasText: GONE.path })
+      .getByRole("button", { name: "Restore" })
+      .click();
+    await expect(h1(v, GONE.title)).toBeVisible({ timeout: 30_000 });
+
+    await a.evaluate(({ powerMonitor }) => {
+      powerMonitor.emit("lock-screen");
+    });
+    await unlockVault(v);
+    await expect(v.getByRole("link", { name: CANARY.path })).toBeVisible({
+      timeout: 30_000,
+    });
+
+    const out = join(dir, "vault-export.zip");
+    await a.evaluate(({ dialog }, path) => {
+      dialog.showSaveDialog = (async () => ({
+        canceled: false,
+        filePath: path,
+      })) as unknown as typeof dialog.showSaveDialog;
+    }, out);
+    await v.getByRole("button", { name: "Export", exact: true }).click();
+    await v.getByLabel("Vault passphrase", { exact: true }).fill(PASS);
+    await v
+      .getByRole("main")
+      .getByRole("button", { name: "Export" })
+      .last()
+      .click();
+    await expect.poll(() => existsSync(out), { timeout: 30_000 }).toBe(true);
+
+    await v.getByRole("button", { name: "Change vault passphrase" }).click();
+    await v.getByLabel("Vault passphrase", { exact: true }).fill(PASS);
+    await v.getByLabel("New vault passphrase").fill(NEW_PASS);
+    await v.getByLabel("Type it again").fill(NEW_PASS);
+    await v
+      .getByRole("main")
+      .getByRole("button", { name: "Change vault passphrase" })
+      .last()
+      .click();
+    await expect(h1(v, "Vault")).toBeVisible({ timeout: 30_000 });
+
+    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await expect.poll(() => vaultOpen(a as ElectronApplication)).toBe(false);
+    v = await openVault(a);
+    await unlockVault(v, NEW_PASS);
+    await expect(h1(v, "Vault")).toBeVisible({ timeout: 30_000 });
+    const openedByA = await opened(a);
+    await a.close();
+    a = undefined;
+
+    b = await connectAs(join(dir, "b"), proxy.origin, alice);
+    v = await openVault(b);
+    await expect(h1(v, "Your vault needs its recovery key")).toBeVisible({
+      timeout: 30_000,
+    });
+    await recover(v, key);
+    await openNote(v, CANARY.path, CANARY.title);
+    // Dumped while it holds the vault, since deleting the vault removes its rows.
+    const withVault = await dumpServer();
+    back = await startServer(serverDir, { publicPort: proxy.port });
+    proxy.target(back.port);
+    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await expect.poll(() => vaultOpen(b as ElectronApplication)).toBe(false);
+    v = await openVault(b);
+    await toRecovery(v);
+    await v
+      .getByRole("link", { name: "I do not have the recovery key" })
+      .click();
+    await v.getByLabel("Type delete my vault").fill("delete my vault");
+    await v.getByRole("button", { name: "Delete the vault" }).click();
+    await expect(h1(v, "Make your vault")).toBeVisible({ timeout: 30_000 });
+    const openedByB = await opened(b);
+    await b.close();
+    b = undefined;
+    const afterDelete = await dumpServer();
+
+    const values = {
+      "the vault key": keyOfRecovery(key),
+      "the vault recovery key": Buffer.from(key),
+      "the vault recovery key without hyphens": Buffer.from(
+        key.replaceAll("-", ""),
+      ),
+      "the first passphrase": Buffer.from(PASS),
+      "the second passphrase": Buffer.from(NEW_PASS),
+      "the canary": Buffer.from(canary),
+    };
+    const requests = proxy.requests;
+    // The vault's traffic went through the proxy, so finding nothing in it means something.
+    const lines = requests.map((r) => `${r.method} ${r.url.split("?")[0]}`);
+    for (const line of [
+      "POST /api/vault",
+      "POST /api/vault/notes",
+      "GET /api/vault/deleted",
+      "DELETE /api/vault",
+    ])
+      expect(lines, line).toContain(line);
+    expect(lines.some((l) => l.startsWith("DELETE /api/vault/notes/"))).toBe(
+      true,
+    );
+    const found: string[] = [];
+    const search = (where: string, haystack: Buffer) => {
+      for (const leak of leaksIn(haystack, values))
+        found.push(`${where}: ${leak}`);
+    };
+    for (const [i, r] of requests.entries()) {
+      let decoded = r.url;
+      try {
+        decoded = decodeURIComponent(r.url);
+      } catch {}
+      search(
+        `request ${i}, ${r.method} ${r.url}`,
+        Buffer.concat([
+          Buffer.from(`${r.url}\n${decoded}\n${JSON.stringify(r.headers)}\n`),
+          r.body,
+        ]),
+      );
+    }
+    const serverLogs = readdirSync(serverDir).filter((n) =>
+      /^server-\d+\.log$/.test(n),
+    );
+    for (const n of serverLogs) search(n, readFileSync(join(serverDir, n)));
+    const posted = requests.find(
+      (r) => r.method === "POST" && r.url === "/api/vault",
+    );
+    const checkValue = Buffer.from(
+      JSON.parse(posted?.body.toString() ?? "{}").checkValue ?? "",
+      "base64",
+    );
+    expect(checkValue).toHaveLength(32);
+    expect(withVault).toContain(checkValue.toString("hex"));
+    expect(afterDelete).not.toContain(checkValue.toString("hex"));
+    search("the dump with the vault", Buffer.from(withVault));
+    search("the dump after its delete", Buffer.from(afterDelete));
+    for (const who of ["a", "b"])
+      search(
+        `${who}'s app log`,
+        readFileSync(join(dir, who, "logs", "app.log")),
+      );
+    search(
+      "the addresses given to shell.openExternal",
+      Buffer.from([...openedByA, ...openedByB].join("\n")),
+    );
+    const fromApp = requests.filter((r) =>
+      String(r.headers["user-agent"]).includes("Electron"),
+    ).length;
+    console.log(
+      `PROOF searched ${requests.length} requests (${fromApp} with Electron's user agent, ${lines.filter((l) => l.startsWith("/api/vault", l.indexOf(" ") + 1)).length} to /api/vault), ${serverLogs.length} server logs, two dumps of ${withVault.length} and ${afterDelete.length} characters, two app logs and ${openedByA.length + openedByB.length} external addresses, for ${Object.keys(values).length} values in ${formsOf(Buffer.alloc(1)).length} forms each`,
+    );
+    expect(found).toEqual([]);
+  });
+});
+
 test.describe("connect", () => {
   let dir: string;
   let serverDir: string;
@@ -215,21 +503,8 @@ test.describe("connect", () => {
     back = await startServer(serverDir, { publicPort: frontPort, env });
   }
 
-  async function connectApp(userData: string) {
-    const app = await start(userData);
-    const shell = await windowAt(app, "app://shell");
-    await shell
-      .getByRole("button", { name: "Connect to my organization's server" })
-      .click();
-    await shell.getByLabel("Server address").fill(serverUrl);
-    await shell.getByRole("button", { name: "Connect" }).click();
-    await expect(h1(shell, "Sign in")).toBeVisible();
-    const page = await signInThroughBrowser(app, shell, alice, serverUrl);
-    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible({
-      timeout: 60_000,
-    });
-    return app;
-  }
+  const connectApp = (userData: string) =>
+    connectAs(userData, serverUrl, alice);
 
   test.beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "aios-e2e-vault-connect-"));
