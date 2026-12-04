@@ -47,3 +47,49 @@ Run on 2026-12-04 on the Mac, VM driver, TLS and mutual TLS sign-in on (`step5-g
 - Whether the guest needs `guest_tls_ca` when the gateway's certificate chains to a public authority.
 - Any step a second time, except Step 2.
 - Step 7 with the gateway's sign-in on, and the unchanged prototype Dockerfile on a runner.
+
+## The whole suite and the remove-it-once checks
+
+Task 10, Steps 5 and 6. Run on 2026-12-04 on the Mac at `9881f13`, one suite at a time. The two commits after it, made while this ran, changed only documents. Each test command had `TEST_PG_URL=postgres://postgres:test@localhost:54329/postgres RTK_DISABLED=1` in front, so every PostgreSQL test ran. Other agents were working on the machine, with load averages between 20 and 42.
+
+| Command | Passed | Skipped | Time |
+|---|---|---|---|
+| `pnpm lint` | 411 files checked | | 0.4 s |
+| `pnpm typecheck` | 8 tasks | | 2.1 s, 4 from turbo's cache |
+| `pnpm --filter @aios/core test` | 29 files, 673 tests | 3 tests | 22 s |
+| `pnpm --filter @aios/server test` | 47 files, 1,739 tests | 1 file, 16 tests | 169 s |
+| `pnpm --filter @aios/web test` | 18 files, 165 tests | none | 5 s |
+
+Every skip also skipped at `4b9c57b`, behind the same gate:
+
+- `apps/server/src/auth/mail.smtp.test.ts`, 12 tests. `TEST_SMTP_URL` and `TEST_MAILPIT_API` are not set here, and line 152 picks `describe.skip` without them.
+- `apps/server/src/auth/attempt-limits.test.ts`, 2 tests: `it.runIf(process.env.MEASURE_TIMING)`.
+- On PGlite only, by `t.skip()` for a PostgreSQL-only case: 1 test each in `deprovision.test.ts` and `purge.test.ts`, 2 in `packages/core/src/keys/escrow.test.ts` and 1 in `packages/core/src/db/dump.test.ts`.
+
+**The server suite's time.** `@aios/server` at `4b9c57b`, in a temporary worktree with the same command, took 186 s and then 175 s, with 42 files and 1,595 tests. Each of those runs had one test time out at 5 s under the load, a different one each time (`escrow.test.ts`, then `scim.test.ts`). The run at `9881f13` took 169 s with 6 more files and 144 more tests. Under this load the plan's tests add no time that one run can measure. A quiet machine would settle it.
+
+**Remove it once.** Each row is one change to one file, run against one test file, then put back with `git checkout`. `git diff --stat` showed nothing for the file after each. A test that runs on both engines failed on both unless the row says otherwise.
+
+| Behaviour removed | File | What caught it |
+|---|---|---|
+| The scope cut in `assistantActor` | `tools.ts` | `tools.test.ts`: "assistantActor keeps the two read scopes and nothing else" and "read_note serves alice her team's note and refuses bob's team's" and "noteServer reports each call's outcome" |
+| The `canUseTool` refusal (`allowNoteTools` allows any name) | `turn.ts` | `turn.test.ts`: "the tool gate allows the three note tools and denies every other name". No turn test failed, because with `tools: []` there is no other tool to call |
+| `tools: []` | `turn.ts` | `turn.test.ts`: "the model is offered exactly the recorded tools" (Claude Code's 13 tools were offered) |
+| The dropped `options.env` (the process given `options.env` too) | `turn.ts` | `turn.test.ts`: "the process is given three variables, no key and no server path" (5 variables) |
+| The deadline | `turn.ts` | `turn.test.ts`: "a turn past its deadline ends with TIMEOUT and the process", by vitest's 120 s timeout |
+| `maxTurns` | `turn.ts` | `turn.test.ts`: "a turn that reaches the turn limit ends with MODEL" (22 model calls, not 20) |
+| The busy check | `pool.ts` | `pool.test.ts`: "a second turn while one runs is refused" |
+| The access key | `pool.ts` | `pool.test.ts`: "leaving a team ends the conversation" and "a changed role starts a fresh sandbox" |
+| The conversation check | `pool.ts` | `pool.test.ts`: "a conversation id the sandbox never issued is refused with GoneError" and "leaving a team ends the conversation" |
+| The `dropUser` half of `withAssistant` | `pool.ts` | `pool.test.ts`: "dropUser ends the run and stops the sandbox", "a ban ends the run and stops the sandbox" and "removing a member stops their sandbox" |
+| The `dropSession` half | `pool.ts` | `pool.test.ts`: "dropSession ends that session's run and keeps the sandbox" (TIMEOUT, not STOPPED) |
+| The idle sweep | `pool.ts` | `pool.test.ts`: "an idle sandbox is stopped by sweep after idleSeconds, and not before" and "a start after an idle sweep waits for the sweep's stop" |
+| The cap | `pool.ts` | `pool.test.ts`: the three cap tests |
+| The UTF-8 byte count (`s.length`) | `routes/assistant.ts` | `routes/assistant.test.ts`: "a bad body is refused before any sandbox starts", one row of the table, inferred to be the 16,385 `é` row because every other row is refused by length alone |
+| The deployment in the sandbox name | `openshell.ts` | `openshell.test.ts`: "two deployments give one user two names" |
+| The leftover delete in `start` | `openshell.ts` | `openshell.test.ts`: "start removes a leftover, creates, attaches the provider and waits, in that order" and "a failed create also deletes, and a failed cleanup still rejects with SandboxError" |
+| Freeing the slot when a sandbox start fails | `pool.ts` | SURVIVED `pool.test.ts`, and `routes/assistant.test.ts` too. Nothing checks that a person whose start failed can start again |
+| `sweep` stopping a sandbox that has a run | `pool.ts` | SURVIVED `pool.test.ts`, and `routes/assistant.test.ts` too. Nothing sweeps while a run is in progress |
+| `onCall` throwing after a note tool's handler | `tools.ts` | SURVIVED `tools.test.ts`. `turn.test.ts` caught it: "a turn that reads a note streams the tool call and the answer", because the note's text no longer reached the model |
+
+Sixteen of sixteen listed behaviours failed a test. Of the three that reviews named, two survive every test file that was tried, and one survives its own file but not the turn tests.
