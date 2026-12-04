@@ -4,13 +4,15 @@ import { expect, test } from "vitest";
 
 const SRC = resolve(import.meta.dirname, "..");
 const FORBIDDEN = [
-  "fetch(",
-  "XMLHttpRequest",
-  "WebSocket",
-  "EventSource",
-  "sendBeacon",
-  "RTCPeerConnection",
+  /\bfetch\b/,
+  /XMLHttpRequest/,
+  /WebSocket/,
+  /EventSource/,
+  /sendBeacon/,
+  /RTCPeerConnection/,
 ];
+// A package added here is read first: none of these reaches the network.
+const PACKAGES = ["dompurify", "marked", "react", "react-dom/client"];
 
 /** The file a relative import names: as written, or with a source extension. */
 function resolveImport(from: string, spec: string): string {
@@ -28,33 +30,37 @@ function resolveImport(from: string, spec: string): string {
   return found;
 }
 
-/** Every module src/vault/main.tsx reaches through relative imports inside apps/web/src. */
-function walk(entry: string): Map<string, string> {
-  const seen = new Map<string, string>();
+/** Every module src/vault/main.tsx reaches through relative imports inside apps/web/src, and the packages they import. */
+function walk(entry: string) {
+  const modules = new Map<string, string>();
+  const packages = new Set<string>();
   const todo = [entry];
   for (let file = todo.pop(); file !== undefined; file = todo.pop()) {
-    if (seen.has(file)) continue;
+    if (modules.has(file)) continue;
     const text = readFileSync(file, "utf8");
-    seen.set(file, text);
-    for (const m of text.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)) {
+    modules.set(file, text);
+    for (const m of text.matchAll(
+      /(?:from|import)\s*\(?\s*["']([^"']+)["']/g,
+    )) {
       const spec = m[1] ?? "";
-      if (spec.startsWith(".")) {
+      if (!spec.startsWith(".")) packages.add(spec);
+      else {
         const next = resolveImport(file, spec);
         if (next.startsWith(SRC)) todo.push(next);
       }
     }
   }
-  return seen;
+  return { modules, packages };
 }
 
 test("the vault window's code reaches nothing that can use the network", () => {
-  const modules = walk(join(SRC, "vault", "main.tsx"));
+  const { modules, packages } = walk(join(SRC, "vault", "main.tsx"));
   expect(modules.size).toBeGreaterThan(3);
+  expect([...packages].sort()).toEqual(PACKAGES);
   for (const [file, text] of modules) {
     const name = relative(SRC, file);
     expect(name).not.toBe(join("api", "client.ts"));
-    expect(text, name).not.toMatch(/["']react-router["']/);
     for (const word of FORBIDDEN)
-      expect(text, `${name}: ${word}`).not.toContain(word);
+      expect(text, `${name}: ${word}`).not.toMatch(word);
   }
 });

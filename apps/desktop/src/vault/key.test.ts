@@ -28,6 +28,8 @@ const VECTOR_KEY =
   "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFP";
 const PASSPHRASE = "violet harbour lantern 42";
 const bind = bindOf("https://aios.example.com", "u1");
+// More than two real Argon2id derivations: a CI runner takes longer than the default 5 s.
+const SLOW = 30_000;
 
 const seeded = (i: number) => createHash("sha256").update(`seed ${i}`).digest();
 
@@ -151,17 +153,21 @@ describe("the wrap", () => {
     );
   });
 
-  test("a wrap does not open under another origin or another user", async () => {
-    const w = await wrapKey(VECTOR, PASSPHRASE, bind);
-    for (const other of [
-      bindOf("https://other.example.com", "u1"),
-      bindOf("https://aios.example.com", "u2"),
-    ]) {
-      await expect(unwrapKey(w, PASSPHRASE, other)).rejects.toThrow(
-        WrongPassphraseError,
-      );
-    }
-  });
+  test(
+    "a wrap does not open under another origin or another user",
+    async () => {
+      const w = await wrapKey(VECTOR, PASSPHRASE, bind);
+      for (const other of [
+        bindOf("https://other.example.com", "u1"),
+        bindOf("https://aios.example.com", "u2"),
+      ]) {
+        await expect(unwrapKey(w, PASSPHRASE, other)).rejects.toThrow(
+          WrongPassphraseError,
+        );
+      }
+    },
+    SLOW,
+  );
 
   test("a wrap whose stored settings are below the floor is refused before any derivation", async () => {
     const w = await wrapKey(VECTOR, PASSPHRASE, bind);

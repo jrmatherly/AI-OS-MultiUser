@@ -236,6 +236,25 @@ test("a note with no revision that opens is counted and not listed", async () =>
   expect(store.unopened()).toBe(1);
 });
 
+test("a revision's bytes moved to another revision or another note do not open", async () => {
+  const v = await vault();
+  const n = await (await v.open()).save(noteAt("a.md", "first"));
+  const first = v.server.notes.get(n.id)?.revisions[0];
+  if (first === undefined) throw new Error("no revision 1");
+  await v.remote.append(n.id, { baseRevision: 1, ...first });
+  const other = randomUUID();
+  await v.remote.insert({ id: other, ...first });
+  const store = await v.open();
+  expect(store.read(n.id)).toMatchObject({
+    body: "first",
+    revision: 1,
+    head: 2,
+    behind: true,
+  });
+  expect(store.list().map((x) => x.id)).toEqual([n.id]);
+  expect(store.unopened()).toBe(1);
+});
+
 /** A vault of `n` notes of 1 MiB each, saved straight to the server. */
 async function full(n: number) {
   const v = await vault();

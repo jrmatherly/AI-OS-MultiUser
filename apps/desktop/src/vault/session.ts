@@ -244,7 +244,13 @@ export function createVaultSession(deps: {
           writable: s.enabled,
         };
       }
-      const held = readKeyFile(fileOf(w), deps.keychain) !== null;
+      let held: boolean;
+      try {
+        held = readKeyFile(fileOf(w), deps.keychain) !== null;
+      } catch {
+        // An unreadable file must lead to a page that moves it aside: recovery with a vault, orphan-key without.
+        held = s.checkValue === null;
+      }
       orphan = held && s.checkValue === null ? fileOf(w) : undefined;
       if (s.checkValue === null)
         return held
@@ -254,8 +260,11 @@ export function createVaultSession(deps: {
     },
 
     async begin(passphrase) {
+      const g = generation;
       const w = await who();
       requireRule(passphrase, w.email);
+      // A lock while the server answered drops this begin: no key is made or shown after it.
+      if (g !== generation) throw new VaultLockedError();
       pending?.key.fill(0);
       const key = (deps.newKey ?? newVaultKey)();
       pending = { ...w, key, passphrase };
@@ -344,9 +353,11 @@ export function createVaultSession(deps: {
 
     async changePassphrase(current, next) {
       const o = requireOpen();
-      requireRule(next, (await who()).email);
-      await requirePassphrase(o, current);
       const g = generation;
+      requireRule(next, (await who()).email);
+      // A lock zero-fills the key, and a wrap of zeros must never replace the key file.
+      if (g !== generation) throw new VaultLockedError();
+      await requirePassphrase(o, current);
       const wrapped = await wrapCopy(o.key, next, o);
       if (g !== generation) throw new VaultLockedError();
       writeKeyFile(fileOf(o), deps.keychain, wrapped);

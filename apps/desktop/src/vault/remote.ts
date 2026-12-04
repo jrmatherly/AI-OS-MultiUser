@@ -1,4 +1,5 @@
 import {
+  MAX_VAULT_BYTES,
   MAX_VAULT_CIPHERTEXT,
   MAX_VAULT_NOTES,
   VAULT_DELETED_SHOWN,
@@ -175,6 +176,9 @@ export function remoteOf(request: RequestUpstream): Remote {
     const { status, json } = answer;
     if (status === ok) return json;
     if (status === 401) throw new RemoteError("SIGNED_OUT");
+    // A proxy in front of the server answers these when it cannot reach it.
+    if (status === 502 || status === 503 || status === 504)
+      throw new RemoteError("UNREACHABLE");
     const error = isObject(json) && isObject(json.error) ? json.error : {};
     const current =
       isObject(json) && isObject(json.current) ? json.current : {};
@@ -275,6 +279,7 @@ export function remoteOf(request: RequestUpstream): Remote {
       const heads: Head[] = [];
       let now: string | undefined;
       let live = 0;
+      let bytes = 0;
       let dropped = 0;
       await pages(
         "/api/vault/notes",
@@ -302,8 +307,14 @@ export function remoteOf(request: RequestUpstream): Remote {
             }
             if (++live > MAX_VAULT_NOTES) throw bad();
             const h = liveHead(v);
-            if (h === undefined) dropped++;
-            else heads.push(h);
+            if (h === undefined) {
+              dropped++;
+              continue;
+            }
+            bytes += h.ciphertext.length;
+            // The server refuses a vault past MAX_VAULT_BYTES, so twice that is a hostile answer.
+            if (bytes > 2 * MAX_VAULT_BYTES) throw bad();
+            heads.push(h);
           }
           return true;
         },

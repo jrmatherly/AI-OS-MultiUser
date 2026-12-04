@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
@@ -25,6 +31,8 @@ import { VaultLockedError } from "./store.js";
 const PASS = "a long vault passphrase";
 const PASS2 = "another long passphrase";
 const ORIGIN = "https://aios.example.com";
+// More than two real Argon2id derivations: a CI runner takes longer than the default 5 s.
+const SLOW = 30_000;
 
 const reversed = (b: Buffer) => Buffer.from(b).reverse();
 const keychain: Keychain = {
@@ -147,22 +155,26 @@ test("confirm sends the check value and nothing else of the key", async () => {
   }
 });
 
-test("a second device with no key file is asked for the recovery key, and the right one opens the notes of the first", async () => {
-  const t = await opened();
-  await t.d.session.store().save(noteAt("first.md", "from the first"));
-  const second = t.device();
-  expect(await second.session.state()).toEqual({ kind: "needs-recovery" });
-  await second.session.recover(t.recoveryKey, PASS2);
-  expect(
-    second.session
-      .store()
-      .list()
-      .map((n) => n.path),
-  ).toEqual(["first.md"]);
-  second.session.lock();
-  await second.session.unlock(PASS2);
-  expect(second.session.store().list().length).toBe(1);
-});
+test(
+  "a second device with no key file is asked for the recovery key, and the right one opens the notes of the first",
+  async () => {
+    const t = await opened();
+    await t.d.session.store().save(noteAt("first.md", "from the first"));
+    const second = t.device();
+    expect(await second.session.state()).toEqual({ kind: "needs-recovery" });
+    await second.session.recover(t.recoveryKey, PASS2);
+    expect(
+      second.session
+        .store()
+        .list()
+        .map((n) => n.path),
+    ).toEqual(["first.md"]);
+    second.session.lock();
+    await second.session.unlock(PASS2);
+    expect(second.session.store().list().length).toBe(1);
+  },
+  SLOW,
+);
 
 test("a well-formed recovery key of another vault is refused", async () => {
   const t = await opened();
@@ -222,24 +234,32 @@ test("recover on a device that holds an older key file keeps that file beside th
   expect(await t.d.session.state()).toMatchObject({ kind: "unlocked" });
 });
 
-test("the recovery key is shown again for the right passphrase and refused for a wrong one", async () => {
-  const t = await opened();
-  expect(await t.d.session.recoveryKey(PASS)).toBe(t.recoveryKey);
-  await expect(t.d.session.recoveryKey(PASS2)).rejects.toBeInstanceOf(
-    WrongPassphraseError,
-  );
-});
+test(
+  "the recovery key is shown again for the right passphrase and refused for a wrong one",
+  async () => {
+    const t = await opened();
+    expect(await t.d.session.recoveryKey(PASS)).toBe(t.recoveryKey);
+    await expect(t.d.session.recoveryKey(PASS2)).rejects.toBeInstanceOf(
+      WrongPassphraseError,
+    );
+  },
+  SLOW,
+);
 
-test("a changed passphrase opens the vault and the old one does not", async () => {
-  const t = await opened();
-  await t.d.session.changePassphrase(PASS, PASS2);
-  t.d.session.lock();
-  await expect(t.d.session.unlock(PASS)).rejects.toBeInstanceOf(
-    WrongPassphraseError,
-  );
-  await t.d.session.unlock(PASS2);
-  expect(await t.d.session.state()).toMatchObject({ kind: "unlocked" });
-});
+test(
+  "a changed passphrase opens the vault and the old one does not",
+  async () => {
+    const t = await opened();
+    await t.d.session.changePassphrase(PASS, PASS2);
+    t.d.session.lock();
+    await expect(t.d.session.unlock(PASS)).rejects.toBeInstanceOf(
+      WrongPassphraseError,
+    );
+    await t.d.session.unlock(PASS2);
+    expect(await t.d.session.state()).toMatchObject({ kind: "unlocked" });
+  },
+  SLOW,
+);
 
 test("a confirm the server answers VAULT_EXISTS throws it, drops the held key, writes no file and leaves needs-recovery", async () => {
   const t = setUp();
@@ -324,34 +344,87 @@ test("a lock after begin drops the held key, and the state is none", async () =>
   );
 });
 
-test("the session locks, with the reason session-changed, when the server answers 401, when it answers that the person is no longer a member, and when the origin changes", async () => {
-  let origin = ORIGIN;
-  const t = setUp();
-  const d = t.device({ origin: () => origin });
-  const { recoveryKey } = await d.session.begin(PASS);
-  await d.session.confirm(recoveryKey);
-  for (const code of ["SIGNED_OUT", "NOT_A_MEMBER"] as const) {
-    t.server.fail("insert", new RemoteError(code));
-    await expect(
-      d.session.store().save(noteAt(`${code}.md`)),
-    ).rejects.toMatchObject({ code });
-    expect(d.reasons.at(-1)).toBe("session-changed");
-    expect(() => d.session.store()).toThrow(VaultLockedError);
-    await d.session.unlock(PASS);
-  }
-  const store = d.session.store();
-  origin = "https://other.example.com";
-  const from = t.server.calls.length;
-  await expect(store.save(noteAt("moved.md"))).rejects.toBeInstanceOf(
-    VaultLockedError,
-  );
-  expect(d.reasons).toEqual([
-    "session-changed",
-    "session-changed",
-    "session-changed",
-  ]);
-  expect(sentSince(t.server, from)).toEqual([]);
+test("a lock while changePassphrase waits for the server writes no key file", async () => {
+  const t = await opened();
+  const before = readFileSync(t.d.file);
+  const names = t.d.files();
+  const release = t.server.hold("whoAmI");
+  const changing = t.d.session.changePassphrase(PASS, PASS2);
+  await expect.poll(() => sentSince(t.server, 0).at(-1)).toBe("whoAmI");
+  t.d.session.lock();
+  release();
+  await expect(changing).rejects.toBeInstanceOf(VaultLockedError);
+  expect(readFileSync(t.d.file)).toEqual(before);
+  expect(t.d.files()).toEqual(names);
 });
+
+test("a lock while begin waits for the server makes no key", async () => {
+  const t = setUp();
+  const d = t.device();
+  const release = t.server.hold("whoAmI");
+  const beginning = d.session.begin(PASS);
+  await expect.poll(() => sentSince(t.server, 0)).toEqual(["whoAmI"]);
+  d.session.lock();
+  release();
+  await expect(beginning).rejects.toBeInstanceOf(VaultLockedError);
+  await expect(
+    d.session.confirm(recoveryKeyOf(d.keys[0] ?? randomBytes(32))),
+  ).rejects.toBeInstanceOf(VaultLockedError);
+});
+
+test("a key file this app cannot read asks for the vault recovery key, and recovering keeps that file beside the new one", async () => {
+  const t = await opened();
+  t.d.session.lock();
+  const unreadable = randomBytes(64);
+  writeFileSync(t.d.file, unreadable);
+  expect(await t.d.session.state()).toEqual({ kind: "needs-recovery" });
+  await t.d.session.recover(t.recoveryKey, PASS);
+  const [current, old] = t.d.files();
+  expect(readFileSync(join(t.d.userData, "vault", old ?? ""))).toEqual(
+    unreadable,
+  );
+  expect(join(t.d.userData, "vault", current ?? "")).toBe(t.d.file);
+  expect(await t.d.session.state()).toMatchObject({ kind: "unlocked" });
+  t.d.session.lock();
+  writeFileSync(t.d.file, unreadable);
+  t.server.checkValue = null;
+  expect(await t.d.session.state()).toEqual({ kind: "orphan-key" });
+  t.d.session.retireKey();
+  expect(existsSync(t.d.file)).toBe(false);
+});
+
+test(
+  "the session locks, with the reason session-changed, when the server answers 401, when it answers that the person is no longer a member, and when the origin changes",
+  async () => {
+    let origin = ORIGIN;
+    const t = setUp();
+    const d = t.device({ origin: () => origin });
+    const { recoveryKey } = await d.session.begin(PASS);
+    await d.session.confirm(recoveryKey);
+    for (const code of ["SIGNED_OUT", "NOT_A_MEMBER"] as const) {
+      t.server.fail("insert", new RemoteError(code));
+      await expect(
+        d.session.store().save(noteAt(`${code}.md`)),
+      ).rejects.toMatchObject({ code });
+      expect(d.reasons.at(-1)).toBe("session-changed");
+      expect(() => d.session.store()).toThrow(VaultLockedError);
+      await d.session.unlock(PASS);
+    }
+    const store = d.session.store();
+    origin = "https://other.example.com";
+    const from = t.server.calls.length;
+    await expect(store.save(noteAt("moved.md"))).rejects.toBeInstanceOf(
+      VaultLockedError,
+    );
+    expect(d.reasons).toEqual([
+      "session-changed",
+      "session-changed",
+      "session-changed",
+    ]);
+    expect(sentSince(t.server, from)).toEqual([]);
+  },
+  SLOW,
+);
 
 test("lock zero-fills the key, drops a pending begin and empties the store", async () => {
   const t = await opened();
@@ -364,32 +437,36 @@ test("lock zero-fills the key, drops a pending begin and empties the store", asy
   expect(() => store.list()).toThrow(VaultLockedError);
 });
 
-test("with the vault off a person unlocks, reads, exports, deletes a note, and cannot save or restore", async () => {
-  const t = await opened();
-  const kept = await t.d.session.store().save(noteAt("kept.md", "kept"));
-  const gone = await t.d.session.store().save(noteAt("gone.md", "gone"));
-  t.d.session.lock();
-  t.server.enabled = false;
-  await t.d.session.unlock(PASS);
-  expect(await t.d.session.state()).toEqual({
-    kind: "unlocked",
-    notes: 2,
-    unopened: 0,
-    writable: false,
-  });
-  const store = t.d.session.store();
-  expect(store.read(kept.id)?.body).toBe("kept");
-  expect(
-    Object.keys(unzipSync(await t.d.session.exportZip(PASS))).sort(),
-  ).toEqual(["gone.md", "kept.md"]);
-  await store.remove(gone.id);
-  await expect(store.save(noteAt("new.md"))).rejects.toMatchObject({
-    code: "VAULT_OFF",
-  });
-  await expect(store.restore(gone.id)).rejects.toMatchObject({
-    code: "VAULT_OFF",
-  });
-});
+test(
+  "with the vault off a person unlocks, reads, exports, deletes a note, and cannot save or restore",
+  async () => {
+    const t = await opened();
+    const kept = await t.d.session.store().save(noteAt("kept.md", "kept"));
+    const gone = await t.d.session.store().save(noteAt("gone.md", "gone"));
+    t.d.session.lock();
+    t.server.enabled = false;
+    await t.d.session.unlock(PASS);
+    expect(await t.d.session.state()).toEqual({
+      kind: "unlocked",
+      notes: 2,
+      unopened: 0,
+      writable: false,
+    });
+    const store = t.d.session.store();
+    expect(store.read(kept.id)?.body).toBe("kept");
+    expect(
+      Object.keys(unzipSync(await t.d.session.exportZip(PASS))).sort(),
+    ).toEqual(["gone.md", "kept.md"]);
+    await store.remove(gone.id);
+    await expect(store.save(noteAt("new.md"))).rejects.toMatchObject({
+      code: "VAULT_OFF",
+    });
+    await expect(store.restore(gone.id)).rejects.toMatchObject({
+      code: "VAULT_OFF",
+    });
+  },
+  SLOW,
+);
 
 test("deleting the vault moves the key file aside, and the state is none", async () => {
   const t = await opened();
@@ -399,16 +476,20 @@ test("deleting the vault moves the key file aside, and the state is none", async
   expect(await t.d.session.state()).toEqual({ kind: "none", enabled: true });
 });
 
-test("the export is refused for a wrong passphrase and holds one Markdown file per live note for the right one", async () => {
-  const t = await opened();
-  const store = t.d.session.store();
-  await store.save(noteAt("a.md"));
-  await store.save(noteAt("b.md"));
-  await store.remove((await store.save(noteAt("c.md"))).id);
-  await expect(t.d.session.exportZip(PASS2)).rejects.toBeInstanceOf(
-    WrongPassphraseError,
-  );
-  expect(
-    Object.keys(unzipSync(await t.d.session.exportZip(PASS))).sort(),
-  ).toEqual(["a.md", "b.md"]);
-});
+test(
+  "the export is refused for a wrong passphrase and holds one Markdown file per live note for the right one",
+  async () => {
+    const t = await opened();
+    const store = t.d.session.store();
+    await store.save(noteAt("a.md"));
+    await store.save(noteAt("b.md"));
+    await store.remove((await store.save(noteAt("c.md"))).id);
+    await expect(t.d.session.exportZip(PASS2)).rejects.toBeInstanceOf(
+      WrongPassphraseError,
+    );
+    expect(
+      Object.keys(unzipSync(await t.d.session.exportZip(PASS))).sort(),
+    ).toEqual(["a.md", "b.md"]);
+  },
+  SLOW,
+);

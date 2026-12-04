@@ -64,7 +64,12 @@ type Note = { path: string; title: string; body: string };
 const closeVault = (a: ElectronApplication) =>
   a.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
-      .find((w) => w.webContents.getURL().startsWith("app://vault/"))
+      .find(
+        (w) =>
+          !w.isDestroyed() &&
+          !w.webContents.isDestroyed() &&
+          w.webContents.getURL().startsWith("app://vault/"),
+      )
       ?.close(),
   );
 
@@ -72,7 +77,9 @@ const vaultOpen = (a: ElectronApplication) =>
   a.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().some(
       (w) =>
-        !w.isDestroyed() && w.webContents.getURL().startsWith("app://vault/"),
+        !w.isDestroyed() &&
+        !w.webContents.isDestroyed() &&
+        w.webContents.getURL().startsWith("app://vault/"),
     ),
   );
 
@@ -544,6 +551,8 @@ test.describe("connect", () => {
   });
 
   test.afterAll(async () => {
+    // A test that failed with unsaved text would otherwise leave the quit waiting on its question.
+    for (const x of [a, b]) if (x) await answerDialogs(x, 0).catch(() => {});
     await a?.close();
     await b?.close();
     await browser?.close();
@@ -601,8 +610,11 @@ test.describe("connect", () => {
     const afterNavigation = page.url();
     const vaultWindows = await a.evaluate(
       ({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().filter((w) =>
-          w.webContents.getURL().startsWith("app://vault/"),
+        BrowserWindow.getAllWindows().filter(
+          (w) =>
+            !w.isDestroyed() &&
+            !w.webContents.isDestroyed() &&
+            w.webContents.getURL().startsWith("app://vault/"),
         ).length,
     );
     console.log(
@@ -817,6 +829,44 @@ test.describe("connect", () => {
     await expect(vb.getByText("Written while offline.")).toBeVisible();
   });
 
+  test("a system lock while the server is stopped offers Try again, and the unsaved text comes back once the server answers", async () => {
+    if (!b) throw new Error("the app is not running");
+    const vb = await windowAt(b, "app://vault");
+    await vb.getByRole("button", { name: "Edit", exact: true }).click();
+    const unsaved = "Written before the computer slept.";
+    await vb.getByLabel("Body").fill(unsaved);
+    await new Promise((r) => setTimeout(r, 500));
+    await back.stop();
+    try {
+      await b.evaluate(({ powerMonitor }) => {
+        powerMonitor.emit("lock-screen");
+      });
+      await expect(vb.getByRole("alert")).toHaveText(
+        "The server could not be reached. The vault needs it to open. Try again when you are connected.",
+        { timeout: 30_000 },
+      );
+      await vb.getByRole("button", { name: "Try again" }).click();
+      await expect(vb.getByRole("alert")).toHaveText(
+        "The server could not be reached. The vault needs it to open. Try again when you are connected.",
+        { timeout: 30_000 },
+      );
+    } finally {
+      back = await startServer(serverDir, { publicPort: frontPort });
+    }
+    await vb.getByRole("button", { name: "Try again" }).click();
+    await expect(
+      vb.getByText(
+        `Your unsaved changes to ${SHARED.path} are kept. Unlock to go on.`,
+      ),
+    ).toBeVisible({ timeout: 30_000 });
+    await unlockVault(vb);
+    await expect(vb.getByLabel("Body")).toHaveValue(unsaved, {
+      timeout: 30_000,
+    });
+    await vb.getByRole("button", { name: "Cancel" }).click();
+    await expect(h1(vb, "Vault")).toBeVisible();
+  });
+
   test("with VAULT=false the window opens the vault, shows the note and has no Edit", async () => {
     if (!b) throw new Error("the app is not running");
     await restartServer({ VAULT: "false" });
@@ -878,6 +928,8 @@ test.describe("standalone", () => {
   });
 
   test.afterAll(async () => {
+    // A test that failed with unsaved text would otherwise leave the quit waiting on its question.
+    if (app) await answerDialogs(app, 0).catch(() => {});
     await app?.close();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -949,7 +1001,12 @@ test.describe("standalone", () => {
     expect(
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()
-          .find((w) => w.webContents.getURL().startsWith("app://vault/"))
+          .find(
+            (w) =>
+              !w.isDestroyed() &&
+              !w.webContents.isDestroyed() &&
+              w.webContents.getURL().startsWith("app://vault/"),
+          )
           ?.getTitle(),
       ),
     ).toBe("Vault");
@@ -1009,6 +1066,42 @@ test.describe("standalone", () => {
     );
     await v.getByRole("button", { name: "Cancel" }).click();
     await expect(h1(v, "Vault")).toBeVisible();
+  });
+
+  test("Lock with unsaved text asks first, and Keep editing keeps the text", async () => {
+    if (!app) throw new Error("the app is not running");
+    const v = await vaultWindow();
+    await openNote(v, FIRST.path, FIRST.title);
+    await v.getByRole("button", { name: "Edit", exact: true }).click();
+    await v.getByLabel("Body").fill("Kept while Lock asks.");
+    // Only the form's own Save and Cancel leave unsaved text.
+    for (const name of [
+      "Recently deleted",
+      "Show the vault recovery key",
+      "Export",
+      "Change vault passphrase",
+      "New note",
+    ])
+      await expect(v.getByRole("button", { name, exact: true })).toBeDisabled();
+    await expect(
+      v.getByRole("list", { name: "Vault notes" }).getByRole("link"),
+    ).toHaveCount(0);
+    await new Promise((r) => setTimeout(r, 500));
+    await answerDialogs(app, 1);
+    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await expect
+      .poll(() => dialogs(app as ElectronApplication))
+      .toEqual([
+        `Close without saving? Your changes to ${FIRST.path} will be lost.`,
+      ]);
+    expect(await vaultOpen(app)).toBe(true);
+    await expect(v.getByLabel("Body")).toHaveValue("Kept while Lock asks.");
+    await answerDialogs(app, 0);
+    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await expect.poll(() => vaultOpen(app as ElectronApplication)).toBe(false);
+    const again = await openVault(app);
+    await unlockVault(again);
+    await expect(h1(again, "Vault")).toBeVisible({ timeout: 30_000 });
   });
 
   test("a screen lock locks the vault and keeps the window, and the passphrase brings back the unsaved text", async () => {
@@ -1115,6 +1208,33 @@ test.describe("standalone", () => {
     );
     if (process.platform !== "win32")
       expect(statSync(out).mode & 0o777).toBe(0o600);
+  });
+
+  test("quitting with unsaved text asks first: Keep editing keeps the app and the text, and Close quits", async () => {
+    if (!app) throw new Error("the app is not running");
+    const running = app;
+    const v = await vaultWindow();
+    await openNote(v, FIRST.path, FIRST.title);
+    await v.getByRole("button", { name: "Edit", exact: true }).click();
+    await v.getByLabel("Body").fill("Kept while the quit asks.");
+    await new Promise((r) => setTimeout(r, 500));
+    await answerDialogs(running, 1);
+    await running.evaluate(({ app: electron }) => electron.quit());
+    await expect
+      .poll(() => dialogs(running))
+      .toEqual([
+        `Close without saving? Your changes to ${FIRST.path} will be lost.`,
+      ]);
+    expect(await vaultOpen(running)).toBe(true);
+    await expect(v.getByLabel("Body")).toHaveValue("Kept while the quit asks.");
+    await answerDialogs(running, 0);
+    const closed = running.waitForEvent("close");
+    // The process may end before the evaluation answers.
+    await running
+      .evaluate(({ app: electron }) => electron.quit())
+      .catch(() => {});
+    await closed;
+    app = undefined;
   });
 
   test("after quitting and launching again the note is still there", async () => {

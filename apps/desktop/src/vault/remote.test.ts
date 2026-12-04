@@ -4,7 +4,7 @@ import {
   sealNote,
   VAULT_PAGE_BYTES,
 } from "@aios/core/device";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { RequestUpstream } from "../transport/handler.js";
 import { RemoteError, RemoteStaleError, remoteOf } from "./remote.js";
 import { openStore } from "./store.js";
@@ -45,6 +45,18 @@ const head = (over: Record<string, unknown> = {}) => ({
 const page = (notes: unknown[], next: string | null = null) => ({
   status: 200,
   json: { notes, next, now: NOW },
+});
+
+// The vault's limit, lowered by one test so that passing twice it takes kilobytes, not 128 MiB.
+const limit = vi.hoisted(() => ({ bytes: undefined as number | undefined }));
+vi.mock("@aios/core/device", async (actual) => {
+  const real = await actual<typeof import("@aios/core/device")>();
+  return {
+    ...real,
+    get MAX_VAULT_BYTES() {
+      return limit.bytes ?? real.MAX_VAULT_BYTES;
+    },
+  };
 });
 
 const codeOf = async (p: Promise<unknown>) => {
@@ -89,6 +101,29 @@ test("an answer larger than the page limit is refused before it is parsed", asyn
   expect((await remoteOf(largest.request).heads()).heads.length).toBe(5);
 });
 
+test("a listing whose ciphertext passes twice the vault's limit stops", async () => {
+  limit.bytes = 1000;
+  try {
+    const listing = (more: unknown[]) =>
+      fakeUpstream(({ path }) => {
+        const two = [
+          head({ ciphertext: b64(500) }),
+          head({ ciphertext: b64(500) }),
+        ];
+        return path.includes("after=")
+          ? page([...two, ...more])
+          : page(two, randomUUID());
+      });
+    // Twice the limit, across two pages, is held; one head more is not.
+    expect((await remoteOf(listing([]).request).heads()).heads.length).toBe(4);
+    expect(await codeOf(remoteOf(listing([head()]).request).heads())).toBe(
+      "BAD_ANSWER",
+    );
+  } finally {
+    limit.bytes = undefined;
+  }
+});
+
 test("a head with a malformed id, a revision of 0, a short nonce or an oversized ciphertext is dropped and counted", async () => {
   const good = head();
   const up = fakeUpstream(() =>
@@ -129,6 +164,9 @@ test("each status and code the server answers is the remote's error", async () =
     [{ status: 404, json: { error: { code: "NOT_FOUND" } } }, "NOT_FOUND"],
     [{ status: 409, json: { error: { code: "constructor" } } }, "BAD_ANSWER"],
     [{ status: 500, json: null }, "BAD_ANSWER"],
+    [{ status: 502, json: null }, "UNREACHABLE"],
+    [{ status: 503, json: { error: { code: "VAULT_OFF" } } }, "UNREACHABLE"],
+    [{ status: 504, json: null }, "UNREACHABLE"],
     [{ status: 200, json: undefined }, "BAD_ANSWER"],
   ];
   for (const [answer, code] of cases) {

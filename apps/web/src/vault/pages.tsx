@@ -298,7 +298,7 @@ type After = { system?: boolean; begunLost?: boolean };
 
 type Page =
   | { kind: "loading" }
-  | { kind: "failed"; text: string }
+  | { kind: "failed"; text: string; after: After }
   | { kind: "make"; notice?: string }
   | { kind: "off" }
   | { kind: "save-key"; key: string }
@@ -678,8 +678,10 @@ function Unlocked(props: {
     }
   }
 
+  // While the form holds unsaved text, only its Save and Cancel leave it.
+  const dirty = form !== undefined && isDirty(form);
   useFragment((f) => {
-    if (f.startsWith("note-")) void open(f.slice(5));
+    if (f.startsWith("note-") && !dirty) void open(f.slice(5));
   });
 
   const paths = new Map<string, number>();
@@ -703,6 +705,7 @@ function Unlocked(props: {
               <button
                 type="button"
                 className="secondary"
+                disabled={dirty}
                 onClick={() => show(v)}
               >
                 {label}
@@ -726,7 +729,7 @@ function Unlocked(props: {
           <NoteView
             ctx={ctx}
             note={view.note}
-            writable={writable}
+            writable={writable && !dirty}
             onEdit={() => {
               setForm(() => newForm(view.note));
               show({ kind: "edit" });
@@ -789,6 +792,7 @@ function Unlocked(props: {
           <p>
             <button
               type="button"
+              disabled={dirty}
               onClick={() => {
                 setForm(() => newForm());
                 show({ kind: "edit" });
@@ -812,7 +816,8 @@ function Unlocked(props: {
           <ul aria-label="Vault notes">
             {items.map((i) => (
               <li key={i.id}>
-                <a href={`#note-${i.id}`}>{i.path}</a> {i.title}
+                {dirty ? i.path : <a href={`#note-${i.id}`}>{i.path}</a>}{" "}
+                {i.title}
                 {(paths.get(i.path) ?? 0) > 1 && (
                   <> Another note has this path.</>
                 )}
@@ -823,7 +828,8 @@ function Unlocked(props: {
           <ul aria-label="Search results">
             {hits.map((h) => (
               <li key={h.id}>
-                <a href={`#note-${h.id}`}>{h.path}</a> {h.title}
+                {dirty ? h.path : <a href={`#note-${h.id}`}>{h.path}</a>}{" "}
+                {h.title}
                 <span className="snippet"> {renderSnippet(h.snippet)}</span>
               </li>
             ))}
@@ -1257,7 +1263,7 @@ export function App() {
       setStandalone(s.standalone);
       setPage(pageOf(s, after));
     } catch (e) {
-      setPage({ kind: "failed", text: errorText(e, "page", false) });
+      setPage({ kind: "failed", text: errorText(e, "page", false), after });
     }
   }, []);
   useEffect(() => {
@@ -1312,6 +1318,17 @@ export function App() {
           <Heading>Vault</Heading>
           <p role="alert" className="error">
             {page.text}
+          </p>
+          <p>
+            <button
+              type="button"
+              onClick={() => {
+                setPage({ kind: "loading" });
+                void load(page.after);
+              }}
+            >
+              Try again
+            </button>
           </p>
         </main>
       );

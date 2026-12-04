@@ -288,6 +288,8 @@ function main() {
   let vaultWin: BrowserWindow | undefined;
   // The path of the note whose form holds unsaved text, as the vault window reports it.
   let dirtyPath: string | undefined;
+  // A quit waits for the vault window's "Close without saving?" and goes on once the window has closed.
+  let quitAfterVault = false;
   let vaultProxy: Promise<void> | undefined;
   const sessionStore = () =>
     sealed(createFileStorage(join(userData, "connect.json")), keychain);
@@ -593,16 +595,21 @@ function main() {
           cancelId: 1,
         })
         .then(({ response }) => {
-          if (response !== 0 || win.isDestroyed()) return;
+          if (response !== 0 || win.isDestroyed()) {
+            quitAfterVault = false;
+            return;
+          }
           leaving = true;
           win.close();
         });
     });
     win.on("closed", () => {
-      if (vaultWin !== win) return;
-      vaultWin = undefined;
-      dirtyPath = undefined;
-      vault.lock("asked");
+      if (vaultWin === win) {
+        vaultWin = undefined;
+        dirtyPath = undefined;
+        vault.lock("asked");
+      }
+      if (quitAfterVault) app.quit();
     });
     vaultWin = win;
     win.loadURL(`${VAULT_ORIGIN}/`).catch(loadFailed);
@@ -1323,7 +1330,12 @@ function main() {
   serveVault("change-passphrase", (c, n) =>
     vault.changePassphrase(text(c), text(n)),
   );
-  serveVault("lock", () => vault.lock("asked"));
+  serveVault("lock", () => {
+    const win = liveVault();
+    // Unsaved text: the window asks first, and closing it locks.
+    if (dirtyPath !== undefined && win !== undefined) win.close();
+    else vault.lock("asked");
+  });
   serveVault("list", () => vault.store().list());
   serveVault("read", (id) => vault.store().read(text(id)) ?? null);
   serveVault("search", (q) => vault.store().search(text(q)));
@@ -1437,6 +1449,16 @@ function main() {
     removeCheckData();
   }
   app.on("before-quit", (e) => {
+    const win = liveVault();
+    // An update's install has stopped the server already, so it is not held.
+    if (!stopped && dirtyPath !== undefined && win !== undefined) {
+      e.preventDefault();
+      if (!quitAfterVault) {
+        quitAfterVault = true;
+        win.close();
+      }
+      return;
+    }
     vault.lock("asked");
     if (stopped) return;
     e.preventDefault();

@@ -453,7 +453,10 @@ test("navigation away is refused", async () => {
   const to = `${target.origin}/navigated`;
   await app.evaluate(({ session, BrowserWindow }) => {
     const product = BrowserWindow.getAllWindows().find(
-      (w) => w.webContents.session === session.fromPartition("aios"),
+      (w) =>
+        !w.isDestroyed() &&
+        !w.webContents.isDestroyed() &&
+        w.webContents.session === session.fromPartition("aios"),
     );
     const g = globalThis as { tried?: Promise<string>; committed?: string[] };
     g.committed = [];
@@ -482,7 +485,12 @@ test("navigation away is refused", async () => {
   expect(target.hits).toEqual([]);
   const after = await app.evaluate(({ session, BrowserWindow }) => ({
     url: BrowserWindow.getAllWindows()
-      .find((w) => w.webContents.session === session.fromPartition("aios"))
+      .find(
+        (w) =>
+          !w.isDestroyed() &&
+          !w.webContents.isDestroyed() &&
+          w.webContents.session === session.fromPartition("aios"),
+      )
       ?.webContents.getURL(),
     committed: (globalThis as { committed?: string[] }).committed,
   }));
