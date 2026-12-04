@@ -111,6 +111,14 @@ Each is verified at the source named, unless marked.
 | Removing another person's passkeys (phase 4, 2026-12-02) | An administrator may remove a member's or an editor's, and only an owner an owner's or an administrator's. Each removal is in the audit log, and the person is told in the app and by mail where mail is set up |
 | Phase 5 as six plans (2026-12-04) | Session core, leak-prevention rules, chat, skills, budgets, deployment, in that order. One pull request each. Each later plan is written when its turn comes |
 | The assistant's model source (phase 5, 2026-12-04) | The organization's credential is held by the sandbox's key proxy, with an optional base URL for an organization's own Anthropic-compatible gateway. The credential must be a Console API key or a cloud provider's. A proxy backed by subscription-plan logins may not serve a deployment's users, by Anthropic's terms |
+| Approving a shared write (phase 5, 2026-12-04) | Every write to an organization or team note asks, each time. There is no "always allow" |
+| The assistant and personal notes (phase 5, 2026-12-04) | Off unless a deployment turns it on. A person is told where their text goes before the assistant first reads a personal note: to the model's endpoint, which may keep it, and to a gateway the organization runs if one is set |
+| How long an approval waits (phase 5, 2026-12-04) | Its own limit of five minutes. No answer is a refusal |
+| What an approval shows (phase 5, 2026-12-04) | The change as a diff, with every link's full address and any character that does not print made visible |
+| A record of a run's network requests (phase 5, 2026-12-04) | Built in plan 4, with skills. Until then a run can make no request beyond the model |
+| A run when its person's access changes (phase 5, 2026-12-04) | A removal from a team or a changed organization role stops that person's run at once |
+| The assistant switched off (phase 5, 2026-12-04) | A signed-out request gets 401 and a non-member 403, as built. A member gets 404 |
+| A person stopping their own run (phase 5, 2026-12-04) | Not logged as a failure |
 
 ## Calls made in this design
 
