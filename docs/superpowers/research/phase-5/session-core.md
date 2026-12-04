@@ -88,8 +88,13 @@ Every skip also skipped at `4b9c57b`, behind the same gate:
 | The UTF-8 byte count (`s.length`) | `routes/assistant.ts` | `routes/assistant.test.ts`: "a bad body is refused before any sandbox starts", one row of the table, inferred to be the 16,385 `é` row because every other row is refused by length alone |
 | The deployment in the sandbox name | `openshell.ts` | `openshell.test.ts`: "two deployments give one user two names" |
 | The leftover delete in `start` | `openshell.ts` | `openshell.test.ts`: "start removes a leftover, creates, attaches the provider and waits, in that order" and "a failed create also deletes, and a failed cleanup still rejects with SandboxError" |
-| Freeing the slot when a sandbox start fails | `pool.ts` | SURVIVED `pool.test.ts`, and `routes/assistant.test.ts` too. Nothing checks that a person whose start failed can start again |
-| `sweep` stopping a sandbox that has a run | `pool.ts` | SURVIVED `pool.test.ts`, and `routes/assistant.test.ts` too. Nothing sweeps while a run is in progress |
+| Freeing the slot when a sandbox start fails | `pool.ts` | Survived `pool.test.ts` and `routes/assistant.test.ts` at `9881f13`. Since the fix wave, `pool.test.ts`: "a start that fails frees the person: the next turn tries again" (BusyError, not SandboxError) |
+| `sweep` stopping a sandbox that has a run | `pool.ts` | Survived `pool.test.ts` and `routes/assistant.test.ts` at `9881f13`. Since the fix wave, `pool.test.ts`: "sweep leaves a sandbox alone while its turn runs past idleSeconds" (the sandbox was stopped) |
 | `onCall` throwing after a note tool's handler | `tools.ts` | SURVIVED `tools.test.ts`. `turn.test.ts` caught it: "a turn that reads a note streams the tool call and the answer", because the note's text no longer reached the model |
+| `pathToClaudeCodeExecutable: "claude"` (fix wave; the test was run before the option was added) | `turn.ts` | `turn.test.ts`: "a turn answers on a server whose platform has no bundled claude" (SANDBOX, not text and done) |
+| Dropping the sandbox after a `SANDBOX` turn (fix wave) | `pool.ts` | `pool.test.ts`: "a sandbox that fails a turn is dropped, with its conversations, and the next turn starts a fresh one" (a turn naming the old conversation was accepted, not refused with GoneError) |
+| A second `stopUser` waiting on the pending stop (fix wave) | `pool.ts` | `pool.test.ts`: "a second stopUser resolves only when the first one's stop is done" (it resolved before `stop 1 done`) |
 
 Sixteen of sixteen listed behaviours failed a test. Of the three that reviews named, two survive every test file that was tried, and one survives its own file but not the turn tests.
+
+The fix wave after the whole-branch review, run on 2026-12-04, gave the two survivors a test each and added the last three rows. For the four `pool.ts` rows, the file was copied aside, changed, run against `pool.test.ts` on both engines, and copied back. Each new test failed on both engines and passed again once the file was back. The `turn.ts` row's test failed on both engines before the option was added, and passed after.

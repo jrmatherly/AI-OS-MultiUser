@@ -483,7 +483,7 @@ The first of phase 5's six plans is built: a member sends a question to the serv
    OPENSHELL_GATEWAY=openshell openshell provider profile import -f deploy/assistant/profile.yaml
    ```
 
-3. Create a provider from that profile, `aios-anthropic`, holding your key as `ANTHROPIC_API_KEY`, and name it as `ASSISTANT_PROVIDER` says (`model` by default). The exact command is not recorded: the build made providers through OpenShell's SDK only, with a test key. The header of `profile.yaml` shows a `provider create` line, and `--global` on the import. Neither was run.
+3. Create a provider from that profile, `aios-anthropic`, holding your key as `ANTHROPIC_API_KEY`, and name it as `ASSISTANT_PROVIDER` says (`model` by default). The exact command is not recorded: the build made providers through OpenShell's SDK only, with a test key. The header of `profile.yaml` shows a `provider create` line. It was not run.
 4. Give the server the gateway's address and, with mutual TLS sign-in on, the three PEM paths. `openshell-gateway generate-certs --output-dir <dir>` writes them as `<dir>/ca.crt`, `<dir>/client/tls.crt` and `<dir>/client/tls.key`. It also writes copies of the client certificate and key to `~/.config/openshell/gateways/openshell/mtls/` without saying so. Guard both places.
 
 Known about the gateway, from the runs recorded in `docs/superpowers/research/phase-5/session-core.md` unless a line names another source:
@@ -505,7 +505,7 @@ Known about the gateway, from the runs recorded in `docs/superpowers/research/ph
 - Whoever runs the model's endpoint can read every note a run reads, and every question. That is by design (the design, "Assistant").
 - Whoever controls the gateway can act as any person with a run in progress, and holds the credential and the conversations (inferred from the design, not tested).
 - Nothing limits what a member spends on the organization's credential but the deadline on an answer. Every member may use the assistant once it is on. Until budgets are built, turn it on only where every member is trusted with the key's bill (by design).
-- A conversation lives in its sandbox and nowhere else. An idle stop, a restart of the app or a stop of the sandbox ends it (read in `apps/server/src/assistant/pool.ts`). After a crash of the app, a person's old sandbox stays on the gateway until their next question replaces it (`a sandbox left by an earlier process is replaced` in `openshell.sandbox.ts`).
+- A conversation lives in its sandbox and nowhere else. An idle stop, a restart of the app, a stop of the sandbox or a turn the sandbox fails ends it (read in `apps/server/src/assistant/pool.ts`; the last is checked by `a sandbox that fails a turn is dropped, with its conversations, and the next turn starts a fresh one` in `pool.test.ts`). After a crash of the app, a person's old sandbox stays on the gateway until their next question replaces it (`a sandbox left by an earlier process is replaced` in `openshell.sandbox.ts`).
 
 What is not proven, and the limits the build's reviews found, are in the design under "Open and unverified", "From phase 5's session-core build".
 

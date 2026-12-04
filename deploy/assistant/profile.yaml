@@ -1,6 +1,6 @@
 # The provider profile for the assistant's model key, for the image in ./Dockerfile.
-#   openshell provider profile import -f deploy/assistant/profile.yaml --global
-#   openshell provider create --name model --type aios-anthropic --credential ANTHROPIC_API_KEY=<key>
+# Run (linted and imported on 2026-12-04, without --global): openshell provider profile import -f deploy/assistant/profile.yaml
+# Not run, flags unverified: openshell provider create --name model --type aios-anthropic --credential ANTHROPIC_API_KEY=<key>
 # The sandbox holds a placeholder for the key, and OpenShell's proxy puts the key in the
 # x-api-key header of requests from `claude` to api.anthropic.com, and of no other.
 # `binaries` must be the real path, not the /usr/local/bin/claude link.
