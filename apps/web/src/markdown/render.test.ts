@@ -1,6 +1,7 @@
+import DOMPurify from "dompurify";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { renderMarkdown, renderSnippet } from "./render";
 
 describe("renderSnippet", () => {
@@ -63,6 +64,16 @@ describe("renderMarkdown", () => {
   test("an image becomes its alt text", () => {
     expect(renderMarkdown("![a cat](https://example.com/cat.png)")).toBe(
       '<p dir="auto">a cat</p>\n',
+    );
+  });
+
+  test.each([
+    "[](https://example.com/a)",
+    "[ ](https://example.com/a)",
+    "[![](p.png)](https://example.com/a)",
+  ])("a link with no text, %s, shows its address", (source) => {
+    expect(dom(source).querySelector("a")?.textContent).toBe(
+      "https://example.com/a",
     );
   });
 
@@ -175,15 +186,30 @@ describe("renderMarkdown", () => {
   test.each([
     [">".repeat(5000), " x <b>y</b>"],
     [" ".repeat(70), "- x <b>y</b>"],
+    ["\t".repeat(17), "- x <b>y</b>"],
+    [`a\r${" ".repeat(70)}`, "- x <b>y</b>"],
     ["- ".repeat(5000), "x <b>y</b>"],
   ])(
     "deep nesting shows the note as plain text instead of failing",
     (deep, tail) => {
       const box = dom(deep + tail);
-      expect(box.querySelector("p.plain")?.textContent).toContain("x <b>y</b>");
+      const p = box.querySelector("p.plain");
+      expect(p?.textContent).toContain("x <b>y</b>");
+      expect(p?.getAttribute("dir")).toBe("auto");
       expect(box.querySelector("b")).toBeNull();
     },
   );
+
+  test("an error that is not a stack overflow reaches the error page", () => {
+    const spy = vi.spyOn(DOMPurify, "sanitize").mockImplementation(() => {
+      throw new TypeError("broken");
+    });
+    try {
+      expect(() => renderMarkdown("x")).toThrow(TypeError);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 
   test("a line that only looks like a fence does not hide deep nesting", () => {
     // Indented four spaces, marked reads this as code, not a fence.
@@ -192,8 +218,21 @@ describe("renderMarkdown", () => {
   });
 
   test("each block takes its direction from its own text", () => {
-    const box = dom("مرحبا\n\n# عنوان\n\n- item\n\n> q\n\n| a |\n| - |\n| b |");
-    for (const tag of ["p", "h2", "li", "blockquote", "th", "td"])
+    const box = dom(
+      "مرحبا\n\n# عنوان\n\n## a\n\n### b\n\n#### c\n\n##### d\n\n- item\n\n> q\n\n| a |\n| - |\n| b |",
+    );
+    for (const tag of [
+      "p",
+      "h2",
+      "h3",
+      "h4",
+      "h5",
+      "h6",
+      "li",
+      "blockquote",
+      "th",
+      "td",
+    ])
       expect(box.querySelector(tag)?.getAttribute("dir"), tag).toBe("auto");
   });
 });

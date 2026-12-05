@@ -14,13 +14,16 @@ const MAX_INDENT = 64;
  * where each one opens and closes, or a note could hide deep lines from it.
  */
 function tooDeep(source: string): boolean {
-  return source
-    .split("\n")
-    .some(
-      (line) =>
-        (/^[ \t>]*/.exec(line)?.[0] ?? "").replaceAll("\t", "    ").length >
-        MAX_INDENT,
-    );
+  return (
+    source
+      // marked breaks lines at a lone \r too.
+      .split(/\r\n?|\n/)
+      .some(
+        (line) =>
+          (/^[ \t>]*/.exec(line)?.[0] ?? "").replaceAll("\t", "    ").length >
+          MAX_INDENT,
+      )
+  );
 }
 
 /** The source as one paragraph of text, kept as typed. */
@@ -41,8 +44,11 @@ function plain(source: string): string {
 export function renderMarkdown(source: string): string {
   try {
     if (!tooDeep(source)) return render(source);
-  } catch {
+  } catch (e) {
     // marked overflows the stack on nesting the pre-scan cannot see, such as lists nested on one line.
+    // Firefox calls that an InternalError. Anything else is a bug, for the error page to show.
+    if (!(e instanceof RangeError) && (e as Error)?.name !== "InternalError")
+      throw e;
   }
   return plain(source);
 }
@@ -84,7 +90,7 @@ function render(source: string): string {
       "class",
       "role",
       "download",
-      // These take focus, bind to the page's own elements, or hide text from the screen or from a screen reader.
+      // These take focus, bind to the page's own elements, hide text, make it inert, or say to a screen reader what the screen does not show.
       "tabindex",
       "for",
       "form",
@@ -129,6 +135,9 @@ function render(source: string): string {
   }
   for (const a of body.querySelectorAll("a")) {
     a.setAttribute("rel", "noopener noreferrer");
+    // A link with no text is a Tab stop nobody can see.
+    const href = a.getAttribute("href");
+    if (href !== null && a.textContent?.trim() === "") a.textContent = href;
   }
   return body.innerHTML;
 }
