@@ -57,6 +57,20 @@ Written down and not closed: right-to-left letters and combining overlays are un
 
 Not taken: a browser test of an approval's expiry. The server's test covers the expiry and a component test covers the sentence. A 30-second limit on the whole test server would have raced every other approval test.
 
+### The second reading (2026-12-04)
+
+A fourth reader (Opus) walked the rewritten plan against `pool.ts` and `turn.ts`. The lead session opened `pool.ts:190-218` and `turn.ts:305-327` to confirm the two findings that rest on them. The rest is the reader's reading of the code, not opened again.
+
+- **A turn could be appended to a forgotten conversation.** The pool drops a person's sandbox inside `turn`, before its "gone" check (`pool.ts:195-214`), and a conversation whose first answer failed has no session id to be "gone". `start` now refuses a conversation the session may not read, and never appends to one forgotten during the call.
+- **A failed sandbox start would have forgotten the conversation that should show the error,** because a `SANDBOX` outcome calls `drop` (`pool.ts:177-181`). A failed start now drops nothing.
+- **An approval emptied at the end of a turn told no page.** The log now appends a `settled` entry for it.
+- **The running flag could be cleared for the wrong turn,** because the pool frees the person before it writes the audit row. A turn is now over for the log at its `done` or `error` entry.
+- **The tool counts were wrong.** The model is offered `DeferredToolPlaceholder` beside the tools, so six and eleven names.
+- **Three tests could not be written as described,** and four route tests that the new design breaks were unnamed.
+- Taken as improvements: the stream says when it has caught up, so the page can tell a replay from a live entry, and a signed-out session's readers are ended.
+
+Checked by that reader and found to hold: the mark is set before any entry that can hold personal text, an approval is never emptied before the person's answer applies, each turn and each approval still writes one audit row, and every drop path forgets the log.
+
 ## If history is ever stored
 
 From the history report below, for whoever plans it: run one prototype first, which is writing a session's JSONL into a fresh sandbox through exec input and resuming by id, and the SDK's mirror frames reaching a store's `append` from the sandbox. Neither has been run. A stored conversation must be sealed as personal content, because text a person types is never marked. `aios_app` has no `DELETE`, the owner's standing decision is "no automatic retention period", and purge, key rotation and escrow recovery would each have to learn the table.
