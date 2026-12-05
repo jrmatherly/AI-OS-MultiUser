@@ -78,8 +78,8 @@ export type AssistantPool = {
   stopAll(): Promise<void>;
   /**
    * For a skill stopped or moved to another version. Drops the sandbox of every person whose sandbox loaded
-   * `name`, and aborts every other run that is reading the skills or was given `name`. The runs end before it
-   * returns, and the chats of each dropped person go.
+   * `name`, and aborts every other run that is reading the skills or was given `name`. The runs are aborted
+   * before it returns, and the chats of each dropped person go.
    */
   skillChanged(name: string): void;
 };
@@ -120,7 +120,7 @@ type Person = {
   mark: Caller[];
   /** Go with the record: whatever removes it removes them in the same step. */
   chats: PersonChats;
-  /** The skills a turn in this sandbox started. */
+  /** The skills a turn in this sandbox called, so its conversations may hold their text. */
   loaded: Set<string>;
   /** What the sandbox's log showed since the last network row. */
   net: ReturnType<typeof createNetworkLog>;
@@ -277,7 +277,8 @@ export function createPool(
         run.placed = new Set(set.skills.map((s) => s.name));
         run.reading = false;
         let skills: TurnSkills | undefined;
-        if (set.skills.length > 0) {
+        // A run aborted during the read places nothing: runTurn ends it STOPPED.
+        if (set.skills.length > 0 && !signal.aborted) {
           try {
             skills = {
               // Placed at every turn, so nothing written between turns survives.
@@ -306,12 +307,13 @@ export function createPool(
             if (!p.mark.some((m) => m.sessionId === c.sessionId))
               p.mark.push(c);
           },
+          onSkill(names) {
+            for (const n of names) p.loaded.add(n);
+          },
         })) {
           if (e.type === "tool" || e.type === "skill") {
             counts.tools += 1;
             if (!e.ok) counts.refused += 1;
-            if (e.type === "skill" && e.ok && e.name !== undefined)
-              p.loaded.add(e.name);
           } else if (e.type === "done") {
             p.conversations.add(e.conversation);
             counts.turns = e.turns;

@@ -1178,6 +1178,26 @@ forEachServerEngine("one assistant turn", (get) => {
     expect((await runRows()).length).toBe(before);
   });
 
+  it("a skill called as /aios:<name>, /<name>, <name> or with spaces around loads, and shows by its name", async () => {
+    const before = (await runRows()).length;
+    const v = skill("probe", "probecanary");
+    // Each loads in Claude Code (measured 2026-12-05); AIOS:probe, aios:Probe and "aios: probe" do not.
+    const forms = ["/aios:probe", "/probe", "probe", " aios:probe "];
+    for (const form of forms) {
+      const { model, sandbox } = await start([call(form), { text: "done" }]);
+      const events = await run(sandbox, {
+        skills: await placeSkills(sandbox, [v]),
+      });
+      expect(JSON.stringify(model.requests[1]?.body.messages)).toContain(
+        "probecanary",
+      );
+      expect(skillEvents(events)).toEqual([
+        { type: "skill", name: "probe", ok: true },
+      ]);
+    }
+    expect((await runRows()).slice(before)).toHaveLength(forms.length);
+  });
+
   it("a plugin skill that is not on the list does not load", async () => {
     const probe = skill("probe", "probecanary");
     const { model, sandbox } = await start([

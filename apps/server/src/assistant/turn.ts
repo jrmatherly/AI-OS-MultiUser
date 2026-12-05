@@ -149,6 +149,8 @@ export async function* runTurn(
     onPersonal?(): void;
     /** The skills the server placed for this turn. Without it the turn has no `Skill` tool. */
     skills?: TurnSkills;
+    /** Called at each `Skill` call, before its text can load, with every name it may load. */
+    onSkill?(names: string[]): void;
   },
 ): AsyncIterable<AssistantEvent> {
   const queue: AssistantEvent[] = [];
@@ -357,11 +359,13 @@ export async function* runTurn(
   const skillOf = (raw: unknown) => {
     const asked = (raw as { skill?: unknown } | undefined)?.skill;
     if (placed === undefined || typeof asked !== "string") return undefined;
-    const name = asked.slice(PLUGIN.length + 1);
+    // Claude Code also loads `/aios:<name>`, `/<name>`, `<name>`, and any of them with spaces around.
+    const bare = asked.trim().replace(/^\//, "");
+    const name = bare.startsWith(`${PLUGIN}:`)
+      ? bare.slice(PLUGIN.length + 1)
+      : bare;
     // Own keys only: the model chose the text.
-    return asked.startsWith(`${PLUGIN}:`) && Object.hasOwn(placed.skills, name)
-      ? name
-      : undefined;
+    return Object.hasOwn(placed.skills, name) ? name : undefined;
   };
 
   void (async () => {
@@ -434,8 +438,13 @@ export async function* runTurn(
         else if (m.type === "assistant" && m.error === undefined) {
           for (const block of m.message.content)
             if (block.type === "text") push({ type: "text", text: block.text });
-            else if (block.type === "tool_use" && block.name === "Skill")
-              skillCalls.set(block.id, skillOf(block.input));
+            else if (block.type === "tool_use" && block.name === "Skill") {
+              const name = skillOf(block.input);
+              skillCalls.set(block.id, name);
+              // A call the server cannot read may load any of the turn's skills.
+              if (placed)
+                input.onSkill?.(name ? [name] : Object.keys(placed.skills));
+            }
         } else if (m.type === "user" && Array.isArray(m.message.content)) {
           for (const block of m.message.content) {
             if (

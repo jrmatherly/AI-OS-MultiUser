@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Transform } from "node:stream";
 import {
   type Actor,
   type AssistantConfig,
@@ -16,6 +17,7 @@ import {
   withSystem,
   withUser,
 } from "@aios/core";
+import { withOwnerTx } from "@aios/core/testing";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { collect, localSandbox } from "../testing/assistant.js";
 import {
@@ -210,6 +212,105 @@ forEachServerEngine("the skills a turn loads", (get) => {
     pool.skillChanged("probe-e");
     expect((await events).at(-1)).toEqual({ type: "error", code: "STOPPED" });
     expect(runtime.stopped).toEqual([]);
+  });
+
+  /** Passes claude's output on until a line holds a tool result, then holds the rest and calls `onHeld`. */
+  const holdResults = (onHeld: () => void) => {
+    let buf = "";
+    let held = false;
+    return new Transform({
+      transform(chunk, _enc, done) {
+        if (held) return done();
+        buf += chunk;
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          if (line.includes('"tool_result"')) {
+            held = true;
+            // Time for the turn to read the lines already passed on.
+            setTimeout(onHeld, 500);
+            return done();
+          }
+          this.push(`${line}\n`);
+        }
+        done();
+      },
+    });
+  };
+
+  it("a run stopped between a skill's call and its result counts as having loaded it", async () => {
+    const { users } = get();
+    await approve(text("probe-l", "canaryaaa"));
+    let stopRun = (_id: string) => {};
+    const { runtime, pool } = await setup(
+      [call("probe-l"), { text: "done" }],
+      (rt) => ({
+        async start(userId) {
+          const s = await rt.start(userId);
+          return {
+            ...s,
+            spawn(command, opts) {
+              const proc = s.spawn(command, opts);
+              return {
+                ...proc,
+                stdout: proc.stdout.pipe(holdResults(() => stopRun(userId))),
+              };
+            },
+          };
+        },
+      }),
+    );
+    stopRun = (id) => pool.stopRun(id);
+    expect((await turn(pool, users.bob)).at(-1)).toEqual({
+      type: "error",
+      code: "STOPPED",
+    });
+    pool.skillChanged("probe-l");
+    await vi.waitFor(() => expect(runtime.stopped).toEqual([users.bob.id]));
+  });
+
+  it("a skill call the server cannot read counts as loading every skill the run was given", async () => {
+    const { users } = get();
+    await approve(text("probe-m", "canaryaaa"));
+    const { runtime, pool } = await setup([
+      { tool: "Skill", input: { skill: "aios: probe-m" } },
+      { text: "done" },
+    ]);
+    await turn(pool, users.bob);
+    pool.skillChanged("probe-m");
+    await vi.waitFor(() => expect(runtime.stopped).toEqual([users.bob.id]));
+  });
+
+  it("a decision ends an answer whose read of the skills has not settled, and nothing is placed", async () => {
+    const { users, deps } = get();
+    await approve(text("probe-n", "canaryaaa"));
+    const { model, runtime, pool } = await setup([{ text: "late" }]);
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    onTestFinished(release);
+    let locked = () => {};
+    const held = new Promise<void>((r) => {
+      locked = r;
+    });
+    // Holds the read: PostgreSQL waits on the lock, PGlite on its one connection.
+    const lock = withOwnerTx(deps.db, async (trx) => {
+      await sql`lock table app.skills in access exclusive mode`.execute(trx);
+      locked();
+      await gate;
+    });
+    await held;
+    const events = collect(
+      await pool.turn(users.bob.actor, { prompt: "a", signal }),
+    );
+    await new Promise((r) => setTimeout(r, 200));
+    pool.skillChanged("probe-n");
+    release();
+    await lock;
+    expect(await events).toEqual([{ type: "error", code: "STOPPED" }]);
+    expect(model.requests).toHaveLength(0);
+    expect(runtime.placed).toEqual([]);
   });
 
   it("a decision leaves an answer that was not given the skill", async () => {
