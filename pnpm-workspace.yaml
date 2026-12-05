@@ -12,5 +12,8 @@ allowBuilds:
 overrides:
   # electron-builder 26.18.0 and node-gyp 12.4.0 ask for tar 7, and every fix for the open advisories is in 8.x. Remove when both ask for 8.
   tar: 8.0.4
+  # electron-builder 26.18.0 reaches minimatch 9 and 10 through @electron/universal and app-builder-lib, and the fixes for GHSA-c859-jr93-m5j4 and GHSA-g3hv-75wg-m249 are in 11. Remove when electron-builder asks for 11.
+  "minimatch@9": 11.0.10
+  "minimatch@10": 11.0.10
   # The copy @better-auth/sso resolves is the copy the SAML tests sign with. Move with the plugin.
   samlify: 2.15.1
