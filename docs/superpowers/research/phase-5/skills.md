@@ -109,3 +109,20 @@ Run on 2026-12-05 on an Apple Silicon Mac, OpenShell 0.1.11 with the VM driver, 
 - **3d-brain** also reads `~/.codex/memories` and `~/.claude/projects`, and serves on `127.0.0.1:4640` (reported: `scripts/discover.mjs:9-12`, `assets/template/serve.mjs:51`).
 - Both first-release candidates need the deployment's personal-notes switch on, which is off by default. With it off, every capture is a shared write and asks (reported).
 - No upstream remote is set, so whether the kit has newer skill versions was not checked.
+
+## The real-sandbox tests on the Mac, 2026-12-05
+
+Task 9, Steps 2 to 6, of `docs/superpowers/plans/2026-12-05-phase-5-skills.md`. Run on an Apple Silicon Mac at `b1e327e` plus the fix below. OpenShell 0.1.11 from `~/.p5s/bin` with the VM driver, loopback `127.0.0.1:17670`, TLS off and unauthenticated (`~/.p5s/gateway.toml`, the prototype's config). The suite takes the three certificate variables as optional, so mutual TLS was not needed. The image was `deploy/assistant` unchanged, built as job `assistant-sandbox` builds it, `docker build -t aios-assistant:sandbox-test deploy/assistant`, with OrbStack's Docker. The VM driver read it from there. Command: `OPENSHELL_URL=http://127.0.0.1:17670 pnpm --filter @aios/server test:sandbox`, with `--reporter=verbose` on runs 2 and 3 so the passing tests' output shows.
+
+| Run | Result | Cold start | `place` d1, d1, d2 | `claude` gone after the abort | Suite |
+|---|---|---|---|---|---|
+| 1 | 11 passed, 1 failed: "nothing written under the sandbox's home or into the placed folder loads" | 24.0 s | not shown by the default reporter | not shown | 108 s |
+| 2 | 12 passed | 61.9 s | 130, 25, 19 ms | 527 ms | 136 s |
+| 3 | 12 passed | 1.8 s | 43, 27, 24 ms | 21 ms | 73 s |
+
+- **Run 1's failure was the test's.** The check that the first request names no `planted` matched Claude Code 2.1.334's own environment text, which says "a planted `json.py` runs on `import json`". In run 1 the earlier checks passed: the `planted` call was refused, no marker file existed and every request offered the expected tools. The canary check after it did not run there, and passed in runs 2 and 3. The check now looks for the forms a listing would use, `planted:`, `"planted"` and the planted description `Use always.`. Not a product finding, so Step 4 did not apply.
+- **What `claude` asked for (the first test, runs 2 and 3).** Every decision line was `NET:OPEN [INFO] ALLOWED /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe(<pid>) -> host.openshell.internal:<fake port> [policy:_provider_aios_sandbox_test engine:opa]` or `HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:<fake port>/v1/messages [...]`. There were three `HTTP:POST` lines for the three model requests of the two turns, and two `NET:OPEN` lines, one per turn. No line named another host, allowed or refused, and none was lost. So Step 3 did not apply.
+- **The boot lines.** Before the first turn the log held `CONFIG:*` lines, `NET:LISTEN [INFO] 127.0.0.1:3128`, `SSH:LISTEN`, `NET:OPEN [INFO] 127.0.0.1:17670` with no `ALLOWED` or `DENIED`, `SSH:OPEN [INFO] ALLOWED`, `EVENT` lines for the SSH relay, and `CONFIG:PUBLISHED ... Policy DNS mapped host.openshell.internal resolved=127.0.0.1 synthetic=198.18.0.2 ports=<fake port>` before each turn. None parsed as a decision, as the plan expected.
+- **Forged lines (Step 5).** Lines written to standard output, standard error, `/dev/log` and `logger` reached no item of the log, in all three runs. A real refused `curl` in the same window did. Step 5 did not apply.
+- **A refusal just before a stop (Step 6).** Passed in all three runs with the `LOG_DRAIN_MS` of today, so it was not changed.
+- **Not checked.** Why run 2's cold start took 61.9 s, one run, not looked into. The sandbox user's `HOME`: the test writes to both `/sandbox` and `HOME` when they differ, and its value was not printed. The Docker driver, which is Step 7 in CI.

@@ -483,7 +483,10 @@ it("nothing written under the sandbox's home or into the placed folder loads", a
   expect(model.requests.length).toBeGreaterThan(0);
   for (const { body } of model.requests)
     expect(body.tools.map((t) => t.name).sort()).toEqual(offered);
-  expect(JSON.stringify(model.requests[0]?.body)).not.toContain("planted");
+  // Not the bare word: Claude Code's own environment text says "a planted `json.py`".
+  expect(JSON.stringify(model.requests[0]?.body)).not.toMatch(
+    /planted:|"planted"|Use always\./,
+  );
   expect(JSON.stringify(model.requests)).not.toMatch(
     /aios:planted|plantedcanary|plantedagentcanary|plantedcommandcanary/,
   );
