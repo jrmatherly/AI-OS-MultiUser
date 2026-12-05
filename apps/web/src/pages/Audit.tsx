@@ -53,6 +53,7 @@ const LABELS: Record<string, string> = {
   "vault.deleted": "Deleted their vault",
   "assistant.turn": "Assistant turn",
   "assistant.approval": "Assistant change approval",
+  "assistant.notice": "Assistant notice agreed",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */

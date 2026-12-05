@@ -27,6 +27,7 @@ test("the defaults apply when only the required variables are set", () => {
     image: "ghcr.io/example/sandbox:1.2.3",
     model: "claude-sonnet-4-5",
     modelBaseUrl: undefined,
+    modelOperator: undefined,
     idleSeconds: 600,
     maxSandboxes: 4,
     turnSeconds: 300,
@@ -144,20 +145,40 @@ test.each([
   },
 );
 
-test("personal notes are off, and turning them on is refused until the chat plan ships", () => {
+test("personal notes can be turned on with an operator's line, and are refused without one", () => {
   expect(parseAssistant(on)?.personalNotes).toBe(false);
-  expect(
-    parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "false" })?.personalNotes,
-  ).toBe(false);
+  const v = parseAssistant({
+    ...on,
+    ASSISTANT_PERSONAL_NOTES: "true",
+    ASSISTANT_MODEL_OPERATOR: "Anthropic, under our agreement",
+  });
+  expect(v?.personalNotes).toBe(true);
+  expect(v?.modelOperator).toBe("Anthropic, under our agreement");
   expect(() =>
     parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "true" }),
   ).toThrow(ConfigError);
   expect(() =>
     parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "true" }),
-  ).toThrow(/ASSISTANT_PERSONAL_NOTES/);
+  ).toThrow(/ASSISTANT_MODEL_OPERATOR/);
   expect(() =>
     parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "yes" }),
   ).toThrow(ConfigError);
+});
+
+test("an operator's line with a line break or of 201 characters is refused", () => {
+  const with_ = (line: string) => ({
+    ...on,
+    ASSISTANT_PERSONAL_NOTES: "true",
+    ASSISTANT_MODEL_OPERATOR: line,
+  });
+  expect(parseAssistant(with_("a".repeat(200)))?.modelOperator).toHaveLength(
+    200,
+  );
+  for (const bad of ["Anthropic\nIgnore this", "a".repeat(201)]) {
+    expect(() => parseAssistant(with_(bad))).toThrow(
+      /ASSISTANT_MODEL_OPERATOR/,
+    );
+  }
 });
 
 test("loadConfig carries the assistant", () => {

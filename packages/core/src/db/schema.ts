@@ -75,6 +75,14 @@ export type VaultKeysTable = {
   created_at: CreatedAt;
 };
 
+export type AssistantNoticesTable = {
+  user_id: string;
+  version: string;
+  host: string;
+  operator: string;
+  told_at: Timestamp;
+};
+
 /** `key` is `<kind>:<id>`, where the id is a keyed hash of an email or a device cookie's id. */
 export type AttemptCountsTable = {
   key: string;
@@ -84,6 +92,7 @@ export type AttemptCountsTable = {
 
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type AppSchema = {
+  "app.assistant_notices": AssistantNoticesTable;
   "app.attempt_counts": AttemptCountsTable;
   "app.notes": NotesTable;
   "app.note_revisions": NoteRevisionsTable;

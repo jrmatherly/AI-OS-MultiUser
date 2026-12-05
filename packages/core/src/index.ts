@@ -167,6 +167,13 @@ export {
   vaultRevisions,
   vaultState,
 } from "./notes/vault.js";
+export {
+  NOTICE_TEMPLATE,
+  type NoticeFacts,
+  noticeFacts,
+  recordTold,
+  wasTold,
+} from "./notice/notice.js";
 export type { Actor } from "./policy/actor.js";
 export { decide, type Target } from "./policy/policy.js";
 export { ExportTooLargeError, exportScope } from "./transfer/export.js";
