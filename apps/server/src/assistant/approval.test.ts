@@ -47,7 +47,7 @@ it.each([
 });
 
 it("a character and its mark written out do not look the same", () => {
-  expect(showHidden("a​b")).not.toBe(showHidden("a⟦U+200B⟧b"));
+  expect(showHidden("a\u200bb")).not.toBe(showHidden("a⟦U+200B⟧b"));
   expect(showHidden("a \nb")).not.toBe(showHidden("a⟦U+0020⟧\nb"));
 });
 
@@ -63,7 +63,7 @@ it("showHidden gives different output for different input", () => {
     "a b",
     "a\nb",
     "a\tb",
-    "a​b",
+    "a\u200bb",
     "a⟦U+200B⟧b",
     "a \nb",
     "a⟦U+0020⟧\nb",
@@ -71,7 +71,7 @@ it("showHidden gives different output for different input", () => {
     "a⟦U+0009⟧\nb",
     "last ",
     "last⟦U+0020⟧",
-    "‮",
+    "\u202e",
     "⟦U+202E⟧",
     "⟦",
     "⟦U+27E6⟧",
@@ -80,7 +80,7 @@ it("showHidden gives different output for different input", () => {
     "⟧",
     "\uD800",
     "⟦U+D800⟧",
-    "⠀",
+    "\u2800",
     "⟦U+2800⟧",
   ];
   const seen = new Map<string, string>();
