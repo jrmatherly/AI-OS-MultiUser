@@ -368,6 +368,9 @@ export async function* runTurn(
     return Object.hasOwn(placed.skills, name) ? name : undefined;
   };
 
+  // A person's own "/name" can load a skill with no Skill call the server sees.
+  if (placed && input.prompt.trimStart().startsWith("/"))
+    input.onSkill?.(Object.keys(placed.skills));
   void (async () => {
     let started = false;
     try {
@@ -435,10 +438,12 @@ export async function* runTurn(
         },
       })) {
         if (m.type === "system" && m.subtype === "init") started = true;
-        else if (m.type === "assistant" && m.error === undefined) {
+        else if (m.type === "assistant") {
           for (const block of m.message.content)
-            if (block.type === "text") push({ type: "text", text: block.text });
-            else if (block.type === "tool_use" && block.name === "Skill") {
+            if (block.type === "text") {
+              if (m.error === undefined)
+                push({ type: "text", text: block.text });
+            } else if (block.type === "tool_use" && block.name === "Skill") {
               const name = skillOf(block.input);
               skillCalls.set(block.id, name);
               // A call the server cannot read may load any of the turn's skills.

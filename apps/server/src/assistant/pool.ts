@@ -258,6 +258,7 @@ export function createPool(
       const counts = { turns: 0, tools: 0, refused: 0 };
       // Stays STOPPED when the caller abandons the iterable before the end.
       let outcome: Outcome = "STOPPED";
+      let given: string[] = [];
       try {
         run.reading = true;
         let inUse: Awaited<ReturnType<typeof skillsInUse>>;
@@ -290,6 +291,7 @@ export function createPool(
                 ]),
               ),
             };
+            given = set.skills.map((s) => s.name);
           } catch {
             outcome = "SANDBOX";
             yield { type: "error", code: "SANDBOX" } as const;
@@ -322,6 +324,8 @@ export function createPool(
           yield e;
         }
       } finally {
+        // A run cut short may have loaded a skill before its call reached the server.
+        if (outcome !== "done") for (const n of given) p.loaded.add(n);
         // The sandbox may be gone on the gateway: the next turn starts a fresh one.
         if (outcome === "SANDBOX" && people.get(actor.userId) === p) {
           p.chats.fail();

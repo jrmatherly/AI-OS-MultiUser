@@ -269,6 +269,28 @@ forEachServerEngine("the skills a turn loads", (get) => {
     await vi.waitFor(() => expect(runtime.stopped).toEqual([users.bob.id]));
   });
 
+  it("a run that ends without finishing counts as having loaded every skill it was given", async () => {
+    const { users } = get();
+    await approve(text("probe-o", "canaryaaa"));
+    const { runtime, pool } = await setup([{ text: "late", delayMs: 3000 }]);
+    const ended = turn(pool, users.bob);
+    setTimeout(() => pool.stopRun(users.bob.id), 500);
+    expect((await ended).at(-1)).toEqual({ type: "error", code: "STOPPED" });
+    pool.skillChanged("probe-o");
+    await vi.waitFor(() => expect(runtime.stopped).toEqual([users.bob.id]));
+  });
+
+  it("a person's own /aios:<name> counts as loading every skill the run was given", async () => {
+    const { users } = get();
+    await approve(text("probe-p", "canaryaaa"));
+    const { runtime, pool } = await setup([{ text: "done" }]);
+    await collect(
+      await pool.turn(users.bob.actor, { prompt: " /aios:probe-p", signal }),
+    );
+    pool.skillChanged("probe-p");
+    await vi.waitFor(() => expect(runtime.stopped).toEqual([users.bob.id]));
+  });
+
   it("a skill call the server cannot read counts as loading every skill the run was given", async () => {
     const { users } = get();
     await approve(text("probe-m", "canaryaaa"));
