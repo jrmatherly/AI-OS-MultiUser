@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
-import { ApiError } from "../api/client";
+import { ApiError, api } from "../api/client";
 import {
   ANSWER_ENDED,
   APPROVAL_REGION,
@@ -24,25 +24,35 @@ import {
   forgetting,
   moreTimeGiven,
   NEW_CONVERSATION,
+  NOTICE_READ_AGAIN,
   OTHER_FAILURE,
   POOL_FULL,
+  SAVE_ANSWER,
   SEND,
   SPEAKER_ASSISTANT,
   SPEAKER_YOU,
   STOP,
+  savedAs,
   TOO_LONG,
   TRY_AGAIN,
+  UNLOCK_TO_SAVE,
+  UNLOCK_TO_USE,
+  USE_PERSONAL,
   WAITING,
   WAITING_LONG,
 } from "../copy";
 import { NotFound } from "../pages/NotFound";
 import { focusOnMount } from "../pages/PersonalUnlock";
+import type { Status } from "../personal";
 import { AnswerBoundary } from "./AnswerBoundary";
 import { Approval } from "./Approval";
 import { renderAnswer } from "./answer";
 import {
   type ApprovalEvent,
+  type AssistantInfo,
+  agreeToNotice,
   answerApproval,
+  assistantInfo,
   type ChatEvent,
   type ChatSummary,
   endChat,
@@ -53,6 +63,8 @@ import {
   stopRun,
 } from "./api";
 import { NoteLink } from "./NoteLink";
+import { Notice } from "./Notice";
+import { saveAnswer } from "./save";
 import { nextDelay } from "./stream";
 import { toolLine } from "./tools";
 import { useAssistant } from "./useAssistant";
@@ -152,14 +164,29 @@ function arrange(items: Item[]) {
   return { turns, waiting };
 }
 
-function Entry({ item, index }: Placed) {
+function Entry({
+  item,
+  index,
+  onSave,
+  saved,
+}: Placed & { onSave?: () => void; saved?: string }) {
   const e = item.event;
   switch (e.type) {
     case "text":
       return (
-        <AnswerBoundary>
-          <Answer text={e.text} />
-        </AnswerBoundary>
+        <>
+          <AnswerBoundary>
+            <Answer text={e.text} />
+          </AnswerBoundary>
+          {onSave && (
+            <p className="save">
+              <button type="button" className="secondary" onClick={onSave}>
+                {SAVE_ANSWER}
+              </button>{" "}
+              {saved !== undefined && <span role="status">{saved}</span>}
+            </p>
+          )}
+        </>
       );
     case "tool":
       return <p className="tool">{toolLine(e.name, e.ok)}</p>;
@@ -186,7 +213,15 @@ function Entry({ item, index }: Placed) {
 
 /** The assistant: a person's conversations, one of them open, and the box to ask in. */
 export function Chat() {
-  const info = useAssistant();
+  const loaded = useAssistant();
+  // Read again after the notice changed under the person, and marked told once they agree.
+  const [fresh, setFresh] = useState<AssistantInfo>();
+  const info = fresh ?? loaded;
+  const [status, setStatus] = useState<Status | null>();
+  const [personal, setPersonal] = useState(false);
+  const [notice, setNotice] = useState<"ask" | "read" | null>(null);
+  const [changed, setChanged] = useState(false);
+  const [saved, setSaved] = useState<Record<number, string>>({});
   const { chat } = useParams();
   const navigate = useNavigate();
   const regionHeading = useId();
@@ -223,6 +258,7 @@ export function Chat() {
       setAlert(forgot.current ? FORGOTTEN : null);
       forgot.current = false;
       setGiven(null);
+      setSaved({});
       setLost(false);
     }
     if (chat === undefined) return;
@@ -288,6 +324,12 @@ export function Chat() {
     );
   }, [chat, following]);
 
+  const personalNotes = info?.personalNotes === true;
+  useEffect(() => {
+    if (!personalNotes) return;
+    api<Status>("/api/personal/status").then(setStatus, () => setStatus(null));
+  }, [personalNotes]);
+
   const busy = isRunning(items);
   const waitingFirst = busy && items.at(-1)?.event.type === "prompt";
   useEffect(() => {
@@ -311,6 +353,7 @@ export function Chat() {
   const still = () => Date.now() - movedAt.current >= STILL_MS;
 
   if (info === null) return <NotFound />;
+  const locked = !status?.configured || !status.unlocked;
 
   const canSend =
     draft.trim() !== "" &&
@@ -324,7 +367,11 @@ export function Chat() {
     setSending(true);
     setAlert(null);
     try {
-      const r = await startTurn({ prompt: draft, chat });
+      const r = await startTurn({
+        prompt: draft,
+        chat,
+        personal: personal && !locked,
+      });
       setDraft("");
       running.current = true;
       caughtUp.current = true;
@@ -345,6 +392,33 @@ export function Chat() {
     } finally {
       setSending(false);
     }
+  }
+
+  async function onAgree(version: string) {
+    try {
+      await agreeToNotice(version);
+      if (info) setFresh({ ...info, told: true });
+      setNotice(null);
+      setChanged(false);
+      setPersonal(true);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "NOTICE_CHANGED"))
+        return setAlert(OTHER_FAILURE);
+      setChanged(true);
+      assistantInfo().then(setFresh, () => setAlert(OTHER_FAILURE));
+    }
+  }
+
+  async function onSave(seq: number, text: string) {
+    const title = chats.find((c) => c.id === chat)?.title ?? ASSISTANT;
+    const r = await saveAnswer(title, text);
+    const said =
+      r === "locked"
+        ? UNLOCK_TO_SAVE
+        : r === "failed"
+          ? OTHER_FAILURE
+          : savedAs(r.path);
+    setSaved((now) => ({ ...now, [seq]: said }));
   }
 
   async function onEnd() {
@@ -424,9 +498,22 @@ export function Chat() {
                 </>
               )}
               {t.rest.length > 0 && <h2>{SPEAKER_ASSISTANT}</h2>}
-              {t.rest.map((p) => (
-                <Entry key={p.item.seq} {...p} />
-              ))}
+              {t.rest.map((p) => {
+                const e = p.item.event;
+                const done = i < turns.length - 1 || !busy;
+                return (
+                  <Entry
+                    key={p.item.seq}
+                    {...p}
+                    onSave={
+                      e.type === "text" && done
+                        ? () => onSave(p.item.seq, e.text)
+                        : undefined
+                    }
+                    saved={saved[p.item.seq]}
+                  />
+                );
+              })}
             </div>
           ))}
         </div>
@@ -471,6 +558,49 @@ export function Chat() {
           </p>
         )}
         <form onSubmit={onSend}>
+          {personalNotes && info?.notice && (
+            <div className="personal-switch">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={personal}
+                  disabled={locked}
+                  onChange={(e) => {
+                    if (!e.target.checked) return setPersonal(false);
+                    if (info.told) return setPersonal(true);
+                    setNotice("ask");
+                  }}
+                />{" "}
+                {USE_PERSONAL}
+              </label>
+              {info.told && (
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-expanded={notice === "read"}
+                  onClick={() => setNotice(notice === "read" ? null : "read")}
+                >
+                  {NOTICE_READ_AGAIN}
+                </button>
+              )}
+              {status !== undefined && locked && (
+                <p>
+                  <Link to="/personal">{UNLOCK_TO_USE}</Link>
+                </p>
+              )}
+            </div>
+          )}
+          {notice !== null && info?.notice && (
+            <Notice
+              notice={info.notice}
+              changed={changed}
+              onAgree={notice === "ask" ? onAgree : undefined}
+              onNotNow={() => {
+                setNotice(null);
+                setChanged(false);
+              }}
+            />
+          )}
           <label>
             {ASK_LABEL}
             <textarea

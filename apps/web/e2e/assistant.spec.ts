@@ -1,6 +1,7 @@
 import type { FakeTurn } from "@aios/server/testing";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { savePath } from "../src/assistant/save";
 import { toolLine } from "../src/assistant/tools";
 import {
   ALLOW,
@@ -17,12 +18,24 @@ import {
   MORE_TIME,
   moreTimeGiven,
   NEW_CONVERSATION,
+  NOTICE_AGREE,
+  NOTICE_CHANGED,
+  NOTICE_HEADING,
+  NOTICE_NOT_NOW,
+  NOTICE_READ_AGAIN,
+  noticeHost,
+  noticeOperator,
   OTHER_FAILURE,
+  SAVE_ANSWER,
   SEND,
   SPEAKER_ASSISTANT,
   STOP,
+  savedAs,
   TOO_LONG,
   TRY_AGAIN,
+  UNLOCK_TO_SAVE,
+  UNLOCK_TO_USE,
+  USE_PERSONAL,
   WAITING,
   WAITING_LONG,
 } from "../src/copy";
@@ -264,7 +277,10 @@ test.describe("the chat page", () => {
     await ask(page, "Tempt me");
     const log = transcript(page);
     await expect(log.getByText("https://img.example/p.png")).toBeVisible();
-    await expect(log.locator("a, button, label, img")).toHaveCount(0);
+    // The page's own Save button is the one control; the answer adds none.
+    await expect(log.locator("a, button, label, img")).toHaveText([
+      SAVE_ANSWER,
+    ]);
     expect(requests.filter((r) => r.url.includes("img.example"))).toEqual([]);
   });
 
@@ -831,6 +847,279 @@ test.describe("the chat page", () => {
     await page.getByRole("link", { name: NEW_CONVERSATION }).click();
     await ask(page, "Are you there?");
     await expect(transcript(page).getByText("Still here.")).toBeVisible();
+  });
+});
+
+test.describe("personal notes and the assistant", () => {
+  const PASSPHRASE = "violet harbour lantern 42";
+  const OPERATOR = "Example Operator, e2e";
+
+  /** Sets up the personal space, which leaves it unlocked, and writes one personal note. Returns its id. */
+  async function personalNote(page: Page, origin: string): Promise<string> {
+    await page.goto("/personal");
+    await page.getByLabel("New passphrase").fill(PASSPHRASE);
+    await page.getByLabel("Type it again").fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Set up" }).click();
+    const shown = page
+      .getByRole("list", { name: "Recovery codes" })
+      .getByRole("listitem");
+    await expect(shown).toHaveCount(8);
+    await page
+      .getByLabel("Type one of the codes")
+      .fill((await shown.first().textContent()) ?? "");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Personal", exact: true }),
+    ).toBeVisible();
+    const r = await page.request.post("/api/notes", {
+      data: {
+        scope: "personal",
+        path: fresh(),
+        title: "Birds",
+        body: "A private heron sighting.",
+      },
+      headers: { origin },
+    });
+    expect(r.status()).toBe(201);
+    return ((await r.json()) as { id: string }).id;
+  }
+
+  const lock = async (page: Page, origin: string) =>
+    expect(
+      (
+        await page.request.post("/api/personal/lock", { headers: { origin } })
+      ).status(),
+    ).toBe(204);
+
+  const open = async (page: Page) => {
+    await page.goto("/assistant");
+    await expect(heading(page)).toBeVisible();
+  };
+  const box = (page: Page) =>
+    page.getByRole("checkbox", { name: USE_PERSONAL });
+  const notice = (page: Page) =>
+    page.getByRole("region", { name: NOTICE_HEADING });
+
+  async function agree(page: Page) {
+    await box(page).click();
+    await notice(page).getByRole("button", { name: NOTICE_AGREE }).click();
+    await expect(box(page)).toBeChecked();
+    await expect(notice(page)).toHaveCount(0);
+  }
+
+  test("the assistant reads a personal note only after the person agrees @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+    script,
+    offered,
+  }) => {
+    const id = await personalNote(page, baseURL ?? "");
+    await open(page);
+    const info = (await (await page.request.get("/api/assistant")).json()) as {
+      notice: { host: string };
+    };
+    await expect(box(page)).not.toBeChecked();
+    await box(page).click();
+    await expect(box(page)).not.toBeChecked();
+    const shown = notice(page);
+    await expect(shown.getByText(noticeHost(info.notice.host))).toBeVisible();
+    const operator = shown.getByText(noticeOperator(OPERATOR));
+    await expect(operator).toBeVisible();
+    expect(
+      await operator.evaluate((el) => getComputedStyle(el).whiteSpace),
+    ).toBe("pre-wrap");
+    await shown.getByRole("button", { name: NOTICE_AGREE }).click();
+    await expect(box(page)).toBeChecked();
+    await expect(shown).toHaveCount(0);
+
+    await script([
+      { tool: "mcp__notes__read_personal_note", input: { id } },
+      { text: "Your note is about a heron." },
+    ]);
+    await ask(page, "What is in my note?");
+    const log = transcript(page);
+    await expect(log.getByText("Your note is about a heron.")).toBeVisible();
+    await expect(
+      log.getByText(toolLine("read_personal_note", true)),
+    ).toBeVisible();
+    expect((await offered()).at(-1)).toHaveLength(11);
+
+    await page.reload();
+    await expect(box(page)).not.toBeChecked();
+    await box(page).click();
+    await expect(box(page)).toBeChecked();
+    await expect(notice(page)).toHaveCount(0);
+    await page.getByRole("button", { name: NOTICE_READ_AGAIN }).click();
+    await expect(
+      notice(page).getByText(noticeOperator(OPERATOR)),
+    ).toBeVisible();
+    await expect(notice(page).getByRole("button")).toHaveCount(0);
+  });
+
+  test("a notice changed while open says so and is read again @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await page.route("**/api/assistant/notice", (route) =>
+      route.fulfill({
+        status: 409,
+        json: { error: { code: "NOTICE_CHANGED", message: "changed" } },
+      }),
+    );
+    await open(page);
+    await box(page).click();
+    const reread = page.waitForRequest((r) =>
+      r.url().endsWith("/api/assistant"),
+    );
+    await notice(page).getByRole("button", { name: NOTICE_AGREE }).click();
+    await reread;
+    await expect(notice(page).getByText(NOTICE_CHANGED)).toBeVisible();
+    await expect(box(page)).not.toBeChecked();
+  });
+
+  test("Not now keeps personal notes out of the turn @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+    script,
+    offered,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await open(page);
+    await box(page).click();
+    await notice(page).getByRole("button", { name: NOTICE_NOT_NOW }).click();
+    await expect(notice(page)).toHaveCount(0);
+    await expect(box(page)).not.toBeChecked();
+    await script([{ text: "Only the shared notes." }]);
+    await ask(page, "What is in my note?");
+    await expect(
+      transcript(page).getByText("Only the shared notes."),
+    ).toBeVisible();
+    expect((await offered()).at(-1)).toHaveLength(6);
+  });
+
+  test("a locked space disables the switch and links to the personal space @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await lock(page, baseURL ?? "");
+    await open(page);
+    await expect(box(page)).toBeDisabled();
+    await expect(
+      page.getByRole("link", { name: UNLOCK_TO_USE }),
+    ).toHaveAttribute("href", "/personal");
+  });
+
+  test("locking the space in the middle of an answer ends it and the conversation @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+    script,
+  }) => {
+    const id = await personalNote(page, baseURL ?? "");
+    await open(page);
+    await agree(page);
+    await script([
+      { tool: "mcp__notes__read_personal_note", input: { id } },
+      { text: "Too late to say.", delayMs: 5000 },
+    ]);
+    await ask(page, "What is in my note?");
+    await expect(
+      transcript(page).getByText(toolLine("read_personal_note", true)),
+    ).toBeVisible();
+    await lock(page, baseURL ?? "");
+    await expect(
+      page.getByRole("alert").filter({ hasText: FORGOTTEN }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/assistant$/);
+    await expect(transcript(page).locator(".turn")).toHaveCount(0);
+  });
+
+  test("an answer is saved as a personal note, and a second save takes another path @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+    script,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await open(page);
+    await script([{ text: "Words worth **keeping**." }]);
+    await ask(page, "Say something to keep");
+    const log = transcript(page);
+    await expect(log.getByText("Words worth")).toBeVisible();
+    const { chats } = (await (
+      await page.request.get("/api/assistant/chats")
+    ).json()) as { chats: { title: string }[] };
+    const title = chats[0]?.title ?? "";
+    const d = new Date();
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const created = page.waitForResponse(
+      (r) => r.url().endsWith("/api/notes") && r.status() === 201,
+    );
+    await log.getByRole("button", { name: SAVE_ANSWER }).click();
+    await expect(log.getByText(savedAs(savePath(title, day, 1)))).toBeVisible();
+    const note = (await (await created).json()) as { id: string };
+    await log.getByRole("button", { name: SAVE_ANSWER }).click();
+    await expect(log.getByText(savedAs(savePath(title, day, 2)))).toBeVisible();
+
+    await page.goto(`/personal/notes/${note.id}`);
+    await expect(
+      page.getByRole("heading", { level: 1, name: title }),
+    ).toBeVisible();
+    await expect(page.getByText("Words worth")).toBeVisible();
+  });
+
+  test("saving with the space locked says to unlock it @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+    script,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await open(page);
+    await script([{ text: "Keep me." }]);
+    await ask(page, "Say something to keep");
+    const log = transcript(page);
+    await expect(log.getByText("Keep me.")).toBeVisible();
+    await lock(page, baseURL ?? "");
+    await log.getByRole("button", { name: SAVE_ANSWER }).click();
+    await expect(log.getByText(UNLOCK_TO_SAVE)).toBeVisible();
+  });
+
+  test("the notice has no accessibility violations @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await open(page);
+    await box(page).click();
+    await expect(notice(page)).toBeVisible();
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations).toEqual([]);
+  });
+
+  test("with personal notes off there is no switch @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await page.route("**/api/assistant", async (route) => {
+      const real = await route.fetch();
+      await route.fulfill({
+        response: real,
+        json: { ...(await real.json()), personalNotes: false },
+      });
+    });
+    await open(page);
+    await expect(page.getByText(/^The assistant forgets/)).toBeVisible();
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
   });
 });
 
