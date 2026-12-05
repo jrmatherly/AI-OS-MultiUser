@@ -37,6 +37,7 @@ export type ChatEvent =
   | { type: "prompt"; text: string }
   | { type: "text"; text: string }
   | { type: "tool"; name: string; ok: boolean }
+  | { type: "skill"; name?: string; ok: boolean }
   | ApprovalEvent
   | { type: "settled"; id: string; outcome: ApprovalOutcome }
   | { type: "extended"; id: string; seconds: number }

@@ -210,6 +210,40 @@ forEachServerEngine(
       ]);
     });
 
+    it("a skill's start reaches the chat's stream", async () => {
+      // Here, not in the kit, so every other test keeps a turn with no skill.
+      const { deps } = get();
+      const kept = deps.skills;
+      deps.skills = [
+        {
+          name: "probe",
+          description: "Use probe when asked.",
+          body: "probecanary",
+          personal: false,
+          audience: "everyone",
+          kit: "probe",
+          kitSha256: "0",
+        },
+      ];
+      onTestFinished(() => {
+        deps.skills = kept;
+      });
+      await setup([
+        { tool: "Skill", input: { skill: "aios:probe" } },
+        { text: "done" },
+      ]);
+      const chat = await post(alice, { prompt: "a" });
+      expect(
+        (await events(alice, chat)).filter((e) => e.event === "skill"),
+      ).toEqual([
+        {
+          event: "skill",
+          data: { type: "skill", name: "probe", ok: true },
+          id: expect.any(String),
+        },
+      ]);
+    });
+
     it.each([
       [{}, "prompt"],
       [{ prompt: 5 }, "prompt"],

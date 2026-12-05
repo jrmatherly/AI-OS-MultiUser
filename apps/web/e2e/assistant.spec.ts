@@ -119,6 +119,7 @@ test("the scripted model answers through the server @assistant", async ({
   expect(tools).toHaveLength(1);
   expect(tools[0]?.sort()).toEqual([
     "DeferredToolPlaceholder",
+    "Skill",
     "mcp__notes__create_note",
     "mcp__notes__list_notes",
     "mcp__notes__read_note",
@@ -1165,7 +1166,7 @@ test.describe("personal notes and the assistant", () => {
     await expect(
       log.getByText(toolLine("read_personal_note", true)),
     ).toBeVisible();
-    expect((await offered()).at(-1)).toHaveLength(11);
+    expect((await offered()).at(-1)).toHaveLength(12);
 
     await page.reload();
     await expect(box(page)).not.toBeChecked();

@@ -39,6 +39,7 @@ import {
   showHidden,
 } from "./approval.js";
 import type { Sandbox, SandboxProcess } from "./sandbox.js";
+import { PLUGIN, type TurnSkills } from "./skills.js";
 import { noteServer, TOOLS, type ToolName, toolNames } from "./tools.js";
 
 type Asking = "create_note" | "update_note" | "update_personal_note";
@@ -71,6 +72,8 @@ export type ApprovalAsked = {
 export type AssistantEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: ToolName; ok: boolean }
+  /** `name` only when it is one of this turn's skills. */
+  | { type: "skill"; name?: string; ok: boolean }
   | ApprovalAsked
   | { type: "settled"; id: string; outcome: ApprovalOutcome }
   | { type: "extended"; id: string; seconds: number }
@@ -81,11 +84,15 @@ export type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
 
 /**
  * The tools the model is offered: "DeferredToolPlaceholder" (Claude Code's
- * own, never callable) and the note tools. Their order moves between runs, so
- * compare sorted.
+ * own, never callable), the note tools, and `Skill` in a turn with skills.
+ * Their order moves between runs, so compare sorted.
  */
-export function offeredTools(personal: boolean): string[] {
-  return ["DeferredToolPlaceholder", ...toolNames(personal)];
+export function offeredTools(personal: boolean, skills = false): string[] {
+  return [
+    "DeferredToolPlaceholder",
+    ...toolNames(personal),
+    ...(skills ? ["Skill"] : []),
+  ];
 }
 
 const asks = (name: ToolName): name is Asking => {
@@ -140,6 +147,8 @@ export async function* runTurn(
     marked?: boolean;
     /** Called each time a personal tool returns ok, and when a personal note is read for an approval. */
     onPersonal?(): void;
+    /** The skills the server placed for this turn. Without it the turn has no `Skill` tool. */
+    skills?: TurnSkills;
   },
 ): AsyncIterable<AssistantEvent> {
   const queue: AssistantEvent[] = [];
@@ -342,6 +351,19 @@ export async function* runTurn(
     return { behavior: "allow", updatedInput: parsed.data };
   };
 
+  const placed = input.skills;
+  /** The `Skill` calls waiting on their result, by id, with the name when it is one of this turn's. */
+  const skillCalls = new Map<string, string | undefined>();
+  const skillOf = (raw: unknown) => {
+    const asked = (raw as { skill?: unknown } | undefined)?.skill;
+    if (placed === undefined || typeof asked !== "string") return undefined;
+    const name = asked.slice(PLUGIN.length + 1);
+    // Own keys only: the model chose the text.
+    return asked.startsWith(`${PLUGIN}:`) && Object.hasOwn(placed.skills, name)
+      ? name
+      : undefined;
+  };
+
   void (async () => {
     let started = false;
     try {
@@ -363,7 +385,23 @@ export async function* runTurn(
           cwd: "/sandbox",
           model: cfg.model,
           settingSources: [],
-          tools: [],
+          tools: placed ? ["Skill"] : [],
+          ...(placed && {
+            plugins: [
+              { type: "local", path: placed.dir, skipMcpDiscovery: true },
+            ],
+            // The list, not the folder, keeps any other skill from loading.
+            skills: Object.keys(placed.skills).map((n) => `${PLUGIN}:${n}`),
+          }),
+          // A plugin folder is code: its hooks, shell lines and bundled skills stay off.
+          settings: {
+            disableBundledSkills: true,
+            disableSkillShellExecution: true,
+            disableAllHooks: true,
+            // A plugin settings.json can name an agent that takes the main thread; "" keeps none.
+            agent: "",
+          },
+          managedSettings: { allowManagedHooksOnly: true },
           mcpServers: {
             notes: {
               ...noteServer(deps, actor, {
@@ -396,6 +434,29 @@ export async function* runTurn(
         else if (m.type === "assistant" && m.error === undefined) {
           for (const block of m.message.content)
             if (block.type === "text") push({ type: "text", text: block.text });
+            else if (block.type === "tool_use" && block.name === "Skill")
+              skillCalls.set(block.id, skillOf(block.input));
+        } else if (m.type === "user" && Array.isArray(m.message.content)) {
+          for (const block of m.message.content) {
+            if (
+              block.type !== "tool_result" ||
+              !skillCalls.has(block.tool_use_id)
+            )
+              continue;
+            const name = skillCalls.get(block.tool_use_id);
+            skillCalls.delete(block.tool_use_id);
+            const ok = block.is_error !== true;
+            push({ type: "skill", ...(name !== undefined && { name }), ok });
+            const run = ok && name !== undefined && placed?.skills[name];
+            if (run)
+              await deps
+                .audit({
+                  type: "skill.run",
+                  actorId: actor.userId,
+                  data: { name, version: run.version, sha256: run.sha256 },
+                })
+                .catch(() => deps.log("assistant: audit row not written"));
+          }
         } else if (m.type === "result") {
           end(
             m.subtype === "success" && !m.is_error

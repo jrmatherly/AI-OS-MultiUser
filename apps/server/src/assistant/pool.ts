@@ -1,4 +1,12 @@
-import type { Actor, AssistantConfig, Caller, KeyBus } from "@aios/core";
+import {
+  type Actor,
+  type AssistantConfig,
+  type Caller,
+  type KeyBus,
+  skillSet,
+  skillsInUse,
+  withUser,
+} from "@aios/core";
 import type { ServerDeps } from "../deps.js";
 import { callerOf } from "../http/routes/personal.js";
 import { type Approvals, createApprovals } from "./approval.js";
@@ -12,6 +20,7 @@ import {
   type PersonChats,
 } from "./chats.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
+import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, type Ending, runTurn } from "./turn.js";
 
 /** This person has a run in progress. */
@@ -66,6 +75,12 @@ export type AssistantPool = {
   sweep(): Promise<void>;
   /** Stops everything. A turn after it throws SandboxError. */
   stopAll(): Promise<void>;
+  /**
+   * For a skill stopped or moved to another version. Drops the sandbox of every person whose sandbox loaded
+   * `name`, and aborts every other run that is reading the skills or was given `name`. The runs end before it
+   * returns, and the chats of each dropped person go.
+   */
+  skillChanged(name: string): void;
 };
 
 type TurnInput = {
@@ -81,6 +96,10 @@ type Run = {
   approvals: Approvals;
   /** The chat a `start` drives this run in. */
   chat?: string;
+  /** Set just before the read of the skills in use, cleared when it settles. */
+  reading?: boolean;
+  /** The names this run was given, set in the tick its read resolves. */
+  placed?: Set<string>;
 };
 
 /**
@@ -100,6 +119,8 @@ type Person = {
   mark: Caller[];
   /** Go with the record: whatever removes it removes them in the same step. */
   chats: PersonChats;
+  /** The skills a turn in this sandbox started. */
+  loaded: Set<string>;
 };
 
 type Outcome = "done" | Extract<AssistantEvent, { type: "error" }>["code"];
@@ -199,9 +220,46 @@ export function createPool(
       // Stays STOPPED when the caller abandons the iterable before the end.
       let outcome: Outcome = "STOPPED";
       try {
+        run.reading = true;
+        let inUse: Awaited<ReturnType<typeof skillsInUse>>;
+        try {
+          inUse = await withUser(deps.db, actor.userId, (trx) =>
+            skillsInUse(trx, deps.skills),
+          );
+        } catch {
+          run.reading = false;
+          deps.log("assistant: skills not read");
+          outcome = "MODEL";
+          yield { type: "error", code: "MODEL" } as const;
+          return;
+        }
+        // No await between the read and these two lines, so skillChanged sees one or the other.
+        const set = skillSet(inUse, actor, input.personal ?? false);
+        run.placed = new Set(set.skills.map((s) => s.name));
+        run.reading = false;
+        let skills: TurnSkills | undefined;
+        if (set.skills.length > 0) {
+          try {
+            skills = {
+              // Placed at every turn, so nothing written between turns survives.
+              dir: await sandbox.place(set.digest, skillFiles(set)),
+              skills: Object.fromEntries(
+                set.skills.map((s) => [
+                  s.name,
+                  { version: s.version, sha256: skillHash(s) },
+                ]),
+              ),
+            };
+          } catch {
+            outcome = "SANDBOX";
+            yield { type: "error", code: "SANDBOX" } as const;
+            return;
+          }
+        }
         for await (const e of runTurn(deps, cfg, sandbox, actor, {
           ...input,
           signal,
+          skills,
           approvals: run.approvals,
           marked: p.mark.length > 0,
           onPersonal() {
@@ -210,9 +268,11 @@ export function createPool(
               p.mark.push(c);
           },
         })) {
-          if (e.type === "tool") {
+          if (e.type === "tool" || e.type === "skill") {
             counts.tools += 1;
             if (!e.ok) counts.refused += 1;
+            if (e.type === "skill" && e.ok && e.name !== undefined)
+              p.loaded.add(e.name);
           } else if (e.type === "done") {
             p.conversations.add(e.conversation);
             counts.turns = e.turns;
@@ -288,6 +348,7 @@ export function createPool(
         usedAt: deps.now(),
         mark: [],
         chats: createChats(deps.now),
+        loaded: new Set(),
       };
       people.set(userId, p);
     }
@@ -470,6 +531,14 @@ export function createPool(
           .filter(([, p]) => gone(p) || (!p.run && p.usedAt <= cutoff))
           .map(([id, p]) => drop(id, p)),
       );
+    },
+
+    skillChanged(name) {
+      for (const [id, p] of people) {
+        if (p.loaded.has(name)) void drop(id, p);
+        else if (p.run?.reading || p.run?.placed?.has(name))
+          p.run.abort.abort();
+      }
     },
 
     async stopAll() {
