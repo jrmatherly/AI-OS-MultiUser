@@ -1,4 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
+import { collect, localSandbox } from "./assistant.js";
 import {
   countUsers,
   countUsersWithEmail,
@@ -7,6 +10,7 @@ import {
   orgRoleOf,
   signIn,
 } from "./kit.js";
+import { startFakeModel } from "./model.js";
 
 forEachServerEngine("server test kit", (get) => {
   it("the kit seeds six users with the stated roles and teams", async () => {
@@ -92,3 +96,35 @@ for (const suite of ["first", "second"]) {
     });
   });
 }
+
+it("the local sandbox writes placed files where claude can read them, and a second place replaces the folder", async () => {
+  const model = await startFakeModel([]);
+  const runtime = localSandbox(model);
+  const sandbox = await runtime.start("u1");
+  try {
+    const d1 = await sandbox.place("d1", { "a/b.md": "x" });
+    expect(readFileSync(join(d1, "a/b.md"), "utf8")).toBe("x");
+    expect(await sandbox.place("d1", { "c.md": "y" })).toBe(d1);
+    expect(existsSync(join(d1, "a/b.md"))).toBe(false);
+    expect(readFileSync(join(d1, "c.md"), "utf8")).toBe("y");
+    const d2 = await sandbox.place("d2", { "e.md": "z" });
+    expect(existsSync(d1)).toBe(false);
+    expect(readFileSync(join(d2, "e.md"), "utf8")).toBe("z");
+    expect(runtime.placed).toEqual([
+      { userId: "u1", name: "d1", dir: d1, files: { "a/b.md": "x" } },
+      { userId: "u1", name: "d1", dir: d1, files: { "c.md": "y" } },
+      { userId: "u1", name: "d2", dir: d2, files: { "e.md": "z" } },
+    ]);
+    expect(runtime.roots).toHaveLength(1);
+    const [root] = runtime.roots;
+    expect(root?.userId).toBe("u1");
+    expect(existsSync(root?.home ?? "")).toBe(true);
+    expect(existsSync(root?.work ?? "")).toBe(true);
+    expect(await collect(sandbox.log(new AbortController().signal))).toEqual(
+      [],
+    );
+  } finally {
+    await sandbox.stop();
+    await model.close();
+  }
+});

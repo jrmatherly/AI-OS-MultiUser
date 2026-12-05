@@ -16,7 +16,7 @@ import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
-import { collect, localSandbox } from "../testing/assistant.js";
+import { collect, inert, localSandbox } from "../testing/assistant.js";
 import {
   forEachServerEngine,
   setupPersonal,
@@ -360,6 +360,7 @@ forEachServerEngine("one assistant turn", (get) => {
 
   it("a process that cannot start ends the turn with SANDBOX", async () => {
     const dead: Sandbox = {
+      ...inert,
       spawn: () => ({
         stdin: new PassThrough(),
         stdout: Readable.from([]),

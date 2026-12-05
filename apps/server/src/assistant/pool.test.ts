@@ -9,7 +9,7 @@ import {
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { createAuth } from "../auth/auth.js";
 import { removeMember } from "../auth/membership.js";
-import { collect, localSandbox } from "../testing/assistant.js";
+import { collect, inert, localSandbox } from "../testing/assistant.js";
 import {
   callerOf,
   forEachServerEngine,
@@ -543,6 +543,7 @@ forEachServerEngine(
           const i = ++n;
           await hold(`start ${i}`);
           return {
+            ...inert,
             spawn: () => {
               throw new Error("held sandboxes run nothing");
             },

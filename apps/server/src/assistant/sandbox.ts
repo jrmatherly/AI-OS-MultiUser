@@ -19,6 +19,16 @@ export type Sandbox = {
     command: string[],
     opts: { env: Record<string, string>; signal?: AbortSignal },
   ): SandboxProcess;
+  /**
+   * Writes `files` (a relative path to its text) into a folder of the sandbox named `name`, replacing the folder,
+   * and resolves with the folder's absolute path as a process in the sandbox sees it. Rejects with SandboxError.
+   */
+  place(name: string, files: Record<string, string>): Promise<string>;
+  /**
+   * The sandbox's own log about network requests, from its start until `signal` aborts or the sandbox goes.
+   * `lost` means the gateway said lines were dropped. A runtime with no such log yields nothing and ends.
+   */
+  log(signal: AbortSignal): AsyncIterable<{ line: string } | { lost: true }>;
   /** Tears the sandbox down. Safe to call twice. */
   stop(): Promise<void>;
 };
