@@ -76,6 +76,13 @@ forEachEngine(
       await expect(
         as(bob, (trx) => recordTold(trx, alice, facts("v1"))),
       ).rejects.toThrow();
+      // No WHERE or RETURNING: reading a column would bring in the select
+      // policy, and this checks the update policy alone.
+      const changed = await as(bob, (trx) =>
+        sql`update app.assistant_notices set version = 'v2'`.execute(trx),
+      );
+      expect(changed.numAffectedRows).toBe(0n);
+      expect(await rowsOf(alice)).toEqual([facts("v1")]);
     });
 
     it("a purge removes the row", async () => {
@@ -112,6 +119,10 @@ test("the version changes with the host and with the operator's line, and with n
   expect(
     noticeFacts({ ...cfg, modelBaseUrl: "https://llm.example.com/" })?.host,
   ).toBe("llm.example.com");
+  expect(
+    noticeFacts({ ...cfg, modelBaseUrl: "https://llm.example.com:8443" })?.host,
+  ).toBe("llm.example.com:8443");
+  expect(() => noticeFacts({ ...cfg, modelOperator: undefined })).toThrow();
   expect(version({ modelOperator: "Someone else" })).not.toBe(base?.version);
   expect(version({ model: "claude-opus-4-1" })).toBe(base?.version);
   expect(version({ gatewayUrl: "https://gw.example.com" })).toBe(base?.version);
