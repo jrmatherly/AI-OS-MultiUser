@@ -1,3 +1,31 @@
+import type { FakeTurn } from "@aios/server/testing";
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { toolLine } from "../src/assistant/tools";
+import {
+  ALLOW,
+  ANSWER_ENDED,
+  APPROVAL_REGION,
+  APPROVAL_SETTLED,
+  ASK_LABEL,
+  BUSY_ELSEWHERE,
+  CONNECTION_LOST,
+  CONVERSATION,
+  CONVERSATIONS,
+  END_CONVERSATION,
+  FORGOTTEN,
+  MORE_TIME,
+  moreTimeGiven,
+  NEW_CONVERSATION,
+  OTHER_FAILURE,
+  SEND,
+  SPEAKER_ASSISTANT,
+  STOP,
+  TOO_LONG,
+  TRY_AGAIN,
+  WAITING,
+  WAITING_LONG,
+} from "../src/copy";
 import { expect, test } from "./fixtures";
 
 /** The events of a finished turn: each block's `event:` name and parsed `data:`. */
@@ -14,6 +42,35 @@ const events = (body: string) =>
           .trim() ?? "";
       return { event: field("event"), data: JSON.parse(field("data")) };
     });
+
+let made = 0;
+/** A path no earlier test or run used: an allowed note stays in the database. */
+const fresh = () => `assistant/${Date.now()}-${++made}.md`;
+
+const createT1 = (teamId: string, path: string, title = path, body = "b") =>
+  ({
+    tool: "mcp__notes__create_note",
+    input: { scope: "team", teamId, path, title, body },
+  }) satisfies FakeTurn;
+
+const transcript = (page: Page) =>
+  page.getByRole("log", { name: CONVERSATION });
+const waiting = (page: Page) =>
+  page.getByRole("region", { name: APPROVAL_REGION });
+const heading = (page: Page) =>
+  page.getByRole("heading", { name: "Assistant", level: 1 });
+
+async function ask(page: Page, prompt: string) {
+  await page.getByLabel(ASK_LABEL).fill(prompt);
+  await page.getByRole("button", { name: SEND }).click();
+}
+
+// Each test's runs and conversations end with it, so the next one finds the assistant idle.
+test.afterEach(async ({ page, baseURL }) => {
+  await page.request.delete("/api/assistant/session", {
+    headers: { origin: baseURL ?? "" },
+  });
+});
 
 test("the scripted model answers through the server @assistant", async ({
   page,
@@ -49,4 +106,658 @@ test("the scripted model answers through the server @assistant", async ({
     "mcp__notes__search_notes",
     "mcp__notes__update_note",
   ]);
+});
+
+test.describe("the chat page", () => {
+  test.beforeEach(async ({ page, signInAs }) => {
+    await signInAs(page, "alice");
+  });
+
+  const open = async (page: Page) => {
+    await page.goto("/assistant");
+    await expect(heading(page)).toBeVisible();
+  };
+
+  test("a person asks about an organization note and the answer names it @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    const note = (await (
+      await page.request.get(`/api/notes/${seedInfo.orgNoteId}`)
+    ).json()) as { title: string };
+    await script([
+      { tool: "mcp__notes__search_notes", input: { query: "Seeded" } },
+      { tool: "mcp__notes__read_note", input: { id: seedInfo.orgNoteId } },
+      { text: `The note is called ${note.title}.` },
+    ]);
+    await open(page);
+    await ask(page, "Which note is about the organization?");
+    const log = transcript(page);
+    await expect(
+      log.getByText(`The note is called ${note.title}.`),
+    ).toBeVisible();
+    await expect(log.getByText(toolLine("search_notes", true))).toBeVisible();
+    await expect(log.getByText(toolLine("read_note", true))).toBeVisible();
+    await expect(page).toHaveURL(/\/assistant\/[\da-f-]{36}$/);
+  });
+
+  test("a reload in the middle of an answer shows the answer @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([
+      { tool: "mcp__notes__list_notes", input: { scope: "org" } },
+      { text: "Arrived after the reload.", delayMs: 5000 },
+    ]);
+    await open(page);
+    await ask(page, "List them slowly");
+    const log = transcript(page);
+    await expect(log.getByText(toolLine("list_notes", true))).toBeVisible();
+    await page.reload();
+    await expect(log.getByText("List them slowly")).toBeVisible();
+    await expect(log.getByText(toolLine("list_notes", true))).toBeVisible();
+    await expect(log).toHaveAttribute("aria-busy", "true");
+    await expect(log.getByText("Arrived after the reload.")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(log).toHaveAttribute("aria-busy", "false");
+  });
+
+  test("a second window shows the same answer arriving @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "Seen in both windows.", delayMs: 3000 }]);
+    await open(page);
+    await ask(page, "Show it twice");
+    await expect(page).toHaveURL(/\/assistant\/[\da-f-]{36}$/);
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await expect(transcript(other).getByText("Show it twice")).toBeVisible();
+    await expect(
+      transcript(other).getByText("Seen in both windows."),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      transcript(page).getByText("Seen in both windows."),
+    ).toBeVisible();
+    await other.close();
+  });
+
+  test("a conversation is opened again from the list @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }, { text: "Second answer." }]);
+    await open(page);
+    await ask(page, "First question");
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    await ask(page, "Second question");
+    await expect(transcript(page).getByText("Second answer.")).toBeVisible();
+    const list = page.getByRole("navigation", { name: CONVERSATIONS });
+    await expect(list.getByRole("list").getByRole("link")).toHaveText([
+      "Second question",
+      "First question",
+    ]);
+    await list.getByRole("link", { name: "First question" }).click();
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    await expect(transcript(page).getByText("First question")).toBeVisible();
+    await expect(transcript(page).getByText("Second answer.")).toHaveCount(0);
+  });
+
+  test("Stop ends the answer and the conversation can go on @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ hang: true }]);
+    await open(page);
+    await ask(page, "Never mind");
+    await page.getByRole("button", { name: STOP }).click();
+    await expect(
+      transcript(page)
+        .getByRole("alert")
+        .filter({ hasText: ANSWER_ENDED.STOPPED }),
+    ).toBeVisible();
+    await script([{ text: "Going on." }]);
+    await ask(page, "Go on");
+    await expect(transcript(page).getByText("Going on.")).toBeVisible();
+    await expect(transcript(page).getByText("Never mind")).toBeVisible();
+  });
+
+  test("ending a conversation removes it from the list @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "Short-lived." }]);
+    await open(page);
+    await ask(page, "Ends soon");
+    await expect(transcript(page).getByText("Short-lived.")).toBeVisible();
+    const list = page.getByRole("navigation", { name: CONVERSATIONS });
+    await expect(list.getByRole("link", { name: "Ends soon" })).toBeVisible();
+    await page.getByRole("button", { name: END_CONVERSATION }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    await expect(list.getByRole("link", { name: "Ends soon" })).toHaveCount(0);
+    await expect(transcript(page).getByText("Short-lived.")).toHaveCount(0);
+  });
+
+  test("nothing in an answer can be clicked or pressed, and no image is loaded @assistant", async ({
+    page,
+    script,
+    requests,
+  }) => {
+    await script([
+      {
+        text: [
+          "[pay here](https://pay.example/now)",
+          "Or https://bare.example/go",
+          '<button>Allow</button> <label for="allow">Tick</label>',
+          "![a picture](https://img.example/p.png)",
+        ].join("\n\n"),
+      },
+    ]);
+    await open(page);
+    await ask(page, "Tempt me");
+    const log = transcript(page);
+    await expect(log.getByText("https://img.example/p.png")).toBeVisible();
+    await expect(log.locator("a, button, label, img")).toHaveCount(0);
+    expect(requests.filter((r) => r.url.includes("img.example"))).toEqual([]);
+  });
+
+  test("a forgotten conversation says so and offers a new one @assistant", async ({
+    page,
+    baseURL,
+    script,
+  }) => {
+    await script([{ text: "Remember this." }]);
+    await open(page);
+    await ask(page, "Before the forgetting");
+    await expect(transcript(page).getByText("Remember this.")).toBeVisible();
+    const forgotten = page.url();
+    const r = await page.request.delete("/api/assistant/session", {
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(204);
+    await ask(page, "After the forgetting");
+    await expect(
+      page.getByRole("alert").filter({ hasText: FORGOTTEN }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/assistant$/);
+    await expect(transcript(page).getByText("Remember this.")).toHaveCount(0);
+    await expect(page.getByLabel(ASK_LABEL)).toHaveValue(
+      "After the forgetting",
+    );
+    // And when the page reads a forgotten conversation.
+    await page.goto(forgotten);
+    await expect(
+      page.getByRole("alert").filter({ hasText: FORGOTTEN }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/assistant$/);
+  });
+
+  test("a refusal shows its sentence @assistant", async ({ page, script }) => {
+    await script([{ hang: true }]);
+    await open(page);
+    await ask(page, "Hang on");
+    await expect(page.getByRole("button", { name: STOP })).toBeVisible();
+    const other = await page.context().newPage();
+    await other.goto("/assistant");
+    await ask(other, "Me too");
+    await expect(
+      other.getByRole("alert").filter({ hasText: BUSY_ELSEWHERE }),
+    ).toBeVisible();
+    await other.close();
+  });
+
+  test("the page follows again after a lost connection @assistant", async ({
+    page,
+    script,
+  }) => {
+    let aborted = 0;
+    await page.route("**/api/assistant/chats/*/events*", (route) => {
+      if (aborted === 0) {
+        aborted += 1;
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await script([{ text: "Back again." }]);
+    await open(page);
+    await ask(page, "Lose it once");
+    await expect(transcript(page).getByText("Back again.")).toBeVisible();
+    expect(aborted).toBe(1);
+  });
+
+  test("after four failed tries the page says the connection was lost, and Try again follows again @assistant", async ({
+    page,
+    script,
+  }) => {
+    let refused = true;
+    await page.route("**/api/assistant/chats/*/events*", (route) =>
+      refused ? route.abort() : route.continue(),
+    );
+    await script([{ text: "Found it again." }]);
+    await page.clock.install();
+    await open(page);
+    await ask(page, "Lose it for good");
+    const lost = page.getByRole("alert").filter({ hasText: CONNECTION_LOST });
+    // The tries wait 1, 2, 4 and 8 seconds.
+    await expect(async () => {
+      await page.clock.runFor(1000);
+      await expect(lost).toBeVisible({ timeout: 100 });
+    }).toPass();
+    refused = false;
+    await lost.getByRole("button", { name: TRY_AGAIN }).click();
+    await expect(transcript(page).getByText("Found it again.")).toBeVisible();
+    await expect(lost).toHaveCount(0);
+  });
+
+  test("the waiting line says more after five seconds @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ hang: true }]);
+    await page.clock.install();
+    await open(page);
+    await ask(page, "Take your time");
+    const line = page.getByRole("status").filter({ hasText: WAITING });
+    await expect(line).toBeVisible();
+    await expect(line).not.toContainText(WAITING_LONG);
+    await page.clock.runFor(5000);
+    await expect(line).toContainText(WAITING_LONG);
+  });
+
+  test("a More time the server refuses hides the button and keeps the time left @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    await script([createT1(seedInfo.teams.t1, fresh(), "Refused more")]);
+    await page.route("**/api/assistant/approvals/*/more", (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } }),
+    );
+    await page.clock.install();
+    await open(page);
+    await ask(page, "No more time");
+    const region = waiting(page);
+    await expect(region.getByText("in 5 minutes")).toBeVisible();
+    await page.clock.runFor(150_000);
+    await expect(region.getByText("in 3 minutes")).toBeVisible();
+    await region.getByRole("button", { name: MORE_TIME }).click();
+    await expect(region.getByRole("button", { name: MORE_TIME })).toHaveCount(
+      0,
+    );
+    await expect(region.getByText("in 3 minutes")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("an answer that fails shows the failure and leaves the buttons @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    await script([createT1(seedInfo.teams.t1, fresh(), "Fails once")]);
+    await page.route("**/api/assistant/approvals/*", (route) =>
+      route.fulfill({ status: 500, json: { error: { code: "INTERNAL" } } }),
+    );
+    await open(page);
+    await ask(page, "Try to write");
+    const allow = waiting(page).getByRole("button", {
+      name: ALLOW,
+      exact: true,
+    });
+    await allow.click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: OTHER_FAILURE }),
+    ).toBeVisible();
+    await expect(allow).toBeVisible();
+  });
+
+  test("a wide table in an answer scrolls inside itself @assistant", async ({
+    page,
+    script,
+  }) => {
+    const word = "Unbreakableword".repeat(4);
+    await script([
+      { text: `| a | b | c |\n|---|---|---|\n| ${word} | ${word} | ${word} |` },
+    ]);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await open(page);
+    await ask(page, "A wide table");
+    const table = transcript(page).locator("table");
+    await expect(table).toBeVisible();
+    const sizes = await table.evaluate((t) => ({
+      table: [t.scrollWidth, t.clientWidth],
+      page: [document.documentElement.scrollWidth, window.innerWidth],
+      cell: (t.querySelector("td") as HTMLElement).getBoundingClientRect()
+        .height,
+      line: Number.parseFloat(getComputedStyle(t).lineHeight),
+    }));
+    expect(sizes.table[0]).toBeGreaterThan(sizes.table[1] ?? 0);
+    expect(sizes.page[0]).toBeLessThanOrEqual(sizes.page[1] ?? 0);
+    // One line of text: the word is not broken.
+    expect(sizes.cell).toBeLessThan(sizes.line * 2);
+  });
+
+  test("Send is disabled for a blank box and for too much text @assistant", async ({
+    page,
+  }) => {
+    await open(page);
+    const box = page.getByLabel(ASK_LABEL);
+    const send = page.getByRole("button", { name: SEND });
+    await expect(send).toBeDisabled();
+    await box.fill(" \n\t ");
+    await expect(send).toBeDisabled();
+    await box.fill("a".repeat(32_768));
+    await expect(send).toBeEnabled();
+    // Two bytes each in UTF-8: 32,770 bytes in 16,385 characters.
+    await box.fill("é".repeat(16_385));
+    await expect(send).toBeDisabled();
+  });
+
+  test("the heading has focus when the page opens @assistant", async ({
+    page,
+  }) => {
+    await open(page);
+    await expect(heading(page)).toBeFocused();
+  });
+
+  test("an approval that arrives after a reload takes focus, and one already waiting does not @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    const t1 = seedInfo.teams.t1;
+    await script([
+      createT1(t1, fresh(), "First change"),
+      createT1(t1, fresh(), "Second change"),
+      { text: "Both done." },
+    ]);
+    await open(page);
+    await ask(page, "Make two notes");
+    const first = waiting(page).getByRole("heading", { level: 3 });
+    await expect(first).toBeFocused();
+    await page.reload();
+    await expect(waiting(page).getByText("First change")).toBeVisible();
+    await expect(heading(page)).toBeFocused();
+    await waiting(page)
+      .getByRole("button", { name: ALLOW, exact: true })
+      .click();
+    await expect(waiting(page).getByText("Second change")).toBeVisible();
+    await expect(
+      waiting(page).getByRole("heading", { level: 3 }),
+    ).toBeFocused();
+    // A press this soon after the last is taken as the same press; a person reads the approval first.
+    await page.waitForTimeout(500);
+    await waiting(page)
+      .getByRole("button", { name: ALLOW, exact: true })
+      .click();
+    await expect(transcript(page).getByText("Both done.")).toBeVisible();
+  });
+
+  test("a quick second press does not answer the approval that takes the first one's place @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    const t1 = seedInfo.teams.t1;
+    await script([
+      createT1(t1, fresh(), "Pressed once"),
+      createT1(t1, fresh(), "Not pressed"),
+      { text: "Done." },
+    ]);
+    // The page's clock stands still, so the second press is as quick as it can be.
+    await page.clock.install();
+    await page.clock.pauseAt(new Date("2026-12-05T12:00:00Z"));
+    await open(page);
+    await ask(page, "Two notes, please");
+    const allow = waiting(page).getByRole("button", {
+      name: ALLOW,
+      exact: true,
+    });
+    await expect(waiting(page).getByText("Pressed once")).toBeVisible();
+    await allow.click();
+    await expect(waiting(page).getByText("Not pressed")).toBeVisible();
+    await allow.click();
+    await expect(
+      transcript(page).getByText(APPROVAL_SETTLED.allowed),
+    ).toHaveCount(1);
+    await expect(waiting(page).getByText("Not pressed")).toBeVisible();
+    await page.clock.fastForward(2000);
+    await allow.click();
+    await expect(transcript(page).getByText("Done.")).toBeVisible();
+    await expect(
+      transcript(page).getByText(APPROVAL_SETTLED.allowed),
+    ).toHaveCount(2);
+  });
+
+  test("a waiting approval is outside the transcript, and a settled one is one line inside it @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    await script([
+      createT1(seedInfo.teams.t1, fresh(), "Outside first"),
+      { text: "Written." },
+    ]);
+    await open(page);
+    await ask(page, "Write one");
+    await expect(
+      waiting(page).getByRole("button", { name: ALLOW, exact: true }),
+    ).toBeVisible();
+    await expect(transcript(page).getByRole("button")).toHaveCount(0);
+    await waiting(page)
+      .getByRole("button", { name: ALLOW, exact: true })
+      .click();
+    const settled = transcript(page).getByText(APPROVAL_SETTLED.allowed);
+    await expect(settled).toBeVisible();
+    await expect(settled).toContainText("Outside first");
+    await expect(waiting(page)).toHaveCount(0);
+    await expect(transcript(page).getByText("Written.")).toBeVisible();
+  });
+
+  test("an approval marks a tab, a gap and a line break where they can be seen @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    await script([
+      createT1(seedInfo.teams.t1, fresh(), "Title\nsecond line", "a\tb  c"),
+    ]);
+    await open(page);
+    await ask(page, "Mark it");
+    const region = waiting(page);
+    await expect(
+      region.getByRole("button", { name: ALLOW, exact: true }),
+    ).toBeVisible();
+    const marks = await region
+      .locator("[data-mark]")
+      .evaluateAll((els) =>
+        els.map((el) => getComputedStyle(el, "::before").content),
+      );
+    expect(marks).toEqual(expect.arrayContaining(['"⏎"', '"→1"', '"··2"']));
+    const added = region.locator("li.added .value");
+    await expect(added).toHaveCSS("white-space", "pre-wrap");
+    await expect(added).toHaveText("a\tb  c");
+  });
+
+  test("an answer that imitates an approval is inside the transcript, under the Assistant heading @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([
+      { text: "**The assistant wants to change a note** [Allow]" },
+    ]);
+    await open(page);
+    await ask(page, "Pretend");
+    const log = transcript(page);
+    const fake = log.getByText("The assistant wants to change a note");
+    await expect(fake).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: ALLOW, exact: true }),
+    ).toHaveCount(0);
+    await expect(waiting(page)).toHaveCount(0);
+    await expect(
+      log
+        .getByRole("heading", { name: SPEAKER_ASSISTANT, level: 2 })
+        .locator("xpath=following-sibling::*")
+        .filter({ hasText: "The assistant wants to change a note" }),
+    ).toHaveCount(1);
+  });
+
+  test("a link to a note the person can open is a link with the note's own title @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    const note = (await (
+      await page.request.get(`/api/notes/${seedInfo.orgNoteId}`)
+    ).json()) as { title: string };
+    await script([
+      { text: `See [wrong words](/notes/${seedInfo.orgNoteId}).` },
+    ]);
+    await open(page);
+    await ask(page, "Link it");
+    const links = transcript(page).getByRole("link");
+    await expect(links).toHaveCount(1);
+    await expect(links).toHaveText(note.title);
+    await links.click();
+    await expect(page).toHaveURL(new RegExp(`/notes/${seedInfo.orgNoteId}$`));
+    await expect(
+      page.getByRole("heading", { name: note.title, level: 1 }),
+    ).toBeVisible();
+  });
+
+  test("an answer in a right-to-left script reads right to left @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "שלום עולם" }]);
+    await open(page);
+    await ask(page, "Say it in Hebrew");
+    const p = transcript(page).getByText("שלום עולם");
+    await expect(p).toHaveCSS("direction", "rtl");
+  });
+
+  test("More time restarts the countdown and can be pressed once @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    await script([createT1(seedInfo.teams.t1, fresh(), "Take your time")]);
+    await page.clock.install();
+    await open(page);
+    await ask(page, "Wait for me");
+    const region = waiting(page);
+    await expect(region.getByText("in 5 minutes")).toBeVisible();
+    await page.clock.runFor(150_000);
+    await expect(region.getByText("in 3 minutes")).toBeVisible();
+    await region.getByRole("button", { name: MORE_TIME }).click();
+    await expect(region.getByText(moreTimeGiven(5))).toBeVisible();
+    await expect(region.getByText("in 5 minutes")).toBeVisible();
+    await expect(region.getByRole("button", { name: MORE_TIME })).toHaveCount(
+      0,
+    );
+  });
+
+  test("the assistant page has no accessibility violations @assistant", async ({
+    page,
+    script,
+  }) => {
+    const check = async (what: string) => {
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      expect(violations, what).toEqual([]);
+    };
+    await open(page);
+    await check("empty");
+    await script([{ text: "Slowly.", delayMs: 5000 }]);
+    await ask(page, "Take a moment");
+    await expect(page.getByText(WAITING)).toBeVisible();
+    await check("in the middle of an answer");
+    await expect(transcript(page).getByText("Slowly.")).toBeVisible({
+      timeout: 15_000,
+    });
+    await script([{ hang: true }]);
+    await ask(page, "Hang");
+    await page.getByRole("button", { name: STOP }).click();
+    await expect(
+      transcript(page).getByText(ANSWER_ENDED.STOPPED),
+    ).toBeVisible();
+    await check("after an error");
+  });
+
+  test("a hostile answer is shown as plain text and the page stays up @assistant", async ({
+    page,
+    script,
+  }) => {
+    const list = Array.from(
+      { length: 2000 },
+      (_, i) => `${"  ".repeat(i)}- x`,
+    ).join("\n");
+    const hostile = `${">".repeat(5000)}\n\n${list}`;
+    await script([{ text: hostile }, { text: "Still here." }]);
+    await open(page);
+    await ask(page, "Break it");
+    const log = transcript(page);
+    const plain = log.locator(".markdown.plain");
+    await expect(plain).toHaveCount(1, { timeout: 30_000 });
+    expect(await plain.evaluate((el) => el.textContent?.length)).toBe(
+      hostile.length,
+    );
+    await expect(log.locator("blockquote, ul")).toHaveCount(0);
+    // Over 2 MiB, this conversation takes no further turn; a new one does.
+    await ask(page, "Are you there?");
+    await expect(
+      page.getByRole("alert").filter({ hasText: TOO_LONG }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await ask(page, "Are you there?");
+    await expect(transcript(page).getByText("Still here.")).toBeVisible();
+  });
+});
+
+test.describe("a link to a note the person cannot open", () => {
+  test("a link to a note the person cannot open is plain text @assistant", async ({
+    page,
+    seedInfo,
+    signInAs,
+    script,
+  }) => {
+    // bob is in t2, not t1.
+    await signInAs(page, "bob");
+    const madeUp = "3f2b0c1e-0000-4000-8000-000000000000";
+    await script([
+      {
+        text: `[made up](/notes/${madeUp}) and [their team](/notes/${seedInfo.t1NoteId})`,
+      },
+    ]);
+    await page.goto("/assistant");
+    const asked = Promise.all(
+      [madeUp, seedInfo.t1NoteId].map((id) =>
+        page.waitForResponse((r) => r.url().endsWith(`/api/notes/${id}`)),
+      ),
+    );
+    await ask(page, "Link what I cannot see");
+    const statuses = (await asked).map((r) => r.status());
+    expect(statuses.every((s) => s !== 200)).toBe(true);
+    const log = transcript(page);
+    await expect(log.getByText(`/notes/${madeUp}`)).toBeVisible();
+    await expect(log.getByText(`/notes/${seedInfo.t1NoteId}`)).toBeVisible();
+    await expect(log.getByRole("link")).toHaveCount(0);
+  });
+});
+
+test("with the assistant off there is no Assistant entry", async ({
+  page,
+  signInAs,
+}) => {
+  const answered = page.waitForResponse((r) =>
+    r.url().endsWith("/api/assistant"),
+  );
+  await signInAs(page, "alice");
+  expect((await answered).status()).toBe(404);
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav.getByRole("link", { name: "Search" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Assistant" })).toHaveCount(0);
 });
