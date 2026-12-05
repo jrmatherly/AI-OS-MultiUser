@@ -187,3 +187,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Shipped skills that wait until an owner approves each once. Leaving the `glob` alert open.
 
 **Consequence:** The build starts with Task 1 of `docs/superpowers/plans/2026-12-05-phase-5-skills.md`. Look at the `glob` alert again when a newer `electron-builder` drops `glob` 7.
+
+## 2026-12-05 - Plan 4: the server keeps the main thread on no agent
+
+**Decision:** Every assistant turn passes `agent: ""` in its flag settings, so a plugin `settings.json` in the placed skills folder cannot run the turn as a plugin agent. The Task 4 test that plants a `settings.json` and an agent in that folder stays as the plan wrote it, and is the guard on each Claude Code release.
+
+**Why:** Task 4 found that a plugin `settings.json` naming an agent takes the main thread, and no switch in the plan stopped it. Runs on Claude Code 2.1.334 showed a planted agent can only narrow the tools, never widen them, change the model, reach the system prompt or start hooks or MCP. With `agent: ""` every request was byte-identical to a turn with nothing planted. `managedSettings.agent` did not block it.
+
+**Alternatives considered:** `agent: "claude"`, Claude Code's built-in main agent, which measured the same. No block, with the gap recorded under "What is not closed".
+
+**Consequence:** The meaning of `""` is not documented. If a Claude Code release changes it, the folder test fails and the turn's settings must change. The finding is in the plan's "Checked for this plan" table.
