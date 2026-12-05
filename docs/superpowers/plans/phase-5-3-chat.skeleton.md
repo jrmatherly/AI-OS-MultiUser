@@ -1,6 +1,6 @@
 # Phase 5, plan 3: Chat (skeleton)
 
-**Status:** Skeleton. It records what this plan builds, what is decided and what still needs research. It is not an implementation plan. The plan is written when its turn comes.
+**Status:** Skeleton. It records what this plan builds, what is decided and what still needs research. It is not an implementation plan. The plan was drafted on 2026-12-04 and is `2026-12-04-phase-5-chat.md`, not yet approved.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant", "Web UI", "Desktop app".
 **Umbrella:** `phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`.

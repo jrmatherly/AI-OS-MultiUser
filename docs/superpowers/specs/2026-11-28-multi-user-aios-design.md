@@ -123,6 +123,8 @@ Each is verified at the source named, unless marked.
 | The assistant writing personal notes (phase 5, 2026-12-04) | A new personal note needs no approval. A change to an existing one asks, as a shared write does. A personal note the assistant wrote is recorded as written by it |
 | Lock and a running turn (phase 5, 2026-12-04) | Locking the personal space stops a run that has read personal notes, at once. The key's idle expiry and the end of that session stop it within 30 seconds. A run that has read only shared notes goes on |
 | Turning the assistant's personal notes on (phase 5, 2026-12-04) | The server refuses to start with the switch on until the chat plan ships. From then the server keeps a record that each person was told where their text goes, and reads no personal note for the assistant without it. A changed model endpoint or gateway asks the person again |
+| How long a conversation is kept (phase 5, 2026-12-04) | In the server's memory only, while the person's sandbox lives. Nothing is written to the database or a backup. The screen says when a conversation will be forgotten, a person can save an answer as a personal note of their own, and a person can end one conversation |
+| Spaces and tabs in an approval (phase 5, 2026-12-04) | The approval screen draws them: each tab and each run of two or more spaces in an added line is marked with a count, and one sentence totals them. The server sends the text as it is. Lookalike letters are not marked, and are written down as not closed |
 
 ## Calls made in this design
 
