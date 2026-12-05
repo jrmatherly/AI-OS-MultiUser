@@ -152,6 +152,14 @@ readable(actor, p) = people.get(actor.userId)===p && p.key===keyOf(actor) && (!p
 
 Not checked by anyone: no test or prototype of the redesign was run. Whether the audit sink can hang, which would leave a chat running. A `start` already in flight with the old actor when `revoke` lands runs on the kept sandbox, as `stopRun` allows today.
 
+### Four more decisions (2026-12-04)
+
+After the two rounds in `chat-answers.md`, the owner decided: an answer is built from the parser's tokens as React elements behind a guard; a link to a note in this app can be clicked under the narrow rule; a waiting approval is drawn outside the transcript; and an approval's time can be extended once. All four are in the spec's table and the plan.
+
+What rests on a run and what does not. Run: the renderer, its guard, the 35 realistic and 19 hostile inputs, in jsdom and Chromium 159. Specified and not built: the note-link rule, the approval's region, the "More time" route. Not run: WebKit, Firefox, any screen reader.
+
+The research also found three defects in the product as it is, outside this plan: the note page lets a member's note draw controls on another member's screen, right-to-left text is laid out left to right, and a wide table breaks one letter to a line at phone width.
+
 ## If history is ever stored
 
 From the history report below, for whoever plans it: run one prototype first, which is writing a session's JSONL into a fresh sandbox through exec input and resuming by id, and the SDK's mirror frames reaching a store's `append` from the sandbox. Neither has been run. A stored conversation must be sealed as personal content, because text a person types is never marked. `aios_app` has no `DELETE`, the owner's standing decision is "no automatic retention period", and purge, key rotation and escrow recovery would each have to learn the table.

@@ -127,6 +127,10 @@ Each is verified at the source named, unless marked.
 | Spaces and tabs in an approval (phase 5, 2026-12-04) | The approval screen draws them: each tab and each run of two or more spaces in an added line is marked with a count, and one sentence totals them. The server sends the text as it is. Lookalike letters are not marked, and are written down as not closed |
 | A hidden character and its mark written out (phase 5, 2026-12-04) | The server's `showHidden` also marks a literal `⟦`, so the two never look the same in an approval. Found by the chat plan's review, and built in that plan |
 | What the notice names (phase 5, 2026-12-04) | The host the server sends text to, and one line the administrator writes naming who operates the model (`ASSISTANT_MODEL_OPERATOR`, required with personal notes on). The notice always says the receiver may keep the text. The server keeps what each person was shown, and agreeing is in the audit log |
+| How an answer is drawn (phase 5, 2026-12-04) | Built as elements from the Markdown parser's tokens, with no HTML injected and no library, behind a guard that turns an answer that is too long, too deep or too indented into plain text. No address in an answer can be clicked |
+| A link to a note, in an answer (phase 5, 2026-12-04) | The one address that can be clicked: exactly `/notes/<id>`, at most ten in an answer. The page fetches the note itself and labels the link with the note's real title |
+| Where an approval is drawn (phase 5, 2026-12-04) | Outside the transcript, in a region of its own, so text in an answer cannot stand where the real buttons stand. Each turn has a heading the page writes that says who is speaking |
+| More time for an approval (phase 5, 2026-12-04) | A person can extend an approval's time once, for another full limit |
 
 ## Calls made in this design
 

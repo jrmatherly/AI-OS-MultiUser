@@ -1,0 +1,68 @@
+// Prototypes 2 and 3: HTML strings for dangerouslySetInnerHTML, sanitized with an allowlist.
+import DOMPurify from "dompurify";
+import { Marked, type Token } from "marked";
+import { depthOf, guarded, MAX_DEPTH, showHidden, TooDeep } from "./guard";
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const shift = (t: Token) => {
+  if (t.type === "heading") t.depth = Math.min(6, t.depth + 2);
+};
+const TAGS = ["p", "br", "hr", "strong", "em", "del", "code", "pre", "blockquote", "ul", "ol", "li", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td"];
+
+/** Sanitize to the allowlist, then turn what was kept only to be rewritten (a, img, input) into text. */
+function clean(html: string): string {
+  const body = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: [...TAGS, "a", "img", "input"],
+    // href, alt, src, type and checked live only until the rewrite below. align and start are kept.
+    ALLOWED_ATTR: ["href", "alt", "src", "type", "checked", "align", "start"],
+    ALLOWED_URI_REGEXP: /^/,
+    RETURN_DOM: true,
+  });
+  if (!body) return "";
+  for (const a of body.querySelectorAll("a")) {
+    const href = a.getAttribute("href") ?? "";
+    const t = a.textContent ?? "";
+    a.replaceWith(href === "" || t === href || `mailto:${t}` === href || `http://${t}` === href ? t : `${t} (${href})`);
+  }
+  for (const img of body.querySelectorAll("img")) {
+    const src = img.getAttribute("src");
+    img.replaceWith(`${img.getAttribute("alt") ?? ""}${src ? ` (image: ${src})` : ""}`);
+  }
+  for (const box of body.querySelectorAll("input"))
+    box.replaceWith(box.getAttribute("type") === "checkbox" ? (box.hasAttribute("checked") ? "[x] " : "[ ] ") : "");
+  for (const el of body.querySelectorAll("[align],[start]")) {
+    const a = el.getAttribute("align");
+    if (a !== null && !(/^(left|center|right)$/.test(a) && /^T[HD]$/.test(el.tagName))) el.removeAttribute("align");
+    const s = el.getAttribute("start");
+    if (s !== null && !(/^\d{1,9}$/.test(s) && el.tagName === "OL")) el.removeAttribute("start");
+  }
+  // One pass over the tree, without recursion: marks hidden characters and measures depth.
+  const walker = body.ownerDocument.createTreeWalker(body, 5);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === 3) n.nodeValue = showHidden(n.nodeValue ?? "");
+    else if (n.firstChild === null || n.firstChild.nodeType === 3) {
+      let d = 0;
+      for (let p = n.parentNode; p && p !== body; p = p.parentNode) d++;
+      if (d > MAX_DEPTH * 2 + 2) throw new TooDeep();
+    }
+  }
+  return body.innerHTML;
+}
+const plain = (s: string) => `<div class="answer plain">${esc(showHidden(s))}</div>`;
+
+// 2: raw HTML never reaches the sanitizer as HTML. marked writes every html token as escaped text.
+const noHtml = new Marked({
+  renderer: { html: ({ text }) => (/^<br\s*\/?>$/i.test(text.trim()) ? "<br>" : esc(text)) },
+});
+/** Lex, refuse a tree that nests too deep before any HTML is built, then parse and sanitize. */
+function viaTokens(m: Marked, s: string): string {
+  const tokens = m.lexer(s);
+  if (depthOf(tokens) > MAX_DEPTH * 2) throw new TooDeep();
+  m.walkTokens(tokens, shift);
+  return clean(m.parser(tokens));
+}
+export const renderEscaped = (source: string): string => guarded(source, (s) => viaTokens(noHtml, s), plain);
+
+// 3: raw HTML is parsed, and the allowlist keeps the text of whatever it removes.
+const withHtml = new Marked();
+export const renderAllowlist = (source: string): string => guarded(source, (s) => viaTokens(withHtml, s), plain);

@@ -1,0 +1,90 @@
+// Prototype 1: React elements built from marked's token tree. No HTML parse, no sanitizer, no innerHTML.
+// The only attributes are ones this file writes from fixed values: a class for a table cell's alignment,
+// `start` (an integer) on an ordered list, and the wrapper's class.
+import { marked, type Token, type Tokens } from "marked";
+import { createElement as h, type ReactNode } from "react";
+import { guarded, MAX_DEPTH, showHidden, TooDeep } from "./guard";
+
+// Entities in running text only. An address keeps its entities as sent (the plan's call 16).
+// The browser decodes one entity at a time in a detached textarea: the pattern admits no tag.
+const ENTITY = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]{1,31});/gi;
+let area: HTMLTextAreaElement | undefined;
+const decode = (s: string) =>
+  s.includes("&")
+    ? s.replace(ENTITY, (m) => {
+        area ??= document.createElement("textarea");
+        area.innerHTML = m;
+        return area.value;
+      })
+    : s;
+const text = (s: string) => showHidden(decode(s));
+const ALIGN = { left: "left", center: "center", right: "right" } as const;
+const cls = (c: Tokens.TableCell) => (c.align ? { className: ALIGN[c.align] } : {});
+
+/** Text then the whole address, or the address once when the text already is it. */
+function linkText(t: Tokens.Link | Tokens.Image, inner: ReactNode, what: string, key: number): ReactNode {
+  const href = showHidden(t.href);
+  // bdi keeps an address reading left to right inside right-to-left text.
+  if (t.text === t.href || `mailto:${t.text}` === t.href || `http://${t.text}` === t.href) return h("bdi", { key }, showHidden(t.text));
+  return [inner, " (", what, h("bdi", { key }, href), ")"];
+}
+
+function walk(tokens: Token[] | undefined, depth: number): ReactNode[] {
+  return (tokens ?? []).map((t, i) => node(t, i, depth));
+}
+
+function node(t: Token, key: number, depth: number): ReactNode {
+  // The whole answer falls back to plain text, so depth in the React tree is bounded whatever the lexer gave.
+  if (depth > MAX_DEPTH) throw new TooDeep();
+  // dir="auto" lets a right-to-left paragraph, item or cell read right to left. The value is fixed.
+  const k = { key };
+  const b = { key, dir: "auto" as const };
+  const kids = (ts: Token[] | undefined) => walk(ts, depth + 1);
+  switch (t.type) {
+    case "space": return null;
+    case "paragraph": return h("p", b, kids(t.tokens));
+    // The page has the h1 and each turn and the approval an h2, so an answer starts at h3.
+    case "heading": return h(`h${Math.min(6, t.depth + 2)}`, b, kids(t.tokens));
+    case "text": return t.tokens ? kids(t.tokens) : text(t.text);
+    case "escape": return t.text;
+    case "strong": return h("strong", k, kids(t.tokens));
+    case "em": return h("em", k, kids(t.tokens));
+    case "del": return h("del", k, kids(t.tokens));
+    case "codespan": return h("code", k, showHidden(t.text));
+    case "code": {
+      const lang = /^[\w+#.-]{1,20}/.exec(t.lang ?? "")?.[0];
+      return h("pre", { key, dir: "ltr" }, lang ? h("span", { className: "lang" }, `${lang}\n`) : null, h("code", null, showHidden(t.text)));
+    }
+    case "blockquote": return h("blockquote", b, kids(t.tokens));
+    case "hr": return h("hr", k);
+    case "br": return h("br", k);
+    case "list": {
+      const items = t.items.map((it: Tokens.ListItem, j: number) => h("li", { key: j, dir: "auto" }, kids(it.tokens)));
+      // start is a number the lexer parsed, so "5." after a break still reads 5.
+      return t.ordered ? h("ol", { key, start: typeof t.start === "number" ? t.start : 1 }, items) : h("ul", k, items);
+    }
+    case "checkbox": return t.checked ? "[x] " : "[ ] ";
+    case "table":
+      return h("table", k,
+        h("thead", null, h("tr", null, t.header.map((c: Tokens.TableCell, j: number) => h("th", { key: j, scope: "col", dir: "auto", ...cls(c) }, kids(c.tokens))))),
+        h("tbody", null, t.rows.map((r: Tokens.TableCell[], j: number) => h("tr", { key: j }, r.map((c, m) => h("td", { key: m, dir: "auto", ...cls(c) }, kids(c.tokens)))))));
+    case "link": return linkText(t as Tokens.Link, kids(t.tokens), "", key);
+    case "image": return linkText(t as Tokens.Image, showHidden(t.text), "image: ", key);
+    // A line break is the one raw tag models write all the time, in table cells above all.
+    case "html": return /^<br\s*\/?>$/i.test(t.text.trim()) ? h("br", k) : showHidden(t.text);
+    // def (a link definition) and anything a later marked adds: shown as its source, never dropped.
+    default: return "raw" in t ? h("p", k, showHidden((t as { raw: string }).raw.trim())) : null;
+  }
+}
+
+/** One answer as React nodes. Hostile depth or size, or any throw, gives the text as sent. */
+export function renderAnswer(source: string): ReactNode {
+  return guarded<ReactNode>(
+    source,
+    (s) => h("div", { className: "markdown answer" }, walk(marked.lexer(s), 0)),
+    (s) => h("div", { className: "answer plain" }, showHidden(s)),
+  );
+}
+
+/** The same walker with no guard, for the limits run only. */
+export const renderUnguarded = (s: string): ReactNode => h("div", { className: "markdown answer" }, walk(marked.lexer(s), -1e9));

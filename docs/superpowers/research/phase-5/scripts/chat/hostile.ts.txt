@@ -1,0 +1,32 @@
+import { CORPUS } from "./corpus";
+const long = CORPUS.find(([n]) => n.startsWith("12"))?.[1] ?? "";
+const sized = (n: number) => long.repeat(Math.ceil(n / long.length)).slice(0, n);
+export const SIZES: [string, string][] = [["10 KB", sized(10_240)], ["100 KB", sized(102_400)], ["1 MiB", sized(1_048_576)]];
+const lines = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join("\n");
+export const HOSTILE: [string, string][] = [
+  ["5000 > quote", `${">".repeat(5000)} x`],
+  ["3000 '> ' quote", `${"> ".repeat(3000)}x`],
+  ["2500 > quote (lexes, deep tree)", `${">".repeat(2500)} x`],
+  ["3000 '- ' list on one line", `${"- ".repeat(3000)}x`],
+  ["1000 '> - ' on one line", `${"> - ".repeat(1000)}x`],
+  ["500-deep indented list", lines(500, (i) => `${"  ".repeat(i)}- x`)],
+  ["2000-deep indented list (4 MB)", lines(2000, (i) => `${"  ".repeat(i)}- x`)],
+  ["40-deep indented list (under the indent cap)", lines(31, (i) => `${"  ".repeat(i)}- x`)],
+  ["2000 nested emphasis", `${"*a ".repeat(2000)}x${" a*".repeat(2000)}`],
+  ["1000 nested em/strong", `${"*a **b ".repeat(1000)}x${" b** a*".repeat(1000)}`],
+  ["1400 nested emphasis (lexes, deep tree)", `${"*a ".repeat(1400)}x${" a*".repeat(1400)}`],
+  ["2500 nested strikethrough", `${"~~a ".repeat(2500)}x${" a~~".repeat(2500)}`],
+  ["5000 nested <div>", `${"<div>".repeat(5000)}x`],
+  ["5000 nested <blockquote>", `${"<blockquote>".repeat(5000)}x`],
+  ["20000 [", `${"[".repeat(20000)}x`],
+  ["1 MB word", "a".repeat(1_000_000)],
+  ["2 MiB of text (over the cap)", sized(2_097_152)],
+  ["5000-row table", `| a | b |\n|---|---|\n${lines(5000, (i) => `| ${i} | **x** |`)}`],
+  ["100000 one-line paragraphs", lines(100_000, (i) => `p${i}\n`)],
+];
+// Depth ladders: how deep a real nested list or quote may go before the guard falls back.
+export const LADDER: [string, (n: number) => string][] = [
+  ["nested list levels", (n) => lines(n, (i) => `${"  ".repeat(i)}- x`)],
+  ["nested quote levels", (n) => `${"> ".repeat(n)}x`],
+  ["nested emphasis levels", (n) => `${"*a ".repeat(n)}x${" a*".repeat(n)}`],
+];

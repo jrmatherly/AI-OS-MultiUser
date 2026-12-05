@@ -1,0 +1,263 @@
+// Throwaway experiment: does a streamed SSE answer cross the app:// handler chunk by chunk, and does a page abort reach the upstream?
+import { mkdtempSync, rmSync } from "node:fs";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ElectronApplication, test } from "@playwright/test";
+import { launch } from "./app.js";
+
+test.describe.configure({ mode: "serial" });
+
+let app: ElectronApplication;
+let dir: string;
+const DIST = join(import.meta.dirname, "..", "dist");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type Mode = "finite" | "endless" | "quiet";
+type Seen = {
+  firstWriteAt?: number;
+  resCloseAt?: number;
+  socketCloseAt?: number;
+  finished?: boolean;
+  method?: string;
+  body?: string;
+};
+type Target =
+  | { kind: "https"; origin: string }
+  | { kind: "socket"; socketPath: string };
+
+/** The upstream, in the test process, on TCP (https sender) or a Unix socket (socket sender). */
+async function serve(kind: Target["kind"], mode: Mode) {
+  const seen: Seen = {};
+  const server = createServer(
+    async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== "POST") {
+        res.end("<title>page</title>");
+        return;
+      }
+      seen.method = req.method;
+      let body = "";
+      for await (const c of req) body += c;
+      seen.body = body;
+      res.on("close", () => {
+        seen.resCloseAt = Date.now();
+        seen.finished = res.writableFinished;
+      });
+      req.socket.on("close", () => {
+        seen.socketCloseAt = Date.now();
+      });
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+      });
+      const write = (s: string) => !res.destroyed && res.write(s);
+      if (mode === "quiet") {
+        for (let i = 0; i < 6; i++) {
+          await sleep(15_000);
+          write(": keep-alive\n\n");
+        }
+        write("event: done\ndata: 3\n\n");
+        res.end();
+        return;
+      }
+      write("event: a\ndata: 1\n\n");
+      seen.firstWriteAt = Date.now();
+      await sleep(2000);
+      write(": keep-alive\n\n");
+      await sleep(2000);
+      write("event: b\ndata: 2\n\n");
+      if (mode === "finite") {
+        res.end();
+        return;
+      }
+      while (!res.destroyed) {
+        await sleep(2000);
+        write(": keep-alive\n\n");
+      }
+    },
+  );
+  let target: Target;
+  let cleanup = () => {};
+  if (kind === "https") {
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as AddressInfo;
+    target = { kind, origin: `http://127.0.0.1:${port}` };
+  } else {
+    const d = mkdtempSync("/tmp/aios-sse-");
+    const socketPath = join(d, "s.sock");
+    await new Promise<void>((r) => server.listen(socketPath, r));
+    target = { kind, socketPath };
+    cleanup = () => rmSync(d, { recursive: true, force: true });
+  }
+  return {
+    target,
+    seen,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+      cleanup();
+    },
+  };
+}
+
+/** Opens a hidden window over its own handler and runs the page's reader. The window stays open until `drop`. */
+const runPage = (name: string, target: Target, abort: boolean) =>
+  app.evaluate(
+    async ({ BrowserWindow, net, session }, { dist, name, target, abort }) => {
+      const require = process
+        .getBuiltinModule("node:module")
+        .createRequire(`${dist}/`);
+      const { httpsSender, registerHandler } = require(
+        `${dist}/transport/handler.js`,
+      );
+      const { CookieJar } = require(`${dist}/transport/jar.js`);
+      const ses = session.fromPartition(name);
+      const jar = new CookieJar();
+      const up =
+        target.kind === "https"
+          ? target
+          : {
+              kind: "socket",
+              socketPath: target.socketPath,
+              token: "t",
+              origin: "http://localhost",
+            };
+      registerHandler(
+        ses,
+        () => up,
+        jar,
+        httpsSender(
+          net,
+          session.fromPartition(`${name}-upstream`),
+          jar,
+          () => up.origin,
+        ),
+      );
+      const win = new BrowserWindow({
+        show: false,
+        webPreferences: { session: ses, sandbox: true, contextIsolation: true },
+      });
+      (globalThis as Record<string, unknown>)[name] = win;
+      await win.loadURL("app://aios/page");
+      return win.webContents.executeJavaScript(`(async () => {
+        const t0 = performance.now();
+        const ac = new AbortController();
+        const chunks = [];
+        let r;
+        try {
+          r = await fetch("/sse", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ q: "hi" }), signal: ac.signal });
+          const reader = r.body.getReader();
+          const dec = new TextDecoder();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push({ at: Math.round(performance.now() - t0), text: dec.decode(value) });
+            if (${abort}) {
+              const abortedAt = Date.now();
+              ac.abort();
+              return { status: r.status, type: r.headers.get("content-type"), chunks, abortedAt };
+            }
+          }
+          return { status: r.status, type: r.headers.get("content-type"), chunks, endedAt: Math.round(performance.now() - t0) };
+        } catch (e) {
+          return { status: r?.status, chunks, error: String(e), at: Math.round(performance.now() - t0) };
+        }
+      })()`);
+    },
+    { dist: DIST, name, target, abort },
+  );
+
+const drop = (name: string) =>
+  app.evaluate((_e, name) => {
+    const g = globalThis as Record<string, { destroy(): void } | undefined>;
+    g[name]?.destroy();
+    delete g[name];
+  }, name);
+
+test.beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "aios-e2e-"));
+  app = await launch(join(dir, "user-data"));
+});
+
+test.afterAll(async () => {
+  await app?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+for (const kind of ["https", "socket"] as const) {
+  test(`${kind}: incremental delivery`, async () => {
+    const up = await serve(kind, "finite");
+    try {
+      const out = await runPage(`inc-${kind}`, up.target, false);
+      const first = out.chunks[0]?.at;
+      const last = out.chunks.at(-1)?.at;
+      console.log(
+        `RESULT ${kind} incremental`,
+        JSON.stringify({ ...out, seenBody: up.seen.body, gap: last - first }),
+      );
+      console.log(
+        `VERDICT ${kind} incremental ${last - first >= 3000 ? "PASS" : "FAIL"}`,
+      );
+    } finally {
+      await drop(`inc-${kind}`);
+      up.close();
+    }
+  });
+
+  test(`${kind}: abort reaches the upstream`, async () => {
+    const up = await serve(kind, "endless");
+    try {
+      const out = await runPage(`abort-${kind}`, up.target, true);
+      const deadline = Date.now() + 10_000;
+      while (up.seen.resCloseAt === undefined && Date.now() < deadline)
+        await sleep(50);
+      const s = up.seen;
+      console.log(
+        `RESULT ${kind} abort`,
+        JSON.stringify({
+          page: out,
+          resCloseAfterAbortMs:
+            s.resCloseAt === undefined ? "never" : s.resCloseAt - out.abortedAt,
+          socketCloseAfterAbortMs:
+            s.socketCloseAt === undefined
+              ? "never"
+              : s.socketCloseAt - out.abortedAt,
+          finished: s.finished,
+        }),
+      );
+      console.log(
+        `VERDICT ${kind} abort ${s.resCloseAt === undefined ? "FAIL" : "PASS"}`,
+      );
+    } finally {
+      await drop(`abort-${kind}`);
+      up.close();
+    }
+  });
+
+  test(`${kind}: a 90 s quiet response`, async () => {
+    test.setTimeout(150_000);
+    const up = await serve(kind, "quiet");
+    try {
+      const out = await runPage(`quiet-${kind}`, up.target, false);
+      const text = out.chunks.map((c: { text: string }) => c.text).join("");
+      console.log(
+        `RESULT ${kind} quiet`,
+        JSON.stringify({
+          ...out,
+          chunks: out.chunks.map((c: { at: number }) => c.at),
+        }),
+      );
+      console.log(
+        `VERDICT ${kind} quiet ${!out.error && text.includes("event: done") ? "PASS" : "FAIL"}`,
+      );
+    } finally {
+      await drop(`quiet-${kind}`);
+      up.close();
+    }
+  });
+}

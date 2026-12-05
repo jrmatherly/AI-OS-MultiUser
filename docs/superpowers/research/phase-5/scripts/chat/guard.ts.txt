@@ -1,0 +1,58 @@
+// Shared guard for every prototype. Four parts:
+// 1. a length cap, 2. an indentation pre-scan (marked's lexer is quadratic in time and memory on
+// indented lists and does not throw), 3. a try around the parse (the lexer overflows the stack on
+// nested quotes, lists, emphasis and strikethrough), 4. a depth cap on what was parsed, applied by
+// each renderer to its own tree, so the DOM a page receives is never deeper than MAX_DEPTH levels.
+export const MAX_CHARS = 1_048_576;
+export const MAX_DEPTH = 32;
+export const MAX_INDENT = 64;
+
+export class TooDeep extends Error {}
+
+/** How deep a token tree nests, counted without recursion. A list level counts two (the list, then its item). */
+export function depthOf(tokens: unknown[]): number {
+  let max = 0;
+  const todo: [unknown[], number][] = [[tokens, 1]];
+  for (let next = todo.pop(); next; next = todo.pop()) {
+    const [list, d] = next;
+    if (d > max) max = d;
+    for (const t of list as Record<string, unknown>[]) {
+      if (Array.isArray(t.tokens)) todo.push([t.tokens, d + 1]);
+      if (Array.isArray(t.items)) todo.push([t.items, d + 1]);
+      if (Array.isArray(t.header)) todo.push([t.header, d + 1]);
+      if (Array.isArray(t.rows)) for (const r of t.rows) todo.push([r, d + 1]);
+    }
+  }
+  return max;
+}
+
+/** A reason to show the answer as plain text without parsing it, or null. Linear in the input. */
+export function refuse(source: string): string | null {
+  if (source.length > MAX_CHARS) return "long";
+  // A line indented past MAX_INDENT columns outside a fence is either hostile or an accident.
+  let run = 0;
+  let atStart = true;
+  for (let i = 0; i < source.length; i++) {
+    const c = source.charCodeAt(i);
+    if (c === 10) { run = 0; atStart = true; }
+    else if (atStart && (c === 32 || c === 9 || c === 62)) { run += c === 9 ? 4 : 1; if (run > MAX_INDENT) return "deep"; }
+    else atStart = false;
+  }
+  return null;
+}
+
+/** Runs render, and gives the fallback for a refused input or any throw, a stack overflow included. */
+export function guarded<T>(source: string, render: (s: string) => T, plain: (s: string, why: string) => T): T {
+  const why = refuse(source);
+  if (why !== null) return plain(source, why);
+  try {
+    return render(source);
+  } catch (e) {
+    return plain(source, e instanceof TooDeep ? "deep" : "failed");
+  }
+}
+
+// Bidirectional controls and invisible characters, shown as marks so text cannot be reordered or hidden.
+const HIDDEN = /[؜​-‏‪-‮⁠-⁩﻿]/g;
+export const showHidden = (s: string) =>
+  s.replace(HIDDEN, (c) => `⟦U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟧`);
