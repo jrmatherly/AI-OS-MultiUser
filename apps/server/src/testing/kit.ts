@@ -32,6 +32,8 @@ import { callerOf as sessionCaller } from "../http/routes/personal.js";
 import type { AppEnv } from "../http/session.js";
 import { authMigrationsFor } from "../migrate-all.js";
 
+export type { FakeTurn } from "./model.js";
+
 export type TestUser = {
   id: string;
   email: string;

@@ -88,6 +88,22 @@ it("a call that offers no tools gets ok and uses up no turn", async () => {
   expect(model.requests).toHaveLength(1);
 });
 
+it("script replaces the turns and forgets the requests, and a delayed turn waits", async () => {
+  const model = await startFakeModel([{ text: "old" }]);
+  const call = () => post(model, { tools: [{ name: "x" }], messages: [] });
+  await sseEvents(await call());
+  model.script([{ text: "new", delayMs: 300 }]);
+  expect(model.requests).toHaveLength(0);
+  const begun = Date.now();
+  const res = await call();
+  const waited = Date.now() - begun;
+  const events = await sseEvents(res);
+  await model.close();
+  expect(waited).toBeGreaterThanOrEqual(290);
+  expect(JSON.stringify(events)).toContain('"new"');
+  expect(model.requests).toHaveLength(1);
+});
+
 it("a path other than POST /v1/messages answers 404", async () => {
   const model = await startFakeModel([{ text: "unused" }]);
   const head = await fetch(`${model.url}/api/hello`, { method: "HEAD" });

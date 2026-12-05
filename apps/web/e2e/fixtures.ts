@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { FakeTurn } from "@aios/server/testing";
 import { test as base, expect, type Page } from "@playwright/test";
 import type { SeedInfo, Who } from "./seed";
 
@@ -26,6 +27,10 @@ export const test = base.extend<{
   /** A new member, signed in on `page`, on the project's server. Personal setup is one-way, so a test that sets it up needs its own user. */
   personalUser: { id: string; email: string; name: string };
   restartServer: () => Promise<void>;
+  /** Replaces the assistant server's model turns and forgets the requests it saw. */
+  script: (turns: FakeTurn[]) => Promise<void>;
+  /** The tool names the assistant server's model was offered, one array per main request, oldest first. */
+  offered: () => Promise<string[][]>;
   requests: RecordedRequest[];
   cspViolations: string[];
 }>({
@@ -39,11 +44,31 @@ export const test = base.extend<{
     });
   },
 
-  // The escrow server has a database and seed of its own.
+  // The escrow and assistant servers have a database and seed of their own.
   seedInfo: async ({}, use, testInfo) => {
     const file =
-      testInfo.project.name === "escrow" ? "E2E_ESCROW_SEED" : "E2E_SEED";
+      { escrow: "E2E_ESCROW_SEED", assistant: "E2E_ASSISTANT_SEED" }[
+        testInfo.project.name
+      ] ?? "E2E_SEED";
     await use(JSON.parse(readFileSync(env(file), "utf8")) as SeedInfo);
+  },
+
+  script: async ({}, use) => {
+    await use(async (turns) => {
+      const r = await fetch(`${env("E2E_ASSISTANT_MODEL")}/script`, {
+        method: "POST",
+        body: JSON.stringify(turns),
+      });
+      if (r.status !== 204) throw new Error(`script failed: ${r.status}`);
+    });
+  },
+
+  offered: async ({}, use) => {
+    await use(async () => {
+      const r = await fetch(`${env("E2E_ASSISTANT_MODEL")}/requests`);
+      if (r.status !== 200) throw new Error(`requests failed: ${r.status}`);
+      return (await r.json()) as string[][];
+    });
   },
 
   signInAs: async ({ seedInfo, baseURL }, use) => {
