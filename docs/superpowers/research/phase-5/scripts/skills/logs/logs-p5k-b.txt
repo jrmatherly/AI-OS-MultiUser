@@ -1,0 +1,56 @@
+{"kind":"event","event":{"timestampMs":1796495853350,"source":"vm","type":"Normal","reason":"Scheduled","message":"Sandbox accepted by vm driver to image \"localhost/aios-assistant:skills-test\"","metadata":{"openshell.progress.complete_step":"requesting_sandbox","openshell.progress.complete_label":"Sandbox allocated","openshell.progress.active_step":"pulling_image"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000001"}
+INFO gateway openshell_server::compute Sandbox update lost a concurrent write; retrying {}
+INFO gateway openshell_server::grpc::sandbox CreateSandbox request completed successfully {}
+{"kind":"event","event":{"timestampMs":1796495853350,"source":"vm","type":"Normal","reason":"ResolvingImage","message":"Resolving VM sandbox image \"localhost/aios-assistant:skills-test\"","metadata":{"openshell.progress.active_detail":"Resolving image"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000004"}
+{"kind":"event","event":{"timestampMs":1796495853459,"source":"vm","type":"Normal","reason":"AuthenticatingRegistry","message":"Authenticating registry access for image \"nvcr.io/nvidia/base/ubuntu:24.04\"","metadata":{"image_source":"registry","image_ref":"nvcr.io/nvidia/base/ubuntu:24.04","openshell.progress.active_detail":"Authenticating registry"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000005"}
+{"kind":"event","event":{"timestampMs":1796495853809,"source":"vm","type":"Normal","reason":"FetchingManifest","message":"Fetching manifest for image \"nvcr.io/nvidia/base/ubuntu:24.04\"","metadata":{"image_ref":"nvcr.io/nvidia/base/ubuntu:24.04","image_source":"registry","openshell.progress.active_detail":"Fetching image manifest"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000006"}
+{"kind":"event","event":{"timestampMs":1796495853961,"source":"vm","type":"Normal","reason":"Pulling","message":"Pulling image \"nvcr.io/nvidia/base/ubuntu:24.04\"","metadata":{"openshell.progress.active_detail":"nvcr.io/nvidia/base/ubuntu:24.04","openshell.progress.active_step":"pulling_image"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000007"}
+{"kind":"event","event":{"timestampMs":1796495853961,"source":"vm","type":"Normal","reason":"CacheHit","message":"Using cached VM root disk for image \"nvcr.io/nvidia/base/ubuntu:24.04\"","metadata":{"cache_hit":"true","image_ref":"nvcr.io/nvidia/base/ubuntu:24.04","image_identity":"sandbox-bootstrap-rootfs-ext4-v6:openshell-0.1.11:guest-9ca1f832234edbabcb6da133627f1ed54f68e926d697502ff6dee4b4f742da29:12b37534553777179294493eeaa90916ce80add9c90d1fbb24d835c993dc9292","openshell.progress.active_detail":"Using cached root disk","image_source":"registry"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000008"}
+{"kind":"event","event":{"timestampMs":1796495853961,"source":"vm","type":"Normal","reason":"Pulled","message":"Successfully pulled image \"nvcr.io/nvidia/base/ubuntu:24.04\". Image size: 536870912 bytes.","metadata":{"openshell.progress.active_step":"starting_sandbox","image_size_bytes":"536870912","openshell.progress.complete_step":"pulling_image","image_ref":"nvcr.io/nvidia/base/ubuntu:24.04","openshell.progress.complete_label":"Image pulled (512 MB)"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000009"}
+{"kind":"event","event":{"timestampMs":1796495853976,"source":"vm","type":"Normal","reason":"CacheHit","message":"Using cached prepared VM image disk for \"localhost/aios-assistant:skills-test\"","metadata":{"openshell.progress.active_detail":"Using cached root disk","cache_hit":"true","image_identity":"sandbox-prepared-rootfs-ext4-umoci-v4:openshell-0.1.11:image-account:382f2a4ab5cac531ab3e094746c3e3a67d95687e4b8887a76517740b5da5b207","image_ref":"localhost/aios-assistant:skills-test","image_source":"local_docker"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000010"}
+{"kind":"event","event":{"timestampMs":1796495853990,"source":"vm","type":"Normal","reason":"PreparingOverlay","message":"Preparing writable VM overlay disk","metadata":{"openshell.progress.active_detail":"Preparing overlay disk"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000011"}
+{"kind":"event","event":{"timestampMs":1796495854395,"source":"vm","type":"Normal","reason":"Started","message":"Started VM launcher","metadata":{"openshell.progress.active_detail":"Waiting for VM supervisor"}},"cursor":"v1:bb4f78b4-351a-4c52-9cbc-eea00cdecc4d:00000000000000000012"}
+WARN sandbox openshell_supervisor Could not open /var/log for log rotation; using stderr-only logging {}
+INFO sandbox openshell_supervisor Starting sandbox supervision {"command":"[]"}
+INFO sandbox openshell_sandbox_backend::runtime_initiated Runtime-initiated Sandbox Protocol listener ready {}
+INFO gateway openshell_server::grpc::policy UpdateConfig: backfilled spec.policy from sandbox-discovered policy {}
+INFO gateway openshell_server::grpc::policy UpdateConfig: new policy version persisted {}
+INFO gateway openshell_server::grpc::policy GetSandboxProviderEnvironment request completed successfully {}
+INFO gateway openshell_server::grpc::policy sandbox reported policy load result {}
+INFO gateway openshell_server::supervisor_session supervisor session: accepted {}
+INFO sandbox openshell_supervisor Fetching sandbox policy via gRPC {"sandbox":"p5k-b","sandbox_id":"249569b7-b958-4fe8-983d-cffa04fe6221","endpoint":"http://127.0.0.1:17670"}
+OCSF sandbox ocsf CONFIG:DISCOVERY [INFO] Server returned no policy; attempting local discovery {}
+INFO sandbox openshell_supervisor_network::opa Configured OPA runtime binary identity mode {"require_binary_identity":"true","source":"proto"}
+OCSF sandbox ocsf CONFIG:CONFIGURED [INFO] OPA runtime binary identity mode configured [source:proto require_binary_identity:true] [source:proto] {}
+OCSF sandbox ocsf CONFIG:DISABLED [INFO] OTLP agent trace relay inactive: not enabled by the gateway {}
+INFO sandbox openshell_supervisor Isolation boundary attached {"backend":"openshell-sandbox"}
+INFO sandbox openshell_supervisor Isolation boundary enforcement confirmed {"backend":"openshell-sandbox"}
+OCSF sandbox ocsf CONFIG:ENABLED [INFO] TLS termination enabled: ephemeral CA generated {}
+OCSF sandbox ocsf CONFIG:NAT64_PREFIXES [INFO] NAT64 prefixes for SSRF classification: 0 configured, 0 discovered {}
+OCSF sandbox ocsf CONFIG:DISABLED [MED] Policy DNS IPv6 egress disabled (requested auto, route state route_table_unavailable) {}
+OCSF sandbox ocsf CONFIG:READY [INFO] Policy DNS connected to isolation boundary (IPv6 egress disabled) {}
+OCSF sandbox ocsf NET:LISTEN [INFO] 127.0.0.1:3128 {}
+INFO sandbox openshell_supervisor Isolation boundary agent started {"backend":"openshell-sandbox"}
+OCSF sandbox ocsf SSH:LISTEN [INFO] {}
+INFO sandbox openshell_supervisor Control-mode access plane started {"backend":"openshell-sandbox"}
+OCSF sandbox ocsf CONFIG:LOADED [INFO] Acknowledged initial policy revision as loaded [version:1] [hash:a45a8ff3564f00ae26cbd66f1131f37eedd8b54a66fbfec103d65a204c19c6e8] {}
+OCSF sandbox ocsf NET:OPEN [INFO] 127.0.0.1:17670 {}
+INFO gateway openshell_server::supervisor_session supervisor session: relay opened successfully {}
+INFO gateway openshell_server::supervisor_session relay stream: claimed pending relay, bridging {}
+INFO gateway openshell_server::grpc::sandbox ExecSandbox (relay): command started {}
+INFO gateway openshell_server::supervisor_session supervisor session: relay opened successfully {}
+INFO gateway openshell_server::supervisor_session relay stream: claimed pending relay, bridging {}
+INFO gateway openshell_server::grpc::sandbox ExecSandbox (relay): command started {}
+OCSF sandbox ocsf EVENT [INFO] ssh relay open (channel_id=5e366aa0-4e3e-4b7d-8ea0-ce9b673c9d00, target=unix:/tmp/os-501-a9073ac608eb0d78bc7e697daa238d13/249569b7-b958-4fe8-983d-cffa04fe6221/ssh.sock) {}
+OCSF sandbox ocsf SSH:OPEN [INFO] ALLOWED {}
+OCSF sandbox ocsf NET:REFUSE [MED] DENIED api.anthropic.com [reason:policy_dns_ineligible] {}
+OCSF sandbox ocsf CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name api.anthropic.com synthetic=198.18.0.2 for TCP policy review {}
+WARN sandbox openshell_supervisor_network::proxy Denied staged transparent connection {"reason":"network connections not allowed by policy","destination":"198.18.0.2:443"}
+OCSF sandbox ocsf NET:OPEN [MED] DENIED /usr/bin/curl(383) -> api.anthropic.com:443 [reason:transparent_tcp_policy_denied] {}
+OCSF sandbox ocsf NET:REFUSE [MED] DENIED host.openshell.internal [reason:policy_dns_ineligible] {}
+OCSF sandbox ocsf NET:REFUSE [MED] DENIED host.openshell.internal [reason:policy_dns_ineligible] {}
+OCSF sandbox ocsf NET:REFUSE [MED] DENIED host.openshell.internal [reason:policy_dns_ineligible] {}
+OCSF sandbox ocsf EVENT [INFO] ssh relay closed (channel_id=5e366aa0-4e3e-4b7d-8ea0-ce9b673c9d00, target=unix:/tmp/os-501-a9073ac608eb0d78bc7e697daa238d13/249569b7-b958-4fe8-983d-cffa04fe6221/ssh.sock) {}
+OCSF sandbox ocsf EVENT [INFO] ssh relay open (channel_id=d6b1547e-7464-4088-be7c-0874915bf7d4, target=unix:/tmp/os-501-a9073ac608eb0d78bc7e697daa238d13/249569b7-b958-4fe8-983d-cffa04fe6221/ssh.sock) {}
+OCSF sandbox ocsf SSH:OPEN [INFO] ALLOWED {}
+OCSF sandbox ocsf EVENT [INFO] ssh relay closed (channel_id=d6b1547e-7464-4088-be7c-0874915bf7d4, target=unix:/tmp/os-501-a9073ac608eb0d78bc7e697daa238d13/249569b7-b958-4fe8-983d-cffa04fe6221/ssh.sock) {}
