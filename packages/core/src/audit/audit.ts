@@ -49,6 +49,12 @@ const AUDIT_TYPES = [
   "assistant.turn",
   "assistant.approval",
   "assistant.notice",
+  "assistant.network",
+  "skill.submitted",
+  "skill.approved",
+  "skill.refused",
+  "skill.withdrawn",
+  "skill.run",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

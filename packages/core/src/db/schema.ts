@@ -90,6 +90,28 @@ export type AttemptCountsTable = {
   expires_at: Timestamp;
 };
 
+/** A version never changes once written. */
+export type SkillVersionsTable = {
+  name: string;
+  version: number;
+  description: string;
+  body: string;
+  personal: boolean;
+  audience: "everyone" | "org-writers";
+  author_id: string;
+  created_at: CreatedAt;
+};
+
+/** One row per name an owner has decided. `decided` is the highest version approved or turned down. */
+export type SkillsTable = {
+  name: string;
+  state: "version" | "shipped" | "withdrawn";
+  version: number | null;
+  decided: Generated<number>;
+  decided_by: string;
+  decided_at: Timestamp;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type AppSchema = {
   "app.assistant_notices": AssistantNoticesTable;
@@ -98,5 +120,7 @@ export type AppSchema = {
   "app.note_revisions": NoteRevisionsTable;
   "app.user_keys": UserKeysTable;
   "app.recovery_codes": RecoveryCodesTable;
+  "app.skills": SkillsTable;
+  "app.skill_versions": SkillVersionsTable;
   "app.vault_keys": VaultKeysTable;
 };

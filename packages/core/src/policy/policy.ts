@@ -22,3 +22,13 @@ export function decide(
       return target.ownerId === actor.userId;
   }
 }
+
+/** Owners, administrators and editors may send a skill version. Only an owner may approve, refuse or stop one. */
+export function decideSkill(
+  actor: Actor,
+  action: "submit" | "approve",
+): boolean {
+  return action === "submit"
+    ? ORG_WRITERS.includes(actor.orgRole)
+    : actor.orgRole === "owner";
+}

@@ -175,7 +175,25 @@ export {
   wasTold,
 } from "./notice/notice.js";
 export type { Actor } from "./policy/actor.js";
-export { decide, type Target } from "./policy/policy.js";
+export { decide, decideSkill, type Target } from "./policy/policy.js";
+export {
+  type Audience,
+  approveSkill,
+  checkSkillText,
+  getSkillVersion,
+  listSkills,
+  refuseSkill,
+  type Shipped,
+  SKILL_LIMITS,
+  SkillInputError,
+  type SkillSummary,
+  type SkillText,
+  type SkillVersion,
+  skillSet,
+  skillsInUse,
+  submitSkill,
+  withdrawSkill,
+} from "./skills/skills.js";
 export { ExportTooLargeError, exportScope } from "./transfer/export.js";
 export {
   type ImportEntry,

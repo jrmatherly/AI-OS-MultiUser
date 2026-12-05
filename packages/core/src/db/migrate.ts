@@ -13,6 +13,7 @@ import * as revisionClient from "./migrations/0008_revision_client.js";
 import * as escrow from "./migrations/0009_escrow.js";
 import * as vault from "./migrations/0010_vault.js";
 import * as assistantNotice from "./migrations/0011_assistant_notice.js";
+import * as skills from "./migrations/0012_skills.js";
 
 type Migration = [
   name: string,
@@ -32,6 +33,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0009_escrow", escrow.up],
   ["0010_vault", vault.up],
   ["0011_assistant_notice", assistantNotice.up],
+  ["0012_skills", skills.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

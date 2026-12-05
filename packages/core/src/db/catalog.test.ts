@@ -42,6 +42,8 @@ forEachEngine(
         escrow_releases: ["SELECT"],
         vault_keys: ["SELECT", "INSERT"],
         assistant_notices: write,
+        skill_versions: ["SELECT", "INSERT"],
+        skills: write,
       },
     });
   },
