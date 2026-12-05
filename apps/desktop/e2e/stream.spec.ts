@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ElectronApplication, expect, test } from "@playwright/test";
 import { launch } from "./app.js";
@@ -43,7 +43,11 @@ function upstream() {
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "aios-stream-"));
-  socketPath = join(dir, "s.sock");
+  // Windows has no Unix socket in a folder; the app's socket transport uses a named pipe there.
+  socketPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\${basename(dir)}`
+      : join(dir, "s.sock");
   tcp = upstream();
   socket = upstream();
   await new Promise<void>((r) => tcp.listen(0, "127.0.0.1", r));

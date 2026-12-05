@@ -1,16 +1,32 @@
 /** One server-sent event. `id` is the last id the stream named, so an event without one (`ready`) carries it. */
 export type Sent = { id: number; type: string; data: unknown };
 
-/** Reads a text/event-stream body. Throws when an event's data is not JSON. */
+/**
+ * Reads a text/event-stream body. Throws when an event's data is not JSON, or
+ * when nothing arrives for `idleMs`: the server writes a comment every 15 s, so
+ * a longer silence is a connection that died without closing.
+ */
 // shortcut: lines end in LF only, as Hono's streamSSE writes them; a CR-ending server would need the full spec.
-export async function* readEvents(res: Response): AsyncGenerator<Sent> {
+export async function* readEvents(
+  res: Response,
+  idleMs = 45_000,
+): AsyncGenerator<Sent> {
   if (!res.body) return;
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   let id = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const idle = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("The event stream went quiet")),
+          idleMs,
+        );
+      });
+      const { done, value } = await Promise.race([reader.read(), idle]).finally(
+        () => clearTimeout(timer),
+      );
       if (done) return;
       buffer += value;
       for (

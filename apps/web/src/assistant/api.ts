@@ -74,7 +74,7 @@ const chat = (id: string) => `/api/assistant/chats/${encodeURIComponent(id)}`;
 /** One event of a followed chat. `ready` marks the end of the backlog; `id` is the last entry's seq. */
 export type Followed = { id: number; event: ChatEvent | { type: "ready" } };
 
-/** The chat's entries after `after`, then each new one, until `signal` aborts. */
+/** The chat's entries after `after`, then each new one, until the turn ends or signal aborts. */
 export async function* followChat(
   id: string,
   after: number,

@@ -22,7 +22,11 @@ import {
 import type { User } from "better-auth";
 import type { Hono } from "hono";
 import { beforeAll } from "vitest";
-import { createPool, withAssistant } from "../assistant/pool.js";
+import {
+  createPool,
+  revokeAssistant,
+  withAssistant,
+} from "../assistant/pool.js";
 import type { SandboxRuntime } from "../assistant/sandbox.js";
 import { type Auth, createAuth } from "../auth/auth.js";
 import type { Mailer } from "../auth/mail.js";
@@ -248,7 +252,7 @@ export function makeBareDeps(
     log,
     now: clock.now,
     fetchClientMetadata,
-    onAccessChange: (id) => deps.assistant?.revoke(id),
+    onAccessChange: revokeAssistant(() => deps.assistant),
     ...withMail,
   });
   const deps: ServerDeps = {

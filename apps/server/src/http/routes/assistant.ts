@@ -50,7 +50,7 @@ const REFUSALS: [abstract new (...args: never[]) => Error, HttpError][] = [
   ],
   [GoneError, gone],
   [FullError, new HttpError(503, "ASSISTANT_FULL", "No sandbox is free")],
-  // A turn posted while the server is stopping.
+  // The sandbox did not start, or the pool is stopped.
   [
     SandboxError,
     new HttpError(503, "ASSISTANT_SANDBOX", "The sandbox did not start"),

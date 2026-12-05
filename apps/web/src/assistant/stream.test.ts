@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { nextDelay, readEvents, type Sent } from "./stream";
 
 /** A response whose body arrives as these chunks. */
@@ -108,4 +108,35 @@ it("breaking out of the loop cancels the body", async () => {
     break;
   }
   expect(cancelled).toBe(true);
+});
+
+it("a body quiet for 45 s throws and is cancelled; a comment keeps it open", async () => {
+  vi.useFakeTimers();
+  try {
+    let push = (_: string) => {};
+    let cancelled = false;
+    const res = new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          push = (s) => c.enqueue(new TextEncoder().encode(s));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+    );
+    let failed: unknown;
+    all(res).catch((e) => {
+      failed = e;
+    });
+    await vi.advanceTimersByTimeAsync(44_000);
+    push(": keep-alive\n\n");
+    await vi.advanceTimersByTimeAsync(44_000);
+    expect(failed).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(failed).toBeInstanceOf(Error);
+    expect(cancelled).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });

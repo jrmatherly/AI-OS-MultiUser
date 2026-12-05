@@ -31,7 +31,7 @@ const control = createServer(async (req, res) => {
 });
 control.listen(Number(process.env.E2E_MODEL_CONTROL_PORT), "127.0.0.1");
 
-// run's own handler stops the pool, and with it every sandbox, then exits.
+// No exit here: run's own handler stops the pool, and with it every sandbox, then exits.
 process.once("SIGTERM", () => {
   control.close();
   void model.close();

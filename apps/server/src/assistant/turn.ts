@@ -43,43 +43,41 @@ import { noteServer, TOOLS, type ToolName, toolNames } from "./tools.js";
 
 type Asking = "create_note" | "update_note" | "update_personal_note";
 
+/** A tool call waiting on the person, as the turn asks it. */
+export type ApprovalAsked = {
+  type: "approval";
+  /** The SDK's toolUseID. */
+  id: string;
+  tool: Asking;
+  scope: "org" | "team" | "personal";
+  teamId?: string;
+  teamName?: string;
+  /** The two update tools. */
+  noteId?: string;
+  path: string;
+  title: string;
+  /** null for a new note. */
+  beforePath: string | null;
+  beforeTitle: string | null;
+  before: string | null;
+  after: string;
+  /** linksOf the raw new title, then of the raw new body, each once. */
+  links: string[];
+  /** A personal tool has returned ok in this sandbox, or this change is to a personal note. */
+  personal: boolean;
+  seconds: number;
+};
+
 export type AssistantEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: ToolName; ok: boolean }
-  | {
-      type: "approval";
-      /** The SDK's toolUseID. */
-      id: string;
-      tool: Asking;
-      scope: "org" | "team" | "personal";
-      teamId?: string;
-      teamName?: string;
-      /** The two update tools. */
-      noteId?: string;
-      path: string;
-      title: string;
-      /** null for a new note. */
-      beforePath: string | null;
-      beforeTitle: string | null;
-      before: string | null;
-      after: string;
-      /** linksOf the raw new title, then of the raw new body, each once. */
-      links: string[];
-      /** A personal tool has returned ok in this sandbox, or this change is to a personal note. */
-      personal: boolean;
-      seconds: number;
-      /** Set only in a chat's log, when the approval is settled and its body emptied. */
-      settled?: ApprovalOutcome;
-      /** Set only in a chat's log, once the person gave it more time. */
-      extended?: boolean;
-    }
+  | ApprovalAsked
   | { type: "settled"; id: string; outcome: ApprovalOutcome }
   | { type: "extended"; id: string; seconds: number }
   | { type: "done"; conversation: string; turns: number }
   | { type: "error"; code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" };
 
-type Approval = Extract<AssistantEvent, { type: "approval" }>;
-type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
+export type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
 
 /**
  * The tools the model is offered: "DeferredToolPlaceholder" (Claude Code's
@@ -216,7 +214,7 @@ export async function* runTurn(
     tool: Asking,
     change: z.output<typeof createInput> | z.output<typeof updateInput>,
     id: string,
-  ): Promise<Approval> => {
+  ): Promise<ApprovalAsked> => {
     const updated = async (update: z.output<typeof updateInput>) => {
       // The column is a uuid, and the database would raise on a malformed one.
       if (!UUID.test(update.id)) throw new NotFoundError();
@@ -300,7 +298,7 @@ export async function* runTurn(
       name === "create_note" ? createInput : updateInput
     ).safeParse(raw);
     if (!parsed.success) return refuse("The change is not well formed.");
-    let event: Approval;
+    let event: ApprovalAsked;
     try {
       event = await approvalOf(name, parsed.data, toolUseID);
     } catch (e) {

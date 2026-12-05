@@ -72,7 +72,7 @@ const cls = (c: Tokens.TableCell) =>
 const NOTE =
   /^\/notes\/([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/;
 
-/** The text, then the whole address in brackets, or the address once when the text already is it. */
+/** The text, then the whole address in parentheses, or the address once when the text already is it. */
 function plainLink(
   t: Tokens.Link | Tokens.Image,
   inner: ReactNode,
@@ -121,7 +121,7 @@ function node(t: Token, depth: number, w: Walk): ReactNode {
       return null;
     case "paragraph":
       return h("p", b, kids(t.tokens));
-    // The page has the h1, and each turn and the approval an h2, so an answer starts at h3.
+    // The page has the h1 and each turn an h2, so an answer starts at h3.
     case "heading":
       return h(`h${Math.max(3, t.depth)}`, b, kids(t.tokens));
     case "text":

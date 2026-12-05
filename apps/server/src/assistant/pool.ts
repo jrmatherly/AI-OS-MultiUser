@@ -12,7 +12,7 @@ import {
   type PersonChats,
 } from "./chats.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
-import { type AssistantEvent, runTurn } from "./turn.js";
+import { type AssistantEvent, type Ending, runTurn } from "./turn.js";
 
 /** This person has a run in progress. */
 export class BusyError extends Error {}
@@ -101,8 +101,6 @@ type Person = {
   /** Go with the record: whatever removes it removes them in the same step. */
   chats: PersonChats;
 };
-
-type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
 
 type Outcome = "done" | Extract<AssistantEvent, { type: "error" }>["code"];
 
@@ -359,6 +357,7 @@ export function createPool(
         else chats.append(c, e);
       }
     } catch {
+      deps.log("assistant: a turn's events threw");
       last = { type: "error", code: "MODEL" };
     }
     if (last) chats.finish(c, last);
@@ -482,6 +481,11 @@ export function createPool(
   };
   return pool;
 }
+
+/** `onAccessChange` for createAuth: a user whose access changed loses the assistant's work. */
+export const revokeAssistant =
+  (pool: () => AssistantPool | undefined) => (userId: string) =>
+    pool()?.revoke(userId);
 
 /**
  * A KeyBus that passes both calls to `bus`, and also stops the person's sandbox

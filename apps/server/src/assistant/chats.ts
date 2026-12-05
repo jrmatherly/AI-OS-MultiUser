@@ -1,8 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { ApprovalOutcome } from "./approval.js";
-import type { AssistantEvent } from "./turn.js";
+import type { ApprovalAsked, AssistantEvent, Ending } from "./turn.js";
 
-export type ChatEvent = AssistantEvent | { type: "prompt"; text: string };
+/** An approval as the log keeps it: `settled` once settled and its body emptied, `extended` once given more time. */
+type Approval = ApprovalAsked & {
+  settled?: ApprovalOutcome;
+  extended?: boolean;
+};
+
+export type ChatEvent =
+  | Exclude<AssistantEvent, ApprovalAsked>
+  | Approval
+  | { type: "prompt"; text: string };
 export type Entry = { seq: number; at: number; event: ChatEvent };
 export type ChatSummary = {
   id: string;
@@ -12,13 +21,11 @@ export type ChatSummary = {
   running: boolean;
 };
 
-/** The chat's log holds MAX_CHAT_BYTES. */
+/** Thrown by start when the chat's log has reached MAX_CHAT_BYTES. A running turn may pass it. */
 export class ChatFullError extends Error {}
 
 export const MAX_CHAT_BYTES = 2 * 1024 * 1024;
 export const MAX_CHATS = 20;
-
-type Approval = Extract<AssistantEvent, { type: "approval" }>;
 
 type Follower = {
   sessionId: string;
@@ -50,9 +57,9 @@ export type PersonChats = {
   /** Appends the prompt to `chat`, or to a new chat, and sets it running. A new chat past MAX_CHATS removes the least recently used idle one. */
   open(chat: Chat | undefined, prompt: string): Chat;
   /** Appends one of the turn's events. `settled` empties its approval first; `extended` gives it its time again. */
-  append(chat: Chat, event: AssistantEvent): void;
+  append(chat: Chat, event: Exclude<AssistantEvent, Ending>): void;
   /** In one step: settles the turn's waiting approvals as refused, appends `last`, clears running and wakes every follower. */
-  finish(chat: Chat, last: AssistantEvent): void;
+  finish(chat: Chat, last: Ending): void;
   /** `readable` is checked after each wake and before each entry. */
   follow(
     chat: Chat,

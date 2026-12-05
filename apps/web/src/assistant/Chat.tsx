@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
-import { ApiError, api } from "../api/client";
+import { ApiError, api, errorMessage, SIGNED_OUT } from "../api/client";
 import {
   ANSWER_ENDED,
   APPROVAL_REGION,
@@ -87,6 +87,11 @@ type Placed = { item: Item; index: number };
 const isGone = (e: unknown) => e instanceof ApiError && e.status === 410;
 const isNotFound = (e: unknown) => e instanceof ApiError && e.status === 404;
 const none = async () => {};
+/** What a failed call shows: the signed-out sentence when the session ended, else OTHER_FAILURE. */
+const failure = (e: unknown) =>
+  e instanceof ApiError && e.code === "UNAUTHENTICATED"
+    ? errorMessage(e)
+    : OTHER_FAILURE;
 
 const noteLink = (id: string, plain: ReactNode) => (
   <NoteLink id={id} plain={plain} />
@@ -223,7 +228,7 @@ function Entry({
 
 /** The assistant: a person's conversations, one of them open, and the box to ask in. */
 export function Chat() {
-  const loaded = useAssistant();
+  const { info: loaded, failed } = useAssistant();
   // Read again after the notice changed under the person, and marked told once they agree.
   const [fresh, setFresh] = useState<AssistantInfo>();
   const info = fresh ?? loaded;
@@ -314,7 +319,7 @@ export function Chat() {
           if (isGone(e)) return forget();
           // A refusal will not change on its own; a dropped connection or a server error may.
           if (e instanceof ApiError && e.status < 500)
-            return setAlert(OTHER_FAILURE);
+            return setAlert(failure(e));
         }
         if (stop.signal.aborted || !running.current) return;
         const wait = nextDelay(attempt++);
@@ -330,7 +335,7 @@ export function Chat() {
   useEffect(() => {
     listChats().then(
       (r) => setChats(r.chats),
-      () => setAlert(OTHER_FAILURE),
+      (e) => setAlert(failure(e)),
     );
   }, [chat, following]);
 
@@ -396,7 +401,7 @@ export function Chat() {
         navigate("/assistant");
       } else {
         setAlert(
-          (err instanceof ApiError && REFUSED[err.code]) || OTHER_FAILURE,
+          (err instanceof ApiError && REFUSED[err.code]) || failure(err),
         );
       }
     } finally {
@@ -413,9 +418,9 @@ export function Chat() {
       setPersonal(true);
     } catch (e) {
       if (!(e instanceof ApiError && e.code === "NOTICE_CHANGED"))
-        return setAlert(OTHER_FAILURE);
+        return setAlert(failure(e));
       setChanged(true);
-      assistantInfo().then(setFresh, () => setAlert(OTHER_FAILURE));
+      assistantInfo().then(setFresh, (e) => setAlert(failure(e)));
     }
   }
 
@@ -425,9 +430,11 @@ export function Chat() {
     const said =
       r === "locked"
         ? UNLOCK_TO_SAVE
-        : r === "failed"
-          ? OTHER_FAILURE
-          : savedAs(r.path);
+        : r === "signedOut"
+          ? SIGNED_OUT
+          : r === "failed"
+            ? OTHER_FAILURE
+            : savedAs(r.path);
     setSaved((now) => ({ ...now, [seq]: said }));
   }
 
@@ -436,7 +443,7 @@ export function Chat() {
     try {
       await endChat(chat);
     } catch (e) {
-      if (!isNotFound(e)) return setAlert(OTHER_FAILURE);
+      if (!isNotFound(e)) return setAlert(failure(e));
     }
     navigate("/assistant");
   }
@@ -447,7 +454,7 @@ export function Chat() {
       await answerApproval(id, allow);
     } catch (e) {
       // A 404 is an approval already settled: its settled entry is on its way.
-      if (!isNotFound(e)) setAlert(OTHER_FAILURE);
+      if (!isNotFound(e)) setAlert(failure(e));
     }
   }
 
@@ -456,8 +463,8 @@ export function Chat() {
     try {
       await moreTime(id);
     } catch (e) {
-      if (!isNotFound(e)) return setAlert(OTHER_FAILURE);
-      // Hidden with the time it has left, since Approval counts again from `seconds` when `extended` changes.
+      if (!isNotFound(e)) return setAlert(failure(e));
+      // 404: already extended or settled on the server, so mark it extended here with the time it has left (Approval restarts its count from seconds when extended changes).
       const at = Date.now();
       setItems((now) =>
         changeWaiting(now, id, (item, a) => ({
@@ -547,6 +554,11 @@ export function Chat() {
             })}
           </section>
         )}
+        {failed !== undefined && (
+          <p role="alert" className="error">
+            {errorMessage(failed)}
+          </p>
+        )}
         {alert !== null && (
           <p role="alert" className="error">
             {alert}
@@ -627,7 +639,7 @@ export function Chat() {
               <button
                 type="button"
                 className="secondary"
-                onClick={() => stopRun().catch(() => setAlert(OTHER_FAILURE))}
+                onClick={() => stopRun().catch((e) => setAlert(failure(e)))}
               >
                 {STOP}
               </button>

@@ -139,7 +139,7 @@ export const inactiveNotice = (view: EscrowView) =>
 const units = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
-// The assistant page. The owner's settled words: "Sentences for the owner" in the phase 5 chat plan.
+// The assistant page. These sentences change only with the owner's word.
 export const ASSISTANT = "Assistant";
 export const ASK_LABEL = "Ask the assistant";
 export const SEND = "Send";

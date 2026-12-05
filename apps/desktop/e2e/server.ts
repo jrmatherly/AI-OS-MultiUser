@@ -12,7 +12,7 @@ const ENV = {
   PERSONAL_KEY_PEPPER: Buffer.alloc(32).toString("base64"),
 };
 
-// As ASSISTANT_ENV in apps/web/e2e/global-setup.ts: `claude` runs locally against a scripted model.
+// Same as ASSISTANT_ENV in apps/web/e2e/global-setup.ts except the control port, set per run.
 const ASSISTANT_ENV = {
   ASSISTANT_PERSONAL_NOTES: "true",
   ASSISTANT_MODEL_OPERATOR: "Example Operator, e2e",

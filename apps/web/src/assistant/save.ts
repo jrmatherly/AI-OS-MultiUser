@@ -24,7 +24,7 @@ const today = () => {
 export async function saveAnswer(
   title: string,
   body: string,
-): Promise<{ path: string } | "locked" | "failed"> {
+): Promise<{ path: string } | "locked" | "signedOut" | "failed"> {
   const day = today();
   for (let n = 1; n <= MAX_TRIES; n++) {
     const path = savePath(title, day, n);
@@ -34,6 +34,7 @@ export async function saveAnswer(
     } catch (e) {
       if (!(e instanceof ApiError)) return "failed";
       if (e.status === 409 && e.code === "PATH_TAKEN") continue;
+      if (e.code === "UNAUTHENTICATED") return "signedOut";
       if (
         e.status === 423 ||
         (e.status === 409 && e.code === "PERSONAL_NOT_CONFIGURED")

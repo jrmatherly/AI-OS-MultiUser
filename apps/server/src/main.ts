@@ -10,7 +10,11 @@ import {
 } from "@aios/core";
 import { serve } from "@hono/node-server";
 import { openShellRuntime } from "./assistant/openshell.js";
-import { createPool, withAssistant } from "./assistant/pool.js";
+import {
+  createPool,
+  revokeAssistant,
+  withAssistant,
+} from "./assistant/pool.js";
 import type { SandboxRuntime } from "./assistant/sandbox.js";
 import { createAuth } from "./auth/auth.js";
 import { prepareBootstrap } from "./auth/bootstrap.js";
@@ -50,7 +54,7 @@ export function buildDeps(
     audit,
     mail,
     log,
-    onAccessChange: (id) => deps.assistant?.revoke(id),
+    onAccessChange: revokeAssistant(() => deps.assistant),
   });
   const deps: ServerDeps = {
     config,

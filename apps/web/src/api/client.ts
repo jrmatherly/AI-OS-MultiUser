@@ -69,6 +69,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return parse(await (await send(path, init)).text()) as T;
 }
 
+export const SIGNED_OUT =
+  "You are signed out. Copy anything you typed before you leave this page, then sign in again.";
+
 /**
  * What to tell the user about a failed call. A page that was open when its
  * session ended says so, and to keep what was typed.
@@ -77,7 +80,7 @@ export const errorMessage = (e: unknown) =>
   !(e instanceof ApiError)
     ? "The server could not be reached"
     : e.code === "UNAUTHENTICATED"
-      ? "You are signed out. Copy anything you typed before you leave this page, then sign in again."
+      ? SIGNED_OUT
       : e.message;
 
 /** A JSON POST. */

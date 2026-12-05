@@ -31,6 +31,7 @@ const ASSISTANT_JS = fileURLToPath(
   new URL("../../server/dist/testing/e2e-assistant.js", import.meta.url),
 );
 
+// apps/desktop/e2e/server.ts keeps a copy of this; change both.
 /** The assistant server's settings: `claude` runs locally against a scripted model, so the gateway is never reached. */
 const ASSISTANT_ENV = {
   ASSISTANT_PERSONAL_NOTES: "true",
@@ -215,7 +216,7 @@ async function databases(dir: string): Promise<{
   if (plan.engine === "pglite") {
     await seed(dir);
     const escrow = await seed(join(dir, ESCROW_DIR), undefined, escrowSeed);
-    // PGlite opens a directory from one process only, so the second server gets a copy.
+    // PGlite opens a directory from one process only, so each further server gets a copy.
     await cp(join(dir, "db"), join(dir, "db-mail-fails"), { recursive: true });
     await cp(join(dir, "db"), join(dir, "db-assistant"), { recursive: true });
     return {

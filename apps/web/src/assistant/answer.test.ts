@@ -46,7 +46,8 @@ it("no answer in the realistic corpus makes a link, a control or anything that t
     expect(c.textContent, name).not.toBe("");
     expectInert(c);
   }
-});
+  // jsdom is slow on CI runners: this took 5.6 s there.
+}, 30_000);
 
 it("the same holds for every hostile input, and none throws", () => {
   expect(HOSTILE).toHaveLength(19);
@@ -56,8 +57,8 @@ it("the same holds for every hostile input, and none throws", () => {
     // Each token level makes at most two elements (a list and its item); a table adds four.
     expect(depthBelow(c), name).toBeLessThanOrEqual(2 * MAX_DEPTH + 8);
   }
-  // jsdom takes seconds to mount 100,000 paragraphs and a 5,000-row table.
-}, 60_000);
+  // jsdom takes seconds to mount 100,000 paragraphs and a 5,000-row table: 8 s here, 65 s on a CI runner.
+}, 180_000);
 
 it("an answer too deep, too long or too indented is shown as plain text", () => {
   const deep = `${"*a ".repeat(200)}x${" a*".repeat(200)}`;

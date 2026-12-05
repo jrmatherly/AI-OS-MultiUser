@@ -1,5 +1,9 @@
-import { expect, it } from "vitest";
-import { savePath } from "./save";
+import { afterEach, expect, it, vi } from "vitest";
+import { saveAnswer, savePath } from "./save";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 it("builds the path", () => {
   expect(savePath("Leave policy: 2026!", "2026-12-04", 1)).toBe(
@@ -27,4 +31,17 @@ it("a long title is cut at 40 characters, with no hyphen at the end", () => {
   expect(savePath(`Äb ${"c".repeat(50)}`, "2026-12-04", 1)).toBe(
     `assistant/2026-12-04-äb-${"c".repeat(37)}.md`,
   );
+});
+
+it("a save after the session ended says signed out", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json(
+        { error: { code: "UNAUTHENTICATED", message: "Sign in first" } },
+        { status: 401 },
+      ),
+    ),
+  );
+  expect(await saveAnswer("Title", "Body")).toBe("signedOut");
 });

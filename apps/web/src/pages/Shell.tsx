@@ -35,7 +35,7 @@ export function Shell() {
   const navigate = useNavigate();
   const { key } = useLocation();
   const passkeys = passkeysHere(usePasskeysOn());
-  const assistant = useAssistant();
+  const assistant = useAssistant().info;
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
 
