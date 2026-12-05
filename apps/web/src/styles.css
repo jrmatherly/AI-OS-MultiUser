@@ -455,10 +455,14 @@ section.approval {
   border-radius: 6px;
 }
 
+/* What the assistant sent, set apart from the page's own sentences. */
+.approval .value {
+  font-family: ui-monospace, monospace;
+}
+
 .approval ol.diff {
   padding: 0;
   list-style: none;
-  font-family: ui-monospace, monospace;
 }
 
 .approval .added {

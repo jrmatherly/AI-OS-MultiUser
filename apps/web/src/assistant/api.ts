@@ -71,15 +71,23 @@ export const listChats = () =>
 
 const chat = (id: string) => `/api/assistant/chats/${encodeURIComponent(id)}`;
 
-/** The chat's entries after `after`, then each new one, until `signal` aborts. A `ready` event marks the end of the backlog. */
+/** One event of a followed chat. `ready` marks the end of the backlog; `id` is the last entry's seq. */
+export type Followed = { id: number; event: ChatEvent | { type: "ready" } };
+
+/** The chat's entries after `after`, then each new one, until `signal` aborts. */
 export async function* followChat(
   id: string,
   after: number,
   signal: AbortSignal,
-) {
-  yield* readEvents(
-    await send(`${chat(id)}/events?after=${after}`, { signal }),
-  );
+): AsyncGenerator<Followed> {
+  const res = await send(`${chat(id)}/events?after=${after}`, { signal });
+  for await (const s of readEvents(res)) {
+    // The server writes each entry's own JSON with its type as the event name; it is trusted as typed.
+    yield {
+      id: s.id,
+      event: s.type === "ready" ? { type: "ready" } : (s.data as ChatEvent),
+    };
+  }
 }
 
 export const endChat = (id: string) => ok(send(chat(id), { method: "DELETE" }));

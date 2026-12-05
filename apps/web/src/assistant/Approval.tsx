@@ -105,19 +105,26 @@ function LinkList(props: { heading: string; links: string[] }) {
   );
 }
 
-/** Seconds left, counted down from `seconds` once a minute. */
-function useSecondsLeft(seconds: number, running: boolean) {
+/** Seconds left, counted down from `seconds`, read again just past each whole minute. `restart` changing starts it again. */
+function useSecondsLeft(seconds: number, running: boolean, restart: unknown) {
   const [left, setLeft] = useState(seconds);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an extension sends the same seconds again, so `restart` is what restarts it.
   useEffect(() => {
     setLeft(seconds);
     if (!running) return;
     const end = Date.now() + seconds * 1000;
-    const t = setInterval(
-      () => setLeft(Math.max(0, (end - Date.now()) / 1000)),
-      60_000,
+    // 1 ms past the boundary, so 60 s left reads as under a minute, as the rounded-up sentence changes there.
+    const wait = (ms: number) => (ms % 60_000) + 1;
+    let t = setTimeout(
+      function tick() {
+        const ms = end - Date.now();
+        setLeft(Math.max(0, ms / 1000));
+        if (ms > 0) t = setTimeout(tick, wait(ms));
+      },
+      wait(seconds * 1000),
     );
-    return () => clearInterval(t);
-  }, [seconds, running]);
+    return () => clearTimeout(t);
+  }, [seconds, running, restart]);
   return left;
 }
 
@@ -136,7 +143,11 @@ export function Approval(props: {
   useEffect(() => {
     if (props.live) ref.current?.focus();
   }, [props.live]);
-  const left = useSecondsLeft(event.seconds, event.settled === undefined);
+  const left = useSecondsLeft(
+    event.seconds,
+    event.settled === undefined,
+    event.extended,
+  );
 
   if (event.settled !== undefined) {
     return (
@@ -167,15 +178,13 @@ export function Approval(props: {
       <h3 ref={ref} tabIndex={-1}>
         {heading}
       </h3>
-      <p>
-        <V>{where}</V>
-      </p>
+      <p dir="ltr">{where}</p>
       <p>{approvalNumber(props.index)}</p>
-      {field(event.beforePath, event.path)}
-      {field(event.beforeTitle, event.title)}
       {n.tabs + n.runs > 0 && <p>{approvalWhitespace(n.tabs, n.runs)}</p>}
       {n.breaks > 0 && <p>{approvalLineBreaks(n.breaks)}</p>}
       {!compared && <p>{APPROVAL_NOT_COMPARED}</p>}
+      {field(event.beforePath, event.path)}
+      {field(event.beforeTitle, event.title)}
       <ol className="diff">
         {lines.map((l, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: entries repeat, and the list never reorders.

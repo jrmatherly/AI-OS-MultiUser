@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   ALLOW,
@@ -95,7 +95,7 @@ it("draws Markdown, HTML and an entity as the characters sent", () => {
 });
 
 it("shows a mark as sent", () => {
-  expect(show({ after: "a\u200Bb" }).textContent).toContain("a\u200Bb");
+  expect(show({ after: "a⟦U+200B⟧b" }).textContent).toContain("a⟦U+200B⟧b");
 });
 
 it("marks a tab and a run of spaces in an added line, and keeps the characters", () => {
@@ -172,8 +172,14 @@ it("shows the old and the new path and title when they differ", () => {
     title: "New",
     before: "x",
   });
-  for (const t of ["old.md", "new.md", "Old", "New"])
-    expect(holding(c, t), t).toBeDefined();
+  const sign = (t: string) =>
+    holding(c, t)?.previousElementSibling?.textContent;
+  expect(["old.md", "new.md", "Old", "New"].map(sign)).toEqual([
+    "-",
+    "+",
+    "-",
+    "+",
+  ]);
 });
 
 it("says nothing about personal notes when personal is false", () => {
@@ -188,12 +194,51 @@ it("shows the time left", () => {
   const c = show({ seconds: 240 });
   expect(c.textContent).toContain(approvalTime(240));
   expect(approvalTime(240)).toContain("4 minutes");
-  act(() => vi.advanceTimersByTime(60_000));
+  act(() => vi.advanceTimersByTime(61_000));
   expect(c.textContent).toContain(approvalTime(180));
   expect(show({ seconds: 60 }).textContent).toContain(approvalTime(60));
   expect(approvalTime(60)).toContain("1 minute,");
   expect(show({ seconds: 20 }).textContent).toContain(approvalTime(20));
   expect(approvalTime(20)).toContain("less than a minute");
+});
+
+it("changes the minutes as the rounded-up figure changes", () => {
+  vi.useFakeTimers();
+  const c = show({ seconds: 130 });
+  expect(c.textContent).toContain("3 minutes");
+  act(() => vi.advanceTimersByTime(9_000));
+  expect(c.textContent).toContain("3 minutes");
+  act(() => vi.advanceTimersByTime(2_000));
+  expect(c.textContent).toContain("2 minutes");
+  act(() => vi.advanceTimersByTime(60_000));
+  expect(c.textContent).toContain(approvalTime(59));
+});
+
+/** Set by Harness: replaces its event with the same one, extended. */
+let extend = () => {};
+function Harness() {
+  const [e, setE] = useState(event({ seconds: 300 }));
+  extend = () => setE((x) => ({ ...x, extended: true }));
+  return (
+    <Approval
+      event={e}
+      index={1}
+      live={false}
+      onAnswer={async () => {}}
+      onMoreTime={async () => {}}
+    />
+  );
+}
+
+it("More time restarts the countdown", () => {
+  vi.useFakeTimers();
+  const r = renderInto(<Harness />);
+  mounted.push(r);
+  act(() => vi.advanceTimersByTime(280_000));
+  expect(r.container.textContent).toContain(approvalTime(20));
+  act(() => extend());
+  expect(r.container.textContent).toContain(approvalTime(300));
+  expect(approvalTime(300)).toContain("5 minutes");
 });
 
 it("More time comes first, then Don't allow, then Allow", () => {
