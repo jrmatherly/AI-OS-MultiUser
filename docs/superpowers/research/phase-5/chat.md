@@ -71,6 +71,87 @@ A fourth reader (Opus) walked the rewritten plan against `pool.ts` and `turn.ts`
 
 Checked by that reader and found to hold: the mark is set before any entry that can hold personal text, an approval is never emptied before the person's answer applies, each turn and each approval still writes one audit row, and every drop path forgets the log.
 
+### The audit of Tasks 4 and 5 (2026-12-04)
+
+The owner asked for an independent audit of the two server tasks. A reader that had seen no earlier review (Fable) wrote out the life of a person's record and of one conversation as a table of states and events, then looked for sequences that leak, hang or lose an entry. Its verdict was not to build Task 4 as written. The lead session checked its reasoning against `pool.ts` and `turn.ts` and agreed.
+
+- **The sentence added by the second reading reopened a leak.** A reader "woken because its chat was forgotten first yields the entries already appended, under the same check". After a drop the person's record is gone, so the check passes for every session. A locked session that had stopped reading its stream would then be sent what was read from personal notes. The server waits on a slow reader (`@hono/node-server`, run by the auditor: with nobody reading, only the first write resolved), and the locked session can cause the drop itself with `DELETE /api/assistant/session`.
+- **A conversation could outlive every sandbox.** A failed start removed the person's record and kept the conversation, and every sweep and eviction walks the records.
+- **`ready` could not be built,** because nothing told the route where the log ended.
+- **Twelve more existing tests broke** than the plan named, most of them in `pool.test.ts` because `pool.turn` changed its contract.
+- **Stop did nothing while a sandbox was starting,** and a second turn started on seeing `done` could be refused as busy.
+
+What was done. Three reviews had each found a case where the log and the pool disagreed about what still existed, and each fix added another message between them. So the premise was changed and not the messages: the log is now a field of the person's record in the pool. A drop removes it in the same step, with nothing to tell. `pool.turn` stays as the engine underneath with its contract and its 87 call sites in the tests unchanged, and the new `start` drives it. A reader that is ended yields nothing more, with one exception that carries no text: a `SANDBOX` event when the sandbox failed. A session whose role or teams differ from the sandbox's cannot read the log. The plan's Task 4 now states its rules one by one, each with the test that fails without it, and carries the auditor's table brought in line with the new design.
+
+Not taken: the auditor's `sweep` for conversations with no record (none can exist now), and `pool.forget` for a conversation's session id (nothing observed it).
+
+This redesign has itself been read by nobody but the lead session.
+
+### The read of the redesign (2026-12-04)
+
+The owner asked for one more independent read, of the redesigned Task 4 alone. A sixth reader (Opus) formed its own view from the plan and the code before it opened this record. Its verdict: build after seven changes. It ran nothing, and every finding is reasoned from the code. The lead session took all seven.
+
+- **The test meant to prove the audit's leak closed could not fail.** It ended with a drop, and the readable check ends a follower after a drop anyway. The reader also found a second route to the same leak: a locked session's own `start` drops the marked sandbox and makes a fresh record, and a check that asks only whether the person "has a record" passes against the new one. Rule 3 now names the record the chat is on, and two tests replace the one.
+- **Holding the last event contradicted the `SANDBOX` path,** where the pool drops the person before the events end. `SANDBOX` is no longer held, and the rule says where the one entry is given.
+- **The split of `turn` left the hard part to the implementer.** The rule now names `begin`, its `resolve` hook and the lines each part is, and says `turn` stays `async`.
+- **The order of `start`'s checks did not match the code,** which checks busy between its two drops.
+- **Holding the last event until the audit row is written left a moment in which the person is free and the chat is still running.** `start` now refuses a chat that is still running.
+- **The access-change test copied a test wired to another function** and changed a user other tests share.
+- **One more broken test (`turn.test.ts:909`).** The repeated-id rule and its test are dropped: the scripted model cannot repeat an id, and nobody has shown the real process can.
+
+Found sound by that reader: the prefix of `turn` has no `await`, so `start` can be synchronous. A locked session's `start` on a marked sandbox shows nothing old at any instant. The mark comes before any personal text. Another person reaches nothing. Sign-out reaches `stopSession`. The kit can call `revoke` in place of `stopRun` without breaking the five pool tests that follow an access change.
+
+Its sketch of the split, on today's `pool.ts`. It is a sketch for the implementer to check their own against, not the specification:
+
+```
+begin(actor, input, resolve?)            // sync: pool.ts:191-247, no await anywhere
+  if closed: throw SandboxError
+  gone-key drop; if p?.run: throw Busy; key/mark drop
+  conversation = resolve ? resolve(p) : input.conversation   // replaces the check at :209-214
+  if !resolve && conversation && !p?.conversations.has(conversation): throw Gone
+  mark join; cap eviction / FullError; people.set with chats: createChats(now)
+  run = {...}; p.run = run; return {p, run, conversation}
+rest(actor, input, {p, run})             // :248-259
+  try sandbox = await p.sandbox
+  catch e: if people.get(id)===p { people.delete(id); p.chats.fail() } ; throw e
+  if run.abort.signal.aborted: release(p, run); throw SandboxError("Stopped while starting")
+  return events(p, run, sandbox, actor, input)
+async turn(actor, input): b = begin(actor, input); return rest(actor, input, b)
+events finally: if outcome==="SANDBOX" && people.get(id)===p { p.chats.fail(); void drop(id,p) }
+drop: if people.get(id)===p people.delete(id); p.chats.endAll(); ...as today
+start(actor, {prompt, chat, personal})
+  let c
+  b = begin(actor, {...}, p => { if chat===undefined return undefined
+        c = p?.chats.get(chat) ?? throw Gone; if c.running throw Busy
+        if c.bytes >= MAX_CHAT_BYTES throw ChatFull; return c.session })
+  c ??= b.p.chats.create(prompt)
+  c.append({type:"prompt", text: prompt}); c.running = true; c.usedAt = now()
+  void drive(actor, b, c, {prompt, personal, conversation: b.conversation, signal: b.run.abort.signal})
+  return {chat: c.id}
+async drive(actor, b, c, input)
+  aborted = new Promise(r => b.run.abort.signal.addEventListener("abort", r, {once:true}))
+  first = await Promise.race([rest(actor,input,b).then(it=>({it}), e=>({e})), aborted.then(()=>null)])
+  if first===null: c.finish({type:"error",code:"STOPPED"}); return
+  if "e" in first: return                      // rule 8 already done inside rest's catch
+  let last
+  for await (e of first.it)
+    if e.type is "done" or a non-SANDBOX "error": last = e; continue
+    if e.type==="settled": c.empty(e.id, e.outcome)
+    c.append(e)
+  if last?.type==="done": c.session = last.conversation
+  if last: c.finish(last)   // settle open approvals, append last, running=false, wake all, one sync step
+follow(actor, id, after, signal)
+  p = people.get(actor.userId); if !readable(actor, p): throw Gone; c = p.chats.get(id) ?? throw Gone
+  f = c.follower(actor.sessionId, after, signal); return {head: c.head, entries: gen()}
+  gen: loop { if f.ended { if f.final yield f.final; return }
+              if !readable(actor, p) return
+              e = c.after(f.seq); if e { f.seq=e.seq; yield withTimeLeft(e); continue }
+              if !c.running return; await wake-or-signal }
+readable(actor, p) = people.get(actor.userId)===p && p.key===keyOf(actor) && (!p.mark.length || unlock.has(callerOf(actor)))
+```
+
+Not checked by anyone: no test or prototype of the redesign was run. Whether the audit sink can hang, which would leave a chat running. A `start` already in flight with the old actor when `revoke` lands runs on the kept sandbox, as `stopRun` allows today.
+
 ## If history is ever stored
 
 From the history report below, for whoever plans it: run one prototype first, which is writing a session's JSONL into a fresh sandbox through exec input and resuming by id, and the SDK's mirror frames reaching a store's `append` from the sandbox. Neither has been run. A stored conversation must be sealed as personal content, because text a person types is never marked. `aios_app` has no `DELETE`, the owner's standing decision is "no automatic retention period", and purge, key rotation and escrow recovery would each have to learn the table.

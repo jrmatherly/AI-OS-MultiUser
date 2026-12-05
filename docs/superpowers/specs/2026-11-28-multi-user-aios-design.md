@@ -126,6 +126,7 @@ Each is verified at the source named, unless marked.
 | How long a conversation is kept (phase 5, 2026-12-04) | In the server's memory only, while the person's sandbox lives. Nothing is written to the database or a backup. The screen says when a conversation will be forgotten, a person can save an answer as a personal note of their own, and a person can end one conversation |
 | Spaces and tabs in an approval (phase 5, 2026-12-04) | The approval screen draws them: each tab and each run of two or more spaces in an added line is marked with a count, and one sentence totals them. The server sends the text as it is. Lookalike letters are not marked, and are written down as not closed |
 | A hidden character and its mark written out (phase 5, 2026-12-04) | The server's `showHidden` also marks a literal `⟦`, so the two never look the same in an approval. Found by the chat plan's review, and built in that plan |
+| What the notice names (phase 5, 2026-12-04) | The host the server sends text to, and one line the administrator writes naming who operates the model (`ASSISTANT_MODEL_OPERATOR`, required with personal notes on). The notice always says the receiver may keep the text. The server keeps what each person was shown, and agreeing is in the audit log |
 
 ## Calls made in this design
 
