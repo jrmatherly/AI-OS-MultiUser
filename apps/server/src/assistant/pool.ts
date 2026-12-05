@@ -2,6 +2,15 @@ import type { Actor, AssistantConfig, Caller, KeyBus } from "@aios/core";
 import type { ServerDeps } from "../deps.js";
 import { callerOf } from "../http/routes/personal.js";
 import { type Approvals, createApprovals } from "./approval.js";
+import {
+  type Chat,
+  ChatFullError,
+  type ChatSummary,
+  createChats,
+  type Entry,
+  MAX_CHAT_BYTES,
+  type PersonChats,
+} from "./chats.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 import { type AssistantEvent, runTurn } from "./turn.js";
 
@@ -23,8 +32,32 @@ export type AssistantPool = {
   checkKey(userId: string): void;
   /** Aborts the person's run and stops their sandbox. Resolves when it is stopped. */
   stopUser(userId: string): Promise<void>;
-  /** Aborts a run that this session started. The sandbox stays. */
+  /** Aborts a run that this session started, and ends every follower it started. The sandbox stays. */
   stopSession(sessionId: string): void;
+  /**
+   * Starts a turn in the chat, or in a new one, and returns at once: the turn
+   * runs on with nobody reading. Throws SandboxError, BusyError, GoneError,
+   * ChatFullError or FullError, and then adds nothing.
+   */
+  start(
+    actor: Actor,
+    input: { prompt: string; chat?: string; personal: boolean },
+  ): { chat: string };
+  /** The person's chats, newest first. Empty for a session that may not read them. */
+  list(actor: Actor): ChatSummary[];
+  /** The chat's entries after `after`, then each new one until its turn ends. Throws GoneError. */
+  follow(
+    actor: Actor,
+    chat: string,
+    after: number,
+    signal: AbortSignal,
+  ): { head: number; entries: AsyncIterable<Entry> };
+  /** Stops the chat's run if it is running and removes the chat. False when there is none to read. */
+  end(actor: Actor, chat: string): boolean;
+  /** For a change of access: stops the run and removes the person's chats. The sandbox stays. */
+  revoke(userId: string): void;
+  /** Gives a waiting approval of that person's run its time again, once. */
+  extend(userId: string, id: string): boolean;
   /** Stops every sandbox idle for cfg.idleSeconds, by deps.now, and every marked one whose key is gone. */
   sweep(): Promise<void>;
   /** Stops everything. A turn after it throws SandboxError. */
@@ -38,7 +71,13 @@ type TurnInput = {
   personal?: boolean;
 };
 
-type Run = { abort: AbortController; sessionId: string; approvals: Approvals };
+type Run = {
+  abort: AbortController;
+  sessionId: string;
+  approvals: Approvals;
+  /** The chat a `start` drives this run in. */
+  chat?: string;
+};
 
 /**
  * One per person, from the moment their sandbox starts starting until it is
@@ -55,7 +94,11 @@ type Person = {
   run?: Run;
   /** The sessions whose key a personal tool used in this sandbox. Marked when not empty. */
   mark: Caller[];
+  /** Go with the record: whatever removes it removes them in the same step. */
+  chats: PersonChats;
 };
+
+type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
 
 type Outcome = "done" | Extract<AssistantEvent, { type: "error" }>["code"];
 
@@ -78,6 +121,7 @@ export function createPool(
   /** Forgets the record, aborts its run and stops its sandbox once it is up. Never rejects. */
   const drop = (userId: string, p: Person): Promise<void> => {
     if (people.get(userId) === p) people.delete(userId);
+    p.chats.endAll();
     p.run?.abort.abort();
     const stop = p.sandbox
       .then(
@@ -176,11 +220,152 @@ export function createPool(
         }
       } finally {
         // The sandbox may be gone on the gateway: the next turn starts a fresh one.
-        if (outcome === "SANDBOX" && people.get(actor.userId) === p)
+        if (outcome === "SANDBOX" && people.get(actor.userId) === p) {
+          p.chats.fail();
           void drop(actor.userId, p);
+        }
         await finish({ ...counts, outcome });
       }
     })();
+  };
+
+  /**
+   * The synchronous part of a turn: every refusal, then the record and the run.
+   * `resolve`, when given, replaces the conversation check, after the drops and
+   * the busy check and before the mark join and the cap.
+   */
+  const begin = (
+    actor: Actor,
+    input: { conversation?: string },
+    resolve?: (p: Person | undefined) => string | undefined,
+  ) => {
+    if (closed) throw new SandboxError("The assistant is stopped");
+    const { userId } = actor;
+    const key = keyOf(actor);
+    let p = people.get(userId);
+    if (p !== undefined && gone(p)) {
+      void drop(userId, p);
+      p = undefined;
+    }
+    if (p?.run) throw new BusyError();
+    // A marked sandbox may still hold personal text: a session without its own key starts afresh.
+    if (
+      p !== undefined &&
+      (p.key !== key ||
+        (p.mark.length > 0 && !deps.unlock.has(callerOf(actor))))
+    ) {
+      void drop(userId, p);
+      p = undefined;
+    }
+    let conversation = input.conversation;
+    if (resolve) conversation = resolve(p);
+    else if (conversation !== undefined && !p?.conversations.has(conversation))
+      throw new GoneError();
+    // The caller holds a key here: a marked sandbox drops when any key in it goes.
+    const c = callerOf(actor);
+    if (p?.mark.length && !p.mark.some((m) => m.sessionId === c.sessionId))
+      p.mark.push(c);
+    // From here to people.set nothing awaits, so a concurrent turn sees this one's slot.
+    if (p === undefined) {
+      let room: Promise<void> | undefined;
+      if (people.size >= cfg.maxSandboxes) {
+        let victim: [string, Person] | undefined;
+        for (const entry of people) {
+          if (entry[1].run) continue;
+          if (victim === undefined || entry[1].usedAt < victim[1].usedAt)
+            victim = entry;
+        }
+        if (victim === undefined) throw new FullError();
+        room = drop(...victim);
+      }
+      const wait = Promise.all([room, stopping.get(userId)]);
+      p = {
+        key,
+        sandbox: wait.then(() => runtime.start(userId)),
+        conversations: new Set(),
+        usedAt: deps.now(),
+        mark: [],
+        chats: createChats(deps.now),
+      };
+      people.set(userId, p);
+    }
+    const run: Run = {
+      abort: new AbortController(),
+      sessionId: actor.sessionId,
+      approvals: createApprovals(),
+    };
+    p.run = run;
+    return { p, run, conversation };
+  };
+
+  /** The rest of a turn: waits for the sandbox, then gives the turn's events. */
+  const rest = async (
+    actor: Actor,
+    input: TurnInput,
+    { p, run }: { p: Person; run: Run },
+  ) => {
+    let sandbox: Sandbox;
+    try {
+      sandbox = await p.sandbox;
+    } catch (e) {
+      if (people.get(actor.userId) === p) {
+        people.delete(actor.userId);
+        p.chats.fail();
+      }
+      throw e;
+    }
+    if (run.abort.signal.aborted) {
+      release(p, run);
+      throw new SandboxError("Stopped while starting");
+    }
+    return events(p, run, sandbox, actor, input);
+  };
+
+  /** Runs a started turn into its chat. Never rejects, and logs nothing of what it caught. */
+  const drive = async (
+    actor: Actor,
+    b: ReturnType<typeof begin>,
+    c: Chat,
+    input: TurnInput,
+  ) => {
+    const { chats } = b.p;
+    const stopped = new Promise<null>((resolve) =>
+      input.signal.addEventListener("abort", () => resolve(null), {
+        once: true,
+      }),
+    );
+    const first = await Promise.race([
+      rest(actor, input, b).then(
+        (it) => ({ it }),
+        () => undefined,
+      ),
+      stopped,
+    ]);
+    // Shown at once; the person stays busy until the start settles.
+    if (first === null)
+      return chats.finish(c, { type: "error", code: "STOPPED" });
+    // The start failed, and rest has told every follower.
+    if (first === undefined) return;
+    let last: Ending | undefined;
+    for await (const e of first.it) {
+      if (e.type === "error" && e.code === "SANDBOX") continue;
+      // Held until the events end, when the person is free and the row written.
+      if (e.type === "done" || e.type === "error") last = e;
+      else chats.append(c, e);
+    }
+    if (last) chats.finish(c, last);
+  };
+
+  /** Whether this session may read the chats on `p`, the record they are on. */
+  const readable = (actor: Actor, p: Person) =>
+    people.get(actor.userId) === p &&
+    p.key === keyOf(actor) &&
+    (p.mark.length === 0 || deps.unlock.has(callerOf(actor)));
+
+  const chatOf = (actor: Actor, id: string) => {
+    const p = people.get(actor.userId);
+    const c = p && readable(actor, p) ? p.chats.get(id) : undefined;
+    return p && c && { p, c };
   };
 
   const timer = setInterval(() => void pool.sweep(), SWEEP_MS);
@@ -188,75 +373,61 @@ export function createPool(
 
   const pool: AssistantPool = {
     async turn(actor, input) {
-      if (closed) throw new SandboxError("The assistant is stopped");
-      const { userId } = actor;
-      const key = keyOf(actor);
-      let p = people.get(userId);
-      if (p !== undefined && gone(p)) {
-        void drop(userId, p);
-        p = undefined;
-      }
-      if (p?.run) throw new BusyError();
-      // A marked sandbox may still hold personal text: a session without its own key starts afresh.
-      if (
-        p !== undefined &&
-        (p.key !== key ||
-          (p.mark.length > 0 && !deps.unlock.has(callerOf(actor))))
-      ) {
-        void drop(userId, p);
-        p = undefined;
-      }
-      if (
-        input.conversation !== undefined &&
-        !p?.conversations.has(input.conversation)
-      ) {
-        throw new GoneError();
-      }
-      // The caller holds a key here: a marked sandbox drops when any key in it goes.
-      const c = callerOf(actor);
-      if (p?.mark.length && !p.mark.some((m) => m.sessionId === c.sessionId))
-        p.mark.push(c);
-      // From here to people.set nothing awaits, so a concurrent turn sees this one's slot.
-      if (p === undefined) {
-        let room: Promise<void> | undefined;
-        if (people.size >= cfg.maxSandboxes) {
-          let victim: [string, Person] | undefined;
-          for (const entry of people) {
-            if (entry[1].run) continue;
-            if (victim === undefined || entry[1].usedAt < victim[1].usedAt)
-              victim = entry;
-          }
-          if (victim === undefined) throw new FullError();
-          room = drop(...victim);
-        }
-        const wait = Promise.all([room, stopping.get(userId)]);
-        p = {
-          key,
-          sandbox: wait.then(() => runtime.start(userId)),
-          conversations: new Set(),
-          usedAt: deps.now(),
-          mark: [],
-        };
-        people.set(userId, p);
-      }
-      const run: Run = {
-        abort: new AbortController(),
-        sessionId: actor.sessionId,
-        approvals: createApprovals(),
-      };
-      p.run = run;
-      let sandbox: Sandbox;
-      try {
-        sandbox = await p.sandbox;
-      } catch (e) {
-        if (people.get(userId) === p) people.delete(userId);
-        throw e;
-      }
-      if (run.abort.signal.aborted) {
-        release(p, run);
-        throw new SandboxError("Stopped while starting");
-      }
-      return events(p, run, sandbox, actor, input);
+      return rest(actor, input, begin(actor, input));
+    },
+
+    start(actor, { prompt, chat, personal }) {
+      let c: Chat | undefined;
+      const b = begin(actor, {}, (p) => {
+        if (chat === undefined) return undefined;
+        c = p?.chats.get(chat);
+        if (c === undefined) throw new GoneError();
+        if (c.running) throw new BusyError();
+        if (c.bytes >= MAX_CHAT_BYTES) throw new ChatFullError();
+        return c.session;
+      });
+      const opened = b.p.chats.open(c, prompt);
+      b.run.chat = opened.id;
+      void drive(actor, b, opened, {
+        prompt,
+        conversation: b.conversation,
+        signal: b.run.abort.signal,
+        personal,
+      });
+      return { chat: opened.id };
+    },
+
+    list(actor) {
+      const p = people.get(actor.userId);
+      return p && readable(actor, p) ? p.chats.list() : [];
+    },
+
+    follow(actor, id, after, signal) {
+      const found = chatOf(actor, id);
+      if (!found) throw new GoneError();
+      const { p, c } = found;
+      return p.chats.follow(c, actor.sessionId, after, signal, () =>
+        readable(actor, p),
+      );
+    },
+
+    end(actor, id) {
+      const found = chatOf(actor, id);
+      if (!found) return false;
+      const { p } = found;
+      if (p.run?.chat === id) p.run.abort.abort();
+      return p.chats.remove(id);
+    },
+
+    revoke(userId) {
+      const p = people.get(userId);
+      p?.run?.abort.abort();
+      p?.chats.endAll();
+    },
+
+    extend(userId, id) {
+      const run = people.get(userId)?.run;
+      return run?.approvals.extend(id, cfg.approvalSeconds * 1000) ?? false;
     },
 
     answer(userId, id, allow) {
@@ -279,8 +450,10 @@ export function createPool(
     },
 
     stopSession(sessionId) {
-      for (const p of people.values())
+      for (const p of people.values()) {
         if (p.run?.sessionId === sessionId) p.run.abort.abort();
+        p.chats.endSession(sessionId);
+      }
     },
 
     async sweep() {

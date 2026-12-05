@@ -225,6 +225,32 @@ it("answer for an unknown id is false", () => {
   expect(createApprovals().answer("nobody", true)).toBe(false);
 });
 
+it("extend restarts a waiting approval's timer once, and tells its opener", async () => {
+  vi.useFakeTimers();
+  const approvals = createApprovals();
+  const told: number[] = [];
+  const outcome = approvals.open("w1", 30_000, live(), (ms) => told.push(ms));
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(approvals.extend("w1", 30_000)).toBe(true);
+  expect(told).toEqual([30_000]);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(approvals.extend("w1", 30_000)).toBe(false);
+  expect(told).toEqual([30_000]);
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(approvals.answer("other", true)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(outcome).resolves.toBe("expired");
+});
+
+it("extend of an unknown or settled id is false", async () => {
+  const approvals = createApprovals();
+  expect(approvals.extend("nobody", 30_000)).toBe(false);
+  const outcome = approvals.open("w1", 60_000, live());
+  approvals.answer("w1", true);
+  await outcome;
+  expect(approvals.extend("w1", 30_000)).toBe(false);
+});
+
 it("a ticket is taken once, and only by the same tool and input", () => {
   const tickets = createTickets();
   tickets.grant("create_note", { path: "a", title: "t", body: "b" });

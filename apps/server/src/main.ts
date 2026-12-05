@@ -48,7 +48,7 @@ export function buildDeps(
     audit,
     mail,
     log,
-    onAccessChange: (id) => deps.assistant?.stopRun(id),
+    onAccessChange: (id) => deps.assistant?.revoke(id),
   });
   const deps: ServerDeps = {
     config,

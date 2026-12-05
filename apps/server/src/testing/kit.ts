@@ -246,7 +246,7 @@ export function makeBareDeps(
     log,
     now: clock.now,
     fetchClientMetadata,
-    onAccessChange: (id) => deps.assistant?.stopRun(id),
+    onAccessChange: (id) => deps.assistant?.revoke(id),
     ...withMail,
   });
   const deps: ServerDeps = {

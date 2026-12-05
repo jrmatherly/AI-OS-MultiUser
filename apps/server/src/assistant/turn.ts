@@ -68,7 +68,13 @@ export type AssistantEvent =
       /** A personal tool has returned ok in this sandbox, or this change is to a personal note. */
       personal: boolean;
       seconds: number;
+      /** Set only in a chat's log, when the approval is settled and its body emptied. */
+      settled?: ApprovalOutcome;
+      /** Set only in a chat's log, once the person gave it more time. */
+      extended?: boolean;
     }
+  | { type: "settled"; id: string; outcome: ApprovalOutcome }
+  | { type: "extended"; id: string; seconds: number }
   | { type: "done"; conversation: string; turns: number }
   | { type: "error"; code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" };
 
@@ -314,7 +320,9 @@ export async function* runTurn(
         toolUseID,
         cfg.approvalSeconds * 1000,
         abort.signal,
+        (ms) => push({ type: "extended", id: toolUseID, seconds: ms / 1000 }),
       );
+      push({ type: "settled", id: toolUseID, outcome });
     } finally {
       budget.resume();
     }
