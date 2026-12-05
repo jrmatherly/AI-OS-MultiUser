@@ -182,13 +182,10 @@ describe("renderMarkdown", () => {
     expect(box.querySelector("b")).toBeNull();
   });
 
-  test.each([
-    ["```", "```"],
-    ["~~~\n```", "~~~"],
-  ])("indented code inside a %s fence still renders as code", (open, close) => {
-    const box = dom(`${open}\n${" ".repeat(80)}x\n${close}`);
-    expect(box.querySelector("pre")?.textContent).toContain("x");
-    expect(box.querySelector(".plain")).toBeNull();
+  test("a line that only looks like a fence does not hide deep nesting", () => {
+    // Indented four spaces, marked reads this as code, not a fence.
+    const box = dom(`    \`\`\`\n\n${" ".repeat(70)}- x`);
+    expect(box.querySelector("p.plain")).not.toBeNull();
   });
 
   test("each block takes its direction from its own text", () => {

@@ -8,22 +8,19 @@ const ALLOWED_URI = /^(?:https:|mailto:|(?![a-z][a-z\d+.-]*:)(?![\\/]{2}))/i;
 // Leading columns of spaces, tabs and quote marks past which marked's lexer overflows its stack (quotes) or turns quadratic (lists).
 const MAX_INDENT = 64;
 
-/** Whether a line outside a fence nests past MAX_INDENT. Linear in the source. */
+/**
+ * Whether any line nests past MAX_INDENT. Linear in the source. Fenced code
+ * counts too: a scan that skipped fences would have to agree with marked on
+ * where each one opens and closes, or a note could hide deep lines from it.
+ */
 function tooDeep(source: string): boolean {
-  // The open fence's character: a ``` line inside a ~~~ fence is code, not a close.
-  let fence = "";
-  for (const line of source.split("\n")) {
-    const mark = /^\s*(`{3}|~{3})/.exec(line)?.[1]?.[0];
-    if (mark && (fence === "" || fence === mark))
-      fence = fence === "" ? mark : "";
-    else if (
-      fence === "" &&
-      (/^[ \t>]*/.exec(line)?.[0] ?? "").replaceAll("\t", "    ").length >
-        MAX_INDENT
-    )
-      return true;
-  }
-  return false;
+  return source
+    .split("\n")
+    .some(
+      (line) =>
+        (/^[ \t>]*/.exec(line)?.[0] ?? "").replaceAll("\t", "    ").length >
+        MAX_INDENT,
+    );
 }
 
 /** The source as one paragraph of text, kept as typed. */
