@@ -148,12 +148,12 @@ Not run:
 Run and committed here as `590d41f`. Each item is from the final review, and each new behaviour has a row in "Remove it once" below.
 
 - An approval's links are read from the title and the body apart (plan call 32). Reason: the page renders the body alone, and a title of three backticks, `~~~` or `[a]:` read together with the body hid the body's links.
-- The gate checks the person may make a shared write before it shows an approval, and denies one the handler would refuse with the handler's own sentence (plan call 33).
+- The gate checks the person may make a shared write before it shows an approval, and denies one the handler would refuse with the handler's own sentence (plan call 33). One case differs: for a stale `update_note` by a plain member the gate gives the stale-revision sentence, where the handler gives the forbidden one. The person may read that note, so nothing leaks.
 - An error ending kills its process too, and a turn its caller leaves ends as `STOPPED`, so it no longer logs `assistant turn failed: MODEL` later (plan call 31). The error-ending kill has no test: nothing tells it from the SDK's 2-second grace.
 - `assistantActor` is applied once, in `noteServer`. `approval.ts`'s comment now says the loop steps by code point. `sandbox.ts` states the no-grace kill for the local sandbox only.
 - The repo rule for raw hidden characters uses the review's wider pattern (plan call 30).
 - Two test names that said "three" are renamed, and `deploy/README.md` quotes the new one.
-- Not changed, the owner's decision: a space or tab inside a line is shown as it is (the plan, "Why this is safe").
+- Not changed, and left for the owner's decision: a space or tab inside a line is shown as it is (the plan, "Why this is safe").
 
 ### Remove it once
 
