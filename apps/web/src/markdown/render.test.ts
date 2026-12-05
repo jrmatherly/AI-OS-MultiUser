@@ -123,7 +123,7 @@ describe("renderMarkdown", () => {
     const box = dom(
       [
         "<button>Delete this note</button>",
-        '<select><option>a</option></select><textarea>t</textarea>',
+        "<select><option>a</option></select><textarea>t</textarea>",
         "<dialog open>Your session has expired</dialog>",
         '<input type="password" placeholder="Password"><input type="submit" value="Allow">',
         '<label for="allow">L</label><span tabindex="1">Allow</span>',
@@ -176,11 +176,14 @@ describe("renderMarkdown", () => {
     [">".repeat(5000), " x <b>y</b>"],
     [" ".repeat(70), "- x <b>y</b>"],
     ["- ".repeat(5000), "x <b>y</b>"],
-  ])("deep nesting shows the note as plain text instead of failing", (deep, tail) => {
-    const box = dom(deep + tail);
-    expect(box.querySelector("p.plain")?.textContent).toContain("x <b>y</b>");
-    expect(box.querySelector("b")).toBeNull();
-  });
+  ])(
+    "deep nesting shows the note as plain text instead of failing",
+    (deep, tail) => {
+      const box = dom(deep + tail);
+      expect(box.querySelector("p.plain")?.textContent).toContain("x <b>y</b>");
+      expect(box.querySelector("b")).toBeNull();
+    },
+  );
 
   test("a line that only looks like a fence does not hide deep nesting", () => {
     // Indented four spaces, marked reads this as code, not a fence.
@@ -189,9 +192,7 @@ describe("renderMarkdown", () => {
   });
 
   test("each block takes its direction from its own text", () => {
-    const box = dom(
-      "مرحبا\n\n# عنوان\n\n- item\n\n> q\n\n| a |\n| - |\n| b |",
-    );
+    const box = dom("مرحبا\n\n# عنوان\n\n- item\n\n> q\n\n| a |\n| - |\n| b |");
     for (const tag of ["p", "h2", "li", "blockquote", "th", "td"])
       expect(box.querySelector(tag)?.getAttribute("dir"), tag).toBe("auto");
   });
