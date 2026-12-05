@@ -1,6 +1,12 @@
 # Phase 5, plan 3: Chat (skeleton)
 
-**Status:** Skeleton. It records what this plan builds, what is decided and what still needs research. It is not an implementation plan. The plan was drafted on 2026-12-04 and is `2026-12-04-phase-5-chat.md`, not yet approved.
+**Status:** Replaced. The plan this skeleton led to is `2026-12-04-phase-5-chat.md`, beside it in this folder. The owner approved it on 2026-12-05 and it was built the same day. This file is kept as the record of what was known before the plan was written. Three things below did not come out as written here:
+
+- "The same page in the desktop app, in connect mode and in standalone mode." Standalone has no assistant until plan 6, so it has no Assistant entry.
+- "A list of the person's past conversations" lists the conversations the person's sandbox still holds. The owner decided on 2026-12-04 that none is kept past its sandbox.
+- "What a person sees when the assistant cannot run: no model key set" has no state of its own. A wrong key fails each answer with one sentence. "The spending limit reached" is plan 5's.
+
+The two decisions under "Decisions the owner still has to make" are made, and are in the spec's table. The paths below are as they were when this file sat one folder up.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant", "Web UI", "Desktop app".
 **Umbrella:** `phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`.
