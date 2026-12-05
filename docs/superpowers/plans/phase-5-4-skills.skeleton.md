@@ -50,13 +50,17 @@ Plan 3 was built on 2026-12-05 (`completed/2026-12-04-phase-5-chat.md`). Each li
 - How phase 2's skill store and the Claude Code plugin relate to this one, so there is one store of skills and not two.
 - Whether a person may have personal skills, and whether those need approval.
 
-## Decisions the owner still has to make
+## Decided by the owner on 2026-12-05
 
-- Who may approve a shared skill.
-- Which kit skills ship in the first release.
+After two research rounds and a live prototype (`docs/superpowers/research/phase-5/skills.md`). They are in the spec's table.
+
+- **Approver:** the owner only, through a permission statement on the owner role. Owners, administrators and editors may submit a version.
+- **First kit skills:** grill-me and onboard. level-up and audit later. link and 3d-brain are not shipped.
+- **No shell in plan 4.** A shell arrives later, in a second sandbox with no network. The "Done when" line about a refused host moves with it.
+- **No personal skills in plan 4.** Only skills the server put in place load.
 
 ## Done when
 
 - A member without the approver permission changes a shared skill, and every other member's next run still uses the approved version.
-- A shell-running skill's request to any host is refused, shown in the sandbox's own log.
+- Moved by the owner's decision of 2026-12-05 to the plan that adds a shell: a shell-running skill's request to any host is refused, shown in the sandbox's own log.
 - Each shipped kit skill completes once in a browser test with the fake model.

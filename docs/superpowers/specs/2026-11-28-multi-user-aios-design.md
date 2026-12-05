@@ -131,6 +131,10 @@ Each is verified at the source named, unless marked.
 | A link to a note, in an answer (phase 5, 2026-12-04) | The one address that can be clicked: exactly `/notes/<id>`, at most ten in an answer. The page fetches the note itself and labels the link with the note's real title |
 | Where an approval is drawn (phase 5, 2026-12-04) | Outside the transcript, in a region of its own, so text in an answer cannot stand where the real buttons stand. Each turn has a heading the page writes that says who is speaking |
 | More time for an approval (phase 5, 2026-12-04) | A person can extend an approval's time once, for another full limit |
+| Who approves a shared skill (phase 5, 2026-12-05) | The owner only, through a permission statement on the owner role. Owners, administrators and editors may submit a version. An owner's own skill needs no second person, and the audit row names the author and the approver |
+| The first kit skills in the assistant (phase 5, 2026-12-05) | grill-me and onboard. grill-me saves one personal note per answer. onboard's own half writes the person's notes, and its organization half runs only for those who may write organization notes, each write approved. level-up and audit later. link and 3d-brain are not shipped |
+| Shell commands in skills (phase 5, 2026-12-05) | None in plan 4. When a shell arrives it runs in a second sandbox with no network, because a command `claude` starts inherits its network rule and its credential (`../research/phase-5/skills.md`) |
+| Personal skills (phase 5, 2026-12-05) | Not in plan 4. Only skills the server put in place, approved and pinned, load, and nothing the sandbox writes loads as a skill |
 
 ## Calls made in this design
 
