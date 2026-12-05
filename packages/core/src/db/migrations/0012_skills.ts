@@ -6,8 +6,8 @@ const statements = [
     create table app.skill_versions (
       name text not null check (name ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(name) <= 64),
       version int not null check (version >= 1),
-      description text not null,
-      body text not null,
+      description text not null check (length(description) between 1 and 1024),
+      body text not null check (octet_length(body) <= 65536),
       personal boolean not null,
       audience text not null check (audience in ('everyone', 'org-writers')),
       author_id text not null,

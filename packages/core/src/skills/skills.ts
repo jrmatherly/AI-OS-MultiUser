@@ -114,6 +114,10 @@ export async function submitSkill(
 ): Promise<{ name: string; version: number }> {
   checkSkillText(input);
   if (!decideSkill(actor, "submit")) throw new ForbiddenError();
+  // The author lock serializes the limit of five, the name lock the next version number.
+  await sql`select pg_advisory_xact_lock(${SKILL_LOCK}, hashtext(${actor.userId}))`.execute(
+    trx,
+  );
   await sql`select pg_advisory_xact_lock(${SKILL_LOCK}, hashtext(${input.name}))`.execute(
     trx,
   );
@@ -185,9 +189,13 @@ async function namesInUse(trx: Tx, shipped: readonly Shipped[]) {
     .select(["name", "state"])
     .execute();
   const withRow = new Set(rows.map((r) => r.name));
+  // A `shipped` row whose name this release no longer ships puts nothing in use.
   return (
-    rows.filter((r) => r.state !== "withdrawn").length +
-    shipped.filter((s) => !withRow.has(s.name)).length
+    rows.filter(
+      (r) =>
+        r.state === "version" ||
+        (r.state === "shipped" && shippedOf(shipped, r.name) !== undefined),
+    ).length + shipped.filter((s) => !withRow.has(s.name)).length
   );
 }
 
@@ -207,9 +215,12 @@ export async function approveSkill(
   const row = await rowOf(trx, name);
   const own = shippedOf(shipped, name);
   const before = inUseOf(row, own);
-  const counts =
-    row === undefined ? own !== undefined : row.state !== "withdrawn";
-  if (!counts && (await namesInUse(trx, shipped)) >= SKILL_LIMITS.names) {
+  // One lock for every approval, so two owners cannot both take the 50th name.
+  await sql`select pg_advisory_xact_lock(${SKILL_LOCK}, 0)`.execute(trx);
+  if (
+    before === null &&
+    (await namesInUse(trx, shipped)) >= SKILL_LIMITS.names
+  ) {
     throw new SkillInputError("names");
   }
   await decideRow(

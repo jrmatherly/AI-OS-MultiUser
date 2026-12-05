@@ -146,7 +146,7 @@ forEachEngine(
       const counted = all.filter(
         (s) =>
           s.state === "version" ||
-          s.state === "shipped" ||
+          (s.state === "shipped" && s.shipped) ||
           (s.state === "none" && s.shipped),
       );
       let count = counted.length;
@@ -553,6 +553,20 @@ forEachEngine(
       await expect(approve(stopped, 0, shipped)).rejects.toEqual(
         field("names"),
       );
+    });
+
+    it("a shipped text a later release drops frees its place", async () => {
+      const dropped = shippedText(fresh());
+      await fillTo(SKILL_LIMITS.names, [dropped]);
+      await approve(dropped.name, 0, [dropped]);
+      const e = await person("editor");
+      const extra = fresh();
+      await submit(e, text(extra));
+      await expect(approve(extra, 1, [dropped])).rejects.toEqual(
+        field("names"),
+      );
+      await approve(extra, 1, []);
+      expect(await bodyInUse(extra)).toBeDefined();
     });
 
     it("a database at 0011 that holds a note takes 0012", async () => {
