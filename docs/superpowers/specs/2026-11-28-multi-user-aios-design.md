@@ -847,7 +847,6 @@ Found while building, and open at commit `c8e05ad` and this record. The branch's
 - An event stream id that is not a number gives `NaN` on the page. The server writes only numbers. `approvalWhitespace` has no wording for zero tabs and zero gaps; the approval never calls it so (Task 7's review).
 - The one-minute sentence shows only for an approval that arrives with exactly 60 seconds left (Task 9's review).
 - `Chat.tsx` is large: the follow loop could be a hook of its own. No test covers a 410 on a later read of a conversation, as opposed to the first (Task 10's review).
-- The Teams page makes a second team of a name already in use when Create is pressed before the page's list of teams has loaded, because its check reads a list that is not there yet (read in `apps/web/src/pages/Teams.tsx:32`; this plan did not change the file). Three tests in `apps/web/e2e/admin.spec.ts` fail when a run hits that moment: in the whole PGlite run here, and once in Task 6's. They passed alone and in the PostgreSQL run. Settled by disabling Create until the list has loaded, or by a unique name in the database.
 - The owner has not read the word "image: ", and has not decided the calls listed under the chat plan in "Calls made in this design".
 
 ## Left to the builder

@@ -195,6 +195,8 @@ Run again alone on PGlite straight after, `pnpm exec playwright test e2e/admin.s
 
 The cause, read and not shown by a run of its own. The Teams page refuses a name already in use by looking in the list it has loaded: `directory?.teams.some(same)` in `apps/web/src/pages/Teams.tsx:32`. Before the list arrives `directory` is undefined, the check passes, and the server makes a second team of that name, because Better Auth accepts one. The test presses the button as soon as the heading shows. The two axe failures are that second `t1`, which the first failure left in the database: axe named two regions with the name `t1`. So the three are one fault, and it is the page's as much as the test's: a person who presses fast gets the duplicate too. This branch changed neither file (`git diff 16014c4 HEAD` on both is empty). The same three failed once in Task 6's first whole run of `main` and not in its second. Not fixed here: Task 13 is the record.
 
+Fixed before merge: the same three failed in PR #45's browser job on PGlite, so Create now stays disabled until the list of teams has loaded (`Teams.tsx`). `admin.spec.ts` then passed 21 of 21 here on PGlite. The race could not be made to fail on demand before the fix.
+
 Not run here:
 
 - The Windows desktop tests. They run in CI, and this branch is not pushed.
