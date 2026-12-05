@@ -46,6 +46,51 @@ it.each([
   expect(showHidden(text)).toBe(expected);
 });
 
+it("a character and its mark written out do not look the same", () => {
+  expect(showHidden("a​b")).not.toBe(showHidden("a⟦U+200B⟧b"));
+  expect(showHidden("a \nb")).not.toBe(showHidden("a⟦U+0020⟧\nb"));
+});
+
+it("a literal bracket is marked", () => {
+  expect(showHidden("⟦")).toBe("⟦U+27E6⟧");
+});
+
+it("showHidden gives different output for different input", () => {
+  const inputs = [
+    "",
+    "a",
+    "ab",
+    "a b",
+    "a\nb",
+    "a\tb",
+    "a​b",
+    "a⟦U+200B⟧b",
+    "a \nb",
+    "a⟦U+0020⟧\nb",
+    "a\t\nb",
+    "a⟦U+0009⟧\nb",
+    "last ",
+    "last⟦U+0020⟧",
+    "‮",
+    "⟦U+202E⟧",
+    "⟦",
+    "⟦U+27E6⟧",
+    "⟦⟦U+27E6⟧",
+    "⟦U+27E6⟧⟦U+27E6⟧",
+    "⟧",
+    "\uD800",
+    "⟦U+D800⟧",
+    "⠀",
+    "⟦U+2800⟧",
+  ];
+  const seen = new Map<string, string>();
+  for (const input of inputs) {
+    const out = showHidden(input);
+    expect([seen.get(out) ?? input, input]).toEqual([input, input]);
+    seen.set(out, input);
+  }
+});
+
 const LINK_ROWS: [string, string[]][] = [
   [
     "[a](https://x.example/p?q=secret) https://y.example <http://z.example> mailto:a@b.example [a](https://x.example/p?q=secret)",

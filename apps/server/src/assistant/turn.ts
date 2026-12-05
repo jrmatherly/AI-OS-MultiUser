@@ -65,7 +65,7 @@ export type AssistantEvent =
       after: string;
       /** linksOf the raw new title, then of the raw new body, each once. */
       links: string[];
-      /** A personal tool has returned ok in this sandbox. */
+      /** A personal tool has returned ok in this sandbox, or this change is to a personal note. */
       personal: boolean;
       seconds: number;
     }
@@ -134,7 +134,7 @@ export async function* runTurn(
     approvals?: Approvals;
     /** The sandbox was marked before this turn. */
     marked?: boolean;
-    /** Called each time a personal tool returns ok. */
+    /** Called each time a personal tool returns ok, and when a personal note is read for an approval. */
     onPersonal?(): void;
   },
 ): AsyncIterable<AssistantEvent> {
@@ -217,6 +217,11 @@ export async function* runTurn(
       const note = await readNote(update.id, tool === "update_personal_note");
       if ((note.scope === "personal") !== (tool === "update_personal_note"))
         throw new NotFoundError();
+      // The person's note is now open in this run, so the approval below says so.
+      if (tool === "update_personal_note") {
+        personal = true;
+        input.onPersonal?.();
+      }
       if (update.baseRevision !== note.revision)
         staleRefusal(update.baseRevision, new StaleRevisionError(note));
       return {

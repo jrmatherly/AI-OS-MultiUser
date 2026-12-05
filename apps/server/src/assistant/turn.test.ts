@@ -859,6 +859,27 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(approvalsIn(events).map((e) => e.personal)).toEqual([true]);
   });
 
+  it("a change to a personal note marks the run before it is shown", async () => {
+    const id = await personalNote("mark-first.md", "markfirstbefore");
+    const order: string[] = [];
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_personal_note",
+          input: { id, baseRevision: 1, body: "markfirstafter" },
+        },
+        { text: "ok" },
+      ],
+      (e, approvals) => {
+        order.push("approval");
+        approvals.answer(e.id, false);
+      },
+      { personal: true, onPersonal: () => order.push("personal") },
+    );
+    expect(approvalsIn(events).map((e) => e.personal)).toEqual([true]);
+    expect(order).toEqual(["personal", "approval"]);
+  });
+
   it("a turn in a sandbox marked before it says so on its first approval", async () => {
     const { events } = await runWith(
       [createT1("marked.md"), { text: "ok" }],

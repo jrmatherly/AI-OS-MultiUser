@@ -11,11 +11,11 @@ export function needsApproval(write: {
 }
 
 const HIDDEN =
-  /[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/u;
+  /[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800\u27e6]/u;
 const mark = (cp: number) =>
   `⟦U+${cp.toString(16).toUpperCase().padStart(4, "0")}⟧`;
 
-/** `text` with each character that does not print or that hides in a line replaced by ⟦U+XXXX⟧. Newline, tab and a plain space inside a line stay. */
+/** `text` with each character that does not print or that hides in a line replaced by ⟦U+XXXX⟧. Newline, tab and a plain space inside a line stay. A literal ⟦ is marked too, so every ⟦ in the output begins a mark and two texts never look the same. */
 export function showHidden(text: string): string {
   let out = "";
   // By code point: a lone surrogate comes out as its own code point, so it is seen rather than skipped.
