@@ -593,6 +593,7 @@ describe("the OpenShell runtime", () => {
     expect(await collect(sandbox.log(ac.signal))).toEqual([
       { line: net },
       { lost: true },
+      { lost: true }, // the watch ended while nothing had aborted it
     ]);
     expect(fake.calls).toEqual([
       [
@@ -612,6 +613,20 @@ describe("the OpenShell runtime", () => {
     const { fake, sandbox } = await started();
     fake.watch.events = [logLine("sandbox", "ocsf", "NET:OPEN a")];
     fake.watch.error = new Error("stream reset");
+    expect(await collect(sandbox.log(new AbortController().signal))).toEqual([
+      { line: "NET:OPEN a" },
+      { lost: true },
+    ]);
+    const ac = new AbortController();
+    ac.abort();
+    expect(await collect(sandbox.log(ac.signal))).toEqual([
+      { line: "NET:OPEN a" },
+    ]);
+  });
+
+  it("log yields lost when the watch ends without a throw before signal aborts, and not when it was aborted", async () => {
+    const { fake, sandbox } = await started();
+    fake.watch.events = [logLine("sandbox", "ocsf", "NET:OPEN a")];
     expect(await collect(sandbox.log(new AbortController().signal))).toEqual([
       { line: "NET:OPEN a" },
       { lost: true },

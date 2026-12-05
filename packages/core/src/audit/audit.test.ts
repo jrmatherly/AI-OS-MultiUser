@@ -122,6 +122,34 @@ forEachEngine(
       expect(stored.rows).toHaveLength(2);
     });
 
+    it("a network row's log line leaves out its data, and the stored row keeps it", async () => {
+      const lines: string[] = [];
+      const sink = createAuditSink(ctx.db, (l) => {
+        lines.push(l);
+      });
+      const data = {
+        requests: [
+          { host: "net-canary.example", port: 443, allowed: 1, denied: 0 },
+        ],
+        more: false,
+        lost: false,
+        unparsed: 0,
+      };
+      await sink({ type: "assistant.network", actorId: "carol", data });
+      await sink({ type: "assistant.turn", actorId: "carol", data: { n: 1 } });
+      expect(lines.join("\n")).not.toContain("net-canary");
+      expect(lines.map((l) => JSON.parse(l).data)).toEqual([
+        undefined,
+        { n: 1 },
+      ]);
+      const stored = await asOwner(
+        ctx.db,
+        sql<{ data: unknown }>`
+          select data from app.audit_log where type = 'assistant.network'`,
+      );
+      expect(stored.rows.map((r) => r.data)).toEqual([data]);
+    });
+
     it("an edited row breaks the chain at that row", async () => {
       await asOwner(
         ctx.db,

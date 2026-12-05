@@ -203,9 +203,9 @@ function openShellSandbox(sb: SandboxApi, name: string): Sandbox {
           )
             yield { line: ev.line.message };
         }
-      } catch {
-        if (!signal.aborted) yield { lost: true as const };
-      }
+      } catch {}
+      // A live sandbox's watch ends only when aborted: a throw or an early end (a gateway restart) drops lines.
+      if (!signal.aborted) yield { lost: true as const };
     },
     stop() {
       stopped ??= sb.delete(name, { allowMissing: true }).then(() => {});

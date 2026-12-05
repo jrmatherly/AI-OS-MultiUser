@@ -19,6 +19,7 @@ import {
   MAX_CHAT_BYTES,
   type PersonChats,
 } from "./chats.js";
+import { createNetworkLog, LOG_DRAIN_MS } from "./network.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, type Ending, runTurn } from "./turn.js";
@@ -121,6 +122,12 @@ type Person = {
   chats: PersonChats;
   /** The skills a turn in this sandbox started. */
   loaded: Set<string>;
+  /** What the sandbox's log showed since the last network row. */
+  net: ReturnType<typeof createNetworkLog>;
+  /** Aborts the log's reader. */
+  netStop: AbortController;
+  /** Settles when the reader ends. */
+  netRead: Promise<void>;
 };
 
 type Outcome = "done" | Extract<AssistantEvent, { type: "error" }>["code"];
@@ -141,14 +148,45 @@ export function createPool(
   const stopping = new Map<string, Promise<void>>();
   let closed = false;
 
-  /** Forgets the record, aborts its run and stops its sandbox once it is up. Never rejects. */
+  /** Writes what the log showed since the last row, if anything. Never rejects. */
+  const writeNet = (userId: string, p: Person) => {
+    const data = p.net.take();
+    return data === undefined
+      ? Promise.resolve()
+      : deps
+          .audit({ type: "assistant.network", actorId: userId, data })
+          .catch(() => deps.log("assistant: network row not written"));
+  };
+
+  /**
+   * Forgets the record, aborts its run, and once the sandbox is up waits for its log (call 33),
+   * writes the last network row and stops it. Never rejects.
+   */
   const drop = (userId: string, p: Person): Promise<void> => {
+    // Read first: the run's end clears it.
+    const ran = p.run !== undefined;
     if (people.get(userId) === p) people.delete(userId);
     p.chats.endAll();
     p.run?.abort.abort();
+    const drain = ran
+      ? LOG_DRAIN_MS
+      : Math.max(0, p.usedAt + LOG_DRAIN_MS - deps.now());
     const stop = p.sandbox
       .then(
-        (s) => s.stop(),
+        async (s) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          if (drain > 0)
+            await Promise.race([
+              p.netRead,
+              new Promise((r) => {
+                timer = setTimeout(r, drain);
+              }),
+            ]);
+          clearTimeout(timer);
+          p.netStop.abort();
+          await writeNet(userId, p);
+          await s.stop();
+        },
         () => {}, // it never started; the turn that awaited it reports that
       )
       .catch(() => deps.log("assistant: a sandbox did not stop"));
@@ -201,6 +239,7 @@ export function createPool(
           data: { ...data, personal: p.mark.length > 0 },
         })
         .catch(() => deps.log("assistant: audit row not written"));
+      await writeNet(actor.userId, p);
     };
     // A generator's finally runs only once iterated, so a caller that never
     // iterates is ended here: by its signal, by stopSession, or at the deadline.
@@ -341,14 +380,30 @@ export function createPool(
         room = drop(...victim);
       }
       const wait = Promise.all([room, stopping.get(userId)]);
+      const sandbox = wait.then(() => runtime.start(userId));
+      const net = createNetworkLog();
+      const netStop = new AbortController();
       p = {
         key,
-        sandbox: wait.then(() => runtime.start(userId)),
+        sandbox,
         conversations: new Set(),
         usedAt: deps.now(),
         mark: [],
         chats: createChats(deps.now),
         loaded: new Set(),
+        net,
+        netStop,
+        // One reader for the sandbox's life, from when it is up.
+        netRead: sandbox.then(
+          async (s) => {
+            try {
+              for await (const item of s.log(netStop.signal)) net.add(item);
+            } catch {
+              net.add({ lost: true });
+            }
+          },
+          () => {},
+        ),
       };
       people.set(userId, p);
     }

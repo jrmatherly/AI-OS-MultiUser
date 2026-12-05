@@ -1442,6 +1442,260 @@ forEachServerEngine(
       ).not.toThrow();
       release();
     });
+
+    /** A sandbox log the test feeds. It ends only when told, or when its signal aborts. */
+    const feed = () => {
+      const items: ({ line: string } | { lost: true })[] = [];
+      let wake = () => {};
+      let ended = false;
+      return {
+        push(line: string) {
+          items.push({ line });
+          wake();
+        },
+        end() {
+          ended = true;
+          wake();
+        },
+        async *log(signal: AbortSignal) {
+          const aborted = new Promise<void>((r) =>
+            signal.addEventListener("abort", () => r(), { once: true }),
+          );
+          for (;;) {
+            for (let i = items.shift(); i; i = items.shift()) yield i;
+            if (ended || signal.aborted) return;
+            await Promise.race([new Promise<void>((r) => (wake = r)), aborted]);
+          }
+        },
+      };
+    };
+
+    /** The current local runtime, with each person's log from `feeds`. `events` records each stop. */
+    const fed = async (
+      turns: FakeTurn[],
+      cfg: Partial<AssistantConfig> = {},
+    ) => {
+      const s = await setup(turns, cfg);
+      const feeds = new Map<string, ReturnType<typeof feed>>();
+      const events: string[] = [];
+      const kit = get();
+      const pool = createPool(
+        {
+          ...kit.deps,
+          audit: async (e) => {
+            await kit.deps.audit(e);
+            events.push(e.type);
+          },
+        },
+        { ...testAssistantConfig, ...cfg },
+        {
+          async start(userId) {
+            const sb = await s.runtime.start(userId);
+            const f = feed();
+            feeds.set(userId, f);
+            return {
+              ...sb,
+              log: f.log,
+              stop: () => {
+                events.push("stop");
+                return sb.stop();
+              },
+            };
+          },
+        },
+      );
+      onTestFinished(() => {
+        for (const f of feeds.values()) f.end();
+        return pool.stopAll();
+      });
+      const feedOf = (userId: string) => {
+        const f = feeds.get(userId);
+        if (f === undefined) throw new Error("no sandbox started");
+        return f;
+      };
+      return { ...s, pool, feedOf, events };
+    };
+
+    const netRows = async (userId: string) =>
+      (await storedAuditRows(get(), "assistant.network"))
+        .filter((r) => r.actorId === userId)
+        .map((r) => r.data);
+
+    const lineTo = (host: string) =>
+      `NET:OPEN [INFO] ALLOWED /bin/claude(1) -> ${host}:443 [p]`;
+    const recordOf = (...hosts: string[]) => ({
+      requests: hosts.map((host) => ({
+        host,
+        port: 443,
+        allowed: 1,
+        denied: 0,
+      })),
+      more: false,
+      lost: false,
+      unparsed: 0,
+    });
+
+    /** Waits for `ok` on the event loop alone, so faked timers do not move. */
+    const soon = async (ok: () => boolean) => {
+      for (let i = 0; i < 10_000 && !ok(); i++)
+        await new Promise((r) => setImmediate(r));
+      return ok();
+    };
+
+    it("a turn's end writes what the log showed by then, and a second turn with nothing new writes no row", async () => {
+      const { pool, feedOf } = await fed([{ text: "1" }, { text: "2" }]);
+      const m = await person();
+      const first = await pool.turn(m.actor, { prompt: "a", signal });
+      feedOf(m.id).push(lineTo("a.example"));
+      await collect(first);
+      expect(await netRows(m.id)).toEqual([recordOf("a.example")]);
+      await collect(await pool.turn(m.actor, { prompt: "b", signal }));
+      expect(await netRows(m.id)).toEqual([recordOf("a.example")]);
+    });
+
+    it("a line that arrives after a turn's end is in the next row, and in no row twice", async () => {
+      const { pool, feedOf } = await fed([
+        { text: "1" },
+        { text: "2" },
+        { text: "3" },
+      ]);
+      const m = await person();
+      const n = await person();
+      for (const who of [m, n]) {
+        const it = await pool.turn(who.actor, { prompt: "a", signal });
+        feedOf(who.id).push(lineTo("a.example"));
+        await collect(it);
+        feedOf(who.id).push(lineTo("b.example"));
+      }
+      await collect(await pool.turn(m.actor, { prompt: "b", signal }));
+      expect(await netRows(m.id)).toEqual([
+        recordOf("a.example"),
+        recordOf("b.example"),
+      ]);
+      // With no second turn, the stop's row holds it.
+      feedOf(n.id).end();
+      await pool.stopUser(n.id);
+      expect(await netRows(n.id)).toEqual([
+        recordOf("a.example"),
+        recordOf("b.example"),
+      ]);
+    });
+
+    it("a stop waits for the log, then writes the last row and stops the sandbox", async () => {
+      const { pool, feedOf, events } = await fed([{ text: "1" }]);
+      const m = await person();
+      await collect(await pool.turn(m.actor, { prompt: "a", signal }));
+      events.length = 0;
+      const stopped = pool.stopUser(m.id);
+      await new Promise((r) => setImmediate(r));
+      feedOf(m.id).push(lineTo("late.example"));
+      feedOf(m.id).end();
+      await stopped;
+      expect(await netRows(m.id)).toEqual([recordOf("late.example")]);
+      expect(events).toEqual(["assistant.network", "stop"]);
+    });
+
+    it("stopping a live sandbox during a turn ends the run at once and deletes the sandbox five seconds later", async () => {
+      const { pool, model, runtime } = await fed([
+        { text: "1" },
+        { hang: true },
+      ]);
+      const m = await person();
+      const { chat } = pool.start(m.actor, { prompt: "a", personal: false });
+      await vi.waitFor(
+        () => expect(pool.list(m.actor, true)[0]?.running).toBe(false),
+        { timeout: 60_000 },
+      );
+      expect(pool.list(m.actor, true).map((c) => c.id)).toEqual([chat]);
+      // Long since the last turn ended, so only the running turn holds the stop for five seconds.
+      get().clock.advance(6_000);
+      const before = model.requests.length;
+      const events = collect(await pool.turn(m.actor, { prompt: "b", signal }));
+      await vi.waitFor(
+        () => expect(model.requests.length).toBeGreaterThan(before),
+        {
+          timeout: 60_000,
+        },
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        void pool.stopUser(m.id);
+        expect(pool.list(m.actor, true)).toEqual([]);
+        expect((await events).at(-1)).toEqual({
+          type: "error",
+          code: "STOPPED",
+        });
+        await vi.advanceTimersByTimeAsync(4_999);
+        expect(await soon(() => runtime.stopped.length > 0)).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await soon(() => runtime.stopped.length > 0)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("an idle sandbox waits only for what is left of five seconds since its last turn", async () => {
+      const { pool, runtime } = await fed(
+        [
+          { text: "1" },
+          { text: "2" },
+          { text: "3" },
+          { text: "4" },
+          { text: "5" },
+        ],
+        { maxSandboxes: 2 },
+      );
+      const { clock } = get();
+      const [m, n, o] = [await person(), await person(), await person()];
+      await collect(await pool.turn(m.actor, { prompt: "a", signal }));
+      clock.advance(2_000);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        void pool.stopUser(m.id);
+        await vi.advanceTimersByTimeAsync(2_999);
+        expect(await soon(() => runtime.stopped.includes(m.id))).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await soon(() => runtime.stopped.includes(m.id))).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+      await collect(await pool.turn(n.actor, { prompt: "b", signal }));
+      clock.advance(6_000);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        void pool.stopUser(n.id);
+        expect(await soon(() => runtime.stopped.includes(n.id))).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+      // A full pool: the idlest sandbox ended its turn 6,000 ms ago.
+      await collect(await pool.turn(n.actor, { prompt: "c", signal }));
+      await collect(await pool.turn(m.actor, { prompt: "d", signal }));
+      clock.advance(6_000);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let started: Promise<AsyncIterable<AssistantEvent>> | undefined;
+      try {
+        started = pool.turn(o.actor, { prompt: "e", signal });
+        expect(await soon(() => runtime.started.at(-1) === o.id)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(await lastOf(await started)).toMatchObject({ type: "done" });
+    });
+
+    it("the local sandbox writes no network row, and its stop does not wait", async () => {
+      const { pool, runtime } = await setup([{ text: "1" }]);
+      const m = await person();
+      await collect(await pool.turn(m.actor, { prompt: "a", signal }));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        void pool.stopUser(m.id);
+        expect(await soon(() => runtime.stopped.includes(m.id))).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(await netRows(m.id)).toEqual([]);
+    });
   },
   { config: { assistant: testAssistantConfig }, assistantRuntime: runtime },
 );
