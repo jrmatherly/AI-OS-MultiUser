@@ -1,5 +1,6 @@
 import {
   type FormEvent,
+  Fragment,
   memo,
   type ReactNode,
   useEffect,
@@ -57,8 +58,8 @@ import { toolLine } from "./tools";
 import { useAssistant } from "./useAssistant";
 
 const MAX_PROMPT_BYTES = 32_768;
-/** An answer pressed this soon after the last is the same press: a double click, or one that lands on the next approval. */
-const ANSWER_AGAIN_MS = 500;
+/** A press this soon after the waiting approvals move was aimed at what was there before: a double click, or one that lands on the next approval. */
+const STILL_MS = 500;
 
 const REFUSED: Record<string, string> = {
   ASSISTANT_BUSY: BUSY_ELSEWHERE,
@@ -108,12 +109,17 @@ function fold(items: Item[], add: Item): Item[] {
       ...item,
       event: { ...a, settled: e.outcome },
     }));
+  // A replayed approval that was extended already carries its time left; the extended entry after it carries the full time.
   if (e.type === "extended")
-    return changeWaiting(items, e.id, (item, a) => ({
-      ...item,
-      at: add.at,
-      event: { ...a, seconds: e.seconds, extended: true },
-    }));
+    return changeWaiting(items, e.id, (item, a) =>
+      a.extended
+        ? item
+        : {
+            ...item,
+            at: add.at,
+            event: { ...a, seconds: e.seconds, extended: true },
+          },
+    );
   return [...items, add];
 }
 
@@ -190,7 +196,7 @@ export function Chat() {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [alert, setAlert] = useState<string | null>(null);
-  const [given, setGiven] = useState<string | null>(null);
+  const [given, setGiven] = useState<{ id: string; text: string } | null>(null);
   const [lost, setLost] = useState(false);
   const [slow, setSlow] = useState(false);
   // Bumped to follow the open chat again: after a turn is posted to it, or Try again.
@@ -198,9 +204,11 @@ export function Chat() {
   const shown = useRef<string | undefined>(undefined);
   const lastSeq = useRef(0);
   const caughtUp = useRef(false);
+  // The person's own send: what follows it is live, even before the stream catches up.
+  const sent = useRef(false);
   const running = useRef(true);
   const forgot = useRef(false);
-  const lastAnswer = useRef(Number.NEGATIVE_INFINITY);
+  const movedAt = useRef(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `following` changing is what follows the chat again.
   useEffect(() => {
@@ -208,7 +216,8 @@ export function Chat() {
       shown.current = chat;
       setItems([]);
       lastSeq.current = 0;
-      caughtUp.current = false;
+      caughtUp.current = sent.current;
+      sent.current = false;
       // Until the log says otherwise, a chat may be running, so a failed first read is tried again.
       running.current = true;
       setAlert(forgot.current ? FORGOTTEN : null);
@@ -230,6 +239,7 @@ export function Chat() {
             lastSeq.current,
             stop.signal,
           )) {
+            if (stop.signal.aborted) return;
             if (event.type === "ready") {
               caughtUp.current = true;
               continue;
@@ -241,7 +251,10 @@ export function Chat() {
             if (event.type === "done" || event.type === "error")
               running.current = false;
             if (event.type === "extended" && caughtUp.current)
-              setGiven(moreTimeGiven(Math.ceil(event.seconds / 60)));
+              setGiven({
+                id: event.id,
+                text: moreTimeGiven(Math.ceil(event.seconds / 60)),
+              });
             const add = {
               seq: id,
               event,
@@ -253,6 +266,9 @@ export function Chat() {
         } catch (e) {
           if (stop.signal.aborted) return;
           if (isGone(e)) return forget();
+          // A refusal will not change on its own; a dropped connection or a server error may.
+          if (e instanceof ApiError && e.status < 500)
+            return setAlert(OTHER_FAILURE);
         }
         if (stop.signal.aborted || !running.current) return;
         const wait = nextDelay(attempt++);
@@ -268,7 +284,7 @@ export function Chat() {
   useEffect(() => {
     listChats().then(
       (r) => setChats(r.chats),
-      () => {},
+      () => setAlert(OTHER_FAILURE),
     );
   }, [chat, following]);
 
@@ -280,6 +296,19 @@ export function Chat() {
     const t = setTimeout(() => setSlow(true), 5000);
     return () => clearTimeout(t);
   }, [waitingFirst]);
+
+  const { turns, waiting } = arrange(items);
+  const layout = waiting
+    .map(({ item }) => {
+      const e = item.event as ApprovalEvent;
+      return `${e.id}${e.extended ? "+" : ""}`;
+    })
+    .join(" ");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the layout changing is the event recorded.
+  useEffect(() => {
+    movedAt.current = Date.now();
+  }, [layout]);
+  const still = () => Date.now() - movedAt.current >= STILL_MS;
 
   if (info === null) return <NotFound />;
 
@@ -298,8 +327,12 @@ export function Chat() {
       const r = await startTurn({ prompt: draft, chat });
       setDraft("");
       running.current = true;
+      caughtUp.current = true;
       if (r.chat === chat) setFollowing((n) => n + 1);
-      else navigate(`/assistant/${r.chat}`);
+      else {
+        sent.current = true;
+        navigate(`/assistant/${r.chat}`);
+      }
     } catch (err) {
       if (isGone(err)) {
         forgot.current = true;
@@ -325,9 +358,7 @@ export function Chat() {
   }
 
   async function onAnswer(id: string, allow: boolean) {
-    const now = Date.now();
-    if (now - lastAnswer.current < ANSWER_AGAIN_MS) return;
-    lastAnswer.current = now;
+    if (!still()) return;
     try {
       await answerApproval(id, allow);
     } catch (e) {
@@ -337,6 +368,7 @@ export function Chat() {
   }
 
   async function onMoreTime(id: string) {
+    if (!still()) return;
     try {
       await moreTime(id);
     } catch (e) {
@@ -356,8 +388,6 @@ export function Chat() {
       );
     }
   }
-
-  const { turns, waiting } = arrange(items);
 
   return (
     <main className="wide chat">
@@ -403,21 +433,19 @@ export function Chat() {
         {waiting.length > 0 && (
           <section className="waiting" aria-labelledby={regionHeading}>
             <h2 id={regionHeading}>{APPROVAL_REGION}</h2>
-            {given !== null &&
-              waiting.some((w) => (w.item.event as ApprovalEvent).extended) && (
-                <p role="status">{given}</p>
-              )}
             {waiting.map(({ item, index }) => {
               const e = item.event as ApprovalEvent;
               return (
-                <Approval
-                  key={e.id}
-                  event={e}
-                  index={index}
-                  live={item.live}
-                  onAnswer={(allow) => onAnswer(e.id, allow)}
-                  onMoreTime={() => onMoreTime(e.id)}
-                />
+                <Fragment key={e.id}>
+                  <Approval
+                    event={e}
+                    index={index}
+                    live={item.live}
+                    onAnswer={(allow) => onAnswer(e.id, allow)}
+                    onMoreTime={() => onMoreTime(e.id)}
+                  />
+                  {given?.id === e.id && <p role="status">{given.text}</p>}
+                </Fragment>
               );
             })}
           </section>

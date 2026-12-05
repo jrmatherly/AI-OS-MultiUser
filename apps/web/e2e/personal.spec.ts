@@ -106,8 +106,10 @@ test("set up, see the codes once, confirm one, write a note, lock, unlock, read 
   const errors: string[] = [];
   page.on("console", (m) => {
     // With the assistant off, the navigation's gate reads a 404 here by design, and Chromium logs it.
-    if (m.type() === "error" && !m.location().url.endsWith("/api/assistant"))
-      errors.push(m.text());
+    const gate =
+      m.location().url.endsWith("/api/assistant") &&
+      m.text().includes("status of 404");
+    if (m.type() === "error" && !gate) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
 

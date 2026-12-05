@@ -60,6 +60,9 @@ const waiting = (page: Page) =>
 const heading = (page: Page) =>
   page.getByRole("heading", { name: "Assistant", level: 1 });
 
+/** A press within 500 ms of the waiting approvals moving is ignored, and a test is quicker than a person reading one. */
+const still = (page: Page) => page.waitForTimeout(600);
+
 async function ask(page: Page, prompt: string) {
   await page.getByLabel(ASK_LABEL).fill(prompt);
   await page.getByRole("button", { name: SEND }).click();
@@ -407,6 +410,8 @@ test.describe("the chat page", () => {
       name: ALLOW,
       exact: true,
     });
+    await expect(allow).toBeVisible();
+    await still(page);
     await allow.click();
     await expect(
       page.getByRole("alert").filter({ hasText: OTHER_FAILURE }),
@@ -481,6 +486,10 @@ test.describe("the chat page", () => {
     await page.reload();
     await expect(waiting(page).getByText("First change")).toBeVisible();
     await expect(heading(page)).toBeFocused();
+    await expect(waiting(page)).toContainText(
+      "This is change 1 in this answer.",
+    );
+    await still(page);
     await waiting(page)
       .getByRole("button", { name: ALLOW, exact: true })
       .click();
@@ -488,8 +497,10 @@ test.describe("the chat page", () => {
     await expect(
       waiting(page).getByRole("heading", { level: 3 }),
     ).toBeFocused();
-    // A press this soon after the last is taken as the same press; a person reads the approval first.
-    await page.waitForTimeout(500);
+    await expect(waiting(page)).toContainText(
+      "This is change 2 in this answer.",
+    );
+    await still(page);
     await waiting(page)
       .getByRole("button", { name: ALLOW, exact: true })
       .click();
@@ -517,6 +528,7 @@ test.describe("the chat page", () => {
       exact: true,
     });
     await expect(waiting(page).getByText("Pressed once")).toBeVisible();
+    await page.clock.fastForward(1000);
     await allow.click();
     await expect(waiting(page).getByText("Not pressed")).toBeVisible();
     await allow.click();
@@ -530,6 +542,73 @@ test.describe("the chat page", () => {
     await expect(
       transcript(page).getByText(APPROVAL_SETTLED.allowed),
     ).toHaveCount(2);
+  });
+
+  test("a press on an approval that just took the place of one answered in another window is ignored @assistant", async ({
+    page,
+    seedInfo,
+    script,
+    requests,
+  }) => {
+    const t1 = seedInfo.teams.t1;
+    await script([
+      createT1(t1, fresh(), "Answered elsewhere"),
+      createT1(t1, fresh(), "Moved up"),
+      { text: "Done." },
+    ]);
+    // The clock stands still, so the press comes as soon as the approval moves.
+    await page.clock.install();
+    await page.clock.pauseAt(new Date("2026-12-05T12:00:00Z"));
+    await open(page);
+    await ask(page, "Two notes, please");
+    await expect(waiting(page).getByText("Answered elsewhere")).toBeVisible();
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await expect(waiting(other).getByText("Answered elsewhere")).toBeVisible();
+    await page.clock.fastForward(1000);
+    await waiting(other)
+      .getByRole("button", { name: ALLOW, exact: true })
+      .click();
+    await expect(waiting(page).getByText("Moved up")).toBeVisible();
+    const allow = waiting(page).getByRole("button", {
+      name: ALLOW,
+      exact: true,
+    });
+    await allow.click();
+    const answers = () =>
+      requests.filter(
+        (r) =>
+          r.method === "POST" && /\/api\/assistant\/approvals\//.test(r.url),
+      );
+    await expect(waiting(page).getByText("Moved up")).toBeVisible();
+    expect(answers()).toEqual([]);
+    await page.clock.fastForward(1000);
+    await allow.click();
+    await expect(transcript(page).getByText("Done.")).toBeVisible();
+    expect(answers()).toHaveLength(1);
+    await other.close();
+  });
+
+  test("a reload after More time shows the time left, not the full time @assistant", async ({
+    page,
+    seedInfo,
+    script,
+  }) => {
+    // The server counts the time left by its own clock, so a real minute passes.
+    test.setTimeout(120_000);
+    await script([
+      createT1(seedInfo.teams.t1, fresh(), "Extended then reloaded"),
+    ]);
+    await open(page);
+    await ask(page, "Wait for me");
+    const region = waiting(page);
+    await expect(region.getByText("in 5 minutes")).toBeVisible();
+    await still(page);
+    await region.getByRole("button", { name: MORE_TIME }).click();
+    await expect(region.getByText(moreTimeGiven(5))).toBeVisible();
+    await page.waitForTimeout(61_000);
+    await page.reload();
+    await expect(region.getByText("in 4 minutes")).toBeVisible();
   });
 
   test("a waiting approval is outside the transcript, and a settled one is one line inside it @assistant", async ({
@@ -547,6 +626,7 @@ test.describe("the chat page", () => {
       waiting(page).getByRole("button", { name: ALLOW, exact: true }),
     ).toBeVisible();
     await expect(transcript(page).getByRole("button")).toHaveCount(0);
+    await still(page);
     await waiting(page)
       .getByRole("button", { name: ALLOW, exact: true })
       .click();
@@ -659,6 +739,43 @@ test.describe("the chat page", () => {
     await expect(region.getByRole("button", { name: MORE_TIME })).toHaveCount(
       0,
     );
+    // The sentence belongs to that approval and goes with it.
+    await page.clock.runFor(1000);
+    await region.getByRole("button", { name: ALLOW, exact: true }).click();
+    await expect(page.getByText(moreTimeGiven(5))).toHaveCount(0);
+  });
+
+  test("a list that cannot be read says so @assistant", async ({ page }) => {
+    await page.route("**/api/assistant/chats", (route) =>
+      route.fulfill({ status: 500, json: { error: { code: "INTERNAL" } } }),
+    );
+    await open(page);
+    await expect(
+      page.getByRole("alert").filter({ hasText: OTHER_FAILURE }),
+    ).toBeVisible();
+  });
+
+  test("a read the server refuses is not tried again @assistant", async ({
+    page,
+    script,
+  }) => {
+    let reads = 0;
+    await page.route("**/api/assistant/chats/*/events*", (route) => {
+      reads += 1;
+      return route.fulfill({
+        status: 403,
+        json: { error: { code: "FORBIDDEN" } },
+      });
+    });
+    await script([{ text: "Never read." }]);
+    await page.clock.install();
+    await open(page);
+    await ask(page, "Refuse me");
+    await expect(
+      page.getByRole("alert").filter({ hasText: OTHER_FAILURE }),
+    ).toBeVisible();
+    await page.clock.runFor(20_000);
+    expect(reads).toBe(1);
   });
 
   test("the assistant page has no accessibility violations @assistant", async ({
