@@ -8,14 +8,23 @@ import {
 } from "@aios/core";
 import { serve } from "@hono/node-server";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { MAX_CHAT_BYTES } from "../../assistant/chats.js";
 import { type AssistantPool, createPool } from "../../assistant/pool.js";
-import { SandboxError, type SandboxRuntime } from "../../assistant/sandbox.js";
+import type { SandboxRuntime } from "../../assistant/sandbox.js";
 import { offeredTools } from "../../assistant/turn.js";
-import { localSandbox, sseEvents, sseUntil } from "../../testing/assistant.js";
+import {
+  collect,
+  localSandbox,
+  sseEvents,
+  sseUntil,
+} from "../../testing/assistant.js";
 import {
   forEachServerEngine,
   type Kit,
+  setupPersonal,
+  storedAuditRows,
   type TestUser,
+  unlockAs,
 } from "../../testing/kit.js";
 import {
   type FakeModel,
@@ -72,6 +81,37 @@ const setupOn =
     return { model, runtime: rt, pool };
   };
 
+/** The chat routes, as `user`. */
+const chatsOn = (get: () => Kit) => {
+  type User = Pick<TestUser, "headers">;
+  const read = (user: User, chat: string, after: number | string = 0) =>
+    get().request(
+      user,
+      "GET",
+      `/api/assistant/chats/${chat}/events?after=${after}`,
+    );
+  return {
+    read,
+    /** Posts a turn and gives its chat. */
+    async post(user: User, body: unknown) {
+      const res = await get().request(
+        user,
+        "POST",
+        "/api/assistant/turns",
+        body,
+      );
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { chat: string }).chat;
+    },
+    /** The chat's events from 0 to the end of its turn, without `ready`. */
+    async events(user: User, chat: string) {
+      const res = await read(user, chat);
+      expect(res.status).toBe(200);
+      return (await sseEvents(res)).filter((e) => e.event !== "ready");
+    },
+  };
+};
+
 /** The tool names the model was offered on its first request. */
 const offered = (model: FakeModel) =>
   model.requests[0]?.body.tools.map((t) => t.name).sort();
@@ -99,6 +139,7 @@ forEachServerEngine(
     afterAll(() => kitPool?.stopAll());
 
     const setup = setupOn(get);
+    const { read, post, events } = chatsOn(get);
     const turns = (user: Pick<TestUser, "headers"> | null, body: unknown) =>
       get().request(user, "POST", "/api/assistant/turns", body);
     const answer = (
@@ -106,6 +147,15 @@ forEachServerEngine(
       id: string,
       body: unknown,
     ) => get().request(user, "POST", `/api/assistant/approvals/${id}`, body);
+    const more = (user: Pick<TestUser, "headers">, id: string) =>
+      get().request(user, "POST", `/api/assistant/approvals/${id}/more`);
+    const stopRun = (user: Pick<TestUser, "headers">) =>
+      get().request(user, "DELETE", "/api/assistant/run");
+    const list = async (user: Pick<TestUser, "headers">) => {
+      const res = await get().request(user, "GET", "/api/assistant/chats");
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { chats: { id: string }[] }).chats;
+    };
     const createT1 = (path: string): FakeTurn => ({
       tool: "mcp__notes__create_note",
       input: {
@@ -126,18 +176,34 @@ forEachServerEngine(
         )
       ).map((n) => n.path);
 
+    it("a turn answers with its chat, and the chat's events can be read to the end", async () => {
+      await setup([{ text: "hello" }]);
+      const res = await turns(alice, { prompt: "a" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { chat: string };
+      expect(body).toEqual({ chat: expect.any(String) });
+      expect((await events(alice, body.chat)).at(-1)?.event).toBe("done");
+    });
+
     it("a member's turn streams tool, text and done, and nothing after", async () => {
       await setup([
         { tool: "mcp__notes__read_note", input: { id: t1Note } },
         { text: "it says routeword" },
       ]);
-      const res = await turns(alice, { prompt: "what does it say" });
+      const chat = await post(alice, { prompt: "what does it say" });
+      const res = await read(alice, chat);
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toContain("text/event-stream");
       expect(res.headers.get("cache-control")).toBe("no-store");
-      const events = await sseEvents(res);
-      expect(events.map((e) => e.event)).toEqual(["tool", "text", "done"]);
-      expect(events.map((e) => e.data)).toMatchObject([
+      const all = (await sseEvents(res)).filter((e) => e.event !== "ready");
+      expect(all.map((e) => e.event)).toEqual([
+        "prompt",
+        "tool",
+        "text",
+        "done",
+      ]);
+      expect(all.map((e) => e.data)).toMatchObject([
+        { type: "prompt", text: "what does it say" },
         { type: "tool", name: "read_note", ok: true },
         { type: "text" },
         { type: "done", turns: 2 },
@@ -150,7 +216,7 @@ forEachServerEngine(
       [{ prompt: "  " }, "prompt"],
       [{ prompt: "a".repeat(32_769) }, "prompt"],
       [{ prompt: "é".repeat(16_385) }, "prompt"], // 32,770 bytes in 16,385 characters
-      [{ prompt: "a", conversation: "not-a-uuid" }, "conversation"],
+      [{ prompt: "a", chat: "not-a-uuid" }, "chat"],
     ])(
       "a bad body is refused before any sandbox starts",
       async (body, field) => {
@@ -168,15 +234,13 @@ forEachServerEngine(
 
     it("a prompt of exactly 32,768 bytes is accepted", async () => {
       await setup([{ text: "long" }]);
-      const res = await turns(alice, { prompt: "é".repeat(16_384) });
-      expect(res.status).toBe(200);
-      expect((await sseEvents(res)).at(-1)?.event).toBe("done");
+      const chat = await post(alice, { prompt: "é".repeat(16_384) });
+      expect((await events(alice, chat)).at(-1)?.event).toBe("done");
     });
 
     it("a second turn while one runs answers 409 ASSISTANT_BUSY", async () => {
       await setup([{ hang: true }]);
-      const running = await turns(alice, { prompt: "a" });
-      expect(running.status).toBe(200);
+      await post(alice, { prompt: "a" });
       const res = await turns(alice, { prompt: "b" });
       expect([res.status, await res.json()]).toEqual([
         409,
@@ -187,15 +251,12 @@ forEachServerEngine(
           },
         },
       ]);
-      await running.body?.cancel();
+      expect((await stopRun(alice)).status).toBe(204);
     });
 
     it("an unknown conversation answers 410 CONVERSATION_GONE", async () => {
       await setup([]);
-      const res = await turns(alice, {
-        prompt: "a",
-        conversation: randomUUID(),
-      });
+      const res = await turns(alice, { prompt: "a", chat: randomUUID() });
       expect([res.status, await res.json()]).toEqual([
         410,
         {
@@ -207,80 +268,271 @@ forEachServerEngine(
       ]);
     });
 
+    it("a chat at its size limit answers 409", async () => {
+      const { pool } = await setup([]);
+      // Stopped before its sandbox is used, so no process reads the prompt.
+      const { chat } = pool.start(alice.actor, {
+        prompt: "x".repeat(MAX_CHAT_BYTES),
+        personal: false,
+      });
+      pool.stopRun(alice.id);
+      // Busy until the stopped start settles.
+      const refused = await vi.waitFor(async () => {
+        const res = await turns(alice, { prompt: "b", chat });
+        const body = (await res.json()) as { error: { code: string } };
+        expect(body.error.code).not.toBe("ASSISTANT_BUSY");
+        return [res.status, body];
+      });
+      expect(refused).toEqual([
+        409,
+        {
+          error: {
+            code: "CONVERSATION_FULL",
+            message: "That conversation is full",
+          },
+        },
+      ]);
+    });
+
     it("no free sandbox answers 503 ASSISTANT_FULL", async () => {
       await setup([{ hang: true }], { cfg: { maxSandboxes: 1 } });
       const kit = get();
-      const running = await turns(alice, { prompt: "a" });
+      await post(alice, { prompt: "a" });
       const res = await turns(kit.users.bob, { prompt: "b" });
       expect([res.status, await res.json()]).toEqual([
         503,
         { error: { code: "ASSISTANT_FULL", message: "No sandbox is free" } },
       ]);
-      await running.body?.cancel();
+      expect((await stopRun(alice)).status).toBe(204);
     });
 
-    it("a sandbox that cannot start answers 503", async () => {
-      await setup([], {
-        runtime: {
-          start: () => Promise.reject(new SandboxError("upstream text")),
-        },
-      });
-      const res = await turns(alice, { prompt: "a" });
-      const body = await res.text();
-      expect([res.status, JSON.parse(body)]).toEqual([
-        503,
-        {
-          error: {
-            code: "ASSISTANT_SANDBOX",
-            message: "The sandbox did not start",
-          },
-        },
-      ]);
-      expect(body).not.toContain("upstream text");
-      expect(get().log.text()).not.toContain("upstream text");
-    });
-
-    it("a dropped connection ends the run", async () => {
-      const { runtime, model } = await setup([
-        { hang: true },
-        { text: "after" },
-      ]);
+    it("a reader that drops does not end the run", async () => {
+      const { pool } = await setup([createT1("readerdrop.md"), { text: "ok" }]);
+      const follow = vi.spyOn(pool, "follow");
       const kit = get();
       const server = serve({ fetch: kit.app.fetch, port: 0 });
       onTestFinished(() => {
         server.close();
       });
       const { port } = server.address() as AddressInfo;
+      const chat = await post(alice, { prompt: "a" });
       const ac = new AbortController();
-      const res = await fetch(`http://127.0.0.1:${port}/api/assistant/turns`, {
-        method: "POST",
-        signal: ac.signal,
-        body: JSON.stringify({ prompt: "a" }),
-        headers: {
-          ...Object.fromEntries(alice.headers),
-          origin: kit.deps.config.publicUrl,
-          "content-type": "application/json",
+      const res = await fetch(
+        `http://127.0.0.1:${port}/api/assistant/chats/${chat}/events`,
+        {
+          signal: ac.signal,
+          headers: {
+            ...Object.fromEntries(alice.headers),
+            origin: kit.deps.config.publicUrl,
+          },
         },
-      });
+      );
       expect(res.status).toBe(200);
-      // Once claude waits on the model, so a live process must be ended.
+      const approval = await sseUntil(res, "approval");
+      ac.abort();
+      // The route's follower lets go of the chat.
+      const signal = follow.mock.calls[0]?.[3];
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+      const { id } = approval.data as { id: string };
+      expect((await answer(alice, id, { allow: true })).status).toBe(204);
+      expect((await events(alice, chat)).at(-1)?.event).toBe("done");
+      expect(await t1Paths()).toContain("readerdrop.md");
+    });
+
+    it("two readers of one chat get the same events", async () => {
+      await setup([
+        { tool: "mcp__notes__read_note", input: { id: t1Note } },
+        { text: "both" },
+      ]);
+      const chat = await post(alice, { prompt: "a" });
+      const [one, two] = await Promise.all([
+        events(alice, chat),
+        events(alice, chat),
+      ]);
+      expect(one.at(-1)?.event).toBe("done");
+      expect(two).toEqual(one);
+    });
+
+    it("the events carry their sequence number as the id", async () => {
+      const { pool } = await setup([
+        { tool: "mcp__notes__read_note", input: { id: t1Note } },
+        { text: "ids" },
+      ]);
+      const chat = await post(alice, { prompt: "a" });
+      const ids = (await events(alice, chat)).map((e) => e.id);
+      const seqs = (
+        await collect(
+          pool.follow(alice.actor, chat, 0, new AbortController().signal)
+            .entries,
+        )
+      ).map((e) => String(e.seq));
+      expect(ids).toEqual(["1", "2", "3", "4"]);
+      expect(ids).toEqual(seqs);
+    });
+
+    it("reading from after=<n> starts after n", async () => {
+      await setup([
+        { tool: "mcp__notes__read_note", input: { id: t1Note } },
+        { text: "after" },
+      ]);
+      const chat = await post(alice, { prompt: "a" });
+      const all = await events(alice, chat);
+      const res = await read(alice, chat, 2);
+      expect(res.status).toBe(200);
+      const later = (await sseEvents(res)).filter((e) => e.event !== "ready");
+      expect(later.map((e) => e.id)).toEqual(["3", "4"]);
+      expect(later).toEqual(all.slice(2));
+    });
+
+    it("a bad after is refused, and an id that is not a UUID is gone", async () => {
+      await setup([{ text: "bad" }]);
+      const chat = await post(alice, { prompt: "a" });
+      await events(alice, chat);
+      for (const after of [
+        "-1",
+        "1.5",
+        "x",
+        "",
+        "1e3",
+        "0x1",
+        "1".repeat(16),
+      ]) {
+        const res = await read(alice, chat, after);
+        expect([after, res.status, await res.json()]).toMatchObject([
+          after,
+          400,
+          { error: { code: "INVALID_INPUT" } },
+        ]);
+      }
+      const res = await read(alice, "not-a-uuid");
+      expect([res.status, await res.json()]).toMatchObject([
+        410,
+        { error: { code: "CONVERSATION_GONE" } },
+      ]);
+    });
+
+    it("the stream says when it has caught up", async () => {
+      await setup([
+        { text: "finished" },
+        createT1("caught.md"),
+        { text: "ok" },
+      ]);
+      const finished = await post(alice, { prompt: "a" });
+      await events(alice, finished);
+      const res = await read(alice, finished);
+      const all = await sseEvents(res);
+      expect(all.map((e) => e.event)).toEqual([
+        "prompt",
+        "text",
+        "done",
+        "ready",
+      ]);
+      expect(all.at(-1)).toMatchObject({ data: {}, id: undefined });
+
+      const running = await post(alice, { prompt: "b", chat: finished });
+      // Its first reader waits at the approval, so the chat then holds 5 entries.
+      const first = await sseUntil(await read(alice, running, 3), "approval");
+      const second = await read(alice, running);
+      const [until, whole] = (second.body as ReadableStream<Uint8Array>).tee();
+      await sseUntil(new Response(until), "ready");
+      const { id } = first.data as { id: string };
+      expect((await answer(alice, id, { allow: true })).status).toBe(204);
+      const events2 = await sseEvents(new Response(whole));
+      expect(events2.map((e) => e.event).slice(0, 6)).toEqual([
+        "prompt",
+        "text",
+        "done",
+        "prompt",
+        "approval",
+        "ready",
+      ]);
+      expect(events2.filter((e) => e.event === "ready")).toHaveLength(1);
+      expect(events2.at(-1)?.event).toBe("done");
+      await first.rest();
+    });
+
+    it("DELETE /api/assistant/run ends the answer with STOPPED and keeps the chat, and answers 204 with no run", async () => {
+      const { model } = await setup([{ hang: true }]);
+      const chat = await post(alice, { prompt: "a" });
       await vi.waitFor(() => expect(model.requests).toHaveLength(1), {
         timeout: 60_000,
       });
-      ac.abort();
-      await vi.waitFor(() => expect(runtime.live()).toBe(0), {
-        timeout: 30_000,
+      expect((await stopRun(alice)).status).toBe(204);
+      expect((await events(alice, chat)).at(-1)?.data).toEqual({
+        type: "error",
+        code: "STOPPED",
       });
-      const next = await turns(alice, { prompt: "b" });
-      expect(next.status).toBe(200);
-      expect((await sseEvents(next)).at(-1)?.event).toBe("done");
+      expect(await list(alice)).toMatchObject([{ id: chat, running: false }]);
+      expect((await stopRun(alice)).status).toBe(204);
+    });
+
+    it("DELETE /api/assistant/chats/:id forgets it: its events are 410 and the list leaves it out", async () => {
+      await setup([{ text: "1" }, { text: "2" }]);
+      const kept = await post(alice, { prompt: "a" });
+      await events(alice, kept);
+      const chat = await post(alice, { prompt: "b" });
+      await events(alice, chat);
+      const del = () =>
+        get().request(alice, "DELETE", `/api/assistant/chats/${chat}`);
+      expect((await del()).status).toBe(204);
+      expect((await read(alice, chat)).status).toBe(410);
+      expect((await list(alice)).map((c) => c.id)).toEqual([kept]);
+      expect((await del()).status).toBe(404);
+    });
+
+    it("another person cannot read, end or answer in a chat", async () => {
+      const kit = get();
+      const bob = kit.users.bob;
+      await setup([createT1("bobs.md"), { text: "ok" }]);
+      const chat = await post(alice, { prompt: "a" });
+      const approval = await sseUntil(await read(alice, chat), "approval");
+      const { id } = approval.data as { id: string };
+      const statuses = [
+        (await read(bob, chat)).status,
+        (await kit.request(bob, "DELETE", `/api/assistant/chats/${chat}`))
+          .status,
+        (await answer(bob, id, { allow: true })).status,
+      ];
+      expect(statuses).toEqual([410, 404, 404]);
+      expect((await answer(alice, id, { allow: false })).status).toBe(204);
+      expect((await approval.rest()).at(-1)?.event).toBe("done");
+      expect(await t1Paths()).not.toContain("bobs.md");
+    });
+
+    it("more time answers 204 once, then 404", async () => {
+      const kit = get();
+      await setup([createT1("more.md"), { text: "ok" }]);
+      const chat = await post(alice, { prompt: "a" });
+      const approval = await sseUntil(await read(alice, chat), "approval");
+      const { id } = approval.data as { id: string };
+      const statuses = [];
+      for (const [user, which] of [
+        [kit.users.bob, id],
+        [alice, randomUUID()],
+        [alice, "x".repeat(129)],
+        [alice, id],
+        [alice, id],
+      ] as const)
+        statuses.push((await more(user, which)).status);
+      expect(statuses).toEqual([404, 404, 404, 204, 404]);
+      expect((await answer(alice, id, { allow: true })).status).toBe(204);
+      const rest = await approval.rest();
+      expect(rest.map((e) => e.event)).toContain("extended");
+      expect(rest.at(-1)?.event).toBe("done");
+      expect((await more(alice, id)).status).toBe(404);
     });
 
     const ROUTES = [
       ["GET", "/api/assistant"],
+      ["POST", "/api/assistant/notice"],
       ["POST", "/api/assistant/turns"],
+      ["GET", "/api/assistant/chats"],
+      ["GET", `/api/assistant/chats/${randomUUID()}/events`],
+      ["DELETE", `/api/assistant/chats/${randomUUID()}`],
+      ["DELETE", "/api/assistant/run"],
       ["DELETE", "/api/assistant/session"],
       ["POST", "/api/assistant/approvals/x"],
+      ["POST", "/api/assistant/approvals/x/more"],
     ] as const;
 
     it("a signed-out request is refused as every member route is", async () => {
@@ -290,7 +542,7 @@ forEachServerEngine(
       expect(me).toBe(401);
       for (const [method, path] of ROUTES) {
         const res = await kit.request(null, method, path, bodyFor(method));
-        expect([method, res.status]).toEqual([method, me]);
+        expect([method, path, res.status]).toEqual([method, path, me]);
       }
       expect(runtime.started).toEqual([]);
     });
@@ -303,7 +555,7 @@ forEachServerEngine(
       expect(me).toBe(403);
       for (const [method, path] of ROUTES) {
         const res = await kit.request(mallory, method, path, bodyFor(method));
-        expect([method, res.status]).toEqual([method, me]);
+        expect([method, path, res.status]).toEqual([method, path, me]);
       }
       expect(runtime.started).toEqual([]);
     });
@@ -333,8 +585,8 @@ forEachServerEngine(
       const kit = get();
       const { runtime } = await setup([{ text: "1" }, { text: "2" }]);
       for (const user of [alice, kit.users.bob]) {
-        const res = await turns(user, { prompt: "a" });
-        expect((await sseEvents(res)).at(-1)?.event).toBe("done");
+        const chat = await post(user, { prompt: "a" });
+        expect((await events(user, chat)).at(-1)?.event).toBe("done");
       }
       const res = await kit.request(alice, "DELETE", "/api/assistant/session");
       expect(res.status).toBe(204);
@@ -345,21 +597,34 @@ forEachServerEngine(
       const res = await get().request(alice, "GET", "/api/assistant");
       expect([res.status, await res.json()]).toEqual([
         200,
-        { available: true, personalNotes: false },
+        {
+          available: true,
+          personalNotes: false,
+          told: false,
+          notice: null,
+          idleSeconds: 600,
+        },
       ]);
+    });
+
+    it("the notice route is 404 with personal notes off", async () => {
+      const res = await get().request(alice, "POST", "/api/assistant/notice", {
+        version: "x",
+      });
+      expect(res.status).toBe(404);
     });
 
     it("a turn that asks for personal notes gets none when the deployment has them off", async () => {
       const { model } = await setup([{ text: "plain" }]);
-      const res = await turns(alice, { prompt: "a", personal: true });
-      expect((await sseEvents(res)).at(-1)?.event).toBe("done");
+      const chat = await post(alice, { prompt: "a", personal: true });
+      expect((await events(alice, chat)).at(-1)?.event).toBe("done");
       expect(offered(model)).toEqual(offeredTools(false).sort());
     });
 
     it("a turn streams an approval, and an allowed answer lets the write through", async () => {
       await setup([createT1("allowed.md"), { text: "ok" }]);
-      const res = await turns(alice, { prompt: "a" });
-      const approval = await sseUntil(res, "approval");
+      const chat = await post(alice, { prompt: "a" });
+      const approval = await sseUntil(await read(alice, chat), "approval");
       expect(approval.data).toMatchObject({
         type: "approval",
         tool: "create_note",
@@ -375,8 +640,8 @@ forEachServerEngine(
     it("an answer to an unknown, settled or other person's approval is 404", async () => {
       const kit = get();
       await setup([createT1("settled.md"), { text: "ok" }]);
-      const res = await turns(alice, { prompt: "a" });
-      const approval = await sseUntil(res, "approval");
+      const chat = await post(alice, { prompt: "a" });
+      const approval = await sseUntil(await read(alice, chat), "approval");
       const { id } = approval.data as { id: string };
       const statuses = [];
       for (const [user, which] of [
@@ -409,52 +674,15 @@ forEachServerEngine(
       },
     );
 
-    it("a dropped connection refuses a waiting approval", async () => {
-      const kit = get();
-      const { runtime } = await setup([
-        createT1("dropped.md"),
-        { text: "never" },
-        { text: "next" },
-      ]);
-      const ac = new AbortController();
-      const res = await kit.app.request(
-        `${kit.deps.config.publicUrl}/api/assistant/turns`,
-        {
-          method: "POST",
-          signal: ac.signal,
-          headers: {
-            cookie: alice.headers.get("cookie") ?? "",
-            origin: kit.deps.config.publicUrl,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ prompt: "a" }),
-        },
-      );
-      await sseUntil(res, "approval");
-      ac.abort();
-      await vi.waitFor(() => expect(runtime.live()).toBe(0), {
-        timeout: 30_000,
-      });
-      const next = await vi.waitFor(
-        async () => {
-          const r = await turns(alice, { prompt: "b" });
-          expect(r.status).toBe(200);
-          return r;
-        },
-        { timeout: 30_000 },
-      );
-      expect((await sseEvents(next)).at(-1)?.event).toBe("done");
-      expect(await t1Paths()).not.toContain("dropped.md");
-    });
-
-    it("a waiting turn sends a keep-alive line", async () => {
+    it("a waiting chat's reader gets a keep-alive line", async () => {
       await setup([createT1("kept.md"), { text: "ok" }]);
       // Only intervals: the turn's own timeouts and the claude process keep the real clock.
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
       onTestFinished(() => {
         vi.useRealTimers();
       });
-      const res = await turns(alice, { prompt: "a" });
+      const chat = await post(alice, { prompt: "a" });
+      const res = await read(alice, chat);
       const [events, raw] = (res.body as ReadableStream<Uint8Array>).tee();
       const approval = await sseUntil(new Response(events), "approval");
       expect(vi.getTimerCount()).toBe(1);
@@ -468,8 +696,8 @@ forEachServerEngine(
 
     it("the log holds the path and no prompt", async () => {
       await setup([{ text: "logged" }]);
-      const res = await turns(alice, { prompt: "promptcanary" });
-      await sseEvents(res);
+      const chat = await post(alice, { prompt: "promptcanary" });
+      await events(alice, chat);
       const log = get().log.text();
       expect(log).toContain("/api/assistant/turns");
       expect(log).not.toContain("promptcanary");
@@ -478,18 +706,40 @@ forEachServerEngine(
   { config: { assistant: testAssistantConfig }, assistantRuntime: noRuntime },
 );
 
+const personalConfig: AssistantConfig = {
+  ...testAssistantConfig,
+  personalNotes: true,
+  modelOperator: "Example Models Ltd",
+};
+
 forEachServerEngine(
   "assistant routes with personal notes on",
   (get) => {
     let kitPool: AssistantPool | undefined;
-    beforeAll(() => {
-      kitPool = get().deps.assistant;
+    beforeAll(async () => {
+      const kit = get();
+      kitPool = kit.deps.assistant;
+      const { dek } = await setupPersonal(kit, kit.users.alice);
+      await unlockAs(kit, kit.users.alice, dek);
     });
     afterAll(() => kitPool?.stopAll());
     const setup = setupOn(get);
-    const personalTurn = (proto: string) => {
+    const { events } = chatsOn(get);
+    type User = Pick<TestUser, "headers">;
+    type Notice = { host: string; operator: string; version: string };
+    const state = async (user: User) => {
+      const res = await get().request(user, "GET", "/api/assistant");
+      expect(res.status).toBe(200);
+      return (await res.json()) as { told: boolean; notice: Notice };
+    };
+    const agree = async (user: User, version?: string) =>
+      get().request(user, "POST", "/api/assistant/notice", {
+        version: version ?? (await state(user)).notice.version,
+      });
+    /** Alice's turn with personal: true, over `proto`, read to its end. */
+    const personalTurn = async (proto = "https") => {
       const kit = get();
-      return kit.app.request(
+      const res = await kit.app.request(
         `${kit.deps.config.publicUrl}/api/assistant/turns`,
         {
           method: "POST",
@@ -502,38 +752,130 @@ forEachServerEngine(
           body: JSON.stringify({ prompt: "a", personal: true }),
         },
       );
+      expect(res.status).toBe(200);
+      const { chat } = (await res.json()) as { chat: string };
+      expect((await events(kit.users.alice, chat)).at(-1)?.event).toBe("done");
+    };
+    /** Replaces the deployment's assistant config until the test ends. */
+    const reconfigure = (change: Partial<AssistantConfig>) => {
+      const kit = get();
+      kit.deps.config.assistant = { ...personalConfig, ...change };
+      onTestFinished(() => {
+        kit.deps.config.assistant = personalConfig;
+      });
     };
 
     it("GET /api/assistant says whether personal notes are on", async () => {
       const res = await get().request(
-        get().users.alice,
+        get().users.admin,
         "GET",
         "/api/assistant",
       );
       expect([res.status, await res.json()]).toEqual([
         200,
-        { available: true, personalNotes: true },
+        {
+          available: true,
+          personalNotes: true,
+          told: false,
+          notice: {
+            host: "api.anthropic.com",
+            operator: "Example Models Ltd",
+            version: expect.stringMatching(/^[0-9a-f]{64}$/),
+          },
+          idleSeconds: 600,
+        },
       ]);
     });
 
-    it("a turn that asks for personal notes over HTTPS is offered them", async () => {
-      const { model } = await setup([{ text: "plain" }]);
-      const res = await personalTurn("https");
-      expect((await sseEvents(res)).at(-1)?.event).toBe("done");
-      expect(offered(model)).toEqual(offeredTools(true).sort());
+    it("the notice's host is a host and nothing more", async () => {
+      reconfigure({ modelBaseUrl: "https://gw.example:8443" });
+      expect((await state(get().users.admin)).notice.host).toBe(
+        "gw.example:8443",
+      );
     });
 
-    it("a turn that asks for personal notes over plain HTTP to a public host gets none", async () => {
+    it("GET /api/assistant says told only after the notice is recorded", async () => {
+      const carol = get().users.carol;
+      expect((await state(carol)).told).toBe(false);
+      expect((await agree(carol)).status).toBe(204);
+      expect((await state(carol)).told).toBe(true);
+    });
+
+    it("the notice is recorded only for the version shown", async () => {
+      const kit = get();
+      const admin = kit.users.admin;
+      const res = await agree(admin, "0".repeat(64));
+      expect([res.status, await res.json()]).toEqual([
+        409,
+        {
+          error: { code: "NOTICE_CHANGED", message: "The notice has changed" },
+        },
+      ]);
+      expect((await state(admin)).told).toBe(false);
+      const rows = await storedAuditRows(kit, "assistant.notice");
+      expect(rows.filter((r) => r.actorId === admin.id)).toEqual([]);
+    });
+
+    it("agreeing writes one audit row with what was shown", async () => {
+      const kit = get();
+      const owner = kit.users.owner;
+      const { notice } = await state(owner);
+      expect((await agree(owner)).status).toBe(204);
+      const rows = await storedAuditRows(kit, "assistant.notice");
+      expect(rows.filter((r) => r.actorId === owner.id)).toEqual([
+        {
+          actorId: owner.id,
+          subjectId: owner.id,
+          data: {
+            version: notice.version,
+            host: notice.host,
+            operator: notice.operator,
+          },
+        },
+      ]);
+    });
+
+    it("a turn that asks for personal notes gets none until the person was told", async () => {
+      const alice = get().users.alice;
+      expect((await state(alice)).told).toBe(false);
+      const before = await setup([{ text: "plain" }]);
+      await personalTurn();
+      expect(offered(before.model)).toEqual(offeredTools(false).sort());
+      expect((await agree(alice)).status).toBe(204);
+      const after = await setup([{ text: "plain" }]);
+      await personalTurn();
+      expect(offered(after.model)).toEqual(offeredTools(true).sort());
+    });
+
+    it("over plain HTTP from another host, personal is ignored", async () => {
+      expect((await agree(get().users.alice)).status).toBe(204);
       const { model } = await setup([{ text: "plain" }]);
-      const res = await personalTurn("http");
-      expect((await sseEvents(res)).at(-1)?.event).toBe("done");
+      await personalTurn("http");
       expect(offered(model)).toEqual(offeredTools(false).sort());
+    });
+
+    it("a changed model base URL asks again", async () => {
+      const alice = get().users.alice;
+      expect((await agree(alice)).status).toBe(204);
+      for (const change of [
+        { modelBaseUrl: "https://other.example" },
+        { modelOperator: "Someone Else" },
+      ]) {
+        reconfigure(change);
+        expect([change, (await state(alice)).told]).toEqual([change, false]);
+        const { model } = await setup([{ text: "plain" }]);
+        await personalTurn();
+        expect([change, offered(model)]).toEqual([
+          change,
+          offeredTools(false).sort(),
+        ]);
+      }
     });
   },
   {
     config: {
       publicUrl: "https://aios.example",
-      assistant: { ...testAssistantConfig, personalNotes: true },
+      assistant: personalConfig,
     },
     assistantRuntime: noRuntime,
   },
@@ -542,9 +884,15 @@ forEachServerEngine(
 forEachServerEngine("assistant routes with the assistant off", (get) => {
   it.each([
     ["GET", "/api/assistant"],
+    ["POST", "/api/assistant/notice"],
     ["POST", "/api/assistant/turns"],
+    ["GET", "/api/assistant/chats"],
+    ["GET", `/api/assistant/chats/${randomUUID()}/events`],
+    ["DELETE", `/api/assistant/chats/${randomUUID()}`],
+    ["DELETE", "/api/assistant/run"],
     ["DELETE", "/api/assistant/session"],
     ["POST", "/api/assistant/approvals/x"],
+    ["POST", "/api/assistant/approvals/x/more"],
   ])("with the assistant off %s %s answers 404", async (method, path) => {
     const kit = get();
     const res = await kit.request(
