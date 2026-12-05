@@ -2,13 +2,14 @@ import type { FakeTurn } from "@aios/server/testing";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { savePath } from "../src/assistant/save";
-import { toolLine } from "../src/assistant/tools";
+import { skillLine, toolLine } from "../src/assistant/tools";
 import {
   ALLOW,
   ANSWER_ENDED,
   APPROVAL_READ_PERSONAL,
   APPROVAL_REGION,
   APPROVAL_SETTLED,
+  APPROVE_SKILL,
   ASK_LABEL,
   approvalWhitespace,
   BUSY_ELSEWHERE,
@@ -31,9 +32,20 @@ import {
   OTHER_FAILURE,
   SAVE_ANSWER,
   SEND,
+  SKILL_BODY,
+  SKILL_NAME,
+  SKILL_NOT_STARTED,
+  SKILL_SEND,
+  SKILL_STOP_ENDS,
+  SKILL_WHEN,
+  SKILLS,
   SPEAKER_ASSISTANT,
   STOP,
+  STOP_SKILL,
   savedAs,
+  skillDecided,
+  skillSent,
+  skillState,
   TOO_LONG,
   TRY_AGAIN,
   UNLOCK_TO_SAVE,
@@ -62,6 +74,8 @@ const events = (body: string) =>
 let made = 0;
 /** A path no earlier test or run used: an allowed note stays in the database. */
 const fresh = () => `assistant/${Date.now()}-${++made}.md`;
+/** A skill name no earlier test or run used: a version and a decided name stay in the database. */
+const skillName = () => `e2e-${Date.now().toString(36)}-${++made}`;
 
 const createT1 = (teamId: string, path: string, title = path, body = "b") =>
   ({
@@ -1457,6 +1471,101 @@ test.describe("personal notes and the assistant", () => {
     await expect(page.getByText(/^The assistant forgets/)).toBeVisible();
     await expect(page.getByRole("checkbox")).toHaveCount(0);
   });
+
+  /** A shipped personal skill, called and then writing one personal note, with no approval. */
+  async function personalSkillOnce(
+    page: Page,
+    origin: string,
+    script: (turns: FakeTurn[]) => Promise<void>,
+    offered: () => Promise<string[][]>,
+    skill: string,
+    path: string,
+  ) {
+    await personalNote(page, origin);
+    await open(page);
+    await agree(page);
+    await script([
+      { tool: "Skill", input: { skill: `aios:${skill}` } },
+      {
+        tool: "mcp__notes__create_personal_note",
+        input: {
+          path,
+          title: "Test: Q1",
+          body: "Asked: what. Captured: this.",
+        },
+      },
+      { text: "Saved your answer." },
+    ]);
+    await ask(page, `Run ${skill}`);
+    const log = transcript(page);
+    await expect(log.getByText("Saved your answer.")).toBeVisible();
+    await expect(log.getByText(skillLine(skill, true))).toBeVisible();
+    await expect(
+      log.getByText(toolLine("create_personal_note", true)),
+    ).toBeVisible();
+    await expect(waiting(page)).toHaveCount(0);
+    expect((await offered()).at(-1)).toContain("Skill");
+    const listed = await page.request.get("/api/notes?scope=personal");
+    expect(listed.status()).toBe(200);
+    expect(await listed.text()).toContain(path);
+  }
+
+  test("grill-me completes once @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+    script,
+    offered,
+  }) => {
+    await personalSkillOnce(
+      page,
+      baseURL ?? "",
+      script,
+      offered,
+      "grill-me",
+      "brainstorms/2026-12-05-test/01.md",
+    );
+  });
+
+  test("onboard completes once @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+    script,
+    offered,
+  }) => {
+    await personalSkillOnce(
+      page,
+      baseURL ?? "",
+      script,
+      offered,
+      "onboard",
+      "context/about-me.md",
+    );
+  });
+
+  test("with the personal box unticked, grill-me is held back and the page says how to get it @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await open(page);
+    await expect(box(page)).not.toBeChecked();
+    const held = page.locator("p.hint", { hasText: /^To use / });
+    await expect(held).toContainText("grill-me");
+    await expect(held).toContainText(USE_PERSONAL);
+    const offeredNow = page.locator("p.hint", {
+      hasText: /^Skills you can ask for/,
+    });
+    // The held line is the only one that names it.
+    await expect(page.locator("p.hint", { hasText: "grill-me" })).toHaveCount(
+      1,
+    );
+    await agree(page);
+    await expect(held).toHaveCount(0);
+    await expect(offeredNow).toContainText("grill-me");
+  });
 });
 
 test.describe("a link to a note the person cannot open", () => {
@@ -1488,6 +1597,247 @@ test.describe("a link to a note the person cannot open", () => {
     await expect(log.getByText(`/notes/${seedInfo.t1NoteId}`)).toBeVisible();
     await expect(log.getByRole("link")).toHaveCount(0);
   });
+});
+
+test.describe("skills", () => {
+  const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
+  const hints = (page: Page) => page.locator("p.hint");
+
+  /** Opens the chat page, scripts one skill call and an answer, and asks. */
+  async function callSkill(
+    page: Page,
+    script: (turns: FakeTurn[]) => Promise<void>,
+    skill: string,
+    answer: string,
+  ) {
+    await page.goto("/assistant");
+    await expect(heading(page)).toBeVisible();
+    await script([
+      { tool: "Skill", input: { skill: `aios:${skill}` } },
+      { text: answer },
+    ]);
+    await ask(page, `Use ${skill}`);
+    await expect(transcript(page).getByText(answer)).toBeVisible();
+  }
+
+  async function send(
+    page: Page,
+    origin: string,
+    name: string,
+    body: string,
+  ): Promise<void> {
+    const r = await page.request.post("/api/skills", {
+      data: {
+        name,
+        description: "Used by a browser test.",
+        body,
+        personal: false,
+        audience: "everyone",
+      },
+      headers: { origin },
+    });
+    expect(r.status()).toBe(201);
+  }
+
+  test("onboard-organization completes once for an editor, with its write approved @assistant", async ({
+    page,
+    signInAs,
+    script,
+  }) => {
+    await signInAs(page, "alice");
+    const path = `context/${fresh()}`;
+    await page.goto("/assistant");
+    await expect(heading(page)).toBeVisible();
+    await expect(
+      hints(page).filter({ hasText: /^Skills you can ask for/ }),
+    ).toContainText("onboard-organization");
+    await script([
+      { tool: "Skill", input: { skill: "aios:onboard-organization" } },
+      {
+        tool: "mcp__notes__create_note",
+        input: { scope: "org", path, title: "About us", body: "We test." },
+      },
+      { text: "The organization is set up." },
+    ]);
+    await ask(page, "Set up the organization");
+    const log = transcript(page);
+    await expect(
+      log.getByText(skillLine("onboard-organization", true)),
+    ).toBeVisible();
+    const allow = waiting(page).getByRole("button", {
+      name: ALLOW,
+      exact: true,
+    });
+    await expect(allow).toBeVisible();
+    await still(page);
+    await allow.click();
+    await expect(log.getByText("The organization is set up.")).toBeVisible();
+    const listed = await page.request.get("/api/notes?scope=org");
+    expect(await listed.text()).toContain(path);
+  });
+
+  test("a member is not offered onboard-organization @assistant", async ({
+    page,
+    signInAs,
+    script,
+  }) => {
+    await signInAs(page, "bob");
+    await expect(
+      nav(page).getByRole("link", { name: "Assistant" }),
+    ).toBeVisible();
+    await expect(nav(page).getByRole("link", { name: SKILLS })).toHaveCount(0);
+    expect((await page.request.get("/api/skills")).status()).toBe(404);
+    await page.goto("/assistant");
+    await expect(heading(page)).toBeVisible();
+    await expect(hints(page).filter({ hasText: "grill-me" })).toBeVisible();
+    await expect(
+      hints(page).filter({ hasText: "onboard-organization" }),
+    ).toHaveCount(0);
+    await callSkill(page, script, "onboard-organization", "No such skill.");
+    await expect(transcript(page).getByText(SKILL_NOT_STARTED)).toBeVisible();
+  });
+
+  test("a skill an editor sends does not load until an owner approves it @assistant", async ({
+    page,
+    signInAs,
+    script,
+  }) => {
+    const name = skillName();
+    await signInAs(page, "alice");
+    await nav(page).getByRole("link", { name: SKILLS }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: SKILLS }),
+    ).toBeVisible();
+    await page.getByLabel(SKILL_NAME).fill(name);
+    await page.getByLabel(SKILL_WHEN).fill("Used by a browser test.");
+    await page.getByLabel(SKILL_BODY).fill("Line one.\nLine two.");
+    await page.getByRole("button", { name: SKILL_SEND }).click();
+    await expect(page.getByRole("status")).toHaveText(skillSent(1, name));
+
+    await signInAs(page, "bob");
+    await callSkill(page, script, name, "Not yet.");
+    await expect(transcript(page).getByText(SKILL_NOT_STARTED)).toBeVisible();
+
+    await signInAs(page, "owner");
+    await page.goto(`/skills/${name}/1`);
+    await expect(page.locator("ol.diff li.added")).toHaveText([
+      "+Line one.",
+      "+Line two.",
+    ]);
+    await page.getByRole("button", { name: APPROVE_SKILL }).click();
+    await expect(page.getByRole("status")).toHaveText(
+      skillDecided.approve(1, name),
+    );
+    await expect(page.getByRole("button", { name: APPROVE_SKILL })).toHaveCount(
+      0,
+    );
+    await page.goto("/skills");
+    await expect(
+      page.getByRole("region", { name }).getByText(skillState(1)),
+    ).toBeVisible();
+
+    await signInAs(page, "bob");
+    await callSkill(page, script, name, "Now it runs.");
+    await expect(
+      transcript(page).getByText(skillLine(name, true)),
+    ).toBeVisible();
+  });
+
+  test("a version with a hidden character and a tab shows both marked to the owner @assistant", async ({
+    page,
+    baseURL,
+    signInAs,
+  }) => {
+    const name = skillName();
+    await signInAs(page, "admin");
+    await send(page, baseURL ?? "", name, "Read\tthis\nand a​b   c");
+    await signInAs(page, "owner");
+    await page.goto(`/skills/${name}/1`);
+    const diff = page.locator("ol.diff");
+    await expect(diff).toContainText("a⟦U+200B⟧b");
+    await expect(page.getByText(approvalWhitespace(1, 1))).toBeVisible();
+    expect(
+      await diff
+        .locator("[data-mark]")
+        .evaluateAll((els) => els.map((el) => el.getAttribute("data-mark"))),
+    ).toEqual(["→1", "···3"]);
+  });
+
+  test("an owner stops a skill, and the chat no longer names it @assistant", async ({
+    page,
+    baseURL,
+    signInAs,
+    script,
+  }) => {
+    const origin = baseURL ?? "";
+    const name = skillName();
+    await signInAs(page, "owner");
+    await send(page, origin, name, "Say hello.");
+    expect(
+      (
+        await page.request.post(`/api/skills/${name}/approve`, {
+          data: { version: 1 },
+          headers: { origin },
+        })
+      ).status(),
+    ).toBe(204);
+
+    await signInAs(page, "bob");
+    await callSkill(page, script, name, "Started it.");
+    await expect(
+      transcript(page).getByText(skillLine(name, true)),
+    ).toBeVisible();
+    await expect(hints(page).filter({ hasText: name })).toBeVisible();
+    const chats = page
+      .getByRole("navigation", { name: CONVERSATIONS })
+      .getByRole("link", { name: `Use ${name}` });
+    await expect(chats).toHaveCount(1);
+
+    await signInAs(page, "owner");
+    await page.goto(`/skills/${name}/1`);
+    await expect(page.getByText(SKILL_STOP_ENDS)).toBeVisible();
+    await page.getByRole("button", { name: STOP_SKILL }).click();
+    await expect(page.getByRole("status")).toHaveText(
+      skillDecided.withdraw(1, name),
+    );
+
+    await signInAs(page, "bob");
+    await page.goto("/assistant");
+    await expect(heading(page)).toBeVisible();
+    await expect(hints(page).filter({ hasText: "grill-me" })).toBeVisible();
+    await expect(hints(page).filter({ hasText: name })).toHaveCount(0);
+    await expect(chats).toHaveCount(0);
+  });
+
+  test("the Skills page and the review have no accessibility violations @assistant", async ({
+    page,
+    signInAs,
+  }) => {
+    await signInAs(page, "owner");
+    await page.goto("/skills");
+    await expect(page.getByRole("region", { name: "grill-me" })).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.goto("/skills/onboard/0");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Version 0 of onboard" }),
+    ).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  });
+});
+
+test("with the assistant off there is no Skills entry", async ({
+  page,
+  signInAs,
+}) => {
+  const answered = page.waitForResponse((r) =>
+    r.url().endsWith("/api/assistant"),
+  );
+  await signInAs(page, "owner");
+  expect((await answered).status()).toBe(404);
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav.getByRole("link", { name: "Search" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: SKILLS })).toHaveCount(0);
+  expect((await page.request.get("/api/skills")).status()).toBe(404);
 });
 
 test("with the assistant off there is no Assistant entry", async ({
