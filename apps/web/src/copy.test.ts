@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { approvalTime, forgetting, vaultLine } from "./copy";
+import { approvalTime, forgetting, skillsWaiting, vaultLine } from "./copy";
 
 it("no new sentence holds an em dash", () => {
   const text = readFileSync(join(import.meta.dirname, "copy.ts"), "utf8");
@@ -42,4 +42,9 @@ it("the approval time rounds up to whole minutes", () => {
   expect(approvalTime(20)).toBe(
     "If you do not answer in less than a minute, the answer is no.",
   );
+});
+
+it("a count of one version has its own sentence", () => {
+  expect(skillsWaiting(1)).toBe("1 version is waiting for an owner.");
+  expect(skillsWaiting(3)).toBe("3 versions are waiting for an owner.");
 });

@@ -22,6 +22,8 @@ import { Search } from "./pages/Search";
 import { Setup } from "./pages/Setup";
 import { Home, Shell } from "./pages/Shell";
 import { SignIn } from "./pages/SignIn";
+import { Skills } from "./pages/Skills";
+import { SkillVersion } from "./pages/SkillVersion";
 import { Teams } from "./pages/Teams";
 import { Transfer } from "./pages/Transfer";
 import "./styles.css";
@@ -56,6 +58,8 @@ const router = createBrowserRouter([
       { path: "/search", element: <Search /> },
       // One route for both, so opening a chat or starting a new one keeps the page and what is typed.
       { path: "/assistant/:chat?", element: <Chat /> },
+      { path: "/skills", element: <Skills /> },
+      { path: "/skills/:name/:version", element: <SkillVersion /> },
       { path: "/members", element: <Members /> },
       { path: "/teams", element: <Teams /> },
       { path: "/audit", element: <Audit /> },

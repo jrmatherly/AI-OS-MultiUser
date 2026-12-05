@@ -7,6 +7,8 @@ export type AssistantInfo = {
   told: boolean;
   notice: { host: string; operator: string; version: string } | null;
   idleSeconds: number;
+  /** The skills in use that this person can be offered. A personal one is offered only with personal notes on for the turn. */
+  skills: { name: string; personal: boolean }[];
 };
 
 export type ApprovalOutcome = "allowed" | "refused" | "expired";
