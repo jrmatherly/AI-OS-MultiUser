@@ -12,6 +12,11 @@ it.each([
   ["a\n", "a", [" a", "-"]],
   ["", "", [" "]],
   ["a\r\nb", "a\nb", ["-a\r", "+a", " b"]],
+  ["a\na", "a", [" a", "-a"]],
+  // The shared line comes after an added one: only the table says to add first.
+  ["q\nr", "p\nq", ["+p", " q", "-r"]],
+  ["a\nb\nc\nd", "b\na\nd", ["-a", " b", "-c", "+a", " d"]],
+  ["x\na\ny\nb", "a\nz\nb", ["-x", " a", "-y", "+z", " b"]],
 ])("diffs %j to %j", (before, after, expected) => {
   const r = diffLines(before, after);
   expect(show(r.lines)).toEqual(expected);

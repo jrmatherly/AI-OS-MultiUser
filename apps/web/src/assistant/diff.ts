@@ -1,6 +1,7 @@
 export type DiffLine = { kind: "same" | "added" | "removed"; text: string };
 
-// Above this many table cells the line diff is skipped (4M cells is 16 MB).
+// Above this many line pairs the diff is skipped. The table holds (n+1)(m+1)
+// cells, up to about 8M (32 MB) when one side is a single line.
 export const MAX_DIFF_CELLS = 4_000_000;
 
 const mark = (kind: DiffLine["kind"], rows: string[]): DiffLine[] =>
@@ -29,6 +30,12 @@ export function diffLines(
   const x = b.slice(start, b.length - end);
   const y = a.slice(start, a.length - end);
 
+  if (x.length === 0 || y.length === 0) {
+    return {
+      lines: [...head, ...mark("removed", x), ...mark("added", y), ...tail],
+      compared: true,
+    };
+  }
   if (x.length * y.length > MAX_DIFF_CELLS) {
     return {
       lines: [...head, ...mark("removed", x), ...mark("added", y), ...tail],
