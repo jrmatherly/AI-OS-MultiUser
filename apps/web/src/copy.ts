@@ -134,3 +134,156 @@ export const ESCROW_INACTIVE =
 /** The set-up page's paragraph for an escrow that is on and not yet active for this person, or null. */
 export const inactiveNotice = (view: EscrowView) =>
   view.mode === "escrow" && !view.active ? ESCROW_INACTIVE : null;
+
+/** "1 minute", "2 minutes". */
+const units = (n: number, one: string, many = `${one}s`) =>
+  `${n} ${n === 1 ? one : many}`;
+
+// The assistant page. The owner's settled words: "Sentences for the owner" in the phase 5 chat plan.
+export const ASSISTANT = "Assistant";
+export const ASK_LABEL = "Ask the assistant";
+export const SEND = "Send";
+export const STOP = "Stop";
+export const NEW_CONVERSATION = "New conversation";
+export const END_CONVERSATION = "End this conversation";
+export const TRY_AGAIN = "Try again";
+export const CONVERSATIONS = "Conversations";
+export const CONVERSATION = "Conversation";
+export const SPEAKER_YOU = "You";
+export const SPEAKER_ASSISTANT = "Assistant";
+export const ANSWER_NOT_SHOWN = "The page could not show this answer.";
+/** For the model, added to the read tools' descriptions. */
+export const NOTE_LINK_HINT =
+  "To point to a note, write a link to /notes/ followed by the note's id.";
+
+/** Under the box: how long an idle conversation is kept, rounded up to whole minutes. */
+export const forgetting = (idleSeconds: number) =>
+  `The assistant forgets a conversation ${units(Math.ceil(idleSeconds / 60), "minute")} after your last message, or sooner if the server is busy or restarts. To keep an answer, save it.`;
+
+export const WAITING = "The assistant is getting ready.";
+/** Shown after 5 s of waiting. */
+export const WAITING_LONG = "The first answer can take up to half a minute.";
+
+/** Each tool's line: [the call went through, it did not]. */
+export const TOOL_LINES: Readonly<Record<string, readonly [string, string]>> = {
+  list_notes: [
+    "It looked at the list of notes.",
+    "It could not look at the list of notes.",
+  ],
+  read_note: ["It read a note.", "It could not read a note."],
+  search_notes: ["It searched the notes.", "It could not search the notes."],
+  list_personal_notes: [
+    "It looked at the list of your personal notes.",
+    "It could not look at the list of your personal notes.",
+  ],
+  read_personal_note: [
+    "It read one of your personal notes.",
+    "It could not read one of your personal notes.",
+  ],
+  search_personal_notes: [
+    "It searched your personal notes.",
+    "It could not search your personal notes.",
+  ],
+  create_note: ["It wrote a note.", "It did not write a note."],
+  update_note: ["It changed a note.", "It did not change a note."],
+  create_personal_note: [
+    "It wrote a personal note.",
+    "It did not write a personal note.",
+  ],
+  update_personal_note: [
+    "It changed a personal note.",
+    "It did not change a personal note.",
+  ],
+};
+export const UNKNOWN_TOOL_LINES = [
+  "It used a tool.",
+  "It could not use a tool.",
+] as const;
+
+/** A failed answer, by the code the server ended it with. */
+export const ANSWER_ENDED = {
+  MODEL: "The assistant could not finish this answer. Try again.",
+  SANDBOX: "The assistant could not start. Try again in a minute.",
+  STOPPED: "This answer was stopped.",
+  TIMEOUT: "This answer took too long, so the assistant stopped it.",
+} as const;
+export const CONNECTION_LOST =
+  "The connection to the assistant was lost. Try again.";
+export const OTHER_FAILURE = "That did not work. Try again.";
+export const BUSY_ELSEWHERE =
+  "The assistant is still answering in another window. Wait for it, or stop it.";
+export const FORGOTTEN =
+  "The assistant has forgotten this conversation. Start a new one.";
+export const POOL_FULL =
+  "The assistant is busy with other people. Try again in a few minutes.";
+export const TOO_LONG =
+  "This conversation is too long to continue. Start a new one.";
+
+export const APPROVAL_CREATE = "The assistant wants to create a note";
+export const APPROVAL_UPDATE = "The assistant wants to change a note";
+export const APPROVAL_ORG = "This note belongs to the organization.";
+export const approvalTeam = (name: string) =>
+  `This note belongs to the team ${name}.`;
+export const APPROVAL_OTHER_TEAM =
+  "This note belongs to a team you are not in.";
+export const APPROVAL_PERSONAL = "This note is one of your personal notes.";
+export const approvalNumber = (i: number) =>
+  `This is change ${i} in this answer.`;
+/** Whole minutes left, rounded down so the page never promises more time than there is. */
+export function approvalTime(secondsLeft: number): string {
+  const n = Math.floor(secondsLeft / 60);
+  return n < 1
+    ? "If you do not answer in less than a minute, the answer is no."
+    : `If you do not answer in ${units(n, "minute")}, the answer is no.`;
+}
+export const ALLOW = "Allow";
+export const DONT_ALLOW = "Don't allow";
+export const MORE_TIME = "More time";
+export const moreTimeGiven = (minutes: number) =>
+  `You now have ${units(minutes, "minute")} to answer.`;
+export const APPROVAL_REGION = "The assistant is waiting for your answer";
+export const APPROVAL_READ_PERSONAL =
+  "The assistant has read your personal notes in this conversation. Check that this change holds nothing you want kept private.";
+/** Only the kinds the change holds are named. */
+export function approvalWhitespace(tabs: number, gaps: number): string {
+  const parts = [
+    tabs > 0 ? units(tabs, "tab") : "",
+    gaps > 0
+      ? units(gaps, "gap of two or more spaces", "gaps of two or more spaces")
+      : "",
+  ].filter(Boolean);
+  return `This change adds ${parts.join(" and ")}. Each one is marked below.`;
+}
+export const approvalLineBreaks = (n: number) =>
+  `The title or path holds ${units(n, "line break")}. Each one is marked.`;
+export const APPROVAL_NOT_COMPARED =
+  "This note is too long to compare with the old one. All of the new text is shown.";
+export const APPROVAL_ADDRESSES = "Addresses in this note";
+export const APPROVAL_MARKUP = "Other markup in this note";
+export const APPROVAL_NOT_CLICKABLE = "You cannot click any of these here.";
+export const APPROVAL_SETTLED = {
+  allowed: "You allowed this.",
+  refused: "This was not allowed.",
+  expired: "Nobody answered in time, so this was not allowed.",
+} as const;
+
+export const USE_PERSONAL = "Use my personal notes";
+export const UNLOCK_TO_USE = "Unlock your personal space to use it here.";
+export const NOTICE_HEADING = "Before the assistant reads your personal notes";
+export const noticeHost = (host: string) =>
+  `The assistant sends what it reads to ${host}.`;
+export const noticeOperator = (operator: string) =>
+  `Your organization says: ${operator}`;
+export const NOTICE_KEEP = "Whoever receives it may keep it.";
+export const NOTICE_LAST =
+  "It asks you before it changes any note other people can read.";
+export const NOTICE_AGREE = "Let the assistant read my personal notes";
+export const NOTICE_NOT_NOW = "Not now";
+export const NOTICE_CHANGED =
+  "Your organization changed these settings while this was open. Read it again.";
+export const NOTICE_READ_AGAIN = "Where my personal notes go";
+
+export const SAVE_ANSWER = "Save as a personal note";
+export const savedAs = (path: string) =>
+  `This answer is saved in your personal notes as ${path}.`;
+export const UNLOCK_TO_SAVE = "Unlock your personal space to save this.";

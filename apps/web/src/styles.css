@@ -309,7 +309,8 @@ form.search {
   overflow-wrap: normal;
 }
 
-.markdown .plain {
+.markdown .plain,
+.markdown.plain {
   white-space: pre-wrap;
 }
 

@@ -7,7 +7,7 @@ export default mergeConfig(
     // jsdom is the DOM DOMPurify documents support for. Playwright runs e2e/*.spec.ts; e2e/*.test.ts test its helpers.
     test: {
       environment: "jsdom",
-      include: ["src/**/*.test.ts", "e2e/**/*.test.ts"],
+      include: ["src/**/*.test.ts", "src/**/*.test.tsx", "e2e/**/*.test.ts"],
     },
   }),
 );
