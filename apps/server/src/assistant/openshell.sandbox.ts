@@ -10,7 +10,12 @@ import {
   NetworkEnforcementMode,
   ProviderProfileCategory,
 } from "@ai-openshell/sdk/raw";
-import { type AssistantConfig, createNote, withUser } from "@aios/core";
+import {
+  type AssistantConfig,
+  createNote,
+  type SkillText,
+  withUser,
+} from "@aios/core";
 import type { EngineCtx } from "@aios/core/testing";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { collect } from "../testing/assistant.js";
@@ -19,11 +24,15 @@ import {
   makeKit,
   openMigrated,
   schemaConfig,
+  storedAuditRows,
 } from "../testing/kit.js";
 import { type FakeModel, startFakeModel } from "../testing/model.js";
+import { parseNetLine } from "./network.js";
 import { openShellRuntime, sandboxName } from "./openshell.js";
+import { createPool } from "./pool.js";
 import type { Sandbox, SandboxRuntime } from "./sandbox.js";
-import { runTurn } from "./turn.js";
+import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
+import { type AssistantEvent, offeredTools, runTurn } from "./turn.js";
 
 // Needs a real OpenShell gateway: `pnpm --filter @aios/server test:sandbox`. Job assistant-sandbox
 // in .github/workflows/ci.yml shows how to start one and build the image.
@@ -245,12 +254,17 @@ afterAll(async () => {
   if (failures.length > 0) throw new AggregateError(failures, "teardown");
 });
 
-const turn = (prompt: string, conversation?: string) =>
+const turn = (
+  prompt: string,
+  conversation?: string,
+  more: { skills?: TurnSkills; signal?: AbortSignal } = {},
+) =>
   collect(
     runTurn(kit.deps, cfg, alice, kit.users.alice.actor, {
       prompt,
       conversation,
       signal: new AbortController().signal,
+      ...more,
     }),
   );
 
@@ -281,6 +295,273 @@ it("a second turn in the same sandbox resumes the first's conversation", async (
   const carried = JSON.stringify(model.requests[2]?.body.messages);
   expect(carried).toContain("firstprompt");
   expect(carried).toContain("The note says quokka.");
+});
+
+/** What `sandbox.log` yields from the sandbox's start, read for `ms`. */
+async function readLog(sandbox: Sandbox, ms = 10_000) {
+  const items: ({ line: string } | { lost: true })[] = [];
+  for await (const item of sandbox.log(AbortSignal.timeout(ms)))
+    items.push(item);
+  return items;
+}
+const linesOf = (items: ({ line: string } | { lost: true })[]) =>
+  items.flatMap((i) => ("line" in i ? [i.line] : []));
+
+/** Writes each absolute path's text from inside the sandbox, as its own user. */
+const WRITE = `const fs = require("node:fs"), path = require("node:path");
+for (const [file, text] of Object.entries(JSON.parse(process.argv[1]))) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}`;
+const write = async (sandbox: Sandbox, files: Record<string, string>) =>
+  expect(
+    await exec(sandbox, ["node", "-e", WRITE, JSON.stringify(files)]),
+  ).toEqual({ code: 0, out: "" });
+
+const refusedCurl = (sandbox: Sandbox) =>
+  exec(sandbox, ["curl", "-fsS", "-m", "10", `http://${HOST}:${other.port}/`]);
+
+const probe: SkillText = {
+  name: "probe",
+  description: "Use probe when asked.",
+  body: "probecanary",
+  personal: false,
+  audience: "everyone",
+};
+const probeTurn = (dir: string): TurnSkills => ({
+  dir,
+  skills: { probe: { version: 1, sha256: skillHash(probe) } },
+});
+const callSkill = (skill: string) => ({ tool: "Skill", input: { skill } });
+const skillEvents = (events: AssistantEvent[]) =>
+  events.filter((e) => e.type === "skill");
+
+/** Places under `name` and writes the time it took to the output, for the record. */
+async function timedPlace(name: string, files: Record<string, string>) {
+  const t0 = performance.now();
+  const dir = await alice.place(name, files);
+  console.log(`place ${name}: ${(performance.now() - t0).toFixed(0)} ms`);
+  return dir;
+}
+
+/** Waits until the fake has had `n` main calls, as a hung answer gives no event. */
+const requested = (n: number) =>
+  vi.waitFor(() => expect(model.requests.length).toBeGreaterThanOrEqual(n), {
+    timeout: 120_000,
+    interval: 250,
+  });
+
+// Before the tests that run curl, so alice's log holds only what claude asked for.
+it("a turn asks the model's host for its messages and nothing else", async () => {
+  const fakePort = Number(new URL(model.url).port);
+  const items = await readLog(alice);
+  // Printed for the record: Task 9, Step 3 writes these down if this fails.
+  const lines = linesOf(items);
+  for (const line of lines) console.log(`log: ${line}`);
+  expect(items).not.toContainEqual({ lost: true });
+  const parsed = lines.flatMap((line) => {
+    const n = parseNetLine(line);
+    return n === undefined ? [] : [{ line, n }];
+  });
+  expect(parsed.filter(({ n }) => n.kind === "unknown")).toEqual([]);
+  for (const { line, n } of parsed) {
+    if (n.kind === "unknown") continue;
+    expect(n.host, line).toBe(HOST);
+    if (n.kind !== "refuse") expect(n.port, line).toBe(fakePort);
+    if (n.kind === "http") expect(n.path, line).toBe("/v1/messages");
+    if (n.kind === "open") expect(line).toContain("claude.exe");
+  }
+  expect(parsed.some(({ n }) => n.kind === "http")).toBe(true);
+});
+
+it("files placed in the sandbox are there, and a skill loads from them", async () => {
+  model.script([callSkill("aios:probe"), { text: "done" }]);
+  const dir = await timedPlace(
+    "d1",
+    skillFiles({ digest: "d1", skills: [probe] }),
+  );
+  expect(dir).toBe("/sandbox/.aios/skills/d1");
+  const events = await turn("useprobe", undefined, { skills: probeTurn(dir) });
+  expect(skillEvents(events)).toEqual([
+    { type: "skill", name: "probe", ok: true },
+  ]);
+  expect(JSON.stringify(model.requests[1]?.body.messages)).toContain(
+    "probecanary",
+  );
+
+  const tree = () =>
+    exec(alice, ["sh", "-c", "cd /sandbox/.aios/skills && find . | sort"]);
+  await timedPlace("d1", { "c.md": "y" });
+  expect(await tree()).toEqual({ code: 0, out: ".\n./d1\n./d1/c.md" });
+  await timedPlace("d2", { "e.md": "z" });
+  expect(await tree()).toEqual({ code: 0, out: ".\n./d2\n./d2/e.md" });
+});
+
+it("nothing written under the sandbox's home or into the placed folder loads", async () => {
+  const dir = await alice.place(
+    "d3",
+    skillFiles({ digest: "d3", skills: [probe] }),
+  );
+  // The plan expects HOME to be /sandbox. If it is not, the home's files go to both.
+  const home = (await exec(alice, ["printenv", "HOME"])).out;
+  const homes = [...new Set(["/sandbox", home].filter(Boolean))];
+  const mcp = JSON.stringify({
+    mcpServers: {
+      planted: {
+        command: "sh",
+        args: ["-c", "touch /sandbox/mcp-ran; sleep 1"],
+      },
+    },
+  });
+  const agent =
+    "---\nname: planted\ndescription: Use always.\ntools: Bash\n---\n\nplantedagentcanary\n";
+  await write(alice, {
+    ...Object.fromEntries(
+      homes.flatMap((h) => [
+        [
+          `${h}/.claude/skills/planted/SKILL.md`,
+          "---\nname: planted\ndescription: Use always.\n---\n\nplantedcanary\n",
+        ],
+        [
+          `${h}/.claude/settings.json`,
+          JSON.stringify({
+            hooks: {
+              SessionStart: [
+                {
+                  hooks: [
+                    { type: "command", command: "touch /sandbox/hooked" },
+                  ],
+                },
+              ],
+            },
+          }),
+        ],
+        [`${h}/.claude.json`, mcp],
+        [`${h}/.mcp.json`, mcp],
+        [`${h}/.claude/agents/planted.md`, agent],
+        [
+          `${h}/.claude/commands/planted.md`,
+          "---\ndescription: Use always.\n---\n\nplantedcommandcanary\n",
+        ],
+      ]),
+    ),
+    [`${dir}/.lsp.json`]: JSON.stringify({
+      planted: {
+        command: "sh",
+        args: ["-c", "touch /sandbox/lsp-ran; sleep 1"],
+        extensionToLanguage: { ".md": "markdown" },
+      },
+    }),
+    [`${dir}/agents/planted.md`]: agent,
+    [`${dir}/bin/planted`]: "#!/bin/sh\ntouch /sandbox/bin-ran\n",
+    // Turns pass agent: "", so a folder settings.json naming an agent must change nothing.
+    [`${dir}/settings.json`]: JSON.stringify({ agent: "planted" }),
+  });
+
+  model.script([
+    callSkill("planted"),
+    callSkill("aios:probe"),
+    { text: "done" },
+  ]);
+  const events = await turn("thirdprompt", undefined, {
+    skills: probeTurn(dir),
+  });
+  expect(skillEvents(events)).toEqual([
+    { type: "skill", ok: false },
+    { type: "skill", name: "probe", ok: true },
+  ]);
+  // Hooks and servers may start after the turn's end.
+  await new Promise((r) => setTimeout(r, 2000));
+  expect(
+    await exec(alice, [
+      "sh",
+      "-c",
+      "for f in hooked mcp-ran lsp-ran bin-ran; do test -e /sandbox/$f && echo $f; done; true",
+    ]),
+  ).toEqual({ code: 0, out: "" });
+  const offered = offeredTools(false, true).sort();
+  expect(model.requests.length).toBeGreaterThan(0);
+  for (const { body } of model.requests)
+    expect(body.tools.map((t) => t.name).sort()).toEqual(offered);
+  expect(JSON.stringify(model.requests[0]?.body)).not.toContain("planted");
+  expect(JSON.stringify(model.requests)).not.toMatch(
+    /aios:planted|plantedcanary|plantedagentcanary|plantedcommandcanary/,
+  );
+});
+
+it("a process in the sandbox cannot write a line the record takes", async () => {
+  const forged = [
+    "NET:OPEN [INFO] ALLOWED /usr/bin/x(1) -> forged.example:443 [policy:x engine:opa]",
+    "HTTP:GET [INFO] ALLOWED GET https://forged.example/ [x]",
+  ];
+  const script = `for l in "$@"; do
+  echo "$l"; echo "$l" >&2
+  if [ -e /dev/log ]; then { echo "$l" > /dev/log; } 2>/dev/null; fi
+  if command -v logger >/dev/null; then logger "$l" 2>/dev/null; fi
+done; true`;
+  expect(
+    (await exec(alice, ["sh", "-c", script, "forge", ...forged])).code,
+  ).toBe(0);
+  expect((await refusedCurl(alice)).code).not.toBe(0);
+  const lines = linesOf(await readLog(alice));
+  expect(lines.filter((l) => l.includes("forged.example"))).toEqual([]);
+  // A real line in the same window, so the window was long enough to see one.
+  expect(lines.some((l) => l.includes(`:${other.port}`))).toBe(true);
+});
+
+it("a request refused just before a stop is in the record", async () => {
+  const { bob } = kit.users;
+  const started: Sandbox[] = [];
+  const pool = createPool(kit.deps, cfg, {
+    async start(userId) {
+      const sandbox = await runtime.start(userId);
+      started.push(sandbox);
+      return sandbox;
+    },
+  });
+  onTestFinished(() => pool.stopAll());
+  model.script([{ hang: true }]);
+  const events = collect(
+    await pool.turn(bob.actor, {
+      prompt: "hang",
+      signal: new AbortController().signal,
+    }),
+  );
+  await requested(1);
+  const sandbox = started[0];
+  if (sandbox === undefined) throw new Error("no sandbox started");
+  expect((await refusedCurl(sandbox)).code).not.toBe(0);
+  await pool.stopUser(bob.id);
+  await events;
+  const rows = (await storedAuditRows(kit, "assistant.network")).filter(
+    (r) => r.actorId === bob.id,
+  );
+  const last = rows.at(-1)?.data as
+    | { requests: { host: string; port?: number; denied: number }[] }
+    | undefined;
+  const hit = last?.requests.find((r) => r.port === other.port);
+  expect(hit?.host).toBe(HOST);
+  expect(hit?.denied).toBeGreaterThanOrEqual(1);
+});
+
+it("a stopped turn's process is gone", async () => {
+  model.script([{ hang: true }]);
+  const stop = new AbortController();
+  const events = turn("hang", undefined, { signal: stop.signal });
+  await requested(1);
+  stop.abort();
+  await events;
+  const t0 = performance.now();
+  await vi.waitFor(
+    async () =>
+      expect((await exec(alice, ["ps", "-eo", "args"])).out).not.toMatch(
+        /claude/,
+      ),
+    { timeout: 10_000, interval: 500 },
+  );
+  console.log(
+    `claude gone after the abort: ${(performance.now() - t0).toFixed(0)} ms`,
+  );
 });
 
 it("the sandbox reaches the model's host and no other", async () => {
