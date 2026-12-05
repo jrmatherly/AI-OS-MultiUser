@@ -301,10 +301,16 @@ form.search {
   border-collapse: collapse;
 }
 
+/* A cell broken anywhere reads one letter to a line on a phone; the table scrolls instead. */
 .markdown th,
 .markdown td {
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border);
+  overflow-wrap: normal;
+}
+
+.markdown .plain {
+  white-space: pre-wrap;
 }
 
 .markdown blockquote {
