@@ -43,17 +43,21 @@ export type AssistantPool = {
     actor: Actor,
     input: { prompt: string; chat?: string; personal: boolean },
   ): { chat: string };
-  /** The person's chats, newest first. Empty for a session that may not read them. */
-  list(actor: Actor): ChatSummary[];
+  /**
+   * The person's chats, newest first. Empty for a session that may not read
+   * them. `secure` false, a request not over HTTPS, reads as having no key.
+   */
+  list(actor: Actor, secure: boolean): ChatSummary[];
   /** The chat's entries after `after`, then each new one until its turn ends. Throws GoneError. */
   follow(
     actor: Actor,
     chat: string,
     after: number,
     signal: AbortSignal,
+    secure: boolean,
   ): { head: number; entries: AsyncIterable<Entry> };
   /** Stops the chat's run if it is running and removes the chat. False when there is none to read. */
-  end(actor: Actor, chat: string): boolean;
+  end(actor: Actor, chat: string, secure: boolean): boolean;
   /** For a change of access: stops the run and removes the person's chats. The sandbox stays. */
   revoke(userId: string): void;
   /** Gives a waiting approval of that person's run its time again, once. */
@@ -361,14 +365,14 @@ export function createPool(
   };
 
   /** Whether this session may read the chats on `p`, the record they are on. */
-  const readable = (actor: Actor, p: Person) =>
+  const readable = (actor: Actor, p: Person, secure: boolean) =>
     people.get(actor.userId) === p &&
     p.key === keyOf(actor) &&
-    (p.mark.length === 0 || deps.unlock.has(callerOf(actor)));
+    (p.mark.length === 0 || (secure && deps.unlock.has(callerOf(actor))));
 
-  const chatOf = (actor: Actor, id: string) => {
+  const chatOf = (actor: Actor, id: string, secure: boolean) => {
     const p = people.get(actor.userId);
-    const c = p && readable(actor, p) ? p.chats.get(id) : undefined;
+    const c = p && readable(actor, p, secure) ? p.chats.get(id) : undefined;
     return p && c && { p, c };
   };
 
@@ -401,22 +405,22 @@ export function createPool(
       return { chat: opened.id };
     },
 
-    list(actor) {
+    list(actor, secure) {
       const p = people.get(actor.userId);
-      return p && readable(actor, p) ? p.chats.list() : [];
+      return p && readable(actor, p, secure) ? p.chats.list() : [];
     },
 
-    follow(actor, id, after, signal) {
-      const found = chatOf(actor, id);
+    follow(actor, id, after, signal, secure) {
+      const found = chatOf(actor, id, secure);
       if (!found) throw new GoneError();
       const { p, c } = found;
       return p.chats.follow(c, actor.sessionId, after, signal, () =>
-        readable(actor, p),
+        readable(actor, p, secure),
       );
     },
 
-    end(actor, id) {
-      const found = chatOf(actor, id);
+    end(actor, id, secure) {
+      const found = chatOf(actor, id, secure);
       if (!found) return false;
       const { p } = found;
       if (p.run?.chat === id) p.run.abort.abort();

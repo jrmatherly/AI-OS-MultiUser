@@ -362,7 +362,7 @@ forEachServerEngine(
       const ids = (await events(alice, chat)).map((e) => e.id);
       const seqs = (
         await collect(
-          pool.follow(alice.actor, chat, 0, new AbortController().signal)
+          pool.follow(alice.actor, chat, 0, new AbortController().signal, true)
             .entries,
         )
       ).map((e) => String(e.seq));
@@ -694,6 +694,14 @@ forEachServerEngine(
       expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("the stream asks a proxy not to buffer it", async () => {
+      await setup([{ text: "ok" }]);
+      const chat = await post(alice, { prompt: "a" });
+      const res = await read(alice, chat);
+      expect(res.headers.get("x-accel-buffering")).toBe("no");
+      await sseEvents(res);
+    });
+
     it("the log holds the path and no prompt", async () => {
       await setup([{ text: "logged" }]);
       const chat = await post(alice, { prompt: "promptcanary" });
@@ -716,10 +724,12 @@ forEachServerEngine(
   "assistant routes with personal notes on",
   (get) => {
     let kitPool: AssistantPool | undefined;
+    let aliceDek: Buffer;
     beforeAll(async () => {
       const kit = get();
       kitPool = kit.deps.assistant;
       const { dek } = await setupPersonal(kit, kit.users.alice);
+      aliceDek = dek;
       await unlockAs(kit, kit.users.alice, dek);
     });
     afterAll(() => kitPool?.stopAll());
@@ -736,25 +746,37 @@ forEachServerEngine(
       get().request(user, "POST", "/api/assistant/notice", {
         version: version ?? (await state(user)).notice.version,
       });
-    /** Alice's turn with personal: true, over `proto`, read to its end. */
-    const personalTurn = async (proto = "https") => {
+    /** Alice's request, with the proxy reporting `proto`. */
+    const asAlice = (
+      proto: string,
+      method: string,
+      path: string,
+      body?: unknown,
+    ) => {
       const kit = get();
-      const res = await kit.app.request(
-        `${kit.deps.config.publicUrl}/api/assistant/turns`,
-        {
-          method: "POST",
-          headers: {
-            cookie: kit.users.alice.headers.get("cookie") ?? "",
-            origin: kit.deps.config.publicUrl,
-            "content-type": "application/json",
-            "x-forwarded-proto": proto,
-          },
-          body: JSON.stringify({ prompt: "a", personal: true }),
+      return kit.app.request(`${kit.deps.config.publicUrl}${path}`, {
+        method,
+        headers: {
+          cookie: kit.users.alice.headers.get("cookie") ?? "",
+          origin: kit.deps.config.publicUrl,
+          "content-type": "application/json",
+          "x-forwarded-proto": proto,
         },
-      );
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+    };
+    /** Alice's turn with personal: true, over `proto`, read to its end. Gives its chat. */
+    const personalTurn = async (proto = "https") => {
+      const res = await asAlice(proto, "POST", "/api/assistant/turns", {
+        prompt: "a",
+        personal: true,
+      });
       expect(res.status).toBe(200);
       const { chat } = (await res.json()) as { chat: string };
-      expect((await events(kit.users.alice, chat)).at(-1)?.event).toBe("done");
+      expect((await events(get().users.alice, chat)).at(-1)?.event).toBe(
+        "done",
+      );
+      return chat;
     };
     /** Replaces the deployment's assistant config until the test ends. */
     const reconfigure = (change: Partial<AssistantConfig>) => {
@@ -852,6 +874,41 @@ forEachServerEngine(
       const { model } = await setup([{ text: "plain" }]);
       await personalTurn("http");
       expect(offered(model)).toEqual(offeredTools(false).sort());
+    });
+
+    it("a marked chat reads as having no key over plain HTTP, and reads over HTTPS", async () => {
+      const kit = get();
+      const alice = kit.users.alice;
+      expect((await agree(alice)).status).toBe(204);
+      const note = (await withUser(kit.deps.db, alice.id, (trx) =>
+        createNote(
+          trx,
+          alice.actor,
+          { scope: "personal", ownerId: alice.id },
+          { path: "marked.md", title: "marked", body: "markedword" },
+          aliceDek,
+        ),
+      )) as { id: string };
+      await setup([
+        { tool: "mcp__notes__read_personal_note", input: { id: note.id } },
+        { text: "ok" },
+      ]);
+      const chat = await personalTurn();
+      const listed = async (proto: string) => {
+        const res = await asAlice(proto, "GET", "/api/assistant/chats");
+        const { chats } = (await res.json()) as { chats: { id: string }[] };
+        return chats.map((c) => c.id);
+      };
+      const eventsPath = `/api/assistant/chats/${chat}/events?after=0`;
+      const chatPath = `/api/assistant/chats/${chat}`;
+      expect(await listed("http")).toEqual([]);
+      expect((await asAlice("http", "GET", eventsPath)).status).toBe(410);
+      expect((await asAlice("http", "DELETE", chatPath)).status).toBe(404);
+      expect(await listed("https")).toEqual([chat]);
+      const res = await asAlice("https", "GET", eventsPath);
+      expect(res.status).toBe(200);
+      await sseEvents(res);
+      expect((await asAlice("https", "DELETE", chatPath)).status).toBe(204);
     });
 
     it("a changed model base URL asks again", async () => {

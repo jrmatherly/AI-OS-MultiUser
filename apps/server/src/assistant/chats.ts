@@ -149,7 +149,7 @@ export function createChats(now: () => number): PersonChats {
             }
         c = {
           id: randomUUID(),
-          title: prompt.slice(0, 80),
+          title: Array.from(prompt).slice(0, 80).join(""),
           startedAt: now(),
           usedAt: now(),
           entries: [],

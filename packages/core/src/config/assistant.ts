@@ -51,6 +51,7 @@ const schema = z.object({
   ASSISTANT_MODEL_OPERATOR: z
     .string()
     .regex(/^\P{Cc}{1,200}$/u)
+    .refine((s) => s.trim() !== "")
     .optional(),
   ASSISTANT_IDLE_SECONDS: seconds(60, 86_400, 600),
   ASSISTANT_MAX_SANDBOXES: seconds(1, 64, 4),

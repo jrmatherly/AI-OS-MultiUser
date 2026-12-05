@@ -1410,7 +1410,7 @@ forEachServerEngine(
       expect(go(m, randomUUID())).toThrow(GoneError);
       release();
       await vi.waitFor(() =>
-        expect(pool.list(m.actor).map((c) => c.running)).toEqual([
+        expect(pool.list(m.actor, true).map((c) => c.running)).toEqual([
           false,
           false,
         ]),

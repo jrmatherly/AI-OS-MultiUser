@@ -3,6 +3,7 @@ import {
   type JSX,
   type ReactNode,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -148,6 +149,10 @@ export function Approval(props: {
     event.settled === undefined,
     event.extended,
   );
+  const { lines, compared } = useMemo(
+    () => diffLines(event.before, event.after),
+    [event.before, event.after],
+  );
 
   if (event.settled !== undefined) {
     return (
@@ -166,7 +171,6 @@ export function Approval(props: {
         : event.teamName === undefined
           ? APPROVAL_OTHER_TEAM
           : approvalTeam(event.teamName);
-  const { lines, compared } = diffLines(event.before, event.after);
   const n = tally([
     ...lines.filter((l) => l.kind === "added").map((l) => l.text),
     event.title,

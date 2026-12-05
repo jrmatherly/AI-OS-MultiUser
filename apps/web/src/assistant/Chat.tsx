@@ -169,7 +169,8 @@ function Entry({
   index,
   onSave,
   saved,
-}: Placed & { onSave?: () => void; saved?: string }) {
+}: Placed & { onSave?: () => Promise<void>; saved?: string }) {
+  const [saving, setSaving] = useState(false);
   const e = item.event;
   switch (e.type) {
     case "text":
@@ -180,7 +181,16 @@ function Entry({
           </AnswerBoundary>
           {onSave && (
             <p className="save">
-              <button type="button" className="secondary" onClick={onSave}>
+              <button
+                type="button"
+                className="secondary"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  await onSave();
+                  setSaving(false);
+                }}
+              >
                 {SAVE_ANSWER}
               </button>{" "}
               {saved !== undefined && <span role="status">{saved}</span>}

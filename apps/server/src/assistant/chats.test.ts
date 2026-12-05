@@ -202,7 +202,7 @@ forEachServerEngine(
       chat: string,
       after = 0,
       signal = never,
-    ) => collect(pool.follow(m.actor, chat, after, signal).entries);
+    ) => collect(pool.follow(m.actor, chat, after, signal, true).entries);
 
     /** The first entry of that type, read by a follower that then leaves. */
     const until = async (
@@ -211,7 +211,7 @@ forEachServerEngine(
       chat: string,
       type: Entry["event"]["type"],
     ) => {
-      for await (const e of pool.follow(m.actor, chat, 0, never).entries)
+      for await (const e of pool.follow(m.actor, chat, 0, never, true).entries)
         if (e.event.type === type) return e;
       throw new Error(`the chat ended with no ${type}`);
     };
@@ -271,7 +271,7 @@ forEachServerEngine(
       const all = await entriesOf(pool, m, chat);
       const [prompt] = all;
       if (prompt === undefined) throw new Error("no prompt");
-      const later = pool.follow(m.actor, chat, prompt.seq, never);
+      const later = pool.follow(m.actor, chat, prompt.seq, never, true);
       expect(later.head).toBe(all.at(-1)?.seq);
       const entries = await collect(later.entries);
       expect(entries[0]?.event.type).toBe("text");
@@ -289,7 +289,7 @@ forEachServerEngine(
       });
       stop.abort();
       expect(types(await got)).toEqual(["prompt"]);
-      expect(pool.list(m.actor)[0]?.running).toBe(true);
+      expect(pool.list(m.actor, true)[0]?.running).toBe(true);
     });
 
     it("an entry carries the time it was appended", async () => {
@@ -329,7 +329,7 @@ forEachServerEngine(
       const { pool } = await setup([{ text: "1" }, { text: "2" }]);
       const m = await person();
       const chat = start(pool, m, "a");
-      for await (const e of pool.follow(m.actor, chat, 0, never).entries)
+      for await (const e of pool.follow(m.actor, chat, 0, never, true).entries)
         if (e.event.type === "done") {
           expect(() => start(pool, m, "b", chat)).not.toThrow();
           break;
@@ -372,10 +372,12 @@ forEachServerEngine(
       expect(() => start(pool, m, "a", randomUUID())).toThrow(GoneError);
       const chat = start(pool, m, "a");
       await entriesOf(pool, m, chat);
-      expect(pool.end(m.actor, chat)).toBe(true);
-      expect(() => pool.follow(m.actor, chat, 0, never)).toThrow(GoneError);
-      expect(pool.list(m.actor)).toEqual([]);
-      expect(pool.end(m.actor, chat)).toBe(false);
+      expect(pool.end(m.actor, chat, true)).toBe(true);
+      expect(() => pool.follow(m.actor, chat, 0, never, true)).toThrow(
+        GoneError,
+      );
+      expect(pool.list(m.actor, true)).toEqual([]);
+      expect(pool.end(m.actor, chat, true)).toBe(false);
     });
 
     it("ending the running chat stops its run and ends a waiting follower", async () => {
@@ -386,7 +388,7 @@ forEachServerEngine(
       await vi.waitFor(() => expect(model.requests).toHaveLength(1), {
         timeout: 60_000,
       });
-      expect(pool.end(m.actor, chat)).toBe(true);
+      expect(pool.end(m.actor, chat, true)).toBe(true);
       expect(types(await got)).toEqual(["prompt"]);
       await vi.waitFor(async () =>
         expect((await rowsOf(m.id)).map((d) => d.outcome)).toEqual(["STOPPED"]),
@@ -404,8 +406,8 @@ forEachServerEngine(
       });
       expect(() => start(pool, m, "b", chat)).toThrow(BusyError);
       expect(() => start(pool, m, "c")).toThrow(BusyError);
-      expect(pool.list(m.actor).map((c) => c.id)).toEqual([chat]);
-      expect(pool.follow(m.actor, chat, 0, never).head).toBe(1);
+      expect(pool.list(m.actor, true).map((c) => c.id)).toEqual([chat]);
+      expect(pool.follow(m.actor, chat, 0, never, true).head).toBe(1);
     });
 
     it("a sandbox that cannot start tells the follower, and the chat is gone", async () => {
@@ -432,8 +434,10 @@ forEachServerEngine(
           event: { type: "error", code: "SANDBOX" },
         },
       ]);
-      expect(pool.list(m.actor)).toEqual([]);
-      expect(() => pool.follow(m.actor, chat, 0, never)).toThrow(GoneError);
+      expect(pool.list(m.actor, true)).toEqual([]);
+      expect(() => pool.follow(m.actor, chat, 0, never, true)).toThrow(
+        GoneError,
+      );
       expect(await rowsOf(m.id)).toEqual([]);
       expect(log.lines.slice(from).join("\n")).not.toMatch(
         /gatewaycanary|promptcanary/,
@@ -458,8 +462,10 @@ forEachServerEngine(
         [1, { type: "prompt", text: "a" }],
         [2, { type: "error", code: "SANDBOX" }],
       ]);
-      expect(pool.list(m.actor)).toEqual([]);
-      expect(() => pool.follow(m.actor, chat, 0, never)).toThrow(GoneError);
+      expect(pool.list(m.actor, true)).toEqual([]);
+      expect(() => pool.follow(m.actor, chat, 0, never, true)).toThrow(
+        GoneError,
+      );
     });
 
     it("a stop while the sandbox starts shows at once", async () => {
@@ -588,7 +594,7 @@ forEachServerEngine(
       );
       const chat = start(pool, m, "a");
       await vi.waitFor(
-        () => expect(pool.list(m.actor)[0]?.running).toBe(false),
+        () => expect(pool.list(m.actor, true)[0]?.running).toBe(false),
         { timeout: 60_000, interval: 200 },
       );
       const events = (await entriesOf(pool, m, chat)).map((e) => e.event);
@@ -657,19 +663,28 @@ forEachServerEngine(
       const m = await person();
       const first = await quick(pool, m, "first");
       const behind = pool
-        .follow(m.actor, first, 0, never)
+        .follow(m.actor, first, 0, never, true)
         .entries[Symbol.asyncIterator]();
       expect((await behind.next()).value?.event.type).toBe("prompt");
       for (let i = 1; i < MAX_CHATS; i++) await quick(pool, m, `chat ${i}`);
-      expect(pool.list(m.actor)).toHaveLength(MAX_CHATS);
+      expect(pool.list(m.actor, true)).toHaveLength(MAX_CHATS);
       await quick(pool, m, "twenty-first");
-      const ids = pool.list(m.actor).map((c) => c.id);
+      const ids = pool.list(m.actor, true).map((c) => c.id);
       expect(ids).toHaveLength(MAX_CHATS);
       expect(ids).not.toContain(first);
       await vi.waitFor(() =>
         expect(() => start(pool, m, "again", first)).toThrow(GoneError),
       );
       expect(await behind.next()).toEqual({ done: true, value: undefined });
+    });
+
+    it("a title is cut at 80 characters, never inside one", async () => {
+      const pool = bare({ start: async () => idle });
+      const m = await person();
+      const chat = await quick(pool, m, `${"a".repeat(79)}\u{1F600}b`);
+      expect(pool.list(m.actor, true)).toMatchObject([
+        { id: chat, title: `${"a".repeat(79)}\u{1F600}` },
+      ]);
     });
 
     it("the list is newest first, only the running chat is running, and a title is cut at 80", async () => {
@@ -684,7 +699,7 @@ forEachServerEngine(
       clock.advance(1_000);
       const running = await vi.waitFor(() => start(pool, m, "c"));
       const t = clock.now();
-      expect(pool.list(m.actor)).toEqual([
+      expect(pool.list(m.actor, true)).toEqual([
         { id: running, title: "c", startedAt: t, usedAt: t, running: true },
         {
           id: long,
@@ -713,7 +728,7 @@ forEachServerEngine(
       });
       await pool.stopUser(m.id);
       expect(types(await got)).toEqual(["prompt"]);
-      expect(pool.list(m.actor)).toEqual([]);
+      expect(pool.list(m.actor, true)).toEqual([]);
     });
 
     it("a reader that is behind gets nothing after its chat is ended", async () => {
@@ -724,11 +739,11 @@ forEachServerEngine(
       ]);
       const chat = start(pool, m, "a");
       const behind = pool
-        .follow(m.actor, chat, 0, never)
+        .follow(m.actor, chat, 0, never, true)
         .entries[Symbol.asyncIterator]();
       expect((await behind.next()).value?.event.type).toBe("prompt");
       await until(pool, m, chat, "tool");
-      expect(pool.end(m.actor, chat)).toBe(true);
+      expect(pool.end(m.actor, chat, true)).toBe(true);
       expect(await behind.next()).toEqual({ done: true, value: undefined });
     });
 
@@ -740,7 +755,7 @@ forEachServerEngine(
       ]);
       const chat = start(pool, m, "a");
       const behind = pool
-        .follow(m.actor, chat, 0, never)
+        .follow(m.actor, chat, 0, never, true)
         .entries[Symbol.asyncIterator]();
       expect((await behind.next()).value?.event.type).toBe("prompt");
       await until(pool, m, chat, "tool");
@@ -762,7 +777,7 @@ forEachServerEngine(
       );
       const chat = start(pool, m, "a", undefined, true);
       const behind = pool
-        .follow(locked.actor, chat, 0, never)
+        .follow(locked.actor, chat, 0, never, true)
         .entries[Symbol.asyncIterator]();
       expect((await behind.next()).value?.event.type).toBe("prompt");
       await entriesOf(pool, m, chat);
@@ -789,7 +804,7 @@ forEachServerEngine(
         { teamId: kit.teams.t1, userId: m.id },
       );
       expect(r.status).toBe(200);
-      expect(pool.list(m.actor)).toEqual([]);
+      expect(pool.list(m.actor, true)).toEqual([]);
       expect(types(await got)).toEqual(["prompt"]);
       expect(runtime.stopped).toEqual([]);
     });
@@ -800,9 +815,11 @@ forEachServerEngine(
       const chat = start(pool, m, "a");
       await entriesOf(pool, m, chat);
       const fewer = { actor: { ...m.actor, teamIds: [] } };
-      expect(pool.list(fewer.actor)).toEqual([]);
-      expect(() => pool.follow(fewer.actor, chat, 0, never)).toThrow(GoneError);
-      expect(pool.list(m.actor)).toHaveLength(1);
+      expect(pool.list(fewer.actor, true)).toEqual([]);
+      expect(() => pool.follow(fewer.actor, chat, 0, never, true)).toThrow(
+        GoneError,
+      );
+      expect(pool.list(m.actor, true)).toHaveLength(1);
     });
 
     it("a session with no key cannot read a marked sandbox's chats", async () => {
@@ -814,11 +831,11 @@ forEachServerEngine(
       );
       const chat = start(pool, m, "a", undefined, true);
       await entriesOf(pool, m, chat);
-      expect(pool.list(locked.actor)).toEqual([]);
-      expect(() => pool.follow(locked.actor, chat, 0, never)).toThrow(
+      expect(pool.list(locked.actor, true)).toEqual([]);
+      expect(() => pool.follow(locked.actor, chat, 0, never, true)).toThrow(
         GoneError,
       );
-      expect(pool.end(locked.actor, chat)).toBe(false);
+      expect(pool.end(locked.actor, chat, true)).toBe(false);
       expect(() => start(pool, locked, "b", chat)).toThrow(GoneError);
     });
 
@@ -862,7 +879,7 @@ forEachServerEngine(
       get().unlock.drop(callerOf(m));
       pool.checkKey(m.id);
       expect(types(await got)).not.toContain("done");
-      expect(pool.list(m.actor)).toEqual([]);
+      expect(pool.list(m.actor, true)).toEqual([]);
       await vi.waitFor(() => expect(runtime.stopped).toEqual([m.id]));
     });
 
@@ -878,7 +895,7 @@ forEachServerEngine(
       });
       kit.deps.keyBus.dropSession(reader.actor.sessionId);
       expect(types(await got)).toEqual(["prompt"]);
-      expect(pool.list(m.actor)[0]?.running).toBe(true);
+      expect(pool.list(m.actor, true)[0]?.running).toBe(true);
     });
   },
   { config: { assistant: testAssistantConfig }, assistantRuntime: runtime },

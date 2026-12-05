@@ -1382,6 +1382,33 @@ test.describe("personal notes and the assistant", () => {
     await expect(page.getByText("Words worth")).toBeVisible();
   });
 
+  test("a double click on Save writes one note @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+    script,
+  }) => {
+    await personalNote(page, baseURL ?? "");
+    await open(page);
+    await script([{ text: "Keep me once." }]);
+    await ask(page, "Say something to keep");
+    const log = transcript(page);
+    await expect(log.getByText("Keep me once.")).toBeVisible();
+    const { chats } = (await (
+      await page.request.get("/api/assistant/chats")
+    ).json()) as { chats: { title: string }[] };
+    const title = chats[0]?.title ?? "";
+    const d = new Date();
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const save = log.getByRole("button", { name: SAVE_ANSWER });
+    await save.dblclick();
+    await expect(log.getByText(savedAs(savePath(title, day, 1)))).toBeVisible();
+    await expect(save).toBeEnabled();
+    // Had the double click written two notes, this save would take the third path.
+    await save.click();
+    await expect(log.getByText(savedAs(savePath(title, day, 2)))).toBeVisible();
+  });
+
   test("saving with the space locked says to unlock it @assistant", async ({
     page,
     baseURL,

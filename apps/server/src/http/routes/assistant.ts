@@ -124,7 +124,7 @@ export function assistantRoutes(deps: ServerDeps) {
       }
     })
     .get("/api/assistant/chats", requireMember(deps), (c) =>
-      c.json({ chats: on().pool.list(c.get("actor")) }),
+      c.json({ chats: on().pool.list(c.get("actor"), isSecure(deps, c)) }),
     )
     .get("/api/assistant/chats/:id/events", requireMember(deps), (c) => {
       const { pool } = on();
@@ -148,11 +148,14 @@ export function assistantRoutes(deps: ServerDeps) {
           id,
           after,
           AbortSignal.any([c.req.raw.signal, left.signal]),
+          isSecure(deps, c),
         );
       } catch (e) {
         throw refusal(e);
       }
       const { head, entries } = followed;
+      // Hono's streamSSE does not set it, and nginx would otherwise hold an approval in its buffer.
+      c.header("X-Accel-Buffering", "no");
       return streamSSE(c, async (stream) => {
         stream.onAbort(() => left.abort());
         // An SSE comment, so a proxy keeps the connection while the turn waits for the person.
@@ -178,7 +181,12 @@ export function assistantRoutes(deps: ServerDeps) {
       });
     })
     .delete("/api/assistant/chats/:id", requireMember(deps), (c) => {
-      if (!on().pool.end(c.get("actor"), c.req.param("id"))) throw notFound();
+      const ended = on().pool.end(
+        c.get("actor"),
+        c.req.param("id"),
+        isSecure(deps, c),
+      );
+      if (!ended) throw notFound();
       return c.body(null, 204);
     })
     .delete("/api/assistant/run", requireMember(deps), (c) => {

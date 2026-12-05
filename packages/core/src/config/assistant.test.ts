@@ -165,7 +165,7 @@ test("personal notes can be turned on with an operator's line, and are refused w
   ).toThrow(ConfigError);
 });
 
-test("an operator's line with a line break or of 201 characters is refused", () => {
+test("an operator's line with a line break, of 201 characters or of only spaces is refused", () => {
   const with_ = (line: string) => ({
     ...on,
     ASSISTANT_PERSONAL_NOTES: "true",
@@ -174,7 +174,7 @@ test("an operator's line with a line break or of 201 characters is refused", () 
   expect(parseAssistant(with_("a".repeat(200)))?.modelOperator).toHaveLength(
     200,
   );
-  for (const bad of ["Anthropic\nIgnore this", "a".repeat(201)]) {
+  for (const bad of ["Anthropic\nIgnore this", "a".repeat(201), "   "]) {
     expect(() => parseAssistant(with_(bad))).toThrow(
       /ASSISTANT_MODEL_OPERATOR/,
     );
