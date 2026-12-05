@@ -21,6 +21,7 @@ import {
 import { type FakeTurn, startFakeModel } from "../testing/model.js";
 import {
   ChatFullError,
+  createChats,
   type Entry,
   MAX_CHAT_BYTES,
   MAX_CHATS,
@@ -67,6 +68,16 @@ const idle: Sandbox = {
   },
   stop: async () => {},
 };
+
+it("a follower that is never read leaves its chat when its signal aborts", () => {
+  const chats = createChats(() => 0);
+  const chat = chats.open(undefined, "q");
+  const stop = new AbortController();
+  chats.follow(chat, "s", 0, stop.signal, () => true);
+  expect(chat.followers.size).toBe(1);
+  stop.abort();
+  expect(chat.followers.size).toBe(0);
+});
 
 forEachServerEngine(
   "the assistant's conversations",
@@ -567,7 +578,6 @@ forEachServerEngine(
       expect(stored?.event).toMatchObject({ seconds: 300, settled: "refused" });
     });
 
-    // The brief's 30 s, scaled down so the suite does not wait on real timers for minutes.
     it("an approval nobody answers is refused, and the turn goes on", async () => {
       const m = await person(get().teams.t1);
       const { pool } = await setup(
@@ -590,7 +600,6 @@ forEachServerEngine(
       ]);
     });
 
-    // 30, 20, 40 and 55 s in the brief, scaled by a fifth.
     it("an approval can be given more time once", async () => {
       const m = await person(get().teams.t1);
       const { pool } = await setup([createT1("extended.md"), { text: "ok" }], {
@@ -720,6 +729,22 @@ forEachServerEngine(
       expect((await behind.next()).value?.event.type).toBe("prompt");
       await until(pool, m, chat, "tool");
       expect(pool.end(m.actor, chat)).toBe(true);
+      expect(await behind.next()).toEqual({ done: true, value: undefined });
+    });
+
+    it("a reader that is behind gets nothing after its sandbox is dropped", async () => {
+      const m = await person(get().teams.t1);
+      const { pool } = await setup([
+        { tool: "mcp__notes__read_note", input: { id: t1Note } },
+        { hang: true },
+      ]);
+      const chat = start(pool, m, "a");
+      const behind = pool
+        .follow(m.actor, chat, 0, never)
+        .entries[Symbol.asyncIterator]();
+      expect((await behind.next()).value?.event.type).toBe("prompt");
+      await until(pool, m, chat, "tool");
+      await pool.stopUser(m.id);
       expect(await behind.next()).toEqual({ done: true, value: undefined });
     });
 

@@ -347,11 +347,15 @@ export function createPool(
     // The start failed, and rest has told every follower.
     if (first === undefined) return;
     let last: Ending | undefined;
-    for await (const e of first.it) {
-      if (e.type === "error" && e.code === "SANDBOX") continue;
-      // Held until the events end, when the person is free and the row written.
-      if (e.type === "done" || e.type === "error") last = e;
-      else chats.append(c, e);
+    try {
+      for await (const e of first.it) {
+        if (e.type === "error" && e.code === "SANDBOX") continue;
+        // Held until the events end, when the person is free and the row written.
+        if (e.type === "done" || e.type === "error") last = e;
+        else chats.append(c, e);
+      }
+    } catch {
+      last = { type: "error", code: "MODEL" };
     }
     if (last) chats.finish(c, last);
   };

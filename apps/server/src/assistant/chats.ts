@@ -201,10 +201,16 @@ export function createChats(now: () => number): PersonChats {
 
     follow(c, sessionId, after, signal, readable) {
       const f: Follower = { sessionId, ended: false, wake: () => {} };
-      // Registered now, not at the first read, so an ending before then reaches it.
-      c.followers.add(f);
-      const onAbort = () => f.wake();
-      signal.addEventListener("abort", onAbort, { once: true });
+      // Registered now, not at the first read, so an ending before then reaches
+      // it; and gone on abort, so one that is never read does not stay.
+      const onAbort = () => {
+        c.followers.delete(f);
+        f.wake();
+      };
+      if (!signal.aborted) {
+        c.followers.add(f);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
       async function* entries() {
         let seq = Math.max(0, after);
         try {

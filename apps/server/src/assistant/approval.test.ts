@@ -230,6 +230,10 @@ it("extend restarts a waiting approval's timer once, and tells its opener", asyn
   const approvals = createApprovals();
   const told: number[] = [];
   const outcome = approvals.open("w1", 30_000, live(), (ms) => told.push(ms));
+  let settled: string | undefined;
+  void outcome.then((o) => {
+    settled = o;
+  });
   await vi.advanceTimersByTimeAsync(20_000);
   expect(approvals.extend("w1", 30_000)).toBe(true);
   expect(told).toEqual([30_000]);
@@ -237,7 +241,7 @@ it("extend restarts a waiting approval's timer once, and tells its opener", asyn
   expect(approvals.extend("w1", 30_000)).toBe(false);
   expect(told).toEqual([30_000]);
   await vi.advanceTimersByTimeAsync(9_999);
-  expect(approvals.answer("other", true)).toBe(false);
+  expect(settled).toBeUndefined();
   await vi.advanceTimersByTimeAsync(1);
   await expect(outcome).resolves.toBe("expired");
 });
