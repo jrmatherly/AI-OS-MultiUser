@@ -194,6 +194,8 @@ beforeAll(async () => {
     idleSeconds: 600,
     maxSandboxes: 4,
     turnSeconds: 120,
+    personalNotes: false,
+    approvalSeconds: 300,
   };
   runtime = openShellRuntime(cfg, DEPLOYMENT);
   const t0 = performance.now();

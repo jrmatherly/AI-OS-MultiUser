@@ -61,6 +61,8 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
             },
             signal: opts.signal,
+            // claude's SIGTERM handler lets its loop call the model once more.
+            killSignal: "SIGKILL",
           });
           children.add(child);
           child.on("error", () => {}); // a spawn failure or an abort; "close" still follows
@@ -76,7 +78,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
             stdin: child.stdin as NonNullable<typeof child.stdin>,
             stdout: child.stdout as NonNullable<typeof child.stdout>,
             exit,
-            kill: () => child.kill(),
+            kill: () => child.kill("SIGKILL"),
           };
         },
         stop() {
@@ -99,21 +101,66 @@ export async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
   return all;
 }
 
+type SseEvent = { event: string; data: unknown };
+
+/** One event block, or undefined for a block with no data, such as a keep-alive comment. */
+const parseEvent = (chunk: string): SseEvent | undefined => {
+  if (!/^data:/m.test(chunk)) return undefined;
+  const field = (name: string) =>
+    chunk
+      .split("\n")
+      .filter((line) => line.startsWith(`${name}:`))
+      .map((line) => line.slice(name.length + 1).trimStart())
+      .join("\n");
+  return {
+    event: field("event") || "message",
+    data: JSON.parse(field("data")),
+  };
+};
+
 /** Reads a text/event-stream response to its end. */
-export async function sseEvents(
-  res: Response,
-): Promise<{ event: string; data: unknown }[]> {
+export async function sseEvents(res: Response): Promise<SseEvent[]> {
   return (await res.text())
     .split("\n\n")
-    .filter((chunk) => /^data:/m.test(chunk)) // drops keep-alive comments
-    .map((chunk) => {
-      const field = (name: string) =>
-        chunk
-          .split("\n")
-          .filter((line) => line.startsWith(`${name}:`))
-          .map((line) => line.slice(name.length + 1).trimStart())
-          .join("\n");
-      const data = field("data");
-      return { event: field("event") || "message", data: JSON.parse(data) };
-    });
+    .flatMap((chunk) => parseEvent(chunk) ?? []);
+}
+
+/** Reads a text/event-stream response as it arrives, up to the first event of that name; `rest()` reads to the end. */
+export async function sseUntil(
+  res: Response,
+  event: string,
+): Promise<SseEvent & { rest(): Promise<SseEvent[]> }> {
+  const reader = (res.body as ReadableStream<Uint8Array>)
+    .pipeThrough(new TextDecoderStream())
+    .getReader();
+  let buffer = "";
+  const next = async (): Promise<SseEvent | undefined> => {
+    for (;;) {
+      const end = buffer.indexOf("\n\n");
+      if (end >= 0) {
+        const e = parseEvent(buffer.slice(0, end));
+        buffer = buffer.slice(end + 2);
+        if (e) return e;
+        continue;
+      }
+      const { done, value } = await reader.read();
+      if (done) return parseEvent(buffer);
+      buffer += value;
+    }
+  };
+  for (;;) {
+    const e = await next();
+    if (e === undefined) throw new Error(`the stream ended before ${event}`);
+    if (e.event === event) {
+      return {
+        ...e,
+        async rest() {
+          const all: SseEvent[] = [];
+          for (let r = await next(); r !== undefined; r = await next())
+            all.push(r);
+          return all;
+        },
+      };
+    }
+  }
 }

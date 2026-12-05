@@ -297,6 +297,8 @@ export function createAuth(deps: {
   now?: () => number;
   /** Fetches client metadata documents. Tests replace the network. */
   fetchClientMetadata?: ClientMetadataResourceFetch;
+  /** Called with the subject's id after a team removal or a role change is audited. */
+  onAccessChange: (userId: string) => void;
 }) {
   const { config, db, keyBus, mail, log } = deps;
   const secrets = parseSecrets(config.authSecrets);
@@ -982,7 +984,16 @@ export function createAuth(deps: {
         if (event !== undefined) {
           // organizationHooks would see the change but not who made it.
           const actorId = (await getSessionFromCtx(ctx))?.user.id;
-          await deps.audit({ ...event, actorId });
+          try {
+            await deps.audit({ ...event, actorId });
+          } finally {
+            // The change has landed even when its row failed.
+            if (
+              event.type === "team.member-removed" ||
+              event.type === "member.role-changed"
+            )
+              deps.onAccessChange(String(event.subjectId));
+          }
           return;
         }
         if (!USER_CHANGES.has(ctx.path)) return;

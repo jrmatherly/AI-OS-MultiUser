@@ -67,3 +67,27 @@ it("a test's temp folder is inside the one the run removes", () => {
   // vitest.tmp.ts: without it the desktop tests left about 1 GB a day in the system's temp folder.
   expect(basename(tmpdir())).toMatch(/^at-/);
 });
+
+it("the server reads approval links with the marked version the web page renders with", () => {
+  const marked = (path: string) =>
+    (JSON.parse(read(path)) as { dependencies: Record<string, string> })
+      .dependencies.marked;
+  expect(marked("apps/server/package.json")).toBe(
+    marked("apps/web/package.json"),
+  );
+});
+
+it("the assistant's tests write a character that does not print as an escape", () => {
+  const hidden =
+    /(?![\n\t ])[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+  const dir = "apps/server/src/assistant";
+  const found = readdirSync(join(root, dir))
+    .filter((name) => name.endsWith(".test.ts"))
+    .flatMap((name) =>
+      [...read(`${dir}/${name}`).matchAll(hidden)].map(
+        ([ch]) =>
+          `${name}: U+${(ch.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, "0")}`,
+      ),
+    );
+  expect(found).toEqual([]);
+});

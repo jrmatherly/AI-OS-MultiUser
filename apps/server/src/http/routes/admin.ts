@@ -194,7 +194,7 @@ export function adminRoutes(deps: ServerDeps) {
       });
       // After the commit, as the audit sink logs.
       if (line !== undefined) deps.log(line);
-      deps.unlock.dropUser(userId);
+      deps.keyBus.dropUser(userId);
       return c.body(null, 204);
     })
     .post("/api/admin/users/:userId/release-address", async (c) => {

@@ -7,13 +7,19 @@ import type { AssistantEvent } from "../../assistant/turn.js";
 import type { ServerDeps } from "../../deps.js";
 import { HttpError, readBody } from "../errors.js";
 import { type AppEnv, requireMember } from "../session.js";
+import { isSecure } from "./personal.js";
+
+const KEEP_ALIVE_MS = 15_000;
 
 const turnBody = z.object({
   prompt: z
     .string()
     .refine((s) => s.trim() !== "" && Buffer.byteLength(s) <= 32_768),
   conversation: z.uuid().optional(),
+  personal: z.boolean().default(false),
 });
+
+const answerBody = z.object({ allow: z.boolean() });
 
 const REFUSALS: [abstract new (...args: never[]) => Error, HttpError][] = [
   [
@@ -42,7 +48,10 @@ export function assistantRoutes(deps: ServerDeps) {
   return new Hono<AppEnv>()
     .get("/api/assistant", requireMember(deps), (c) => {
       pool();
-      return c.json({ available: true });
+      return c.json({
+        available: true,
+        personalNotes: deps.config.assistant?.personalNotes ?? false,
+      });
     })
     .post("/api/assistant/turns", requireMember(deps), async (c) => {
       const assistant = pool();
@@ -52,16 +61,41 @@ export function assistantRoutes(deps: ServerDeps) {
         // The server aborts this signal when the connection closes, while the sandbox starts too.
         events = await assistant.turn(c.get("actor"), {
           ...input,
+          personal:
+            input.personal &&
+            deps.config.assistant?.personalNotes === true &&
+            isSecure(deps, c),
           signal: c.req.raw.signal,
         });
       } catch (e) {
         throw REFUSALS.find(([type]) => e instanceof type)?.[1] ?? e;
       }
       return streamSSE(c, async (stream) => {
-        for await (const e of events) {
-          await stream.writeSSE({ event: e.type, data: JSON.stringify(e) });
+        // An SSE comment, so a proxy keeps the connection while the turn waits for the person.
+        const beat = setInterval(
+          () => void stream.write(": keep-alive\n\n"),
+          KEEP_ALIVE_MS,
+        );
+        try {
+          for await (const e of events) {
+            await stream.writeSSE({ event: e.type, data: JSON.stringify(e) });
+          }
+        } finally {
+          clearInterval(beat);
         }
       });
+    })
+    .post("/api/assistant/approvals/:id", requireMember(deps), async (c) => {
+      const assistant = pool();
+      const { allow } = await readBody(c, answerBody);
+      const id = c.req.param("id");
+      if (
+        id.length > 128 ||
+        !assistant.answer(c.get("actor").userId, id, allow)
+      ) {
+        throw new HttpError(404, "NOT_FOUND", "Not found");
+      }
+      return c.body(null, 204);
     })
     .delete("/api/assistant/session", requireMember(deps), async (c) => {
       await pool().stopUser(c.get("actor").userId);

@@ -9,13 +9,15 @@
 | # | Plan | Where |
 |---|---|---|
 | 1 | Session core: the sandbox interface, OpenShell, the key proxy, the Agent SDK per person, note tools, audit, a streaming API | Built 2026-12-04 on branch `phase-5-session-core`. The plan is `completed/2026-12-04-phase-5-session-core.md` |
-| 2 | Leak-prevention rules, and the phase's "planted instruction" proof | `phase-5-2-leak-rules.skeleton.md` |
+| 2 | Leak-prevention rules, and the phase's "planted instruction" proof | Built 2026-12-04 on branch `phase-5-leak-rules`. The plan is `completed/2026-12-04-phase-5-leak-rules.md` |
 | 3 | Chat in the web UI and the desktop app | `phase-5-3-chat.skeleton.md` |
 | 4 | Skills: the kit's skills, approval, pinned versions | `phase-5-4-skills.skeleton.md` |
 | 5 | Budgets and usage | `phase-5-5-budgets.skeleton.md` |
 | 6 | Deployment: OpenShell on Kubernetes, the Mac standalone install, other model sources | `phase-5-6-deployment.skeleton.md` |
 
 **Plan 1 as built.** A member's question is answered over a streaming HTTP API by a Claude model in an OpenShell sandbox of their own, which reads organization and team notes through three tools and reaches the model's host only. No screen, no personal notes, no writes, no built-in tools, no spending limit. The guide is `deploy/README.md`, "The assistant (not finished)". What is proven and what is open is in the spec, under "Phases" and "Open and unverified". Under "Known from research" below, "No part of this design has been run end to end" no longer holds for plan 1's part: it ran against a real sandbox with the model faked.
+
+**Plan 2 as built.** The assistant has ten note tools in place of three. It can create and change organization and team notes, and every such write waits on the server for the person's answer, sent as an `approval` event on the turn's stream and answered on `POST /api/assistant/approvals/<id>`. The server writes only against a one-time ticket for the exact change approved. Five more tools read and write the person's personal notes. They are built and tested, and no deployment can offer them: the server refuses to start with `ASSISTANT_PERSONAL_NOTES=true` until plan 3 adds the screen that tells a person where their text goes. A sandbox in which a personal tool has run is marked, and a lock, an expired key, a purge or a key rotation stops it. A team removal or a role change stops the person's run at once. Still no screen, no built-in tools, no network beyond the model and no spending limit. The first "Done when" line below has its test, `apps/server/src/assistant/leak.test.ts`, with the model faked and a local process for the sandbox. The first rule under "Already decided" is built as the approval and the mark only: a run has no network beyond the model to lose, so taking network away mid-run is plan 4's. What ran, what is open, the sentences the owner has still to read and one decision that is his are in `docs/superpowers/research/phase-5/leak-rules.md`, "The build", and in the spec under "Open and unverified".
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Assistant" and "Prototypes required before phase 5 is planned".
 **Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Who runs the assistant", "Sandboxing the assistant" and "Threat model".

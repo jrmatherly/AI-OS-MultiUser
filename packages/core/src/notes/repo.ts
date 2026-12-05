@@ -312,6 +312,7 @@ async function insertSealed(
       ciphertext,
       nonce,
       size: ciphertext.length,
+      via_client: actor.client ?? null,
     })
     .execute();
 }

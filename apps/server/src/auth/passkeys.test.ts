@@ -652,6 +652,7 @@ function phase3Auth(db: Db) {
     db,
     keyBus: { dropSession() {}, dropUser() {} },
     audit: async () => {},
+    onAccessChange: () => {},
   });
   const { passkeysRemoved: _, ...fields } = options.user.additionalFields;
   // cimd registered itself with the provider when the first instance was
@@ -696,6 +697,7 @@ forEachEngine(
           db: ctx.db,
           keyBus: { dropSession() {}, dropUser() {} },
           audit: async () => {},
+          onAccessChange: () => {},
         }).$context
       ).adapter;
       const found = await adapter.findOne<{

@@ -41,7 +41,15 @@ export function buildDeps(
   const keyBus = config.assistant
     ? withAssistant(unlock, () => deps.assistant)
     : unlock;
-  const auth = createAuth({ config, db, keyBus, audit, mail, log });
+  const auth = createAuth({
+    config,
+    db,
+    keyBus,
+    audit,
+    mail,
+    log,
+    onAccessChange: (id) => deps.assistant?.stopRun(id),
+  });
   const deps: ServerDeps = {
     config,
     db,

@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { parseAssistant } from "./assistant.js";
 import { loadConfig } from "./config.js";
+import { ConfigError } from "./env.js";
 
 const on = {
   ASSISTANT_OPENSHELL_URL: "https://openshell.example.com:8080",
@@ -29,6 +30,8 @@ test("the defaults apply when only the required variables are set", () => {
     idleSeconds: 600,
     maxSandboxes: 4,
     turnSeconds: 300,
+    personalNotes: false,
+    approvalSeconds: 300,
   });
 });
 
@@ -127,6 +130,7 @@ test.each([
   ["ASSISTANT_IDLE_SECONDS", "idleSeconds", 60, 86_400],
   ["ASSISTANT_MAX_SANDBOXES", "maxSandboxes", 1, 64],
   ["ASSISTANT_TURN_SECONDS", "turnSeconds", 30, 3_600],
+  ["ASSISTANT_APPROVAL_SECONDS", "approvalSeconds", 30, 3_600],
 ] as const)(
   "%s is an integer from its minimum to its maximum",
   (name, key, min, max) => {
@@ -139,6 +143,22 @@ test.each([
     }
   },
 );
+
+test("personal notes are off, and turning them on is refused until the chat plan ships", () => {
+  expect(parseAssistant(on)?.personalNotes).toBe(false);
+  expect(
+    parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "false" })?.personalNotes,
+  ).toBe(false);
+  expect(() =>
+    parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "true" }),
+  ).toThrow(ConfigError);
+  expect(() =>
+    parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "true" }),
+  ).toThrow(/ASSISTANT_PERSONAL_NOTES/);
+  expect(() =>
+    parseAssistant({ ...on, ASSISTANT_PERSONAL_NOTES: "yes" }),
+  ).toThrow(ConfigError);
+});
 
 test("loadConfig carries the assistant", () => {
   const base = {

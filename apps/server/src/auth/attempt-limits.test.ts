@@ -240,6 +240,7 @@ forEachServerEngine(
       const { config } = kit.deps;
       const auth = createAuth({
         ...kit.deps,
+        onAccessChange: () => {},
         config: {
           ...config,
           authSecrets: `2:rotated-secret-for-tests-only-0123456789,${config.authSecrets}`,
