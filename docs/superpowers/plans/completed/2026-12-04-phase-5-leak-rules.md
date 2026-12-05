@@ -377,6 +377,7 @@ it.each([
   ["end \nnext", "end⟦U+0020⟧\nnext"],   // a space that ends a line
   ["end\t\nnext", "end⟦U+0009⟧\nnext"],  // a tab that ends a line
   ["last ", "last⟦U+0020⟧"],             // a space that ends the text
+  ["⟦", "⟦U+27E6⟧"],                     // a literal bracket (added in plan 3, Task 3)
   ["line\n\ttab é 日本 a b", "line\n\ttab é 日本 a b"],
 ])("showHidden(%j)", …);
 
@@ -410,7 +411,7 @@ it("a budget is spent after its time, not counting a pause", …);              
 
 - [ ] **Step 2: Run** the file. Expected: FAIL, no such module.
 - [ ] **Step 3: Write** the module.
-  - `showHidden` replaces, with `⟦U+`, the code point in upper-case hex of at least four digits and `⟧`: every code point matching `\p{Cc}` bar U+000A and U+0009, `\p{Cf}`, `\p{Zs}` other than U+0020, `\p{Zl}`, `\p{Zp}`, `\p{Co}`, `\p{Cn}`, `\p{Cs}`, `\p{Default_Ignorable_Code_Point}`, and U+2800; then every space or tab that is followed only by spaces and tabs up to a line's end or the text's end. Iterate by code unit where a lone surrogate must be seen.
+  - `showHidden` replaces, with `⟦U+`, the code point in upper-case hex of at least four digits and `⟧`: every code point matching `\p{Cc}` bar U+000A and U+0009, `\p{Cf}`, `\p{Zs}` other than U+0020, `\p{Zl}`, `\p{Zp}`, `\p{Co}`, `\p{Cn}`, `\p{Cs}`, `\p{Default_Ignorable_Code_Point}`, U+2800, and U+27E6 (added in plan 3, Task 3, so every `⟦` in the output begins a mark and two texts never look the same); then every space or tab that is followed only by spaces and tabs up to a line's end or the text's end. Iterate by code unit where a lone surrogate must be seen.
   - `linksOf`. **Corrected after the build (2026-12-04).** The approved rule decoded HTML entities, took the inside of every `](<…>)` whole, and matched `(?:https?:|mailto:)[^\s<>]+` in the rest. It was built, failed three reviews and was replaced (call 21). As built: `linksOf` walks the tokens of `new Marked().lexer(text)`. It lists the `href` of each `link` and `image` token and the raw text of each `html` token. There is no scheme filter and no entity decoding. Each result goes through `showHidden`. Order is first appearance, and a repeat is dropped.
   - `createTickets` keys a ticket by the tool's name and the SHA-256 of the input as JSON with every object's keys sorted. It counts grants per key.
 - [ ] **Step 4: Run** the file. Expected: PASS.

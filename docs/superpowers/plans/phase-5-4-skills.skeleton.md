@@ -29,6 +29,18 @@ The built-in assistant runs the kit's skills, and a skill in a shared scope cann
 - A skill's shell command ran inside the sandbox, and the permission callback for it fired on the host.
 - The sandbox image carries Claude Code's own built-in skills. The session listed about twenty of them.
 
+## What plan 3 leaves this plan
+
+Plan 3 was built on 2026-12-05 (`completed/2026-12-04-phase-5-chat.md`). Each line is read from that plan or its code unless it says otherwise.
+
+- **A run outlives its request.** The pool starts a turn and any reader follows its log (`apps/server/src/assistant/pool.ts`, `chats.ts`). A skill that runs for minutes needs no open connection. It still ends at `ASSISTANT_TURN_SECONDS` and at 20 steps of the model.
+- **A tool call is one sentence on the page.** `apps/web/src/assistant/tools.ts` has two sentences for each of the ten note tools and one pair for any other name, "It used a tool." and "It could not use a tool.". A skill or a built-in tool shows as that pair until this plan gives it words. The words are the owner's.
+- **An approval is for a note.** The approval event and the screen carry a note's path, title and two bodies (`apps/web/src/assistant/Approval.tsx`). A confirmation for a shell command or a network request is a new kind of event and a new drawing, in the same region outside the transcript.
+- **The answer renderer makes no link** but one to `/notes/<id>`. If a skill's output should link anywhere else, that is a new decision for the owner, against his decision of 2026-12-04.
+- **The browser-test server.** `apps/server/src/testing/e2e-assistant.ts` runs the real server with a scripted model and a local process for the sandbox, and the Playwright project `assistant` drives it. The third "Done when" line below can use it. The fixture `offered()` returns the tool names the model was offered.
+- **The mark and the log.** A sandbox in which a personal tool ran is marked, and a session with its personal space locked reads nothing from that sandbox's conversations. A skill that reads personal notes must set the same mark, or its output reaches a locked window.
+- **Not tried, and this plan's to try:** whether a process inside the sandbox can send a tool call of its own (open from plan 2), and whether OpenShell ends the remote process when a run is stopped.
+
 ## To research before planning
 
 - How a skill's files reach the sandbox. OpenShell's TypeScript SDK had no file-transfer call when the research was written, and the command-line tool has `sandbox upload`. Check the SDK at the pinned release. Writing the files through an exec's standard input worked in the prototype.

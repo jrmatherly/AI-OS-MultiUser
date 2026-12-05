@@ -13,10 +13,11 @@ export type AssistantConfig = {
   model: string;
   /** Set on the sandboxed process as ANTHROPIC_BASE_URL. Absent means Anthropic's API. */
   modelBaseUrl?: string;
+  /** Who runs the model, as a person is told before the assistant reads their personal notes. Set whenever personalNotes is. */
+  modelOperator?: string;
   idleSeconds: number;
   maxSandboxes: number;
   turnSeconds: number;
-  /** Always false in this version: parseAssistant refuses `true`. */
   personalNotes: boolean;
   approvalSeconds: number;
 };
@@ -47,6 +48,11 @@ const schema = z.object({
   ASSISTANT_IMAGE: z.string().refine(isPinnedImage),
   ASSISTANT_MODEL: z.string().min(1),
   ASSISTANT_MODEL_BASE_URL: z.string().refine(isOrigin).optional(),
+  ASSISTANT_MODEL_OPERATOR: z
+    .string()
+    .regex(/^\P{Cc}{1,200}$/u)
+    .refine((s) => s.trim() !== "")
+    .optional(),
   ASSISTANT_IDLE_SECONDS: seconds(60, 86_400, 600),
   ASSISTANT_MAX_SANDBOXES: seconds(1, 64, 4),
   ASSISTANT_TURN_SECONDS: seconds(30, 3_600, 300),
@@ -75,10 +81,10 @@ export function parseAssistant(
       "Set all of ASSISTANT_OPENSHELL_CA, ASSISTANT_OPENSHELL_CERT and ASSISTANT_OPENSHELL_KEY, or none",
     );
   }
-  // A person must first be told where their text goes, and that screen is not built.
-  if (v.ASSISTANT_PERSONAL_NOTES) {
+  // A person is told who runs the model before it reads their personal notes.
+  if (v.ASSISTANT_PERSONAL_NOTES && v.ASSISTANT_MODEL_OPERATOR === undefined) {
     throw new ConfigError(
-      "ASSISTANT_PERSONAL_NOTES cannot be turned on in this version",
+      "ASSISTANT_MODEL_OPERATOR must be set when ASSISTANT_PERSONAL_NOTES is on",
     );
   }
   return {
@@ -88,6 +94,7 @@ export function parseAssistant(
     image: v.ASSISTANT_IMAGE,
     model: v.ASSISTANT_MODEL,
     modelBaseUrl: v.ASSISTANT_MODEL_BASE_URL,
+    modelOperator: v.ASSISTANT_MODEL_OPERATOR,
     idleSeconds: v.ASSISTANT_IDLE_SECONDS,
     maxSandboxes: v.ASSISTANT_MAX_SANDBOXES,
     turnSeconds: v.ASSISTANT_TURN_SECONDS,

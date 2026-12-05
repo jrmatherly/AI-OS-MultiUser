@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
+import { Chat } from "./assistant/Chat";
 import { Audit } from "./pages/Audit";
 import { ChangePassword } from "./pages/ChangePassword";
 import { Connections } from "./pages/Connections";
@@ -53,6 +54,8 @@ const router = createBrowserRouter([
       { path: "/notes/:id", element: <NoteView /> },
       { path: "/notes/:id/edit", element: <NoteEdit /> },
       { path: "/search", element: <Search /> },
+      // One route for both, so opening a chat or starting a new one keeps the page and what is typed.
+      { path: "/assistant/:chat?", element: <Chat /> },
       { path: "/members", element: <Members /> },
       { path: "/teams", element: <Teams /> },
       { path: "/audit", element: <Audit /> },

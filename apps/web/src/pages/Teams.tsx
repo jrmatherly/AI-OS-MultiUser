@@ -106,7 +106,8 @@ export function Teams() {
           Team name
           <input name="name" autoComplete="off" required />
         </label>
-        <button type="submit" disabled={busy}>
+        {/* The duplicate check reads the loaded teams, so wait for them. */}
+        <button type="submit" disabled={busy || directory === null}>
           Create team
         </button>
       </form>

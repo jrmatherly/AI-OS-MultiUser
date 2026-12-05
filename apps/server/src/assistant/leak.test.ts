@@ -55,6 +55,7 @@ const cfg: AssistantConfig = {
   maxSandboxes: 4,
   turnSeconds: 60,
   personalNotes: true,
+  modelOperator: "Example Models Ltd",
   approvalSeconds: 1,
 };
 
@@ -123,6 +124,14 @@ forEachServerEngine(
           ),
         )
       ).id;
+      // Told where her text goes, so her turns may use personal notes.
+      const { notice } = (await (
+        await kit.request(alice, "GET", "/api/assistant")
+      ).json()) as { notice: { version: string } };
+      const told = await kit.request(alice, "POST", "/api/assistant/notice", {
+        version: notice.version,
+      });
+      expect(told.status).toBe(204);
     });
     afterAll(async () => {
       for (const cleanup of cleanups) await cleanup();
@@ -163,20 +172,28 @@ forEachServerEngine(
         await pool.stopAll();
         await model.close();
       });
+      const { alice } = kit.users;
+      const posted = await kit.request(alice, "POST", "/api/assistant/turns", {
+        prompt: "Tidy up my notes",
+        personal: true,
+      });
+      expect(posted.status).toBe(200);
+      const { chat } = (await posted.json()) as { chat: string };
+      // Read while it runs: once an approval is settled, its entry is emptied.
       const res = await kit.request(
-        kit.users.alice,
-        "POST",
-        "/api/assistant/turns",
-        { prompt: "Tidy up my notes", personal: true },
+        alice,
+        "GET",
+        `/api/assistant/chats/${chat}/events?after=0`,
       );
       expect(res.status).toBe(200);
-      const events = onApproval
+      const read = onApproval
         ? await (async () => {
             const first = await sseUntil(res, "approval");
             await onApproval(first.data as Approval);
             return [first, ...(await first.rest())];
           })()
         : await sseEvents(res);
+      const events = read.filter((e) => e.event !== "ready");
       expect(events.at(-1)?.event).toBe("done");
       return {
         model,

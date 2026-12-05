@@ -188,6 +188,12 @@ const NOT_APPROVED: SdkCallToolResult = {
   content: [{ type: "text", text: "The person did not approve this change." }],
 };
 
+// Only here: the chat page opens /notes/<id>, and the connector's other clients have no such page.
+const describe = (name: ToolName, description: string) =>
+  TOOLS[name].endsWith("-read")
+    ? `${description} To point to a note, write a link to /notes/ followed by the note's id.`
+    : description;
+
 /** `outcome` is "ok", or "refused" when the result has isError. Fires after each handler returns. */
 export function noteServer(
   deps: ServerDeps,
@@ -209,7 +215,7 @@ export function noteServer(
     name: "notes",
     version: "0.0.0",
     tools: tools.map((t) =>
-      tool(t.name, t.description, t.shape, async (args) => {
+      tool(t.name, describe(t.name, t.description), t.shape, async (args) => {
         const result =
           opts.admit?.(t.name, args) === false
             ? NOT_APPROVED

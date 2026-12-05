@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import { TEST_ENV } from "./testing/env.js";
 
@@ -90,4 +90,23 @@ it("the assistant's tests write a character that does not print as an escape", (
       ),
     );
   expect(found).toEqual([]);
+});
+
+it("the server's entry point imports nothing from testing", () => {
+  // The container image deletes dist/testing, so main.js must not reach it.
+  const reached = new Set<string>();
+  const todo = ["apps/server/src/main.ts"];
+  for (let file = todo.pop(); file !== undefined; file = todo.pop()) {
+    if (reached.has(file)) continue;
+    reached.add(file);
+    for (const [, spec = ""] of read(file).matchAll(
+      /(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g,
+    )) {
+      todo.push(join(dirname(file), spec.replace(/\.js$/, ".ts")));
+    }
+  }
+  expect(reached.size).toBeGreaterThan(10);
+  expect(
+    [...reached].filter((f) => f.startsWith("apps/server/src/testing/")),
+  ).toEqual([]);
 });

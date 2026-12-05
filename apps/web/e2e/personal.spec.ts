@@ -105,7 +105,11 @@ test("set up, see the codes once, confirm one, write a note, lock, unlock, read 
   // Argon2id runs as WebAssembly under the real policy: no violation (the fixture) and no error.
   const errors: string[] = [];
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    // With the assistant off, the navigation's gate reads a 404 here by design, and Chromium logs it.
+    const gate =
+      m.location().url.endsWith("/api/assistant") &&
+      m.text().includes("status of 404");
+    if (m.type() === "error" && !gate) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
 

@@ -20,11 +20,29 @@ export const PORTS = {
   bootstrap: 8789,
   control: 8790,
   escrow: 8791,
+  assistant: 8793,
+  assistantModel: 8794,
 };
 
 const MAIN_JS = fileURLToPath(
   new URL("../../server/dist/main.js", import.meta.url),
 );
+const ASSISTANT_JS = fileURLToPath(
+  new URL("../../server/dist/testing/e2e-assistant.js", import.meta.url),
+);
+
+// apps/desktop/e2e/server.ts keeps a copy of this; change both.
+/** The assistant server's settings: `claude` runs locally against a scripted model, so the gateway is never reached. */
+const ASSISTANT_ENV = {
+  ASSISTANT_PERSONAL_NOTES: "true",
+  ASSISTANT_MODEL_OPERATOR: "Example Operator, e2e",
+  ASSISTANT_OPENSHELL_URL: "https://openshell.invalid",
+  ASSISTANT_IMAGE: "registry.invalid/aios-sandbox:e2e",
+  ASSISTANT_MODEL: "e2e-model",
+  ASSISTANT_IDLE_SECONDS: "600",
+  ASSISTANT_APPROVAL_SECONDS: "300",
+  E2E_MODEL_CONTROL_PORT: String(PORTS.assistantModel),
+};
 
 // Discovery runs only when someone signs in through one, so no provider needs to exist.
 const PLACEHOLDER_PROVIDERS = ["one", "two"].map((n) => ({
@@ -150,11 +168,12 @@ async function start(
   dir: string,
   db: DbEnv,
   extra: Record<string, string> = {},
+  script = MAIN_JS,
 ): Promise<Server> {
   const url = `http://localhost:${port}`;
   const log = join(dir, `${name}.log`);
   const out = createWriteStream(log, { flags: "a" });
-  const child = spawn(process.execPath, [MAIN_JS], {
+  const child = spawn(process.execPath, [script], {
     env: {
       PATH: process.env.PATH,
       ...BASE_ENV,
@@ -183,8 +202,13 @@ const ESCROW_DIR = "escrow";
 
 /** One database per server, seeded but for bootstrap's, on PGlite or, with `E2E_PG_URL`, on PostgreSQL. */
 async function databases(dir: string): Promise<{
-  dbs: Record<"main" | "mailFails" | "bootstrap" | "escrow", DbEnv>;
+  dbs: Record<
+    "main" | "mailFails" | "bootstrap" | "escrow" | "assistant",
+    DbEnv
+  >;
   escrow: SeedInfo;
+  /** The assistant server's seed.json. */
+  assistantSeed: string;
   drop(): Promise<void>;
 }> {
   const plan = enginePlan(process.env);
@@ -192,16 +216,19 @@ async function databases(dir: string): Promise<{
   if (plan.engine === "pglite") {
     await seed(dir);
     const escrow = await seed(join(dir, ESCROW_DIR), undefined, escrowSeed);
-    // PGlite opens a directory from one process only, so the second server gets a copy.
+    // PGlite opens a directory from one process only, so each further server gets a copy.
     await cp(join(dir, "db"), join(dir, "db-mail-fails"), { recursive: true });
+    await cp(join(dir, "db"), join(dir, "db-assistant"), { recursive: true });
     return {
       dbs: {
         main: { PGLITE_DIR: join(dir, "db") },
         mailFails: { PGLITE_DIR: join(dir, "db-mail-fails") },
         bootstrap: { PGLITE_DIR: join(dir, "db-bootstrap") },
         escrow: { PGLITE_DIR: join(dir, ESCROW_DIR, "db") },
+        assistant: { PGLITE_DIR: join(dir, "db-assistant") },
       },
       escrow,
+      assistantSeed: join(dir, "seed.json"),
       drop: async () => {},
     };
   }
@@ -219,11 +246,14 @@ async function databases(dir: string): Promise<{
     const mailFails = await one();
     const bootstrap = await one();
     const escrowDb = await one();
+    const assistant = await one();
     await seed(dir, main);
     const escrow = await seed(join(dir, ESCROW_DIR), escrowDb, escrowSeed);
-    // Its own folder, so its seed.json does not replace the main server's.
+    // Their own folders, so their seed.json does not replace the main server's.
     await mkdir(join(dir, "mail-fails"));
     await seed(join(dir, "mail-fails"), mailFails);
+    await mkdir(join(dir, "assistant"));
+    await seed(join(dir, "assistant"), assistant);
     const env = (c: typeof main): DbEnv => ({
       DATABASE_URL: c.databaseUrl ?? "",
       AUTH_DATABASE_URL: c.authDatabaseUrl ?? "",
@@ -235,8 +265,10 @@ async function databases(dir: string): Promise<{
         mailFails: env(mailFails),
         bootstrap: env(bootstrap),
         escrow: env(escrowDb),
+        assistant: env(assistant),
       },
       escrow,
+      assistantSeed: join(dir, "assistant", "seed.json"),
       drop,
     };
   } catch (e) {
@@ -248,7 +280,7 @@ async function databases(dir: string): Promise<{
 export default async function globalSetup() {
   const mainEnv = await oidcEnv();
   const dir = await mkdtemp(join(tmpdir(), "aios-e2e-"));
-  const { dbs, escrow, drop } = await databases(dir);
+  const { dbs, escrow, assistantSeed, drop } = await databases(dir);
 
   // Every server that started, main first, so a failed start can stop the rest.
   const up: Server[] = [];
@@ -275,6 +307,14 @@ export default async function globalSetup() {
         RECOVERY_THRESHOLD: "2",
         RECOVERY_CUSTODIANS: (escrow.escrow?.named ?? []).join(","),
       }),
+      run(
+        "assistant",
+        PORTS.assistant,
+        dir,
+        dbs.assistant,
+        ASSISTANT_ENV,
+        ASSISTANT_JS,
+      ),
     ]);
     for (const r of settled) if (r.status === "rejected") throw r.reason;
   } catch (e) {
@@ -309,6 +349,8 @@ export default async function globalSetup() {
   process.env.E2E_SEED = join(dir, "seed.json");
   process.env.E2E_ESCROW_SEED = join(dir, ESCROW_DIR, "seed.json");
   process.env.E2E_CONTROL = `http://127.0.0.1:${PORTS.control}`;
+  process.env.E2E_ASSISTANT_SEED = assistantSeed;
+  process.env.E2E_ASSISTANT_MODEL = `http://127.0.0.1:${PORTS.assistantModel}`;
 
   return async () => {
     control.close();

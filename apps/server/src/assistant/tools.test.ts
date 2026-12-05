@@ -361,6 +361,34 @@ forEachServerEngine("the assistant's note tools", (get) => {
       );
   });
 
+  it("the assistant's read tools tell the model how to point to a note, and no other tool does", async () => {
+    const client = await connect(
+      noteServer(get().deps, get().users.alice.actor, {
+        personal: true,
+        onCall: () => {},
+      }),
+    );
+    const { tools } = await client.listTools();
+    const link =
+      "To point to a note, write a link to /notes/ followed by the note's id.";
+    expect(
+      tools
+        .filter((t) => t.description?.endsWith(link))
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual([
+      "list_notes",
+      "list_personal_notes",
+      "read_note",
+      "read_personal_note",
+      "search_notes",
+      "search_personal_notes",
+    ]);
+    expect(
+      tools.filter((t) => t.description?.includes("/notes/")),
+    ).toHaveLength(6);
+  });
+
   it("noteServer reports each call's name and outcome", async () => {
     const { deps, users } = get();
     const calls: [ToolName, string][] = [];

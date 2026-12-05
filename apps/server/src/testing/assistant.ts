@@ -101,7 +101,8 @@ export async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
   return all;
 }
 
-type SseEvent = { event: string; data: unknown };
+/** `id` is undefined for an event sent with no id. */
+type SseEvent = { event: string; data: unknown; id?: string };
 
 /** One event block, or undefined for a block with no data, such as a keep-alive comment. */
 const parseEvent = (chunk: string): SseEvent | undefined => {
@@ -115,6 +116,7 @@ const parseEvent = (chunk: string): SseEvent | undefined => {
   return {
     event: field("event") || "message",
     data: JSON.parse(field("data")),
+    id: field("id") || undefined,
   };
 };
 

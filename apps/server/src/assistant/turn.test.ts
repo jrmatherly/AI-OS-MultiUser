@@ -219,7 +219,7 @@ forEachServerEngine("one assistant turn", (get) => {
     input: { scope: "team", teamId: get().teams.t1, path, title, body },
   });
   const nonApproval = (events: AssistantEvent[]) =>
-    events.filter((e) => e.type !== "approval");
+    events.filter((e) => e.type !== "approval" && e.type !== "settled");
   const approvalsIn = (events: AssistantEvent[]) =>
     events.filter((e): e is Approval => e.type === "approval");
 
@@ -421,6 +421,7 @@ forEachServerEngine("one assistant turn", (get) => {
         personal: false,
         seconds: 300,
       },
+      { type: "settled", id: expect.any(String), outcome: "allowed" },
       { type: "tool", name: "create_note", ok: true },
       { type: "text", text: "written" },
       { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
@@ -432,6 +433,28 @@ forEachServerEngine("one assistant turn", (get) => {
     if (made === undefined) throw new Error("allowed.md was not written");
     expect((await readAs(users.alice, made.id)).body).toBe("approvedbody");
   });
+
+  it.each([
+    ["an allowed", "allowed"],
+    ["a refused", "refused"],
+    ["an expired", "expired"],
+  ] as const)(
+    "%s approval is followed by settled, then the tool event",
+    async (_, outcome) => {
+      const { events } = await runWith(
+        [createT1(`settled-${outcome}.md`), { text: "ok" }],
+        outcome === "expired" ? () => {} : answer(outcome === "allowed"),
+        { cfg: { approvalSeconds: 1 } },
+      );
+      const [shown] = approvalsIn(events);
+      if (shown === undefined) throw new Error("no approval was shown");
+      const i = events.indexOf(shown);
+      expect(events.slice(i + 1, i + 3)).toEqual([
+        { type: "settled", id: shown.id, outcome },
+        { type: "tool", name: "create_note", ok: outcome === "allowed" },
+      ]);
+    },
+  );
 
   it("a refused write is not written, and the turn goes on", async () => {
     const { events } = await runWith(
@@ -859,6 +882,27 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(approvalsIn(events).map((e) => e.personal)).toEqual([true]);
   });
 
+  it("a change to a personal note marks the run before it is shown", async () => {
+    const id = await personalNote("mark-first.md", "markfirstbefore");
+    const order: string[] = [];
+    const { events } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_personal_note",
+          input: { id, baseRevision: 1, body: "markfirstafter" },
+        },
+        { text: "ok" },
+      ],
+      (e, approvals) => {
+        order.push("approval");
+        approvals.answer(e.id, false);
+      },
+      { personal: true, onPersonal: () => order.push("personal") },
+    );
+    expect(approvalsIn(events).map((e) => e.personal)).toEqual([true]);
+    expect(order).toEqual(["personal", "approval"]);
+  });
+
   it("a turn in a sandbox marked before it says so on its first approval", async () => {
     const { events } = await runWith(
       [createT1("marked.md"), { text: "ok" }],
@@ -889,6 +933,7 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(events.map((e) => e.type)).toEqual([
       "tool",
       "approval",
+      "settled",
       "tool",
       "text",
       "done",
@@ -906,7 +951,7 @@ forEachServerEngine("one assistant turn", (get) => {
       after: "personalafter",
     });
     expect(events[1]).not.toHaveProperty("teamId");
-    expect(events[2]).toEqual({
+    expect(events[3]).toEqual({
       type: "tool",
       name: "update_personal_note",
       ok: true,

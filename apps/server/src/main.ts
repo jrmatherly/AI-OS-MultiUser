@@ -10,7 +10,12 @@ import {
 } from "@aios/core";
 import { serve } from "@hono/node-server";
 import { openShellRuntime } from "./assistant/openshell.js";
-import { createPool, withAssistant } from "./assistant/pool.js";
+import {
+  createPool,
+  revokeAssistant,
+  withAssistant,
+} from "./assistant/pool.js";
+import type { SandboxRuntime } from "./assistant/sandbox.js";
 import { createAuth } from "./auth/auth.js";
 import { prepareBootstrap } from "./auth/bootstrap.js";
 import { createMailer } from "./auth/mail.js";
@@ -34,6 +39,7 @@ export function buildDeps(
   config: Config,
   db: Db,
   log: (line: string) => void,
+  runtime?: SandboxRuntime,
 ): ServerDeps {
   const unlock = createUnlockStore({ idleSeconds: config.personalIdleSeconds });
   const mail = config.smtp && createMailer(config.smtp);
@@ -48,7 +54,7 @@ export function buildDeps(
     audit,
     mail,
     log,
-    onAccessChange: (id) => deps.assistant?.stopRun(id),
+    onAccessChange: revokeAssistant(() => deps.assistant),
   });
   const deps: ServerDeps = {
     config,
@@ -65,13 +71,17 @@ export function buildDeps(
     deps.assistant = createPool(
       deps,
       config.assistant,
-      openShellRuntime(config.assistant, config.publicUrl, undefined, log),
+      runtime ??
+        openShellRuntime(config.assistant, config.publicUrl, undefined, log),
     );
   }
   return deps;
 }
 
-async function main(): Promise<void> {
+/** Starts the server and stops it on SIGINT or SIGTERM. `runtime` replaces OpenShell's sandboxes. */
+export async function run(
+  runtime?: (config: Config) => SandboxRuntime,
+): Promise<void> {
   // As process 1 in a container, node ignores a signal it has no handler for, so a pod
   // deleted before the listener exists would wait out its whole grace period.
   const early = () => process.exit(0);
@@ -84,7 +94,7 @@ async function main(): Promise<void> {
     await migrateAll(config);
   }
   const db = await openDatabase(config);
-  const deps = buildDeps(config, db, log);
+  const deps = buildDeps(config, db, log, runtime?.(config));
   await assertNoShadowedProviders(deps);
   const { token } = await prepareBootstrap(deps);
   if (token !== undefined) {
@@ -129,5 +139,5 @@ async function main(): Promise<void> {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await main();
+  await run();
 }

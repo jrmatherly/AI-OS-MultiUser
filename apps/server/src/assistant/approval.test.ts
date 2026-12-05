@@ -46,6 +46,51 @@ it.each([
   expect(showHidden(text)).toBe(expected);
 });
 
+it("a character and its mark written out do not look the same", () => {
+  expect(showHidden("a\u200bb")).not.toBe(showHidden("a⟦U+200B⟧b"));
+  expect(showHidden("a \nb")).not.toBe(showHidden("a⟦U+0020⟧\nb"));
+});
+
+it("a literal bracket is marked", () => {
+  expect(showHidden("⟦")).toBe("⟦U+27E6⟧");
+});
+
+it("showHidden gives different output for different input", () => {
+  const inputs = [
+    "",
+    "a",
+    "ab",
+    "a b",
+    "a\nb",
+    "a\tb",
+    "a\u200bb",
+    "a⟦U+200B⟧b",
+    "a \nb",
+    "a⟦U+0020⟧\nb",
+    "a\t\nb",
+    "a⟦U+0009⟧\nb",
+    "last ",
+    "last⟦U+0020⟧",
+    "\u202e",
+    "⟦U+202E⟧",
+    "⟦",
+    "⟦U+27E6⟧",
+    "⟦⟦U+27E6⟧",
+    "⟦U+27E6⟧⟦U+27E6⟧",
+    "⟧",
+    "\uD800",
+    "⟦U+D800⟧",
+    "\u2800",
+    "⟦U+2800⟧",
+  ];
+  const seen = new Map<string, string>();
+  for (const input of inputs) {
+    const out = showHidden(input);
+    expect([seen.get(out) ?? input, input]).toEqual([input, input]);
+    seen.set(out, input);
+  }
+});
+
 const LINK_ROWS: [string, string[]][] = [
   [
     "[a](https://x.example/p?q=secret) https://y.example <http://z.example> mailto:a@b.example [a](https://x.example/p?q=secret)",
@@ -178,6 +223,36 @@ it("a second open of a waiting id is refused and leaves the first waiting", asyn
 
 it("answer for an unknown id is false", () => {
   expect(createApprovals().answer("nobody", true)).toBe(false);
+});
+
+it("extend restarts a waiting approval's timer once, and tells its opener", async () => {
+  vi.useFakeTimers();
+  const approvals = createApprovals();
+  const told: number[] = [];
+  const outcome = approvals.open("w1", 30_000, live(), (ms) => told.push(ms));
+  let settled: string | undefined;
+  void outcome.then((o) => {
+    settled = o;
+  });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(approvals.extend("w1", 30_000)).toBe(true);
+  expect(told).toEqual([30_000]);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(approvals.extend("w1", 30_000)).toBe(false);
+  expect(told).toEqual([30_000]);
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(settled).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(outcome).resolves.toBe("expired");
+});
+
+it("extend of an unknown or settled id is false", async () => {
+  const approvals = createApprovals();
+  expect(approvals.extend("nobody", 30_000)).toBe(false);
+  const outcome = approvals.open("w1", 60_000, live());
+  approvals.answer("w1", true);
+  await outcome;
+  expect(approvals.extend("w1", 30_000)).toBe(false);
 });
 
 it("a ticket is taken once, and only by the same tool and input", () => {

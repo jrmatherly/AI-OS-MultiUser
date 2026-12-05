@@ -6,7 +6,7 @@ export const UPSTREAM_CANARY = "upstream-canary-5f1c";
 
 export type FakeTurn =
   | { tool: string; input: Record<string, unknown> }
-  | { text: string }
+  | { text: string; delayMs?: number } // waits delayMs before it sends anything
   | { status: 401 | 429 | 500 }
   | { hang: true }; // sends message_start, then nothing
 
@@ -19,6 +19,8 @@ export type FakeModel = {
   }[];
   /** The raw body of every request received, side calls and refused ones included, oldest first. */
   seen: string[];
+  /** Replaces the turns in place and empties `requests`, so the next main call gets the first of `turns`. */
+  script(turns: FakeTurn[]): void;
   close(): Promise<void>;
 };
 
@@ -127,13 +129,20 @@ export async function startFakeModel(turns: FakeTurn[]): Promise<FakeModel> {
     if (!turn) fail(res, 500);
     else if ("status" in turn) fail(res, turn.status);
     else if ("hang" in turn) messageStart(res);
-    else answer(res, turn);
+    else if ("text" in turn && turn.delayMs) {
+      await new Promise((r) => setTimeout(r, turn.delayMs));
+      answer(res, turn);
+    } else answer(res, turn);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
     seen,
+    script(next) {
+      turns.splice(0, turns.length, ...next);
+      requests.length = 0;
+    },
     close: () =>
       new Promise((resolve) => {
         // A hung answer holds its connection open, and close() waits for it.

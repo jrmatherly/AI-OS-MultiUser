@@ -1,6 +1,6 @@
 # Phase 5, plan 3 (chat): research record
 
-Written 2026-12-04 for `docs/superpowers/plans/2026-12-04-phase-5-chat.md`. Code was read at `682a999`. Each part says how it is known: read, ran, or reported by a research agent and not opened again.
+Written 2026-12-04 for `docs/superpowers/plans/completed/2026-12-04-phase-5-chat.md`, which was built on 2026-12-05. "The build" and "Read aloud" below were written then. Code was read at `682a999`. Each part says how it is known: read, ran, or reported by a research agent and not opened again.
 
 ## How this was gathered
 
@@ -166,7 +166,72 @@ From the history report below, for whoever plans it: run one prototype first, wh
 
 ## The build
 
-Not built yet.
+Built on 2026-12-05 on branch `phase-5-chat`, from `16014c4` to `c8e05ad` in 19 commits for Tasks 1 to 12, then Task 13's record. One agent built each task and another read its diff before the next task began. Six tasks went back after that read: 2, 4 and 8 for small points, and 7, 9 and 10 for a fault each (the entity decoder that set `innerHTML`, a countdown that More time did not restart, and a reload after More time that showed the full time). The plan carries each departure as a note beginning "Corrected after the build", and lists the build's calls under "Calls the build made".
+
+### The whole suite
+
+Run for Task 13 on 2026-12-05, at `c8e05ad`, on one Apple Silicon Mac, one suite at a time, after `pnpm -w turbo run build --filter=@aios/web --filter=@aios/server`. The browser was Chromium and the desktop app was the unpackaged Electron build. Nothing was downloaded.
+
+How the engines are picked. The three unit suites ran once each with `TEST_PG_URL=postgres://postgres:test@localhost:54329/postgres`. With it set, `forEachEngine` registers every database test twice, on PGlite and on PostgreSQL, so one run covers both engines (read in `packages/core/src/testing/engines.ts`). Without it the PostgreSQL half would show as skipped, and it did not. The web's browser tests ran twice, once with no variable, which is PGlite, and once with `E2E_ENGINE=postgres` and `E2E_PG_URL` set (read in `apps/web/e2e/engine.ts`). The setup prints no engine, so the second run's engine is known from the variables only. The desktop's browser tests have one engine: its own servers run on PGlite.
+
+| Suite | Command | Result |
+|---|---|---|
+| Core | `pnpm --filter @aios/core test` | 30 files. 690 passed, 3 skipped |
+| Server | `RTK_DISABLED=1 pnpm --filter @aios/server test` | 50 files passed, 1 skipped. 2,093 passed, 16 skipped. 198 s |
+| Web, unit | `pnpm --filter @aios/web test` | 27 files. 266 passed |
+| Desktop, unit | `pnpm --filter @aios/desktop test` | 24 files. 297 passed |
+| Web, browser, PGlite | `pnpm exec playwright test` from `apps/web` | 217 tests. 197 passed, 3 failed, 17 skipped. By project: `main` 111 passed, 3 failed and 17 skipped, `assistant` 50 passed, `bootstrap` 1, `escrow` 35 |
+| Web, browser, PostgreSQL | the same, with `E2E_ENGINE=postgres E2E_PG_URL=…` | 217 tests. 200 passed, 17 skipped, none failed. By project: `main` 114 passed and 17 skipped, `assistant` 50, `bootstrap` 1, `escrow` 35 |
+| Desktop, browser | `pnpm run build && pnpm exec playwright test` from `apps/desktop` | 117 tests. 116 passed, 1 skipped, the test of a packaged build. `assistant.spec.ts` 3 and `stream.spec.ts` 4 are among them. 3.4 minutes |
+
+The skips were not opened for this record. The server's 16 and its one skipped file are the same count as plan 2's record (`leak-rules.md`, "The build"), and core's 3 are the PostgreSQL-only cases of `escrow.test.ts` (from Task 2's report). The 17 browser skips were there before this branch (from Task 10's report). No unit test timed out in this run. `dump.test.ts` on PGlite timed out at 5 seconds once during the build under a whole core run, and passed alone (from Task 8's report).
+
+The three failures, all in `apps/web/e2e/admin.spec.ts`, on PGlite:
+
+- `a team name already in use is refused in words`: no alert appeared after "Create team" for the name `t1`.
+- `the administration pages have no accessibility violations at 1366` and `at 390`: axe reported `landmark-unique` on the Teams page, two regions both named `t1`.
+
+Run again alone on PGlite straight after, `pnpm exec playwright test e2e/admin.spec.ts --project=main`, the file passed 21 of 21. On PostgreSQL the same three passed in the whole run. So the three fail under some timings and not others.
+
+The cause, read and not shown by a run of its own. The Teams page refuses a name already in use by looking in the list it has loaded: `directory?.teams.some(same)` in `apps/web/src/pages/Teams.tsx:32`. Before the list arrives `directory` is undefined, the check passes, and the server makes a second team of that name, because Better Auth accepts one. The test presses the button as soon as the heading shows. The two axe failures are that second `t1`, which the first failure left in the database: axe named two regions with the name `t1`. So the three are one fault, and it is the page's as much as the test's: a person who presses fast gets the duplicate too. This branch changed neither file (`git diff 16014c4 HEAD` on both is empty). The same three failed once in Task 6's first whole run of `main` and not in its second. Not fixed here: Task 13 is the record.
+
+Fixed before merge: the same three failed in PR #45's browser job on PGlite, so Create now stays disabled until the list of teams has loaded (`Teams.tsx`). `admin.spec.ts` then passed 21 of 21 here on PGlite. The race could not be made to fail on demand before the fix.
+
+Not run here:
+
+- The Windows desktop tests. They run in CI, and this branch is not pushed.
+- Job `assistant-sandbox`, the only one with a real sandbox. Every sandbox in this build was a local process started by the server's test entry point.
+- Firefox and WebKit.
+- A real model.
+- Any proxy. See the next part.
+
+### The proxies
+
+Read on 2026-12-05 for the plan's Task 13. Nothing was run through a proxy: no Caddy, nginx or Traefik was on the build machine (`command -v` found none, and OrbStack held no image of one), the Podman machine was stopped and was left so, and nothing was fetched.
+
+- `deploy/Caddyfile` has one `reverse_proxy app:8787` with a `header_up` line and nothing else: no `flush_interval`, no transport timeout, no response buffer and no `encode` (read).
+- Caddy's `reverse_proxy` page says of `flush_interval` that it "is ignored and responses are flushed immediately to the client" for a response with `Content-Type: text/event-stream`, and gives the transport's `read_timeout`, `write_timeout` and `response_header_timeout` as "No timeout" by default (read at caddyserver.com, 2026-12-05).
+- The events route answers through Hono's `streamSSE`, which sets `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `Transfer-Encoding: chunked` and `Connection: keep-alive` (read in `hono@4.13.23`, `dist/helper/streaming/sse.js`). It sends no `X-Accel-Buffering`. A comment line goes out every 15 seconds (`KEEP_ALIVE_MS` in `apps/server/src/http/routes/assistant.ts`).
+- `deploy/chart/templates/ingress.yaml` is a plain Ingress with the operator's `ingress.annotations` and class, and sets nothing about buffering or time (read). `deploy/KUBERNETES.md` says Traefik's timeouts were not run.
+- Traefik's entry point page gives `respondingTimeouts.writeTimeout` as 0, `readTimeout` as 60 s for "reading the entire request, including the body", and `idleTimeout` as 180 s for an idle keep-alive connection. Its Buffering middleware page says the middleware "reads the complete request body and the complete response body", and that turning its response buffering off is needed for server-sent events (read at doc.traefik.io, the v3.8 pages, 2026-12-05). The chart attaches no middleware. That Traefik with no such middleware passes a stream through as it is written is inferred from those two pages, which do not say so in as many words.
+- nginx's proxy module page gives `proxy_buffering on` and `proxy_read_timeout 60s` as defaults, the timeout counted "between two successive read operations", and says an `X-Accel-Buffering` response header of `no` turns buffering off for a response (read at nginx.org, 2026-12-05).
+- ingress-nginx's annotations page says "By default proxy buffering is disabled in the NGINX config" (read, 2026-12-05). It gives no default for its read timeout.
+
+What follows for an operator is in `deploy/README.md`, "A proxy and the answer stream". In short: this stack's Caddy and a chart behind Traefik or ingress-nginx should need no setting, and a plain nginx needs `proxy_buffering off` on `/api/assistant/chats/`. All of it is inferred. Corrected after the final review: the server now sends `X-Accel-Buffering: no` on the events route, so a default nginx needs no setting for it. What would settle it: one answer with a 30-second gap read through each, with the time of each chunk recorded as `apps/desktop/e2e/stream.spec.ts` records them.
+
+One thing was not decided here and is the next plan's or the final review's: whether the server should send `X-Accel-Buffering: no` on the events route, so that a default nginx needs no setting. The final review asked for it (M2), and the fix wave after it added it, with the test `the stream asks a proxy not to buffer it` in `apps/server/src/http/routes/assistant.test.ts`.
+
+## Read aloud
+
+Not done. The plan's Task 12, Step 5, asks a person to read three screens once with VoiceOver and write here what was heard. Agents built the task, and an agent cannot listen to a screen reader. This is the owner's check.
+
+What to read, and what to listen for:
+
+1. **The transcript while an answer arrives.** Whether each tool line and the answer are announced once and in order, and whether "You" and "Assistant" are heard as headings. The transcript is `role="log"` with `aria-live="polite"`.
+2. **An approval with a tab and a gap of spaces in an added line.** The marks' glyphs are hidden from a screen reader on purpose, so the only spoken sign of them is the sentence "This change adds … tabs and … gaps of two or more spaces". Whether that sentence is heard before the lines it is about, and whether the added and removed lines can be told apart by ear: the page gives each a `+` or `-` as text.
+3. **The notice.** Whether the host and the operator's line are read whole.
+
+What stands in for it today: axe found no violation on the page, on an approval and on the notice, in Chromium (`the assistant page has no accessibility violations`, `the approval has no accessibility violations` and `the notice has no accessibility violations` in `apps/web/e2e/assistant.spec.ts`). axe checks structure and names. It does not say how a screen sounds.
 
 ---
 

@@ -22,7 +22,11 @@ import {
 import type { User } from "better-auth";
 import type { Hono } from "hono";
 import { beforeAll } from "vitest";
-import { createPool, withAssistant } from "../assistant/pool.js";
+import {
+  createPool,
+  revokeAssistant,
+  withAssistant,
+} from "../assistant/pool.js";
 import type { SandboxRuntime } from "../assistant/sandbox.js";
 import { type Auth, createAuth } from "../auth/auth.js";
 import type { Mailer } from "../auth/mail.js";
@@ -31,6 +35,8 @@ import { createApp } from "../http/app.js";
 import { callerOf as sessionCaller } from "../http/routes/personal.js";
 import type { AppEnv } from "../http/session.js";
 import { authMigrationsFor } from "../migrate-all.js";
+
+export type { FakeTurn } from "./model.js";
 
 export type TestUser = {
   id: string;
@@ -246,7 +252,7 @@ export function makeBareDeps(
     log,
     now: clock.now,
     fetchClientMetadata,
-    onAccessChange: (id) => deps.assistant?.stopRun(id),
+    onAccessChange: revokeAssistant(() => deps.assistant),
     ...withMail,
   });
   const deps: ServerDeps = {

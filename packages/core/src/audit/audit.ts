@@ -48,6 +48,7 @@ const AUDIT_TYPES = [
   "vault.deleted",
   "assistant.turn",
   "assistant.approval",
+  "assistant.notice",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

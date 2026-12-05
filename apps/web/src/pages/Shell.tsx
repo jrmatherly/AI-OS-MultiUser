@@ -8,6 +8,8 @@ import {
   useOutletContext,
 } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
+import { useAssistant } from "../assistant/useAssistant";
+import { ASSISTANT } from "../copy";
 import { isStandalone } from "../desktop";
 import { passkeysHere, usePasskeysOn } from "../passkey";
 
@@ -33,6 +35,7 @@ export function Shell() {
   const navigate = useNavigate();
   const { key } = useLocation();
   const passkeys = passkeysHere(usePasskeysOn());
+  const assistant = useAssistant().info;
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,6 +94,11 @@ export function Shell() {
             <li>
               <NavLink to="/search">Search</NavLink>
             </li>
+            {assistant && (
+              <li>
+                <NavLink to="/assistant">{ASSISTANT}</NavLink>
+              </li>
+            )}
             {me.isCustodian && (
               <li>
                 <NavLink to="/custodian">Custodian</NavLink>

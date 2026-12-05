@@ -41,6 +41,7 @@ forEachEngine(
         escrow_requests: ["SELECT"],
         escrow_releases: ["SELECT"],
         vault_keys: ["SELECT", "INSERT"],
+        assistant_notices: write,
       },
     });
   },

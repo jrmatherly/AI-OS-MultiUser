@@ -11,11 +11,11 @@ export function needsApproval(write: {
 }
 
 const HIDDEN =
-  /[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/u;
+  /[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800\u27e6]/u;
 const mark = (cp: number) =>
   `⟦U+${cp.toString(16).toUpperCase().padStart(4, "0")}⟧`;
 
-/** `text` with each character that does not print or that hides in a line replaced by ⟦U+XXXX⟧. Newline, tab and a plain space inside a line stay. */
+/** `text` with each character that does not print or that hides in a line replaced by ⟦U+XXXX⟧. Newline, tab and a plain space inside a line stay. A literal ⟦ is marked too, so every ⟦ in the output begins a mark and two texts never look the same. */
 export function showHidden(text: string): string {
   let out = "";
   // By code point: a lone surrogate comes out as its own code point, so it is seen rather than skipped.
@@ -50,16 +50,26 @@ export function linksOf(text: string): string[] {
 
 export type ApprovalOutcome = "allowed" | "refused" | "expired";
 export type Approvals = {
-  /** Settles on an answer, after `ms`, or as "refused" when `signal` aborts or is already aborted. A second open of a waiting id settles as "refused". */
-  open(id: string, ms: number, signal: AbortSignal): Promise<ApprovalOutcome>;
+  /** Settles on an answer, after `ms`, or as "refused" when `signal` aborts or is already aborted. A second open of a waiting id settles as "refused". `onExtend` hears each extend. */
+  open(
+    id: string,
+    ms: number,
+    signal: AbortSignal,
+    onExtend?: (ms: number) => void,
+  ): Promise<ApprovalOutcome>;
   /** False when no approval with that id is waiting. */
   answer(id: string, allow: boolean): boolean;
+  /** Restarts a waiting approval's timer at `ms`. False when none with that id is waiting, or it was extended before. */
+  extend(id: string, ms: number): boolean;
 };
 
 export function createApprovals(): Approvals {
-  const waiting = new Map<string, (outcome: ApprovalOutcome) => void>();
+  const waiting = new Map<
+    string,
+    { settle(outcome: ApprovalOutcome): void; extend(ms: number): boolean }
+  >();
   return {
-    open(id, ms, signal) {
+    open(id, ms, signal, onExtend) {
       if (signal.aborted || waiting.has(id)) return Promise.resolve("refused");
       return new Promise((resolve) => {
         const settle = (outcome: ApprovalOutcome) => {
@@ -69,15 +79,29 @@ export function createApprovals(): Approvals {
           resolve(outcome);
         };
         const onAbort = () => settle("refused");
-        const timer = setTimeout(() => settle("expired"), ms);
+        let timer = setTimeout(() => settle("expired"), ms);
+        let extended = false;
         signal.addEventListener("abort", onAbort);
-        waiting.set(id, settle);
+        waiting.set(id, {
+          settle,
+          extend(more) {
+            if (extended) return false;
+            extended = true;
+            clearTimeout(timer);
+            timer = setTimeout(() => settle("expired"), more);
+            onExtend?.(more);
+            return true;
+          },
+        });
       });
     },
     answer(id, allow) {
-      const settle = waiting.get(id);
-      settle?.(allow ? "allowed" : "refused");
-      return settle !== undefined;
+      const w = waiting.get(id);
+      w?.settle(allow ? "allowed" : "refused");
+      return w !== undefined;
+    },
+    extend(id, ms) {
+      return waiting.get(id)?.extend(ms) ?? false;
     },
   };
 }

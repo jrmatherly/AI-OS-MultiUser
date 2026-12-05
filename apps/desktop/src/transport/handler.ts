@@ -97,10 +97,15 @@ export function httpsSender(
           delete headers["content-encoding"];
           delete headers["content-length"];
         }
+        const stream = res as unknown as Readable;
+        // Destroying the response does not end the request, so a page that stops reading would leave the upstream open.
+        stream.on("close", () => {
+          if (!stream.readableEnded) req.abort();
+        });
         resolve({
           status: res.statusCode,
           headers,
-          body: Readable.toWeb(res as unknown as Readable) as ReadableStream,
+          body: Readable.toWeb(stream) as ReadableStream,
         });
       });
       req.on("error", reject);

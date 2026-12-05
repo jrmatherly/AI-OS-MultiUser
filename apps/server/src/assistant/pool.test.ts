@@ -22,6 +22,7 @@ import {
   unlockAs,
 } from "../testing/kit.js";
 import { type FakeTurn, startFakeModel } from "../testing/model.js";
+import { ChatFullError, MAX_CHAT_BYTES } from "./chats.js";
 import {
   type AssistantPool,
   BusyError,
@@ -1348,6 +1349,97 @@ forEachServerEngine(
         true,
         true,
       ]);
+    });
+
+    /** A pool on a fresh model whose assistant.turn rows wait for `release`; `held` resolves when one waits. */
+    const heldAudit = async (
+      turns: FakeTurn[],
+      cfg: Partial<AssistantConfig> = {},
+    ) => {
+      const { deps } = get();
+      let release = () => {};
+      let entered = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const held = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const audit: typeof deps.audit = async (row) => {
+        if (row.type === "assistant.turn") {
+          entered();
+          await gate;
+        }
+        return deps.audit(row);
+      };
+      const model = await startFakeModel(turns);
+      const pool = createPool(
+        { ...deps, audit },
+        { ...testAssistantConfig, ...cfg },
+        localSandbox(model),
+      );
+      onTestFinished(async () => {
+        release();
+        await pool.stopAll();
+        await model.close();
+      });
+      return { pool, held, release };
+    };
+
+    it("start refuses in the order the pool checks", async () => {
+      const { pool, held, release } = await heldAudit(
+        [{ text: "held" }, { hang: true }],
+        { maxSandboxes: 1 },
+      );
+      const m = await person();
+      const other = await person();
+      const go = (who: TestUser, chat?: string) => () =>
+        pool.start(who.actor, { prompt: "p", chat, personal: false });
+      // Stopped before its sandbox is used, so no process reads the prompt.
+      const full = pool.start(m.actor, {
+        prompt: "x".repeat(MAX_CHAT_BYTES),
+        personal: false,
+      }).chat;
+      pool.stopRun(m.id);
+      const running = await vi.waitFor(
+        () => pool.start(m.actor, { prompt: "held", personal: false }).chat,
+      );
+      await held;
+      expect(go(m, running)).toThrow(BusyError);
+      expect(go(m, full)).toThrow(ChatFullError);
+      expect(go(m, randomUUID())).toThrow(GoneError);
+      release();
+      await vi.waitFor(() =>
+        expect(pool.list(m.actor, true).map((c) => c.running)).toEqual([
+          false,
+          false,
+        ]),
+      );
+      pool.start(m.actor, { prompt: "hang", personal: false });
+      expect(go(m, randomUUID())).toThrow(BusyError);
+      expect(go(m, full)).toThrow(BusyError);
+      expect(go(other, randomUUID())).toThrow(GoneError);
+      expect(go(other)).toThrow(FullError);
+      await pool.stopAll();
+      expect(go(m, randomUUID())).toThrow(SandboxError);
+      expect(go(other)).toThrow(SandboxError);
+    });
+
+    it("a turn in a chat that has not finished is busy", async () => {
+      const { pool, held, release } = await heldAudit([
+        { text: "1" },
+        { text: "2" },
+      ]);
+      const m = await person();
+      const { chat } = pool.start(m.actor, { prompt: "a", personal: false });
+      await held;
+      expect(() =>
+        pool.start(m.actor, { prompt: "b", chat, personal: false }),
+      ).toThrow(BusyError);
+      expect(() =>
+        pool.start(m.actor, { prompt: "c", personal: false }),
+      ).not.toThrow();
+      release();
     });
   },
   { config: { assistant: testAssistantConfig }, assistantRuntime: runtime },
