@@ -6,6 +6,7 @@ import {
   listNotes,
   withUser,
 } from "@aios/core";
+import { shippedSkills } from "@aios/skills";
 import { serve } from "@hono/node-server";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { MAX_CHAT_BYTES } from "../../assistant/chats.js";
@@ -637,8 +638,27 @@ forEachServerEngine(
           told: false,
           notice: null,
           idleSeconds: 600,
+          skills: [],
         },
       ]);
+    });
+
+    it("the assistant's answer lists the skills this person is offered", async () => {
+      const { deps, users } = get();
+      const kept = deps.skills;
+      deps.skills = shippedSkills();
+      onTestFinished(() => {
+        deps.skills = kept;
+      });
+      const names = async (user: TestUser) => {
+        const res = await get().request(user, "GET", "/api/assistant");
+        expect(res.status).toBe(200);
+        return (
+          (await res.json()) as { skills: { name: string }[] }
+        ).skills.map((s) => s.name);
+      };
+      expect(await names(alice)).toContain("onboard-organization");
+      expect(await names(users.bob)).not.toContain("onboard-organization");
     });
 
     it("the notice route is 404 with personal notes off", async () => {
@@ -839,6 +859,7 @@ forEachServerEngine(
             version: expect.stringMatching(/^[0-9a-f]{64}$/),
           },
           idleSeconds: 600,
+          skills: [],
         },
       ]);
     });

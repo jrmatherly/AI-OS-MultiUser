@@ -3,6 +3,8 @@ import {
   type AssistantConfig,
   noticeFacts,
   recordTold,
+  skillSet,
+  skillsInUse,
   wasTold,
   withUser,
 } from "@aios/core";
@@ -75,13 +77,19 @@ export function assistantRoutes(deps: ServerDeps) {
     .get("/api/assistant", requireMember(deps), async (c) => {
       const { cfg } = on();
       const notice = noticeFacts(cfg);
+      const actor = c.get("actor");
+      const inUse = await withUser(deps.db, actor.userId, (trx) =>
+        skillsInUse(trx, deps.skills),
+      );
       return c.json({
         available: true,
         personalNotes: cfg.personalNotes,
-        told:
-          notice !== null && (await told(deps, c.get("actor"), notice.version)),
+        told: notice !== null && (await told(deps, actor, notice.version)),
         notice,
         idleSeconds: cfg.idleSeconds,
+        skills: skillSet(inUse, actor, cfg.personalNotes).skills.map(
+          ({ name, personal }) => ({ name, personal }),
+        ),
       });
     })
     .post("/api/assistant/notice", requireMember(deps), async (c) => {

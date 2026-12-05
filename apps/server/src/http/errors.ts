@@ -19,6 +19,7 @@ import {
   PurgeNotAllowedError,
   RecoveryProofError,
   RecoveryUsedError,
+  SkillInputError,
   StaleRevisionError,
   StillAMemberError,
   TooLargeError,
@@ -221,6 +222,12 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
           ...(count !== undefined && { count }),
         },
       },
+    ];
+  }
+  if (e instanceof SkillInputError) {
+    return [
+      400,
+      { error: { ...body("SKILL_INVALID", e.message).error, field: e.field } },
     ];
   }
   if (e instanceof BootstrapError) {

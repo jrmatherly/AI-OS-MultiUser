@@ -1,4 +1,4 @@
-import type { Actor } from "@aios/core";
+import { type Actor, decideSkill } from "@aios/core";
 import type { MiddlewareHandler } from "hono";
 import { membershipOf, teamIdsOf } from "../connector/standing.js";
 import type { ServerDeps } from "../deps.js";
@@ -113,6 +113,14 @@ export const requireOwner: MiddlewareHandler<AppEnv> = async (c, next) => {
 export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
   const { orgRole } = c.get("actor");
   if (orgRole !== "owner" && orgRole !== "admin") {
+    throw new HttpError(404, "NOT_FOUND", "Not found");
+  }
+  await next();
+};
+
+/** After a member gate. Anyone who may not send a skill, which is anyone but an owner, an administrator or an editor, is told the route is not there. */
+export const requireWriter: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!decideSkill(c.get("actor"), "submit")) {
     throw new HttpError(404, "NOT_FOUND", "Not found");
   }
   await next();
