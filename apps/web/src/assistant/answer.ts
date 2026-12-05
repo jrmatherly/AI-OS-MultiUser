@@ -3,6 +3,7 @@
 // attributes are fixed values this file writes.
 import { marked, type Token, type Tokens } from "marked";
 import { Fragment, createElement as h, type ReactNode } from "react";
+import { IMAGE_LABEL } from "../copy";
 
 export const MAX_CHARS = 1_048_576;
 export const MAX_DEPTH = 32;
@@ -35,27 +36,35 @@ function overIndented(source: string): boolean {
 }
 
 // Bidirectional controls and invisible characters, shown as marks so text cannot be reordered or hidden.
-const HIDDEN = /[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
-const showHidden = (s: string) =>
-  s.replace(
-    HIDDEN,
-    (c) =>
-      `\u27E6U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}\u27E7`,
-  );
+// Running text keeps the zero-width joiner and non-joiner: emoji sequences and Persian and Hindi
+// spelling need them. An address marks them too, since there they only disguise one.
+const HIDDEN_IN_TEXT =
+  /[\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+const HIDDEN_IN_ADDRESS =
+  /[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+const mark = (c: string) =>
+  `\u27E6U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}\u27E7`;
+const showHidden = (s: string) => s.replace(HIDDEN_IN_TEXT, mark);
+const address = (s: string) => s.replace(HIDDEN_IN_ADDRESS, mark);
 
-// Entities in running text only; an address keeps its entities as sent. A textarea's content is
-// text-only (RCDATA), and the pattern admits nothing but one entity, so no element can be made.
-const ENTITY = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]{1,31});/gi;
-let area: HTMLTextAreaElement | undefined;
-const decode = (s: string) =>
-  s.includes("&")
-    ? s.replace(ENTITY, (m) => {
-        area ??= document.createElement("textarea");
-        area.innerHTML = m;
-        return area.value;
-      })
-    : s;
-const text = (s: string) => showHidden(decode(s));
+// Entities in running text only; an address keeps its entities as sent. Any other name is shown as typed.
+const NAMED: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00A0",
+};
+const ENTITY = /&(?:#(\d{1,7})|#[xX]([\da-fA-F]{1,6})|([a-zA-Z]{1,31}));/g;
+function entity(m: string, dec?: string, hex?: string, name?: string): string {
+  if (name !== undefined)
+    return Object.hasOwn(NAMED, name) ? (NAMED[name] ?? m) : m;
+  const cp = dec !== undefined ? Number(dec) : Number.parseInt(hex ?? "", 16);
+  const ok = cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff);
+  return ok ? String.fromCodePoint(cp) : m;
+}
+const text = (s: string) => showHidden(s.replace(ENTITY, entity));
 
 const ALIGN = { left: "left", center: "center", right: "right" } as const;
 const cls = (c: Tokens.TableCell) =>
@@ -75,8 +84,8 @@ function plainLink(
     `mailto:${t.text}` === t.href ||
     `http://${t.text}` === t.href
   )
-    return h("bdi", null, showHidden(t.text));
-  return [inner, " (", what, h("bdi", { key: "a" }, showHidden(t.href)), ")"];
+    return h("bdi", null, address(t.text));
+  return [inner, " (", what, h("bdi", { key: "a" }, address(t.href)), ")"];
 }
 
 function link(t: Tokens.Link, inner: ReactNode, w: Walk): ReactNode {
@@ -189,7 +198,7 @@ function node(t: Token, depth: number, w: Walk): ReactNode {
     case "link":
       return link(t as Tokens.Link, kids(t.tokens), w);
     case "image":
-      return plainLink(t as Tokens.Image, showHidden(t.text), "image: ");
+      return plainLink(t as Tokens.Image, showHidden(t.text), IMAGE_LABEL);
     // A model writes this one tag all the time, in table cells above all.
     case "html":
       return /^<br\s*\/?>$/i.test(t.text.trim()) ? h("br") : showHidden(t.text);

@@ -200,3 +200,32 @@ it("a right-to-left paragraph has dir auto, and an address inside it is isolated
     "https://corp.example/hr/leave/2026",
   ]);
 });
+
+it("an entity in running text is the character it names, and any other name is shown as typed", () => {
+  const c = show(
+    renderAnswer("AT&amp;T, 5 &lt; 6, &#8594; &#x2192; &copy; &bogus;"),
+  );
+  expect(c.textContent).toBe("AT&T, 5 < 6, \u2192 \u2192 &copy; &bogus;");
+});
+
+it("an address keeps its entities as sent", () => {
+  const c = show(renderAnswer("[t](https://x.example/?a=1&amp;b=2)"));
+  expect(c.querySelector("bdi")?.textContent).toContain("&amp;");
+  expect(c.textContent).not.toContain("?a=1&b=2");
+});
+
+it("a right-to-left override is marked, in text and in an address", () => {
+  const c = show(renderAnswer("x\u202Ey [t](https://x.example/\u202Eexe.txt)"));
+  expect(c.textContent).toBe(
+    "x\u27E6U+202E\u27E7y t (https://x.example/\u27E6U+202E\u27E7exe.txt)",
+  );
+});
+
+it("a joiner is kept in text and marked in an address", () => {
+  const coder = "\u{1F9D1}\u200D\u{1F4BB}";
+  const c = show(renderAnswer(`${coder} [t](https://x.example/a\u200Db)`));
+  expect(c.textContent).toContain(`${coder} t (`);
+  expect(c.querySelector("bdi")?.textContent).toBe(
+    "https://x.example/a\u27E6U+200D\u27E7b",
+  );
+});

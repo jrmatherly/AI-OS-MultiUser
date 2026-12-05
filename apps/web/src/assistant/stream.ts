@@ -8,31 +8,36 @@ export async function* readEvents(res: Response): AsyncGenerator<Sent> {
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   let id = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
-    buffer += value;
-    for (
-      let end = buffer.indexOf("\n\n");
-      end >= 0;
-      end = buffer.indexOf("\n\n")
-    ) {
-      const block = buffer.slice(0, end);
-      buffer = buffer.slice(end + 2);
-      let type = "message";
-      const data: string[] = [];
-      for (const line of block.split("\n")) {
-        if (line.startsWith(":")) continue;
-        const colon = line.indexOf(":");
-        const field = colon < 0 ? line : line.slice(0, colon);
-        const v = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
-        if (field === "id") id = Number(v);
-        else if (field === "event") type = v;
-        else if (field === "data") data.push(v);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += value;
+      for (
+        let end = buffer.indexOf("\n\n");
+        end >= 0;
+        end = buffer.indexOf("\n\n")
+      ) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        let type = "message";
+        const data: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith(":")) continue;
+          const colon = line.indexOf(":");
+          const field = colon < 0 ? line : line.slice(0, colon);
+          const v = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+          if (field === "id") id = Number(v);
+          else if (field === "event") type = v;
+          else if (field === "data") data.push(v);
+        }
+        if (data.length > 0)
+          yield { id, type, data: JSON.parse(data.join("\n")) };
       }
-      if (data.length > 0)
-        yield { id, type, data: JSON.parse(data.join("\n")) };
     }
+  } finally {
+    // A consumer that stops early, or data that does not parse, closes the request with it.
+    await reader.cancel().catch(() => undefined);
   }
 }
 

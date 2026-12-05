@@ -90,3 +90,22 @@ it("the delays are 1, 2, 4 and 8 seconds, then none", () => {
     null,
   ]);
 });
+
+it("breaking out of the loop cancels the body", async () => {
+  let cancelled = false;
+  const res = new Response(
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode("id: 1\nevent: a\ndata: 1\n\n"));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }),
+  );
+  for await (const e of readEvents(res)) {
+    expect(e.id).toBe(1);
+    break;
+  }
+  expect(cancelled).toBe(true);
+});

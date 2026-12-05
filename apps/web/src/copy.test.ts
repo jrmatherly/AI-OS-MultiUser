@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { forgetting, vaultLine } from "./copy";
+import { approvalTime, forgetting, vaultLine } from "./copy";
 
 it("no new sentence holds an em dash", () => {
   const text = readFileSync(join(import.meta.dirname, "copy.ts"), "utf8");
@@ -26,5 +26,20 @@ it("the vault line counts notes and says where they open", () => {
   );
   expect(vaultLine(12, false, false)).toBe(
     "You have 12 vault notes. They open only in the desktop app. The vault is turned off on this server.",
+  );
+});
+
+it("the approval time rounds up to whole minutes", () => {
+  expect(approvalTime(240)).toBe(
+    "If you do not answer in 4 minutes, the answer is no.",
+  );
+  expect(approvalTime(241)).toBe(
+    "If you do not answer in 5 minutes, the answer is no.",
+  );
+  expect(approvalTime(60)).toBe(
+    "If you do not answer in 1 minute, the answer is no.",
+  );
+  expect(approvalTime(20)).toBe(
+    "If you do not answer in less than a minute, the answer is no.",
   );
 });

@@ -152,6 +152,8 @@ export const CONVERSATION = "Conversation";
 export const SPEAKER_YOU = "You";
 export const SPEAKER_ASSISTANT = "Assistant";
 export const ANSWER_NOT_SHOWN = "The page could not show this answer.";
+/** Before an image's address in an answer, which shows the alt text and the address, never the image. */
+export const IMAGE_LABEL = "image: ";
 /** For the model, added to the read tools' descriptions. */
 export const NOTE_LINK_HINT =
   "To point to a note, write a link to /notes/ followed by the note's id.";
@@ -229,12 +231,11 @@ export const APPROVAL_OTHER_TEAM =
 export const APPROVAL_PERSONAL = "This note is one of your personal notes.";
 export const approvalNumber = (i: number) =>
   `This is change ${i} in this answer.`;
-/** Whole minutes left, rounded down so the page never promises more time than there is. */
+/** Whole minutes left, rounded up; under a minute has its own sentence. */
 export function approvalTime(secondsLeft: number): string {
-  const n = Math.floor(secondsLeft / 60);
-  return n < 1
+  return secondsLeft < 60
     ? "If you do not answer in less than a minute, the answer is no."
-    : `If you do not answer in ${units(n, "minute")}, the answer is no.`;
+    : `If you do not answer in ${units(Math.ceil(secondsLeft / 60), "minute")}, the answer is no.`;
 }
 export const ALLOW = "Allow";
 export const DONT_ALLOW = "Don't allow";
