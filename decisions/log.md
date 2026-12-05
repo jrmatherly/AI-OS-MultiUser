@@ -177,3 +177,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** A grantable approver permission, or owners and administrators. All six kit skills, level-up as prompts, or grill-me alone. A second sandbox for the shell in this plan, Claude Code's own sandbox, or running the shell through exec in the same sandbox. Personal skills in plan 4.
 
 **Consequence:** The skeleton's "Done when" line about a refused host moves to the plan that adds a shell. Plan 4 still builds the record of a run's network requests, from the sandbox's log. Plan 4 must also stop Claude Code's own calls to `api.anthropic.com`, which the run saw get through with a base URL set. Both first-release skills need a deployment's personal-notes switch on. The research and the run are in `docs/superpowers/research/phase-5/skills.md`, and the decisions are in the spec's table and `docs/superpowers/plans/phase-5-4-skills.skeleton.md`.
+
+## 2026-12-05 - Plan 4 of phase 5 approved: shipped skills load at first start, and the glob 7 alert is dismissed
+
+**Decision:** Plan 4 (skills) is approved as written. The two skills that come with the server, grill-me and onboard, are in use from the first start, on the same trust as the server's own code. An owner can stop either one or approve a changed version. onboard ships as two skills, `onboard` and `onboard-organization`, so a member is never shown the organization's half. Dependabot alert 21 (`glob` 7) is dismissed as a tolerable risk.
+
+**Why:** Making each shipped skill wait for an owner's approval adds a setup step to every deployment, which the spec's first anti-goal warns against. For `glob`, no safe fix exists: `glob` 14 breaks `@electron/asar` and `rimraf` 2, and `electron-builder` 26.18.0 is the latest release. `glob` 7 reaches this repo only through the desktop build tools, on paths the repo controls, and the flaw needs braces in the build's root or working folder.
+
+**Alternatives considered:** Shipped skills that wait until an owner approves each once. Leaving the `glob` alert open.
+
+**Consequence:** The build starts with Task 1 of `docs/superpowers/plans/2026-12-05-phase-5-skills.md`. Look at the `glob` alert again when a newer `electron-builder` drops `glob` 7.
