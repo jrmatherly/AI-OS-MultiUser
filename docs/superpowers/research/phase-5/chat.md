@@ -215,9 +215,9 @@ Read on 2026-12-05 for the plan's Task 13. Nothing was run through a proxy: no C
 - nginx's proxy module page gives `proxy_buffering on` and `proxy_read_timeout 60s` as defaults, the timeout counted "between two successive read operations", and says an `X-Accel-Buffering` response header of `no` turns buffering off for a response (read at nginx.org, 2026-12-05).
 - ingress-nginx's annotations page says "By default proxy buffering is disabled in the NGINX config" (read, 2026-12-05). It gives no default for its read timeout.
 
-What follows for an operator is in `deploy/README.md`, "A proxy and the answer stream". In short: this stack's Caddy and a chart behind Traefik or ingress-nginx should need no setting, and a plain nginx needs `proxy_buffering off` on `/api/assistant/chats/`. All of it is inferred. What would settle it: one answer with a 30-second gap read through each, with the time of each chunk recorded as `apps/desktop/e2e/stream.spec.ts` records them.
+What follows for an operator is in `deploy/README.md`, "A proxy and the answer stream". In short: this stack's Caddy and a chart behind Traefik or ingress-nginx should need no setting, and a plain nginx needs `proxy_buffering off` on `/api/assistant/chats/`. All of it is inferred. Corrected after the final review: the server now sends `X-Accel-Buffering: no` on the events route, so a default nginx needs no setting for it. What would settle it: one answer with a 30-second gap read through each, with the time of each chunk recorded as `apps/desktop/e2e/stream.spec.ts` records them.
 
-One thing was not decided here and is the next plan's or the final review's: whether the server should send `X-Accel-Buffering: no` on the events route, so that a default nginx needs no setting.
+One thing was not decided here and is the next plan's or the final review's: whether the server should send `X-Accel-Buffering: no` on the events route, so that a default nginx needs no setting. The final review asked for it (M2), and the fix wave after it added it, with the test `the stream asks a proxy not to buffer it` in `apps/server/src/http/routes/assistant.test.ts`.
 
 ## Read aloud
 
