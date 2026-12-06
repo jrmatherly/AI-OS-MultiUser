@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { Marked } from "marked";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 
 /** Whether a write waits for the person. `update` is true for a change to an existing note. `automation` is true for a write into the Automation folder. */
 export function needsApproval(write: {
@@ -33,19 +35,65 @@ export function showHidden(text: string): string {
   );
 }
 
-// Its own instance, so a marked.use() elsewhere cannot change what it reads.
-const parser = new Marked();
+export const LINKS_DEADLINE_MS = 1000;
 
-/** Every link, image and raw-HTML address in `text` as the web page's parser reads it, in order, each once, each through showHidden. */
-// Must use the same parser and version as apps/web/src/markdown/render.ts.
-export function linksOf(text: string): string[] {
-  const found: string[] = [];
-  parser.walkTokens(parser.lexer(text), (token) => {
+/** linksOf could not read the text. `reason` is "timeout", "exit" for a worker that stopped without an answer, or the class of what the parser threw. */
+export class LinksUnreadError extends Error {
+  constructor(readonly reason: string) {
+    super(`links not read: ${reason}`);
+  }
+}
+
+// Some texts take the parser seconds, so it runs in a worker that can be stopped.
+// The worker is source text, not a file, so it loads the same from vitest's .ts and from dist.
+const MARKED = pathToFileURL(
+  createRequire(import.meta.url).resolve("marked"),
+).href;
+// No require or import statement: the code is read as CommonJS or as a module, as the process's flags say.
+const READER = `const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads");
+import(workerData.marked).then(({ Marked }) => {
+  // Its own instance, so a marked.use() elsewhere cannot change what it reads.
+  const parser = new Marked();
+  const found = [];
+  parser.walkTokens(parser.lexer(workerData.text), (token) => {
     if (token.type === "link" || token.type === "image") found.push(token.href);
     // Every raw HTML tag is listed whole: no list of attributes can be complete.
     else if (token.type === "html") found.push(token.raw);
   });
-  return [...new Set(found.map(showHidden))];
+  parentPort.postMessage(found);
+});`;
+
+/** Every link, image and raw-HTML address in `text` as the web page's parser reads it, in order, each once, each through showHidden. Rejects with LinksUnreadError past LINKS_DEADLINE_MS, when the parser throws, or when the worker stops without an answer. */
+// Must use the same parser and version as apps/web/src/markdown/render.ts.
+export function linksOf(text: string): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(READER, {
+      eval: true,
+      workerData: { marked: MARKED, text },
+    });
+    let done = false;
+    const end = (settle: () => void) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      void worker.terminate();
+      settle();
+    };
+    const timer = setTimeout(
+      () => end(() => reject(new LinksUnreadError("timeout"))),
+      LINKS_DEADLINE_MS,
+    );
+    worker.once("message", (found: string[]) =>
+      end(() => resolve([...new Set(found.map(showHidden))])),
+    );
+    worker.once("error", (e: unknown) =>
+      end(() =>
+        reject(new LinksUnreadError(e instanceof Error ? e.name : typeof e)),
+      ),
+    );
+    // After a message or an error this finds the promise settled.
+    worker.once("exit", () => end(() => reject(new LinksUnreadError("exit"))));
+  });
 }
 
 export type ApprovalOutcome = "allowed" | "refused" | "expired";

@@ -154,6 +154,7 @@ export {
   LockedError,
   listNotes,
   listRevisions,
+  MAX_BODY_BYTES,
   NotConfiguredError,
   type NoteSummary,
   type NoteView,

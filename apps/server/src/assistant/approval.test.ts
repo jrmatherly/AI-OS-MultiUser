@@ -1,9 +1,12 @@
+import type { WorkerOptions } from "node:worker_threads";
 import { marked } from "marked";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createApprovals,
   createBudget,
   createTickets,
+  LINKS_DEADLINE_MS,
+  LinksUnreadError,
   linksOf,
   needsApproval,
   showHidden,
@@ -144,8 +147,8 @@ const LINK_ROWS: [string, string[]][] = [
   ["<secret@x.example>", ["mailto:secret@x.example"]],
 ];
 
-it.each(LINK_ROWS)("linksOf(%j)", (text, expected) => {
-  expect(linksOf(text)).toEqual(expected);
+it.each(LINK_ROWS)("linksOf(%j)", async (text, expected) => {
+  expect(await linksOf(text)).toEqual(expected);
 });
 
 const unescapeHtml = (s: string) =>
@@ -156,10 +159,10 @@ const unescapeHtml = (s: string) =>
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
 
-it("every address the parser renders is listed in full", () => {
+it("every address the parser renders is listed in full", async () => {
   for (const [text] of LINK_ROWS) {
     // A listed entity may be one the browser decodes in the rendered attribute.
-    const listed = linksOf(text).flatMap((l) => [l, unescapeHtml(l)]);
+    const listed = (await linksOf(text)).flatMap((l) => [l, unescapeHtml(l)]);
     const html = marked.parse(text, { async: false });
     for (const [, href] of html.matchAll(/href="([^"]*)"/g)) {
       // The renderer percent-encodes what the parser read.
@@ -170,6 +173,80 @@ it("every address the parser renders is listed in full", () => {
       ).toBeDefined();
     }
   }
+});
+
+/** About 1 MiB of list nested ever deeper, which the parser reads in seconds. */
+const slowBody = () => {
+  let s = "";
+  for (let i = 0; s.length < 1_048_576; i++) s += `${" ".repeat(i * 2)}- x\n`;
+  return s.slice(0, 1_048_576);
+};
+
+it("a body built to be slow to read is refused within the deadline, and the server keeps answering", async () => {
+  let ticks = 0;
+  const tick = setInterval(() => ticks++, 10);
+  const started = performance.now();
+  try {
+    await expect(linksOf(slowBody())).rejects.toEqual(
+      new LinksUnreadError("timeout"),
+    );
+  } finally {
+    clearInterval(tick);
+  }
+  const took = performance.now() - started;
+  // Margins for the Windows and macOS runners: a blocked main thread ticks about 0 times.
+  expect(ticks).toBeGreaterThan(5);
+  expect(took).toBeGreaterThanOrEqual(LINKS_DEADLINE_MS - 50);
+  expect(took).toBeLessThan(5000);
+});
+
+it("the worker is stopped once the deadline passes", async () => {
+  await expect(linksOf(slowBody())).rejects.toEqual(
+    new LinksUnreadError("timeout"),
+  );
+  const before = process.cpuUsage();
+  await new Promise((r) => setTimeout(r, 300));
+  // A worker still parsing would spend most of these 300 ms; an idle process spends a few.
+  expect(process.cpuUsage(before).user).toBeLessThan(100_000);
+});
+
+it("a body the parser would overflow on is refused by the deadline", async () => {
+  // On the main thread the parser throws RangeError after seconds; in the worker the deadline comes first.
+  await expect(linksOf(">".repeat(1_048_576))).rejects.toEqual(
+    new LinksUnreadError("timeout"),
+  );
+});
+
+it("a worker that stops without an answer is refused at once", async () => {
+  vi.resetModules();
+  vi.doMock("node:worker_threads", async (original) => {
+    const real = await original<typeof import("node:worker_threads")>();
+    // An empty script: the worker exits with no message and no error.
+    class Silent extends real.Worker {
+      constructor(_source: string, options: WorkerOptions) {
+        super("", options);
+      }
+    }
+    return { ...real, Worker: Silent };
+  });
+  try {
+    const fresh = await import("./approval.js");
+    const started = performance.now();
+    await expect(fresh.linksOf("x")).rejects.toEqual(
+      new fresh.LinksUnreadError("exit"),
+    );
+    expect(performance.now() - started).toBeLessThan(LINKS_DEADLINE_MS);
+  } finally {
+    vi.doUnmock("node:worker_threads");
+    vi.resetModules();
+  }
+});
+
+it("a throw in the parser is refused by its class, before the deadline", async () => {
+  // Not a string, so the lexer throws.
+  await expect(linksOf(undefined as never)).rejects.toEqual(
+    new LinksUnreadError("TypeError"),
+  );
 });
 
 const live = () => new AbortController().signal;

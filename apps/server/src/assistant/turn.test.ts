@@ -8,6 +8,7 @@ import {
   createNote,
   getNote,
   listNotes,
+  MAX_BODY_BYTES,
   SHIPPED_PRICES,
   type SkillVersion,
   type Target,
@@ -847,6 +848,63 @@ forEachServerEngine("one assistant turn", (get) => {
     const logged = log.lines.slice(from).join("\n");
     expect(logged).toContain("assistant: approval read failed: TypeError");
     expect(logged).not.toMatch(/adaptercanary|failed-read|failbody|failtitle/);
+  });
+
+  it("a create whose body is over 1 MiB is refused without an approval", async () => {
+    const { events, model } = await runWith(
+      [
+        createT1("too-large.md", `${"x".repeat(MAX_BODY_BYTES - 1)}é`),
+        { text: "ok" },
+      ],
+      answer(true),
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "create_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(JSON.stringify(model.requests[1]?.body.messages)).toContain(
+      "A note is at most 1 MiB.",
+    );
+    expect(await t1Paths()).not.toContain("too-large.md");
+  });
+
+  it("a create whose body is exactly 1 MiB is asked about and written", async () => {
+    const { events } = await runWith(
+      [createT1("at-cap.md", "x".repeat(MAX_BODY_BYTES)), { text: "ok" }],
+      answer(true),
+    );
+    expect(approvalsIn(events)).toHaveLength(1);
+    expect(nonApproval(events)[0]).toEqual({
+      type: "tool",
+      name: "create_note",
+      ok: true,
+    });
+    expect(await t1Paths()).toContain("at-cap.md");
+  });
+
+  it("a body built to be slow to read is refused without an approval, and logged without its text", async () => {
+    const { log } = get();
+    const from = log.lines.length;
+    let body = "slowcanary\n\n";
+    for (let i = 0; body.length < 1_000_000; i++)
+      body += `${" ".repeat(i * 2)}- x\n`;
+    const { events, model } = await runWith(
+      [createT1("slow.md", body), { text: "ok" }],
+      answer(true),
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "create_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(JSON.stringify(model.requests[1]?.body.messages)).toContain(
+      "The change is too complex to check.",
+    );
+    expect(await t1Paths()).not.toContain("slow.md");
+    const logged = log.lines.slice(from).join("\n");
+    expect(logged).toContain("assistant: approval links not read: timeout");
+    expect(logged).not.toMatch(/slowcanary|slow\.md|- x/);
   });
 
   it("a malformed note id is not found, and is not logged as a failure", async () => {
