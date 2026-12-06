@@ -707,16 +707,17 @@ forEachServerEngine(
       expect(runtime.started).toEqual([]);
     });
 
-    it.each([
-      ["under their limit", 1_000_000_000],
-      ["with no limit", null],
-    ])("a person %s is not refused", async (_, limit) => {
-      const m = await newMember(get(), "member");
-      await spend(m);
-      if (limit !== null) await limitFor(m.id, limit);
-      await setup([{ text: "hello" }]);
-      const chat = await post(m, { prompt: "a" });
-      expect((await events(m, chat)).at(-1)?.event).toBe("done");
+    it("a person under their limit, and a person with no limit, are not refused", async () => {
+      const under = await newMember(get(), "member");
+      const unlimited = await newMember(get(), "member");
+      await spend(under);
+      await spend(unlimited);
+      await limitFor(under.id, 1_000_000_000);
+      await setup([{ text: "1" }, { text: "2" }]);
+      for (const m of [under, unlimited]) {
+        const chat = await post(m, { prompt: "a" });
+        expect((await events(m, chat)).at(-1)?.event).toBe("done");
+      }
     });
 
     it("another person's spend does not refuse this one", async () => {
@@ -737,7 +738,9 @@ forEachServerEngine(
       await setup([{ text: "hello" }]);
       await refusedForLimit(await turns(m, { prompt: "a" }));
       const { clock } = get();
-      clock.advance(monthOf(clock.now()).end.getTime() - clock.now() + 1_000);
+      const by = monthOf(clock.now()).end.getTime() - clock.now() + 1_000;
+      clock.advance(by);
+      onTestFinished(() => clock.advance(-by));
       const chat = await post(m, { prompt: "a" });
       expect((await events(m, chat)).at(-1)?.event).toBe("done");
     });

@@ -224,8 +224,10 @@ const resetDay = (resetsAt: string) =>
     month: "long",
   });
 
+export const LIMIT_REACHED =
+  "You have reached your spending limit for this month.";
 export const limitReached = (resetsAt: string) =>
-  `You have reached your spending limit for this month. You can ask again on ${resetDay(resetsAt)}, or ask an administrator to raise your limit.`;
+  `${LIMIT_REACHED} You can ask again on ${resetDay(resetsAt)}, or ask an administrator to raise your limit.`;
 
 export const usageLine = (b: {
   spent: number;

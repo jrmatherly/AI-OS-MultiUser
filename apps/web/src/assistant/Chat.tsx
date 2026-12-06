@@ -22,6 +22,7 @@ import {
   END_CONVERSATION,
   FORGOTTEN,
   forgetting,
+  LIMIT_REACHED,
   limitReached,
   moreTimeGiven,
   NEW_CONVERSATION,
@@ -403,12 +404,8 @@ export function Chat() {
       if (isGone(err)) {
         forgot.current = true;
         navigate("/assistant");
-      } else if (
-        err instanceof ApiError &&
-        err.code === "ASSISTANT_LIMIT" &&
-        info
-      ) {
-        setAlert(limitReached(info.budget.resetsAt));
+      } else if (err instanceof ApiError && err.code === "ASSISTANT_LIMIT") {
+        setAlert(info ? limitReached(info.budget.resetsAt) : LIMIT_REACHED);
         reload();
       } else {
         setAlert(

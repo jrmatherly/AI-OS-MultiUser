@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { SIGNED_OUT } from "../api/client";
 import {
   ANSWER_ENDED,
+  LIMIT_REACHED,
   limitReached,
   NOTICE_AGREE,
   SEND,
@@ -186,6 +187,20 @@ it("a refusal for the limit names the day it starts again", async () => {
   await vi.waitFor(() =>
     expect(alerts(container)).toContain(limitReached(BUDGET.resetsAt)),
   );
+  unmount();
+});
+
+it("a refusal for the limit before the assistant was read says so without a day", async () => {
+  const { container, unmount } = open("/assistant", (url) =>
+    url === "/api/assistant/turns"
+      ? refused(429, "ASSISTANT_LIMIT")
+      : url === "/api/assistant/chats"
+        ? Response.json({ chats: [] })
+        : refused(500, "INTERNAL"),
+  );
+  await vi.waitFor(() => expect(alerts(container)).toHaveLength(1));
+  ask(container, "a");
+  await vi.waitFor(() => expect(alerts(container)).toContain(LIMIT_REACHED));
   unmount();
 });
 
