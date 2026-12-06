@@ -1,17 +1,18 @@
-# The provider profile for the assistant's model key, for the image in ./Dockerfile.
-# Run (linted and imported on 2026-12-04, without --global): openshell provider profile import -f deploy/assistant/profile.yaml
-# Not run, flags unverified: openshell provider create --name model --type aios-anthropic --credential ANTHROPIC_API_KEY=<key>
+# The provider profile for the meter's access key, for the image in ./Dockerfile.
+# Not run, profile changed since the 2026-12-04 import: openshell provider profile import -f deploy/assistant/profile.yaml
+# Not run, flags unverified: openshell provider create --name model --type aios-meter --credential ANTHROPIC_API_KEY=<the value of ASSISTANT_METER_KEY>
 # The sandbox holds a placeholder for the key, and OpenShell's proxy puts the key in the
-# x-api-key header of requests from `claude` to api.anthropic.com, and of no other.
+# x-api-key header of requests from `claude` to the meter, and of no other. The meter
+# checks it and sends the organization's model key upstream itself.
 # `binaries` must be the real path, not the /usr/local/bin/claude link.
-id: aios-anthropic
-display_name: Anthropic
-description: Anthropic API, for the assistant's claude process
+id: aios-meter
+display_name: AI OS model meter
+description: The AI OS server's model meter, for the assistant's claude process
 category: inference
 inference_capable: true
 credentials:
   - name: api_key
-    description: Anthropic API key
+    description: The meter's access key
     env_vars: [ANTHROPIC_API_KEY]
     required: true
     auth_style: header
@@ -19,8 +20,10 @@ credentials:
 discovery:
   credentials: [api_key]
 endpoints:
-  - host: api.anthropic.com
-    port: 443
+  # A deployment whose sandboxes reach the server by another name writes that name and
+  # port here. It must be the host and port of ASSISTANT_METER_URL.
+  - host: host.openshell.internal
+    port: 8788
     protocol: rest
     access: read-write
     enforcement: enforce

@@ -11,3 +11,8 @@ spec:
     - name: http
       port: 80
       targetPort: http
+    {{- if .Values.assistant.meter.enabled }}
+    - name: meter
+      port: {{ .Values.assistant.meter.port }}
+      targetPort: meter
+    {{- end }}

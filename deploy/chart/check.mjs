@@ -99,9 +99,17 @@ const rawPeer = [
   ...without(minimal, "networkPolicy.ingressNamespace"),
   "networkPolicy.from[0].ipBlock.cidr=192.0.2.0/24",
 ];
+const meter = [
+  ...minimal,
+  "assistant.meter.enabled=true",
+  "assistant.meter.from[0].ipBlock.cidr=198.51.100.0/24",
+  "assistant.meter.tlsSecretName=aios-meter-tls",
+  "secrets.assistant=aios-assistant",
+];
 const succeeding = [
   minimal,
   everySecret,
+  meter,
   [...minimal, "ingress.tlsSecretName=aios-tls"],
   [...minimal, "ingress.enabled=false"],
   [...minimal, "publicUrl=http://localhost:8080"],
@@ -684,6 +692,108 @@ const checks = {
       "networkPolicy.ingressNamespace or networkPolicy.from.*networkPolicy.enabled=false",
     );
     none([...minimal, "networkPolicy.enabled=false"], "NetworkPolicy");
+  },
+
+  "with the meter off nothing about it is rendered"() {
+    const text = rendered(minimal);
+    assert.doesNotMatch(text, /8788/);
+    assert.doesNotMatch(text, /ASSISTANT_/);
+  },
+
+  "with the meter on the app container, the Service and the policy each gain the meter's port, and the init container gains neither key"() {
+    const { migrate, app, volumes } = containers(meter);
+    assert.deepEqual(app.ports, [
+      { name: "http", containerPort: 8787 },
+      { name: "meter", containerPort: 8788 },
+    ]);
+    assert.equal(envValue(app, "ASSISTANT_METER_PORT"), "8788");
+    assert.equal(envValue(app, "ASSISTANT_METER_HOST"), "0.0.0.0");
+    assert.equal(
+      envValue(app, "ASSISTANT_MODEL_KEY_FILE"),
+      "/run/secrets/assistant/assistant_model_key",
+    );
+    assert.equal(
+      envValue(app, "ASSISTANT_METER_KEY_FILE"),
+      "/run/secrets/assistant/assistant_meter_key",
+    );
+    assert.equal(
+      envValue(app, "ASSISTANT_METER_TLS_CERT"),
+      "/run/secrets/meter-tls/tls.crt",
+    );
+    assert.equal(
+      envValue(app, "ASSISTANT_METER_TLS_KEY"),
+      "/run/secrets/meter-tls/tls.key",
+    );
+    const vol = (name) => volumes.find((v) => v.name === name)?.secret;
+    assert.equal(vol("assistant")?.secretName, "aios-assistant");
+    assert.deepEqual(
+      vol("assistant").items.map((i) => i.key),
+      ["assistant_model_key", "assistant_meter_key"],
+    );
+    assert.equal(vol("meter-tls")?.secretName, "aios-meter-tls");
+    assert.deepEqual(
+      vol("meter-tls").items.map((i) => i.key),
+      ["tls.crt", "tls.key"],
+    );
+    for (const name of ["assistant", "meter-tls"]) {
+      assert.ok(mountNames(app).includes(name), `app mounts ${name}`);
+      assert.ok(!mountNames(migrate).includes(name), `migrate mounts ${name}`);
+    }
+    assert.deepEqual(
+      envNames(migrate).filter((n) => n.startsWith("ASSISTANT_")),
+      [],
+    );
+    const service = only(meter, "Service");
+    assert.deepEqual(service.spec.ports, [
+      { name: "http", port: 80, targetPort: "http" },
+      { name: "meter", port: 8788, targetPort: "meter" },
+    ]);
+    const policy = only(meter, "NetworkPolicy");
+    assert.ok(
+      policy.spec.ingress.some((r) => r.ports[0].port === 8788),
+      "a rule for 8788",
+    );
+  },
+
+  "the meter's rule admits only its own peers, on its own port"() {
+    const { spec } = only(meter, "NetworkPolicy");
+    assert.deepEqual(spec.ingress, [
+      {
+        from: [
+          {
+            namespaceSelector: {
+              matchLabels: { "kubernetes.io/metadata.name": "traefik" },
+            },
+          },
+        ],
+        ports: [{ protocol: "TCP", port: 8787 }],
+      },
+      {
+        from: [{ ipBlock: { cidr: "198.51.100.0/24" } }],
+        ports: [{ protocol: "TCP", port: 8788 }],
+      },
+    ]);
+  },
+
+  "the meter on without its peers, its Secret or its certificate fails with a sentence that names what is missing"() {
+    failed(
+      meter.filter((s) => !s.startsWith("assistant.meter.from")),
+      "assistant.meter.from is required when assistant.meter.enabled is true",
+    );
+    failed(
+      without(meter, "secrets.assistant"),
+      "secrets.assistant is required when assistant.meter.enabled is true",
+    );
+    failed(
+      without(meter, "assistant.meter.tlsSecretName"),
+      "assistant.meter.tlsSecretName is required when assistant.meter.enabled is true",
+    );
+  },
+
+  "env takes the assistant's plain settings and refuses a key's name"() {
+    const { app } = containers([...minimal, "env.ASSISTANT_MODEL=x"]);
+    assert.equal(envValue(app, "ASSISTANT_MODEL"), "x");
+    failed([...minimal, "env.ASSISTANT_MODEL_KEY=x"], "ASSISTANT_MODEL_KEY");
   },
 
   "the chart's version is the server's"() {
