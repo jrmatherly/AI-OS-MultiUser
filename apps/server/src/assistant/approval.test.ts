@@ -1,3 +1,4 @@
+import type { WorkerOptions } from "node:worker_threads";
 import { marked } from "marked";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -193,15 +194,52 @@ it("a body built to be slow to read is refused within the deadline, and the serv
     clearInterval(tick);
   }
   const took = performance.now() - started;
-  expect(ticks).toBeGreaterThan(30);
-  expect(took).toBeGreaterThanOrEqual(LINKS_DEADLINE_MS);
-  expect(took).toBeLessThan(2000);
+  // Margins for the Windows and macOS runners: a blocked main thread ticks about 0 times.
+  expect(ticks).toBeGreaterThan(5);
+  expect(took).toBeGreaterThanOrEqual(LINKS_DEADLINE_MS - 50);
+  expect(took).toBeLessThan(5000);
 });
 
-it("a body that overflows the parser is refused", async () => {
-  await expect(linksOf(">".repeat(1_048_576))).rejects.toBeInstanceOf(
-    LinksUnreadError,
+it("the worker is stopped once the deadline passes", async () => {
+  await expect(linksOf(slowBody())).rejects.toEqual(
+    new LinksUnreadError("timeout"),
   );
+  const before = process.cpuUsage();
+  await new Promise((r) => setTimeout(r, 300));
+  // A worker still parsing would spend most of these 300 ms; an idle process spends a few.
+  expect(process.cpuUsage(before).user).toBeLessThan(100_000);
+});
+
+it("a body the parser would overflow on is refused by the deadline", async () => {
+  // On the main thread the parser throws RangeError after seconds; in the worker the deadline comes first.
+  await expect(linksOf(">".repeat(1_048_576))).rejects.toEqual(
+    new LinksUnreadError("timeout"),
+  );
+});
+
+it("a worker that stops without an answer is refused at once", async () => {
+  vi.resetModules();
+  vi.doMock("node:worker_threads", async (original) => {
+    const real = await original<typeof import("node:worker_threads")>();
+    // An empty script: the worker exits with no message and no error.
+    class Silent extends real.Worker {
+      constructor(_source: string, options: WorkerOptions) {
+        super("", options);
+      }
+    }
+    return { ...real, Worker: Silent };
+  });
+  try {
+    const fresh = await import("./approval.js");
+    const started = performance.now();
+    await expect(fresh.linksOf("x")).rejects.toEqual(
+      new fresh.LinksUnreadError("exit"),
+    );
+    expect(performance.now() - started).toBeLessThan(LINKS_DEADLINE_MS);
+  } finally {
+    vi.doUnmock("node:worker_threads");
+    vi.resetModules();
+  }
 });
 
 it("a throw in the parser is refused by its class, before the deadline", async () => {

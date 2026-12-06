@@ -37,7 +37,7 @@ export function showHidden(text: string): string {
 
 export const LINKS_DEADLINE_MS = 1000;
 
-/** linksOf could not read the text. `reason` is "timeout" or the class of what the parser threw. */
+/** linksOf could not read the text. `reason` is "timeout", "exit" for a worker that stopped without an answer, or the class of what the parser threw. */
 export class LinksUnreadError extends Error {
   constructor(readonly reason: string) {
     super(`links not read: ${reason}`);
@@ -63,7 +63,7 @@ import(workerData.marked).then(({ Marked }) => {
   parentPort.postMessage(found);
 });`;
 
-/** Every link, image and raw-HTML address in `text` as the web page's parser reads it, in order, each once, each through showHidden. Rejects with LinksUnreadError past LINKS_DEADLINE_MS or when the parser throws. */
+/** Every link, image and raw-HTML address in `text` as the web page's parser reads it, in order, each once, each through showHidden. Rejects with LinksUnreadError past LINKS_DEADLINE_MS, when the parser throws, or when the worker stops without an answer. */
 // Must use the same parser and version as apps/web/src/markdown/render.ts.
 export function linksOf(text: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
@@ -71,7 +71,10 @@ export function linksOf(text: string): Promise<string[]> {
       eval: true,
       workerData: { marked: MARKED, text },
     });
+    let done = false;
     const end = (settle: () => void) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
       void worker.terminate();
       settle();
@@ -88,6 +91,8 @@ export function linksOf(text: string): Promise<string[]> {
         reject(new LinksUnreadError(e instanceof Error ? e.name : typeof e)),
       ),
     );
+    // After a message or an error this finds the promise settled.
+    worker.once("exit", () => end(() => reject(new LinksUnreadError("exit"))));
   });
 }
 

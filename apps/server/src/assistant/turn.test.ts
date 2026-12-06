@@ -869,6 +869,20 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(await t1Paths()).not.toContain("too-large.md");
   });
 
+  it("a create whose body is exactly 1 MiB is asked about and written", async () => {
+    const { events } = await runWith(
+      [createT1("at-cap.md", "x".repeat(MAX_BODY_BYTES)), { text: "ok" }],
+      answer(true),
+    );
+    expect(approvalsIn(events)).toHaveLength(1);
+    expect(nonApproval(events)[0]).toEqual({
+      type: "tool",
+      name: "create_note",
+      ok: true,
+    });
+    expect(await t1Paths()).toContain("at-cap.md");
+  });
+
   it("a body built to be slow to read is refused without an approval, and logged without its text", async () => {
     const { log } = get();
     const from = log.lines.length;
