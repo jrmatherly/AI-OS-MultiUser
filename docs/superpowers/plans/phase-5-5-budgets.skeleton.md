@@ -21,6 +21,7 @@ A person's spending stops at their limit, and an administrator can see who used 
 ## Already decided
 
 - Per-user budgets and usage attribution are enforced at the key proxy (spec). See the first research item: the prototypes put that wording in question.
+- 2026-12-05, the owner: a limit is in dollars per calendar month, none until an administrator sets one, and a person sees their own usage. Spend is counted and refused by a meter of our own in front of the model (`decisions/log.md`). The research is `docs/superpowers/research/phase-5/budgets.md`.
 
 ## Known from the prototypes
 
