@@ -11,20 +11,24 @@ import {
 export const orgAc = createAccessControl({
   ...orgStatements,
   notes: ["read", "write-org"],
+  skills: ["publish", "approve"],
 } as const);
 
 export const orgRoles = {
   owner: orgAc.newRole({
     ...ownerAc.statements,
     notes: ["read", "write-org"],
+    skills: ["publish", "approve"],
   }),
   admin: orgAc.newRole({
     ...orgAdminAc.statements,
     notes: ["read", "write-org"],
+    skills: ["publish"],
   }),
   editor: orgAc.newRole({
     ...memberAc.statements,
     notes: ["read", "write-org"],
+    skills: ["publish"],
   }),
   member: orgAc.newRole({ ...memberAc.statements, notes: ["read"] }),
 };

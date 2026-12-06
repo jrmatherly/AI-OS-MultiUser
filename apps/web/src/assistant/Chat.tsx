@@ -66,7 +66,7 @@ import { NoteLink } from "./NoteLink";
 import { Notice } from "./Notice";
 import { saveAnswer } from "./save";
 import { nextDelay } from "./stream";
-import { toolLine } from "./tools";
+import { skillHints, skillLine, toolLine } from "./tools";
 import { useAssistant } from "./useAssistant";
 
 const MAX_PROMPT_BYTES = 32_768;
@@ -205,6 +205,8 @@ function Entry({
       );
     case "tool":
       return <p className="tool">{toolLine(e.name, e.ok)}</p>;
+    case "skill":
+      return <p className="tool">{skillLine(e.name, e.ok)}</p>;
     case "error":
       return (
         <p role="alert" className="error">
@@ -658,7 +660,14 @@ export function Chat() {
           </p>
         )}
         {info !== undefined && (
-          <p className="hint">{forgetting(info.idleSeconds)}</p>
+          <>
+            {skillHints(info.skills, personal && !locked).map((h) => (
+              <p key={h} className="hint">
+                {h}
+              </p>
+            ))}
+            <p className="hint">{forgetting(info.idleSeconds)}</p>
+          </>
         )}
       </div>
     </main>

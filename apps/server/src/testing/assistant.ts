@@ -1,9 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { SandboxRuntime } from "../assistant/sandbox.js";
+import { dirname, join } from "node:path";
+import {
+  type Sandbox,
+  SandboxError,
+  type SandboxRuntime,
+} from "../assistant/sandbox.js";
 import type { FakeModel } from "./model.js";
 
 /** The `claude` the Agent SDK bundles for this platform: require.resolve of `@anthropic-ai/claude-agent-sdk-<platform>-<arch>/claude`. */
@@ -17,22 +21,48 @@ export function claudeBinary(): string {
   );
 }
 
+/** For a hand-built sandbox that runs no skill. */
+export const inert: Pick<Sandbox, "place" | "log"> = {
+  place: async () => {
+    throw new SandboxError("this sandbox places nothing");
+  },
+  async *log() {},
+};
+
 /** Runs `claude` as a child process with a temporary HOME, ANTHROPIC_BASE_URL at the fake and ANTHROPIC_API_KEY=test-key. */
 export function localSandbox(model: FakeModel): SandboxRuntime & {
   started: string[]; // user ids, in order
   stopped: string[];
   spawns: { command: string[]; env: Record<string, string> }[];
+  /** One entry per `place`, with `dir` the path it resolved with. */
+  placed: {
+    userId: string;
+    name: string;
+    dir: string;
+    files: Record<string, string>;
+  }[];
+  /** One entry per start, with the sandbox's HOME and working folder. */
+  roots: { userId: string; home: string; work: string }[];
   live(): number; // child processes still running
 } {
   const started: string[] = [];
   const stopped: string[] = [];
   const spawns: { command: string[]; env: Record<string, string> }[] = [];
+  const placed: {
+    userId: string;
+    name: string;
+    dir: string;
+    files: Record<string, string>;
+  }[] = [];
+  const roots: { userId: string; home: string; work: string }[] = [];
   const children = new Set<ChildProcess>();
   const binary = claudeBinary();
   return {
     started,
     stopped,
     spawns,
+    placed,
+    roots,
     live: () => children.size,
     async start(userId) {
       started.push(userId);
@@ -43,6 +73,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
       const work = join(root, "work");
       mkdirSync(home);
       mkdirSync(work);
+      roots.push({ userId, home, work });
       const exits = new Set<Promise<number>>();
       let stopping: Promise<void> | undefined;
       return {
@@ -81,6 +112,19 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
             kill: () => child.kill("SIGKILL"),
           };
         },
+        async place(name, files) {
+          const skills = join(root, "skills");
+          rmSync(skills, { recursive: true, force: true });
+          const dir = join(skills, name);
+          mkdirSync(dir, { recursive: true });
+          for (const [file, text] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), text);
+          }
+          placed.push({ userId, name, dir, files });
+          return dir;
+        },
+        async *log() {},
         stop() {
           stopping ??= (async () => {
             stopped.push(userId);

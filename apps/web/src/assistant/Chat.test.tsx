@@ -1,6 +1,7 @@
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { SIGNED_OUT } from "../api/client";
+import { skillsHeld, skillsOffered } from "../copy";
 import { Chat } from "./Chat";
 import { renderInto } from "./test-render";
 
@@ -10,6 +11,7 @@ const INFO = {
   told: false,
   notice: null,
   idleSeconds: 600,
+  skills: [],
 };
 
 const refused = (status: number, code: string) =>
@@ -69,5 +71,24 @@ it("the assistant switched off is not found, with no alert", async () => {
     expect(container.querySelector("h1")?.textContent).toBe("Not found"),
   );
   expect(alerts(container)).toEqual([]);
+  unmount();
+});
+
+it("under the box it names the skills offered and the ones held back", async () => {
+  const skills = [
+    { name: "onboard-organization", personal: false },
+    { name: "grill-me", personal: true },
+  ];
+  const { container, unmount } = open("/assistant", (url) =>
+    url === "/api/assistant/chats"
+      ? Response.json({ chats: [] })
+      : Response.json({ ...INFO, skills }),
+  );
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain(
+      skillsOffered(["onboard-organization"]),
+    ),
+  );
+  expect(container.textContent).toContain(skillsHeld(["grill-me"]));
   unmount();
 });

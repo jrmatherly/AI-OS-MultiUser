@@ -187,3 +187,23 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Shipped skills that wait until an owner approves each once. Leaving the `glob` alert open.
 
 **Consequence:** The build starts with Task 1 of `docs/superpowers/plans/2026-12-05-phase-5-skills.md`. Look at the `glob` alert again when a newer `electron-builder` drops `glob` 7.
+
+## 2026-12-05 - Plan 4: the server keeps the main thread on no agent
+
+**Decision:** Every assistant turn passes `agent: ""` in its flag settings, so a plugin `settings.json` in the placed skills folder cannot run the turn as a plugin agent. The Task 4 test that plants a `settings.json` and an agent in that folder stays as the plan wrote it, and is the guard on each Claude Code release.
+
+**Why:** Task 4 found that a plugin `settings.json` naming an agent takes the main thread, and no switch in the plan stopped it. Runs on Claude Code 2.1.334 showed a planted agent can only narrow the tools, never widen them, change the model, reach the system prompt or start hooks or MCP. With `agent: ""` every request was byte-identical to a turn with nothing planted. `managedSettings.agent` did not block it.
+
+**Alternatives considered:** `agent: "claude"`, Claude Code's built-in main agent, which measured the same. No block, with the gap recorded under "What is not closed".
+
+**Consequence:** The meaning of `""` is not documented. If a Claude Code release changes it, the folder test fails and the turn's settings must change. The finding is in the plan's "Checked for this plan" table.
+
+## 2026-12-05 - Plan 4 of phase 5 built: what the build decided about skills
+
+**Decision:** Plan 4 is built as approved, with these calls made during the build. The owner has not decided them. A skill counts as loaded by a conversation when the model calls it, not when the call's result comes back. Three cases count every skill the run was given as loaded: a call the server cannot match to a name, a prompt the person typed that begins with `/`, and a run that ends without finishing. Approving the version that is already in use ends no conversation. The limit of five waiting versions and the limit of 50 names each hold under two requests at once, through database locks. A shipped skill that a later release drops stops counting toward the 50. A stopped shipped skill with no version of its own shows the shipped description on the Skills page. The review of the shipped version shows one button to bring it back, not two. Skill names in a sentence are joined as English joins a list. `minimatch` 9 and 10 are overridden to 11.0.10, not the plan's 11.0.8.
+
+**Why:** A stop or a new version must end every conversation that holds the old text. A run stopped between a skill's call and its result holds it, and so can a run whose call the server could not read, so the build errs toward ending a conversation that did not load the skill. The reviews of Task 1 and Task 4 found each gap. Approving a version twice changes no text, so nothing needs to end. 11.0.10 was the newest `minimatch` 11 when the override was written.
+
+**Alternatives considered:** Counting a skill as loaded only on a successful result, as the plan first wrote it. Ending conversations on every approval. No locks, with the limits checked by a count alone.
+
+**Consequence:** Built on branch `phase-5-skills`, pull request 46. A person may lose a conversation to an owner's decision about a skill their conversation never loaded, when their run was cut short or they typed a `/` prompt. The full list is in `docs/superpowers/plans/completed/2026-12-05-phase-5-skills.md`, "Calls the build made", calls 38 to 55. The suite counts and what was not run are in `docs/superpowers/research/phase-5/skills.md`, "The build". Still open and the owner's: one run of each shipped skill against a real model, and the calls above.

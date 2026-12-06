@@ -49,6 +49,12 @@ const AUDIT_TYPES = [
   "assistant.turn",
   "assistant.approval",
   "assistant.notice",
+  "assistant.network",
+  "skill.submitted",
+  "skill.approved",
+  "skill.refused",
+  "skill.withdrawn",
+  "skill.run",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];
@@ -201,6 +207,8 @@ export async function appendAudit(
       ...row,
       // Kept out of the process log as well: the stored row holds only a reference to the invitation.
       subjectId: row.type.startsWith("invite.") ? undefined : row.subjectId,
+      // A sandbox's hosts and paths go to the stored row only.
+      data: row.type === "assistant.network" ? undefined : row.data,
       prevHash: Buffer.from(prev).toString("hex"),
       hash: hash.toString("hex"),
     }),

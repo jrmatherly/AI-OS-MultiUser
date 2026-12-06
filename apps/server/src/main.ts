@@ -8,6 +8,7 @@ import {
   loadConfig,
   openDatabase,
 } from "@aios/core";
+import { shippedSkills } from "@aios/skills";
 import { serve } from "@hono/node-server";
 import { openShellRuntime } from "./assistant/openshell.js";
 import {
@@ -64,6 +65,7 @@ export function buildDeps(
     unlock,
     audit,
     mail,
+    skills: shippedSkills(),
     now: Date.now,
     log,
   };

@@ -6,6 +6,7 @@ import {
   listNotes,
   withUser,
 } from "@aios/core";
+import { shippedSkills } from "@aios/skills";
 import { serve } from "@hono/node-server";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { MAX_CHAT_BYTES } from "../../assistant/chats.js";
@@ -207,6 +208,40 @@ forEachServerEngine(
         { type: "tool", name: "read_note", ok: true },
         { type: "text" },
         { type: "done", turns: 2 },
+      ]);
+    });
+
+    it("a skill's start reaches the chat's stream", async () => {
+      // Here, not in the kit, so every other test keeps a turn with no skill.
+      const { deps } = get();
+      const kept = deps.skills;
+      deps.skills = [
+        {
+          name: "probe",
+          description: "Use probe when asked.",
+          body: "probecanary",
+          personal: false,
+          audience: "everyone",
+          kit: "probe",
+          kitSha256: "0",
+        },
+      ];
+      onTestFinished(() => {
+        deps.skills = kept;
+      });
+      await setup([
+        { tool: "Skill", input: { skill: "aios:probe" } },
+        { text: "done" },
+      ]);
+      const chat = await post(alice, { prompt: "a" });
+      expect(
+        (await events(alice, chat)).filter((e) => e.event === "skill"),
+      ).toEqual([
+        {
+          event: "skill",
+          data: { type: "skill", name: "probe", ok: true },
+          id: expect.any(String),
+        },
       ]);
     });
 
@@ -603,8 +638,27 @@ forEachServerEngine(
           told: false,
           notice: null,
           idleSeconds: 600,
+          skills: [],
         },
       ]);
+    });
+
+    it("the assistant's answer lists the skills this person is offered", async () => {
+      const { deps, users } = get();
+      const kept = deps.skills;
+      deps.skills = shippedSkills();
+      onTestFinished(() => {
+        deps.skills = kept;
+      });
+      const names = async (user: TestUser) => {
+        const res = await get().request(user, "GET", "/api/assistant");
+        expect(res.status).toBe(200);
+        return (
+          (await res.json()) as { skills: { name: string }[] }
+        ).skills.map((s) => s.name);
+      };
+      expect(await names(alice)).toContain("onboard-organization");
+      expect(await names(users.bob)).not.toContain("onboard-organization");
     });
 
     it("the notice route is 404 with personal notes off", async () => {
@@ -805,6 +859,7 @@ forEachServerEngine(
             version: expect.stringMatching(/^[0-9a-f]{64}$/),
           },
           idleSeconds: 600,
+          skills: [],
         },
       ]);
     });

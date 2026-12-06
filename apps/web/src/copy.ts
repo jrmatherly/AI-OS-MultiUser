@@ -288,3 +288,86 @@ export const SAVE_ANSWER = "Save as a personal note";
 export const savedAs = (path: string) =>
   `This answer is saved in your personal notes as ${path}.`;
 export const UNLOCK_TO_SAVE = "Unlock your personal space to save this.";
+
+// Skills. These sentences change only with the owner's word.
+export const SKILLS = "Skills";
+export const SKILLS_INTRO =
+  "A skill is a set of instructions the assistant follows for everyone it is offered to. A change takes effect when an owner approves it.";
+/** `inUse` is the version in use, 0 for the shipped text, null for none. */
+export const skillState = (inUse: number | null) =>
+  inUse === null
+    ? "This skill is not in use."
+    : inUse === 0
+      ? "The version that came with the server is in use."
+      : `Version ${inUse} is in use.`;
+export const skillsWaiting = (n: number) =>
+  n === 1
+    ? "1 version is waiting for an owner."
+    : `${n} versions are waiting for an owner.`;
+export const SKILL_PERSONAL = "It uses personal notes.";
+export const SKILL_NOT_PERSONAL = "It does not use personal notes.";
+export const SKILL_EVERYONE = "It is offered to everyone.";
+export const SKILL_ORG_WRITERS =
+  "It is offered only to people who can write organization notes.";
+export const SKILL_PERSONAL_OFF =
+  "This skill uses personal notes. Personal notes are turned off for the assistant on this server, so it offers this skill to nobody.";
+export const SKILL_FORM = "Suggest a skill or a new version";
+export const SKILL_NAME = "Name";
+export const SKILL_WHEN = "When to use it";
+export const SKILL_BODY = "Instructions";
+export const SKILL_PERSONAL_BOX = "It reads or writes personal notes";
+export const SKILL_ORG_BOX = "Only for people who can write organization notes";
+export const SKILL_SEND = "Send to an owner";
+export const skillSent = (version: number, name: string) =>
+  `Version ${version} of ${name} is waiting for an owner.`;
+/** By the `field` of a 400 SKILL_INVALID. */
+export const SKILL_REFUSED = {
+  name: "A name is lower-case letters, digits and hyphens, at most 64 characters.",
+  description: "Say when to use it in one line of at most 1,024 characters.",
+  body: "The instructions are too long. The limit is 64 KB.",
+  waiting:
+    "You have 5 versions waiting for an owner. One stops counting when an owner approves or turns down that version or a later one of the same skill.",
+  names: "This server already has 50 skills.",
+} as const;
+export const skillVersionHeading = (version: number, name: string) =>
+  `Version ${version} of ${name}`;
+export const skillSentBy = (person: string | null, date: string) =>
+  person === null
+    ? `Someone who has left sent this on ${date}.`
+    : `${person} sent this on ${date}.`;
+export const SKILL_CAME_WITH_SERVER = "This version came with the server.";
+export const SKILL_APPROVE_MEANS =
+  "If you approve it, the assistant follows this for everyone who is offered the skill.";
+export const SKILL_IN_USE_NOW = "In use now";
+export const SKILL_THIS_VERSION = "This version";
+export const APPROVE_SKILL = "Approve for everyone";
+export const TURN_DOWN = "Turn down";
+export const STOP_SKILL = "Stop using this skill";
+export const USE_SHIPPED = "Use the version that came with the server";
+export const turnDownMeans = (name: string) =>
+  `Turning this version down also turns down every earlier version of ${name} that is waiting. It does not change what is in use.`;
+export const SKILL_CHANGE_ENDS =
+  "This ends every conversation that used the version in use now, and any answer being written that could use it.";
+export const SKILL_STOP_ENDS =
+  "This ends every conversation that used this skill, and any answer being written that could use it.";
+export const ONLY_OWNER = "Only an owner can approve this.";
+export const skillDecided = {
+  approve: (version: number, name: string) =>
+    `Version ${version} of ${name} is now in use.`,
+  refuse: (version: number, name: string) =>
+    `Version ${version} of ${name} was turned down.`,
+  withdraw: (_version: number, name: string) =>
+    `Nobody is offered ${name} now.`,
+  shipped: (_version: number, name: string) =>
+    `The version of ${name} that came with the server is now in use.`,
+} as const;
+export const skillStarted = (name: string) => `It started the skill ${name}.`;
+export const skillNotStarted = (name: string) =>
+  `It could not start the skill ${name}.`;
+export const SKILL_NOT_STARTED = "It could not start a skill.";
+const list = (names: string[]) =>
+  new Intl.ListFormat("en", { type: "conjunction" }).format(names);
+export const skillsOffered = (names: string[]) =>
+  `Skills you can ask for: ${list(names)}.`;
+export const skillsHeld = (names: string[]) =>
+  `To use ${list(names)}, tick Use my personal notes.`;

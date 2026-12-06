@@ -13,6 +13,8 @@ export type OpenShellApi = {
     | "waitReady"
     | "attachProvider"
     | "execInteractive"
+    | "exec"
+    | "watchLogs"
     | "delete"
     | "waitDeleted"
   >;
@@ -64,7 +66,8 @@ export function sandboxName(deployment: string, userId: string): string {
 
 /**
  * `deployment` is the server's public URL. `client` is for tests; without it the
- * runtime connects from `cfg`. `log` gets the step a failed start stopped at.
+ * runtime connects from `cfg`. `log` gets the step a failed start stopped at,
+ * and how a placing of the skills failed.
  */
 export function openShellRuntime(
   cfg: AssistantConfig,
@@ -108,12 +111,36 @@ export function openShellRuntime(
         // The gateway's text may name its hosts or policy, and this reaches the member.
         throw new SandboxError("The sandbox did not start");
       }
-      return openShellSandbox(sb, name);
+      return openShellSandbox(sb, name, log);
     },
   };
 }
 
-function openShellSandbox(sb: SandboxApi, name: string): Sandbox {
+const SKILLS_ROOT = "/sandbox/.aios/skills";
+
+/** Run as `node -e PLACE <folder>`: removes the folder's parent whole, then writes the files on stdin (JSON) under the folder. */
+const PLACE = `const fs = require("node:fs"), path = require("node:path");
+const dir = process.argv[1];
+const files = JSON.parse(fs.readFileSync(0, "utf8"));
+fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+fs.mkdirSync(dir, { recursive: true });
+for (const [file, text] of Object.entries(files)) {
+  const to = path.join(dir, file);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, text);
+}`;
+
+const placeable = (name: string, files: Record<string, string>) =>
+  /^[a-z0-9]+$/.test(name) &&
+  Object.keys(files).every(
+    (f) => !f.startsWith("/") && !f.split("/").includes(".."),
+  );
+
+function openShellSandbox(
+  sb: SandboxApi,
+  name: string,
+  log: (line: string) => void,
+): Sandbox {
   let stopped: Promise<void> | undefined;
   return {
     spawn(command, { env, signal }) {
@@ -146,6 +173,55 @@ function openShellSandbox(sb: SandboxApi, name: string): Sandbox {
         .catch(() => 1)
         .finally(() => stdout.end());
       return { stdin, stdout, exit, kill: () => killer.abort() };
+    },
+    async place(folder, files) {
+      if (!placeable(folder, files))
+        throw new SandboxError("The skills could not be placed");
+      const dir = `${SKILLS_ROOT}/${folder}`;
+      const res = await sb
+        .exec(name, ["node", "-e", PLACE, dir], {
+          stdin: Buffer.from(JSON.stringify(files)),
+          workdir: "/sandbox",
+          noLoginShell: true,
+          timeoutSecs: 30,
+        })
+        .catch((e: unknown) => {
+          log(
+            `assistant: skills place exec failed: ${e instanceof Error ? e.name : typeof e}`,
+          );
+        });
+      if (res !== undefined && res.exitCode !== 0)
+        log(`assistant: skills place exited ${res.exitCode}`);
+      // The gateway's text and the script's may name paths, and this can reach the member.
+      if (res?.exitCode !== 0)
+        throw new SandboxError("The skills could not be placed");
+      return dir;
+    },
+    async *log(signal) {
+      let error: unknown;
+      try {
+        for await (const ev of sb.watchLogs(name, {
+          followLogs: true,
+          logSources: ["sandbox"],
+          logTailLines: 2000,
+          signal,
+        })) {
+          // OpenShell sets source and target, not the line's text, so a process cannot pass for the supervisor by printing.
+          if (ev.kind === "warning") yield { lost: true as const };
+          else if (
+            ev.kind === "log" &&
+            ev.line.source === "sandbox" &&
+            ev.line.target === "ocsf"
+          )
+            yield { line: ev.line.message };
+        }
+      } catch (e) {
+        error = e;
+      }
+      // A live sandbox's watch ends only when aborted: a throw or an early end (a gateway restart) drops lines.
+      if (signal.aborted) return;
+      yield { lost: true as const };
+      if (error !== undefined) throw error;
     },
     stop() {
       stopped ??= sb.delete(name, { allowMissing: true }).then(() => {});

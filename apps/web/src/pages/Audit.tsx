@@ -54,6 +54,12 @@ const LABELS: Record<string, string> = {
   "assistant.turn": "Assistant turn",
   "assistant.approval": "Assistant change approval",
   "assistant.notice": "Assistant notice agreed",
+  "skill.submitted": "Skill version sent",
+  "skill.approved": "Skill approved",
+  "skill.refused": "Skill version turned down",
+  "skill.withdrawn": "Skill stopped",
+  "skill.run": "Skill started",
+  "assistant.network": "Assistant network record",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */
@@ -79,6 +85,8 @@ const FIELDS: [string, string][] = [
   ["accounts", "people"],
   ["custodians", "custodians"],
   ["requestId", "request"],
+  ["name", "skill"],
+  ["version", "version"],
 ];
 
 /** Names by id, built once per load of the directory rather than per line. */
@@ -120,6 +128,8 @@ export function auditLine(r: AuditRow, names: Names): string {
       // A directory row has no actor, so `by` names it. A disconnect's `by`
       // is its cause, which its line has never shown.
       if (key === "by" && !r.type.startsWith("directory.")) continue;
+      // The notice's version is a hash, not a number anyone reads.
+      if (key === "version" && !r.type.startsWith("skill.")) continue;
       const shown =
         key === "teamId" ? (names.teams.get(String(v)) ?? "unknown team") : v;
       // A disconnect's count is of connections, and escrow's of shares, not files.

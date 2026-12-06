@@ -1,12 +1,4 @@
-import {
-  Fragment,
-  type JSX,
-  type ReactNode,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import {
   ALLOW,
   APPROVAL_ADDRESSES,
@@ -29,44 +21,9 @@ import {
   MORE_TIME,
 } from "../copy";
 import type { ApprovalEvent } from "./api";
-import { type DiffLine, diffLines } from "./diff";
-import { pieces, tally } from "./whitespace";
-
-const GLYPH = { spaces: "·", tabs: "→", break: "⏎" } as const;
-const SIGN: Record<DiffLine["kind"], string> = {
-  same: " ",
-  added: "+",
-  removed: "-",
-};
-
-/** A value from the event: text only, left to right, its whitespace kept. */
-const V = ({ children }: { children: ReactNode }) => (
-  <span className="value" dir="ltr">
-    {children}
-  </span>
-);
-
-// The glyphs come from CSS on an aria-hidden element, so the text holds only the characters sent.
-const marked = (text: string) =>
-  pieces(text).map((p, i) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: entries repeat, and the list never reorders.
-    <Fragment key={i}>
-      {p.kind === "text" ? (
-        p.text
-      ) : (
-        <span className="ws">
-          <span
-            aria-hidden="true"
-            data-mark={
-              GLYPH[p.kind].repeat(p.count) +
-              (p.kind === "break" ? "" : p.count)
-            }
-          />
-          {p.text}
-        </span>
-      )}
-    </Fragment>
-  ));
+import { DiffBody, marked, V } from "./DiffBody";
+import { diffLines } from "./diff";
+import { tally } from "./whitespace";
 
 /** One line for an unchanged value, or the old and the new. */
 const field = (old: string | null, now: string) =>
@@ -189,15 +146,7 @@ export function Approval(props: {
       {!compared && <p>{APPROVAL_NOT_COMPARED}</p>}
       {field(event.beforePath, event.path)}
       {field(event.beforeTitle, event.title)}
-      <ol className="diff">
-        {lines.map((l, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: entries repeat, and the list never reorders.
-          <li key={i} className={l.kind}>
-            <span className="sign">{SIGN[l.kind]}</span>
-            <V>{l.kind === "added" ? marked(l.text) : l.text}</V>
-          </li>
-        ))}
-      </ol>
+      <DiffBody lines={lines} />
       <LinkList
         heading={APPROVAL_ADDRESSES}
         links={event.links.filter((l) => !isMarkup(l))}

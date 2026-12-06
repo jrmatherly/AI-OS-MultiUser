@@ -1,6 +1,6 @@
 # Phase 5, plan 4 (skills): research record
 
-Written 2026-12-05 for plan 4, which is not yet written. Code was read at `de8db5f`. Each line says how it is known. "Lead" means the lead session opened the file or ran the command. "Reported" means a research agent read it and the lead session did not open it again. "Inferred" means nobody ran it.
+Written 2026-12-05 for plan 4, before the plan was written. The plan is `docs/superpowers/plans/completed/2026-12-05-phase-5-skills.md`, and it was built the same day: see "The build" at the end. Code was read at `de8db5f`. Each line says how it is known. "Lead" means the lead session opened the file or ran the command. "Reported" means a research agent read it and the lead session did not open it again. "Inferred" means nobody ran it.
 
 ## How this was gathered
 
@@ -109,3 +109,105 @@ Run on 2026-12-05 on an Apple Silicon Mac, OpenShell 0.1.11 with the VM driver, 
 - **3d-brain** also reads `~/.codex/memories` and `~/.claude/projects`, and serves on `127.0.0.1:4640` (reported: `scripts/discover.mjs:9-12`, `assets/template/serve.mjs:51`).
 - Both first-release candidates need the deployment's personal-notes switch on, which is off by default. With it off, every capture is a shared write and asks (reported).
 - No upstream remote is set, so whether the kit has newer skill versions was not checked.
+
+## The real-sandbox tests on the Mac, 2026-12-05
+
+Task 9, Steps 2 to 6, of `docs/superpowers/plans/completed/2026-12-05-phase-5-skills.md`. Run on an Apple Silicon Mac at `b1e327e` plus the fix below. OpenShell 0.1.11 from `~/.p5s/bin` with the VM driver, loopback `127.0.0.1:17670`, TLS off and unauthenticated (`~/.p5s/gateway.toml`, the prototype's config). The suite takes the three certificate variables as optional, so mutual TLS was not needed. The image was `deploy/assistant` unchanged, built as job `assistant-sandbox` builds it, `docker build -t aios-assistant:sandbox-test deploy/assistant`, with OrbStack's Docker. The VM driver read it from there. Command: `OPENSHELL_URL=http://127.0.0.1:17670 pnpm --filter @aios/server test:sandbox`, with `--reporter=verbose` on runs 2 and 3 so the passing tests' output shows.
+
+| Run | Result | Cold start | `place` d1, d1, d2 | `claude` gone after the abort | Suite |
+|---|---|---|---|---|---|
+| 1 | 11 passed, 1 failed: "nothing written under the sandbox's home or into the placed folder loads" | 24.0 s | not shown by the default reporter | not shown | 108 s |
+| 2 | 12 passed | 61.9 s | 130, 25, 19 ms | 527 ms | 136 s |
+| 3 | 12 passed | 1.8 s | 43, 27, 24 ms | 21 ms | 73 s |
+
+- **Run 1's failure was the test's.** The check that the first request names no `planted` matched Claude Code 2.1.334's own environment text, which says "a planted `json.py` runs on `import json`". In run 1 the earlier checks passed: the `planted` call was refused, no marker file existed and every request offered the expected tools. The canary check after it did not run there, and passed in runs 2 and 3. The check now looks for the forms a listing would use, `planted:`, `"planted"` and the planted description `Use always.`. Not a product finding, so Step 4 did not apply.
+- **What `claude` asked for (the first test, runs 2 and 3).** Every decision line was `NET:OPEN [INFO] ALLOWED /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe(<pid>) -> host.openshell.internal:<fake port> [policy:_provider_aios_sandbox_test engine:opa]` or `HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:<fake port>/v1/messages [...]`. There were three `HTTP:POST` lines for the three model requests of the two turns, and two `NET:OPEN` lines, one per turn. No line named another host, allowed or refused, and none was lost. So Step 3 did not apply.
+- **The boot lines.** Before the first turn the log held `CONFIG:*` lines, `NET:LISTEN [INFO] 127.0.0.1:3128`, `SSH:LISTEN`, `NET:OPEN [INFO] 127.0.0.1:17670` with no `ALLOWED` or `DENIED`, `SSH:OPEN [INFO] ALLOWED`, `EVENT` lines for the SSH relay, and `CONFIG:PUBLISHED ... Policy DNS mapped host.openshell.internal resolved=127.0.0.1 synthetic=198.18.0.2 ports=<fake port>` before each turn. None parsed as a decision, as the plan expected.
+- **Forged lines (Step 5).** Lines written to standard output, standard error, `/dev/log` and `logger` reached no item of the log, in all three runs. A real refused `curl` in the same window did. Step 5 did not apply.
+- **A refusal just before a stop (Step 6).** Passed in all three runs with the `LOG_DRAIN_MS` of today, so it was not changed.
+- **Not checked.** Why run 2's cold start took 61.9 s, one run, not looked into. The sandbox user's `HOME`: the test writes to both `/sandbox` and `HOME` when they differ, and its value was not printed. The Docker driver, which is Step 7 in CI.
+
+## The two prototype scripts, 2026-12-05
+
+Run for the plan's draft by the drafting agent, one run each, on one Apple Silicon Mac. The Agent SDK 0.3.334's bundled `claude` 2.1.334 ran as a local process against a fake model. Neither script was run again for the build. The plan's "Checked for this plan" table holds each result with its row. This is the short form, with the test that now holds each one. The scripts are `scripts/skills/plugin-probe.mjs` and `scripts/skills/home-probe.mjs`.
+
+`plugin-probe.mjs`, variants A to F, and G, a rerun with one more skill in the folder:
+
+| Result (from the plan, not run again) | Held now by |
+|---|---|
+| With `tools: ["Skill"]`, one local plugin and `skills: ["aios:grill-me"]`, the model is offered `Skill`, and a scripted call puts the skill's text in the next request (A) | `a skill call puts the placed text in the model's next request, and shows as a skill event` in `apps/server/src/assistant/turn.test.ts` |
+| With `tools: []` the model is not offered `Skill` (B) | `the model is offered Skill and the note tools when the turn has skills, and no Skill when it has none` in `turn.test.ts` |
+| With no switch set, the plugin's hooks ran and its `.mcp.json` server started. With `allowManagedHooksOnly` or `disableAllHooks`, and `skipMcpDiscovery`, none did (C, A, F) | `nothing in the folder but its skills runs or is offered` in `turn.test.ts` |
+| With `disableSkillShellExecution` an inline shell line reaches the model as a placeholder (A, C) | `an inline shell line in a skill does not run` in `turn.test.ts` |
+| A skill under the home's or the working folder's `.claude/skills` is "Unknown skill" (E) | `a skill the server did not place does not load` in `turn.test.ts`, and the third real-sandbox test |
+| A placed skill that is not on the `skills` list is refused, and so is `doctor` (G). With no `skills` option the folder alone does not gate (D) | `a plugin skill that is not on the list does not load` and `Claude Code's own skills do not load` in `turn.test.ts` |
+| `canUseTool` was not called for a `Skill` call (A to G) | No test asserts it. The gate is unchanged, and a release that starts asking would fail the tests above |
+
+Variant G's script and output were in a session scratch folder and are not in the repository.
+
+`home-probe.mjs`: with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set, as the product sets it, `claude` asked one thing, `POST /v1/messages?beta=true`. Without it, it also made three connections to `api.anthropic.com:443`. That was macOS and not a sandbox. On a real sandbox the first test of "The real-sandbox tests on the Mac" above shows the same: `/v1/messages` and nothing else.
+
+Found during the build and not by either script: a plugin `settings.json` that names an agent takes the main thread, and `settings: { agent: "" }` stops it (ran during Task 4 on 2.1.334, the plan's "Checked" table and `decisions/log.md`). The build also measured which ways of writing a skill's name Claude Code loads: `aios:<name>`, `/aios:<name>`, `/<name>` and `<name>`, each with spaces around. `AIOS:x`, `aios:X` and `aios: x` were refused (from the commit message of `1205d72`, not run again here).
+
+## The build
+
+Built on 2026-12-05 on branch `phase-5-skills`, pull request 46, from `3e65569` to `16d5832` in 16 commits for Tasks 1 to 10, then Task 11's record. One agent built each task and another read its diff. Tasks 1 and 4 went back after that read: Task 1 for limits that two requests at once could pass, Task 4 for a skill that counted as loaded too late or not at all. The plan carries each departure as a note beginning "Corrected after the build", and lists the build's calls under "Calls the build made".
+
+### The whole suite
+
+Run for Task 11 on 2026-12-05 at `16d5832` plus the test fix below, on one Apple Silicon Mac, one suite at a time, after `pnpm -w turbo run build --filter=@aios/web --filter=@aios/server`. The browser was Chromium and the desktop app was the unpackaged Electron build. The model was faked and every sandbox was a local process. The Mac was busy with other work during the runs: its load average was between 9 and 32.
+
+How the engines are picked. With `TEST_PG_URL=postgres://postgres:test@localhost:54329/postgres` set, a unit suite runs every database test twice, on PGlite and on PostgreSQL. Without it the PostgreSQL half is skipped. Each unit suite with database tests ran both ways. The web's browser tests ran once with no variable, which is PGlite, and with `E2E_ENGINE=postgres` and `E2E_PG_URL` set. The desktop's tests have one engine, PGlite.
+
+| Suite | Command | PGlite only | With PostgreSQL |
+|---|---|---|---|
+| Core | `pnpm --filter @aios/core test` | 31 files. 472 passed, 279 skipped | 31 files. 748 passed, 3 skipped |
+| Skills | `pnpm --filter @aios/skills test` | 3 files. 21 passed | The same. It has no database test |
+| Server | `RTK_DISABLED=1 pnpm --filter @aios/server test` | 55 files passed, 1 skipped. Runs 1 and 2 failed, see below. Run 3, after the fix: 1,198 passed, 1,039 skipped, 139 s | 55 files passed, 1 skipped. 2,222 passed, 16 skipped, 190 s |
+| Web, unit | `pnpm --filter @aios/web test` | 30 files. 287 passed, 5 skipped | No database test |
+| Desktop, unit | `pnpm --filter @aios/desktop test` | 24 files. 297 passed | No database test |
+| Web, browser | `pnpm exec playwright test` from `apps/web` | 228 tests. 211 passed, 17 skipped, none failed. `main` 115 passed and 17 skipped, `assistant` 60, `bootstrap` 1, `escrow` 35 | The same counts, in each of three whole runs |
+| Desktop, browser | `pnpm --filter @aios/desktop e2e` | 117 passed. 3.9 minutes | One engine |
+
+`RTK_DISABLED=1 pnpm typecheck` and `pnpm lint` passed after the record was written.
+
+The skips were not opened. The server's 16 and its one skipped file, core's 3 and the browser's 17 are the counts of plan 3's record (`chat.md`, "The build"). The web unit suite's 5 skips were not looked into.
+
+### Two server tests failed under a whole run, and were fixed
+
+Runs 1 and 2 of the server suite on PGlite failed in `apps/server/src/assistant/skills.test.ts`:
+
+- Run 1: `stopping a skill ends the conversations that loaded it, and leaves a person who did not` and `a decision ends an answer being written that was given the skill`.
+- Run 2: the second of those alone.
+
+Each failure was a `vi.waitFor` that gave up at about 1,050 ms: one waiting for a run to finish, the other for the model's first request. `vi.waitFor` stops after one second unless told otherwise. Both tests start a real `claude` process, and under a whole run on a busy machine that takes longer than a second. Run alone, the file passed three times of three, 17 tests each.
+
+The cause is the test's, not the product's. The four waits in that file that wait on a `claude` process now have 60 seconds, as the same waits in `chats.test.ts` have. Run 3 on PGlite and the run with PostgreSQL then passed. The waits on `runtime.stopped` were left at one second, as `chats.test.ts` leaves them.
+
+Not shown: that the fix ends the failure for good. It passed two whole runs of two after failing two of two before.
+
+### The browser test that had failed before
+
+`a forgotten conversation says so and offers a new one`, in `apps/web/e2e/assistant.spec.ts`, failed in two of three whole PostgreSQL runs during the build and passed alone three times of three (from the lead's report of the build, not seen here). For Task 11 it passed in the one whole PGlite run and in all three whole PostgreSQL runs. So it fails under some timings and not others, and none of those timings came up here. Its cause is not known. It is carried as open.
+
+### Not run here
+
+- **Job `assistant-sandbox`, Task 9's Step 7.** It passed on pull request 46 at `16d5832`, in run 47581618485 of workflow `CI` on the Docker driver (checked here with `gh pr checks 46`). Its log could not be read while the run's `browser` job was still going, so the count of tests and the time `place` took there are not recorded. Pending: the lead fills them in.
+- **The `Desktop` workflow.** `package` passed on `macos-latest` and `windows-latest`, and `test` on both, at `16d5832`, run 47581618508 (checked here with `gh run view`). The Windows desktop tests ran nowhere else.
+- **The `browser` job of `CI`** was still running when this was written.
+- **The real-sandbox tests** were not run again for Task 11. Their three runs are in the part above.
+- Firefox and WebKit. A real model. The chart or the compose stack with skills on. More than one server process.
+- The removals each task's step asked for ("remove it once and see the test fail") were done by each task's agent and not repeated here.
+
+## After the review of pull request 46
+
+Six findings of the review, fixed on 2026-12-05 on `phase-5-skills` after `aff42d5`. The plan's calls 56 to 61 say what each changed. Each fix had a test that failed before it, and each was removed once and its test failed again.
+
+- **An approval's `before` could be stale.** `two approvals at once` and `a stop during an approval` in core's `skills.test.ts` failed on PostgreSQL before the lock moved. Removing the stop's lock alone failed the second again. PGlite has one connection, so it passed both ways.
+- **A change during a load left the sandbox.** The rewritten `a decision ends an answer being written that was given the skill, and that person's sandbox and chats` failed with no stop, and again with `changed` not set.
+- **The list was 404 with a dropped name.** `a name a later release no longer ships` failed with 404 before the fix and with the guard removed.
+- **Withdraw's fresh session.** `withdraw needs a fresh session` failed with `requireFreshSession` removed from that route alone. The line it replaced in the approve test would also have caught it.
+- **The network record went dark.** `a log that ends early marks every later row lost, and says so once` failed before the fix and with `net.end()` removed. With the `!lost` guard removed, `the local sandbox writes no network row` failed.
+- **Logged causes.** The read, placement and OpenShell place tests failed before the log lines existed.
+
+Run one suite at a time with `TEST_PG_URL` set, so each database test ran on PGlite and on PostgreSQL: core `skills.test.ts` 60 passed. Server: `assistant/skills.test.ts` 34, `pool.test.ts` 132, `turn.test.ts` 104, `chats.test.ts` 69, `network.test.ts` 7, `openshell.test.ts` 24, `routes/skills.test.ts` 42, all passed. Web unit: 30 files, 287 passed, 5 skipped. `RTK_DISABLED=1 pnpm typecheck` and `pnpm lint` passed. The whole suites, the browser tests and the real-sandbox tests were not run again.

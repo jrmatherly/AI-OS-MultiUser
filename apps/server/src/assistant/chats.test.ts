@@ -7,7 +7,7 @@ import {
   withUser,
 } from "@aios/core";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
-import { collect, localSandbox } from "../testing/assistant.js";
+import { collect, inert, localSandbox } from "../testing/assistant.js";
 import {
   callerOf,
   forEachServerEngine,
@@ -63,6 +63,7 @@ const types = (entries: Entry[]) => entries.map((e) => e.event.type);
 
 /** A sandbox that runs nothing: a test that uses it stops each run before its events. */
 const idle: Sandbox = {
+  ...inert,
   spawn: () => {
     throw new Error("this sandbox runs nothing");
   },
@@ -446,6 +447,7 @@ forEachServerEngine(
 
     it("a sandbox that fails inside a turn tells the follower, and the chat is gone", async () => {
       const dead: Sandbox = {
+        ...inert,
         spawn: () => ({
           stdin: new PassThrough(),
           stdout: Readable.from([]),

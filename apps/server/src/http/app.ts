@@ -20,6 +20,7 @@ import { personalRoutes } from "./routes/personal.js";
 import { providerRoutes } from "./routes/providers.js";
 import { searchRoutes } from "./routes/search.js";
 import { setupRoutes } from "./routes/setup.js";
+import { skillRoutes } from "./routes/skills.js";
 import { transferRoutes } from "./routes/transfer.js";
 import { vaultRoutes } from "./routes/vault.js";
 import { type AppEnv, sessionGate } from "./session.js";
@@ -145,6 +146,7 @@ export function createApp(
   app.route("/", connectionRoutes(deps));
   app.route("/", connectorRoutes(deps));
   app.route("/", assistantRoutes(deps));
+  app.route("/", skillRoutes(deps));
 
   // Every other path gets the single-page app, which routes on the client.
   // Without a build (the server's own tests) they fall through to 404.

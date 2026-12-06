@@ -160,4 +160,38 @@ describe("an audit line", () => {
       /^#7 · .+ · Added by the directory · bob · role editor · by directory$/,
     );
   });
+
+  it("a skill row shows its name and version, and the notice's line is unchanged", () => {
+    const sha256 = "ab".repeat(32);
+    const skill = auditLine(
+      row({
+        type: "skill.approved",
+        subjectId: "u-bob",
+        data: { name: "grill-me", version: 3, sha256 },
+      }),
+      names,
+    );
+    expect(skill).toMatch(
+      /Skill approved · by admin · bob · skill grill-me · version 3$/,
+    );
+    expect(skill).not.toContain(sha256);
+    const notice = auditLine(
+      row({ type: "assistant.notice", data: { version: "v-abc" } }),
+      names,
+    );
+    expect(notice).toMatch(/Assistant notice agreed · by admin$/);
+    const network = auditLine(
+      row({
+        type: "assistant.network",
+        data: {
+          destinations: [
+            { host: "api.anthropic.com", port: 443, path: "/v1/messages" },
+          ],
+        },
+      }),
+      names,
+    );
+    expect(network).toMatch(/Assistant network record · by admin$/);
+    expect(network).not.toContain("anthropic");
+  });
 });

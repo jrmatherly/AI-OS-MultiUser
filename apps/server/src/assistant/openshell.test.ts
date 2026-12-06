@@ -1,8 +1,19 @@
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import type { ExecStreamEvent } from "@ai-openshell/sdk";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExecStreamEvent, WatchEvent } from "@ai-openshell/sdk";
 import { ProviderReadinessState as State } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
 import { describe, expect, it, vi } from "vitest";
+import { collect } from "../testing/assistant.js";
 import {
   type OpenShellApi,
   openShellRuntime,
@@ -97,6 +108,12 @@ function fakeApi() {
       const e = failing.get(method);
       if (e) throw e;
     };
+  const exec = { exitCode: 0, stderr: "" };
+  // What the watch gives, then it ends, or throws `error` if set.
+  const watch = {
+    events: [] as WatchEvent[],
+    error: undefined as Error | undefined,
+  };
   // What the gateway answers, in order; the last one repeats.
   const providerStates = [State.READY];
   const sandbox = {
@@ -114,6 +131,21 @@ function fakeApi() {
       const s = fakeSession(opts.signal);
       sessions.push(s);
       return execResult(s);
+    },
+    exec: async (name: string, command: string[], opts: unknown) => {
+      calls.push(["exec", name, command, opts]);
+      const e = failing.get("exec");
+      if (e) throw e;
+      return {
+        exitCode: exec.exitCode,
+        stdout: Buffer.from(""),
+        stderr: Buffer.from(exec.stderr),
+      };
+    },
+    async *watchLogs(name: string, opts: unknown) {
+      calls.push(["watchLogs", name, opts]);
+      yield* watch.events;
+      if (watch.error) throw watch.error;
     },
   };
   const raw = {
@@ -136,6 +168,8 @@ function fakeApi() {
     calls,
     sessions,
     providerStates,
+    exec,
+    watch,
     fail(method: string, e: Error) {
       failing.set(method, e);
     },
@@ -423,5 +457,194 @@ describe("the OpenShell runtime", () => {
     await sandbox.stop();
     const name = sandboxName("https://a.example", "user-1");
     expect(fake.calls).toEqual([["delete", name, { allowMissing: true }]]);
+  });
+
+  const started = async () => {
+    const fake = fakeApi();
+    const lines: string[] = [];
+    const sandbox = await openShellRuntime(
+      cfg,
+      "https://a.example",
+      fake.api,
+      (l) => lines.push(l),
+    ).start("user-1");
+    fake.calls.length = 0;
+    return { fake, sandbox, lines };
+  };
+  const execs = (fake: ReturnType<typeof fakeApi>) =>
+    fake.calls.filter((c) => c[0] === "exec");
+
+  it("place sends the files to one exec's standard input, and resolves with the folder", async () => {
+    const { fake, sandbox } = await started();
+    const files = { "skills/a/SKILL.md": "text", "x.json": "{}" };
+    expect(await sandbox.place("abc123", files)).toBe(
+      "/sandbox/.aios/skills/abc123",
+    );
+    expect(execs(fake)).toHaveLength(1);
+    const [, name, command, opts] = execs(fake)[0] as [
+      string,
+      string,
+      string[],
+      { stdin: Buffer },
+    ];
+    expect(name).toBe(sandboxName("https://a.example", "user-1"));
+    expect(command.slice(0, 2)).toEqual(["node", "-e"]);
+    expect(command.at(-1)).toBe("/sandbox/.aios/skills/abc123");
+    expect(JSON.parse(opts.stdin.toString())).toEqual(files);
+    expect(opts).toMatchObject({
+      workdir: "/sandbox",
+      noLoginShell: true,
+      timeoutSecs: 30,
+    });
+  });
+
+  it("place's script removes the skills folder whole and writes the files under the new one", async () => {
+    const { fake, sandbox } = await started();
+    await sandbox.place("d2", { "a/b.md": "x", "c.md": "y" });
+    const [, , command, opts] = execs(fake)[0] as [
+      string,
+      string,
+      string[],
+      { stdin: Buffer },
+    ];
+    // The same script, run here with a temporary folder in place of /sandbox/.aios/skills.
+    const skills = join(mkdtempSync(join(tmpdir(), "place-")), "skills");
+    try {
+      mkdirSync(join(skills, "d1"), { recursive: true });
+      execFileSync("node", [...command.slice(1, -1), join(skills, "d2")], {
+        input: opts.stdin,
+      });
+      expect(readdirSync(skills)).toEqual(["d2"]);
+      expect(readFileSync(join(skills, "d2/a/b.md"), "utf8")).toBe("x");
+      expect(readFileSync(join(skills, "d2/c.md"), "utf8")).toBe("y");
+    } finally {
+      rmSync(join(skills, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("place refuses a path that leaves the folder, and a name with a slash", async () => {
+    const { fake, sandbox } = await started();
+    for (const [name, files] of [
+      ["abc", { "../x.md": "x" }],
+      ["abc", { "a/../../x.md": "x" }],
+      ["abc", { "/etc/x.md": "x" }],
+      ["a/b", { "x.md": "x" }],
+      ["..", { "x.md": "x" }],
+      ["ABC", { "x.md": "x" }],
+    ] as const) {
+      await expect(sandbox.place(name, files)).rejects.toBeInstanceOf(
+        SandboxError,
+      );
+    }
+    expect(execs(fake)).toEqual([]);
+  });
+
+  it("a place whose exec fails rejects with SandboxError, its message holds none of the gateway's text, and the log says which way it failed", async () => {
+    const { fake, sandbox, lines } = await started();
+    fake.exec.exitCode = 1;
+    fake.exec.stderr = "gateway text at /sandbox/.aios";
+    const exited = await sandbox.place("abc", {}).catch((e: unknown) => e);
+    expect(exited).toBeInstanceOf(SandboxError);
+    fake.fail("exec", new Error("gateway text"));
+    const threw = await sandbox.place("abc", {}).catch((e: unknown) => e);
+    expect(threw).toBeInstanceOf(SandboxError);
+    for (const e of [exited, threw]) {
+      expect((e as Error).message).not.toContain("gateway text");
+      expect((e as Error).message).not.toContain("/sandbox");
+      expect((e as Error).cause).toBeUndefined();
+    }
+    expect(lines).toEqual([
+      "assistant: skills place exited 1",
+      "assistant: skills place exec failed: Error",
+    ]);
+  });
+
+  const logLine = (source: string, target: string, message: string) =>
+    ({
+      kind: "log",
+      cursor: "c",
+      line: {
+        sandboxId: "s",
+        timestampMs: 0,
+        level: "INFO",
+        source,
+        target,
+        message,
+        fields: {},
+      },
+    }) satisfies WatchEvent;
+
+  it("log yields the supervisor's network lines and nothing else", async () => {
+    const { fake, sandbox } = await started();
+    const net = "NET:OPEN [INFO] ALLOWED claude(7) -> api.anthropic.com:443";
+    fake.watch.events = [
+      logLine("sandbox", "ocsf", net),
+      logLine("sandbox", "other", net),
+      logLine("gateway", "ocsf", net),
+      {
+        kind: "event",
+        cursor: "c",
+        event: {
+          timestampMs: 0,
+          source: "sandbox",
+          type: "Normal",
+          reason: "Started",
+          message: net,
+          metadata: {},
+        },
+      },
+      { kind: "warning", message: "dropped 3 lines" },
+    ];
+    const ac = new AbortController();
+    expect(await collect(sandbox.log(ac.signal))).toEqual([
+      { line: net },
+      { lost: true },
+      { lost: true }, // the watch ended while nothing had aborted it
+    ]);
+    expect(fake.calls).toEqual([
+      [
+        "watchLogs",
+        sandboxName("https://a.example", "user-1"),
+        {
+          followLogs: true,
+          logSources: ["sandbox"],
+          logTailLines: 2000,
+          signal: ac.signal,
+        },
+      ],
+    ]);
+  });
+
+  it("log yields lost and throws the watch's error when the watch throws, and only ends when signal was aborted", async () => {
+    const { fake, sandbox } = await started();
+    fake.watch.events = [logLine("sandbox", "ocsf", "NET:OPEN a")];
+    fake.watch.error = new Error("stream reset");
+    const items: unknown[] = [];
+    await expect(
+      (async () => {
+        for await (const i of sandbox.log(new AbortController().signal))
+          items.push(i);
+      })(),
+    ).rejects.toBe(fake.watch.error);
+    expect(items).toEqual([{ line: "NET:OPEN a" }, { lost: true }]);
+    const ac = new AbortController();
+    ac.abort();
+    expect(await collect(sandbox.log(ac.signal))).toEqual([
+      { line: "NET:OPEN a" },
+    ]);
+  });
+
+  it("log yields lost when the watch ends without a throw before signal aborts, and not when it was aborted", async () => {
+    const { fake, sandbox } = await started();
+    fake.watch.events = [logLine("sandbox", "ocsf", "NET:OPEN a")];
+    expect(await collect(sandbox.log(new AbortController().signal))).toEqual([
+      { line: "NET:OPEN a" },
+      { lost: true },
+    ]);
+    const ac = new AbortController();
+    ac.abort();
+    expect(await collect(sandbox.log(ac.signal))).toEqual([
+      { line: "NET:OPEN a" },
+    ]);
   });
 });

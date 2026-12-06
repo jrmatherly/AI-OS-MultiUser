@@ -263,6 +263,8 @@ export function makeBareDeps(
     unlock,
     audit,
     ...withMail,
+    // None, so every turn but a skill test's has no skill.
+    skills: [],
     now: clock.now,
     log,
   };

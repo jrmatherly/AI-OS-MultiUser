@@ -9,7 +9,7 @@ import {
 } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { useAssistant } from "../assistant/useAssistant";
-import { ASSISTANT } from "../copy";
+import { ASSISTANT, SKILLS } from "../copy";
 import { isStandalone } from "../desktop";
 import { passkeysHere, usePasskeysOn } from "../passkey";
 
@@ -97,6 +97,11 @@ export function Shell() {
             {assistant && (
               <li>
                 <NavLink to="/assistant">{ASSISTANT}</NavLink>
+              </li>
+            )}
+            {assistant && me.orgRole !== "member" && (
+              <li>
+                <NavLink to="/skills">{SKILLS}</NavLink>
               </li>
             )}
             {me.isCustodian && (

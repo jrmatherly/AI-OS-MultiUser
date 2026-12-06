@@ -1,4 +1,5 @@
-// Copies the kit's skills into dist/skills, after checking them all.
+// Copies the kit's skills into dist/skills, after checking them all, and the
+// assistant's shipped texts into the folder beside it.
 // Usage: node build.mjs [source] [output]. Runs after tsc, which writes dist/index.js.
 import { cpSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -64,3 +65,8 @@ rmSync(output, { recursive: true, force: true });
 for (const name of SKILL_NAMES) {
   cpSync(join(source, name), join(output, name), { recursive: true });
 }
+
+// Beside the output, so a test's build writes its own copy and not dist's.
+const assistant = join(output, "../assistant");
+rmSync(assistant, { recursive: true, force: true });
+cpSync(join(import.meta.dirname, "assistant"), assistant, { recursive: true });

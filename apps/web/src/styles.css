@@ -549,3 +549,8 @@ nav.chats a.active {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A skill version's buttons, each with the sentence on what it does. */
+.approval .decision {
+  flex: 1 1 16rem;
+}

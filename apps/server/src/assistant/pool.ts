@@ -1,4 +1,12 @@
-import type { Actor, AssistantConfig, Caller, KeyBus } from "@aios/core";
+import {
+  type Actor,
+  type AssistantConfig,
+  type Caller,
+  type KeyBus,
+  skillSet,
+  skillsInUse,
+  withUser,
+} from "@aios/core";
 import type { ServerDeps } from "../deps.js";
 import { callerOf } from "../http/routes/personal.js";
 import { type Approvals, createApprovals } from "./approval.js";
@@ -11,7 +19,9 @@ import {
   MAX_CHAT_BYTES,
   type PersonChats,
 } from "./chats.js";
+import { createNetworkLog, LOG_DRAIN_MS } from "./network.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
+import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, type Ending, runTurn } from "./turn.js";
 
 /** This person has a run in progress. */
@@ -66,6 +76,12 @@ export type AssistantPool = {
   sweep(): Promise<void>;
   /** Stops everything. A turn after it throws SandboxError. */
   stopAll(): Promise<void>;
+  /**
+   * For a skill stopped or moved to another version. Drops the sandbox of every person whose sandbox loaded
+   * `name`, and aborts every other run that is reading the skills or was given `name`. The runs are aborted
+   * before it returns, and the chats of each dropped person go. A run given `name` drops its person when it ends.
+   */
+  skillChanged(name: string): void;
 };
 
 type TurnInput = {
@@ -81,6 +97,12 @@ type Run = {
   approvals: Approvals;
   /** The chat a `start` drives this run in. */
   chat?: string;
+  /** Set just before the read of the skills in use, cleared when it settles. */
+  reading?: boolean;
+  /** The names this run was given, set in the tick its read resolves. */
+  placed?: Set<string>;
+  /** skillChanged aborted it for a name in `placed`. */
+  changed?: boolean;
 };
 
 /**
@@ -100,6 +122,14 @@ type Person = {
   mark: Caller[];
   /** Go with the record: whatever removes it removes them in the same step. */
   chats: PersonChats;
+  /** The skills a turn in this sandbox called, so its conversations may hold their text. */
+  loaded: Set<string>;
+  /** What the sandbox's log showed since the last network row. */
+  net: ReturnType<typeof createNetworkLog>;
+  /** Aborts the log's reader. */
+  netStop: AbortController;
+  /** Settles when the reader ends. */
+  netRead: Promise<void>;
 };
 
 type Outcome = "done" | Extract<AssistantEvent, { type: "error" }>["code"];
@@ -120,14 +150,45 @@ export function createPool(
   const stopping = new Map<string, Promise<void>>();
   let closed = false;
 
-  /** Forgets the record, aborts its run and stops its sandbox once it is up. Never rejects. */
+  /** Writes what the log showed since the last row, if anything. Never rejects. */
+  const writeNet = (userId: string, p: Person) => {
+    const data = p.net.take();
+    return data === undefined
+      ? Promise.resolve()
+      : deps
+          .audit({ type: "assistant.network", actorId: userId, data })
+          .catch(() => deps.log("assistant: network row not written"));
+  };
+
+  /**
+   * Forgets the record, aborts its run, and once the sandbox is up waits for its log (call 33),
+   * writes the last network row and stops it. Never rejects.
+   */
   const drop = (userId: string, p: Person): Promise<void> => {
+    // Read first: the run's end clears it.
+    const ran = p.run !== undefined;
     if (people.get(userId) === p) people.delete(userId);
     p.chats.endAll();
     p.run?.abort.abort();
+    const drain = ran
+      ? LOG_DRAIN_MS
+      : Math.max(0, p.usedAt + LOG_DRAIN_MS - deps.now());
     const stop = p.sandbox
       .then(
-        (s) => s.stop(),
+        async (s) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          if (drain > 0)
+            await Promise.race([
+              p.netRead,
+              new Promise((r) => {
+                timer = setTimeout(r, drain);
+              }),
+            ]);
+          clearTimeout(timer);
+          p.netStop.abort();
+          await writeNet(userId, p);
+          await s.stop();
+        },
         () => {}, // it never started; the turn that awaited it reports that
       )
       .catch(() => deps.log("assistant: a sandbox did not stop"));
@@ -180,6 +241,7 @@ export function createPool(
           data: { ...data, personal: p.mark.length > 0 },
         })
         .catch(() => deps.log("assistant: audit row not written"));
+      await writeNet(actor.userId, p);
     };
     // A generator's finally runs only once iterated, so a caller that never
     // iterates is ended here: by its signal, by stopSession, or at the deadline.
@@ -198,10 +260,55 @@ export function createPool(
       const counts = { turns: 0, tools: 0, refused: 0 };
       // Stays STOPPED when the caller abandons the iterable before the end.
       let outcome: Outcome = "STOPPED";
+      let given: string[] = [];
       try {
+        run.reading = true;
+        let inUse: Awaited<ReturnType<typeof skillsInUse>>;
+        try {
+          inUse = await withUser(deps.db, actor.userId, (trx) =>
+            skillsInUse(trx, deps.skills),
+          );
+        } catch (e) {
+          run.reading = false;
+          deps.log(
+            `assistant: skills not read: ${e instanceof Error ? e.name : typeof e}`,
+          );
+          outcome = "MODEL";
+          yield { type: "error", code: "MODEL" } as const;
+          return;
+        }
+        // No await between the read and these two lines, so skillChanged sees one or the other.
+        const set = skillSet(inUse, actor, input.personal ?? false);
+        run.placed = new Set(set.skills.map((s) => s.name));
+        run.reading = false;
+        let skills: TurnSkills | undefined;
+        // A run aborted during the read places nothing: runTurn ends it STOPPED.
+        if (set.skills.length > 0 && !signal.aborted) {
+          try {
+            skills = {
+              // Placed at every turn, so nothing written between turns survives.
+              dir: await sandbox.place(set.digest, skillFiles(set)),
+              skills: Object.fromEntries(
+                set.skills.map((s) => [
+                  s.name,
+                  { version: s.version, sha256: skillHash(s) },
+                ]),
+              ),
+            };
+            given = set.skills.map((s) => s.name);
+          } catch (e) {
+            deps.log(
+              `assistant: skills not placed: ${e instanceof Error ? e.name : typeof e}`,
+            );
+            outcome = "SANDBOX";
+            yield { type: "error", code: "SANDBOX" } as const;
+            return;
+          }
+        }
         for await (const e of runTurn(deps, cfg, sandbox, actor, {
           ...input,
           signal,
+          skills,
           approvals: run.approvals,
           marked: p.mark.length > 0,
           onPersonal() {
@@ -209,8 +316,11 @@ export function createPool(
             if (!p.mark.some((m) => m.sessionId === c.sessionId))
               p.mark.push(c);
           },
+          onSkill(names) {
+            for (const n of names) p.loaded.add(n);
+          },
         })) {
-          if (e.type === "tool") {
+          if (e.type === "tool" || e.type === "skill") {
             counts.tools += 1;
             if (!e.ok) counts.refused += 1;
           } else if (e.type === "done") {
@@ -221,11 +331,17 @@ export function createPool(
           yield e;
         }
       } finally {
+        // A run cut short may have loaded a skill before its call reached the server.
+        if (outcome !== "done") for (const n of given) p.loaded.add(n);
         // The sandbox may be gone on the gateway: the next turn starts a fresh one.
         if (outcome === "SANDBOX" && people.get(actor.userId) === p) {
           p.chats.fail();
           void drop(actor.userId, p);
         }
+        // Claude Code may have loaded the changed skill before onSkill recorded it.
+        // `given` is empty, or the names in `placed`, the changed one among them.
+        if (run.changed && given.length > 0 && people.get(actor.userId) === p)
+          void drop(actor.userId, p);
         await finish({ ...counts, outcome });
       }
     })();
@@ -281,13 +397,43 @@ export function createPool(
         room = drop(...victim);
       }
       const wait = Promise.all([room, stopping.get(userId)]);
+      const sandbox = wait.then(() => runtime.start(userId));
+      const net = createNetworkLog();
+      const netStop = new AbortController();
       p = {
         key,
-        sandbox: wait.then(() => runtime.start(userId)),
+        sandbox,
         conversations: new Set(),
         usedAt: deps.now(),
         mark: [],
         chats: createChats(deps.now),
+        loaded: new Set(),
+        net,
+        netStop,
+        // One reader for the sandbox's life, from when it is up.
+        netRead: sandbox.then(
+          async (s) => {
+            let lost = false;
+            let error: unknown;
+            try {
+              for await (const item of s.log(netStop.signal)) {
+                net.add(item);
+                lost = "lost" in item;
+              }
+            } catch (e) {
+              lost = true;
+              error = e;
+              net.add({ lost: true });
+            }
+            // A log with nothing to read, the local sandbox's, ends at once and loses nothing.
+            if (netStop.signal.aborted || !lost) return;
+            net.end();
+            deps.log(
+              `assistant: network log ended${error instanceof Error ? `: ${error.name}` : ""}`,
+            );
+          },
+          () => {},
+        ),
       };
       people.set(userId, p);
     }
@@ -470,6 +616,16 @@ export function createPool(
           .filter(([, p]) => gone(p) || (!p.run && p.usedAt <= cutoff))
           .map(([id, p]) => drop(id, p)),
       );
+    },
+
+    skillChanged(name) {
+      for (const [id, p] of people) {
+        if (p.loaded.has(name)) void drop(id, p);
+        else if (p.run?.placed?.has(name)) {
+          p.run.changed = true;
+          p.run.abort.abort();
+        } else if (p.run?.reading) p.run.abort.abort();
+      }
     },
 
     async stopAll() {

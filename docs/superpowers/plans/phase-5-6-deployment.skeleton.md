@@ -41,6 +41,19 @@ Measured on OpenShell 0.1.11 on one Apple Silicon Mac.
 - Each sandbox has 2 vCPUs and about 2 GiB. First start of a 1.47 GB image took 23.8 seconds, a warm start 1.3 seconds.
 - npm's release-age rule does not apply inside an image build, so the image needs its own pin.
 
+## What plan 4 leaves this plan
+
+Plan 4 was built on 2026-12-05 (`completed/2026-12-05-phase-5-skills.md`). Each line is read from that plan or its code unless it says otherwise.
+
+- **Skills need no new setting.** No `ASSISTANT_*` variable was added (checked: `packages/core/src/config/assistant.ts` names no skill). Migration `0012_skills` adds two tables. The three shipped texts are in the server image, in `@aios/skills`' `dist/assistant/`.
+- **`grill-me` and `onboard` are offered to nobody unless `ASSISTANT_PERSONAL_NOTES` is `true`.** A deployment with it off has one skill, `onboard-organization`, for owners, administrators and editors.
+- **The image must have `node` and a `/sandbox` its user can write.** The server places skills with one exec of `node` that writes `/sandbox/.aios/skills/<digest>`. The image in `deploy/assistant` has both.
+- **The network record reads OpenShell's own log.** It takes lines with source `sandbox` and target `ocsf` and reads four line forms. Those were seen on the VM driver. On the Docker driver, job `assistant-sandbox` passed at `16d5832`, and its log was not read for this record. The Kubernetes driver was not run. If its lines differ, the record counts them as `unparsed` and the first real-sandbox test fails.
+- **Not run, and this plan's to run:** the chart and the compose stack with skills on, `0012_skills` in an upgrade of either, and a sandbox that lives for hours, where the log watch may end. A gateway restart ends the watch, and the record then says lines were lost.
+- **One server process is assumed.** A stop or a new version reaches only the sandboxes of the process that took the request. Read the chart and the compose file for this before the assistant runs on more than one replica.
+- **Standalone has no answer yet for who approves a skill.** The store and its row policies run on PGlite, as every migration does. Whether a person alone on a Mac is the owner of their own skills, and whether the Skills page shows there, is this plan's to decide.
+- **The gateway used for the real-sandbox runs** was OpenShell 0.1.11 from `~/.p5s` on the build Mac, with the VM driver, loopback, TLS off and no sign-in. That is a test setup, not a deployment's.
+
 ## To research before planning
 
 - OpenShell on Kubernetes was not run at all. Its docs say it needs a network plugin that enforces NetworkPolicy, a kernel with Landlock ABI 3, the Agent Sandbox controller, and no privileged pods. Check each on kind, and against this chart's own network policy.

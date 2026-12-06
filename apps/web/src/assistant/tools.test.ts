@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { toolLine } from "./tools";
+import { skillHints, skillLine, toolLine } from "./tools";
 
 const TOOLS = [
   "list_notes",
@@ -38,4 +38,32 @@ it("an unknown tool has a line for each outcome", () => {
   expect(unknown).toEqual(["It used a tool.", "It could not use a tool."]);
   expect(toolLine("mcp__other__read_note", true)).toBe("It used a tool.");
   expect(toolLine("toString", true)).toBe("It used a tool.");
+});
+
+it("a skill has a line for each outcome, and one with no name", () => {
+  expect(skillLine("grill-me", true)).toBe("It started the skill grill-me.");
+  expect(skillLine("grill-me", false)).toBe(
+    "It could not start the skill grill-me.",
+  );
+  expect(skillLine(undefined, false)).toBe("It could not start a skill.");
+  expect(skillLine(undefined, true)).toBe("It could not start a skill.");
+});
+
+it("under the box, the personal skills are offered only with the box ticked", () => {
+  const skills = [
+    { name: "onboard-organization", personal: false },
+    { name: "grill-me", personal: true },
+    { name: "onboard", personal: true },
+  ];
+  expect(skillHints(skills, false)).toEqual([
+    "Skills you can ask for: onboard-organization.",
+    "To use grill-me and onboard, tick Use my personal notes.",
+  ]);
+  expect(skillHints(skills, true)).toEqual([
+    "Skills you can ask for: onboard-organization, grill-me, and onboard.",
+  ]);
+  expect(skillHints(skills.slice(1), false)).toEqual([
+    "To use grill-me and onboard, tick Use my personal notes.",
+  ]);
+  expect(skillHints([], false)).toEqual([]);
 });
