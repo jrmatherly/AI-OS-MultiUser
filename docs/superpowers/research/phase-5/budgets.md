@@ -147,3 +147,8 @@ Recommendation (inferred, the lead's): **B**. Both count the same tokens. B give
   - `thinking-token-count-2026-05-13`
 - None names remote MCP servers, files or code execution.
 - The values were drawn against the fake model. A real model, or a model name not on the shipped list, may draw another; the meter then drops it and logs the count.
+
+### The real-sandbox script after Task 5a (CI job `assistant-sandbox`)
+
+- First run, on `1c0d51f`: 11 of 12 passed. "the sandbox reaches the model's host and no other" failed, `curl` exit 22, because its probe sent no `x-api-key`. The meter refused it at check 2 before OpenShell had a placeholder to swap. Run `47614295624`.
+- The probe now sends `$ANTHROPIC_API_KEY`, the sandbox's placeholder, as `claude` does. Second run, on `2583c69`: 12 of 12 passed in 2 min 15 s. Run `47614672979`.
