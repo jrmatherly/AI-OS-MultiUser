@@ -230,7 +230,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 ## 2026-12-05 - Plan 5: the owner's answers before the build
 
-**Decision:** The sentences a person reads at their limit and on the Usage page are built as drafted in `docs/superpowers/plans/2026-12-05-phase-5-budgets.md`. A month is a calendar month by UTC. An answer a person stops is still charged, by an estimate when the model had not yet reported its use. A removed member's usage rows are kept and not purged. The meter can serve TLS, and its first run in a cluster is plan 6's. The plan is built subagent-driven.
+**Decision:** The sentences a person reads at their limit and on the Usage page are built as drafted in `docs/superpowers/plans/completed/2026-12-05-phase-5-budgets.md`. A month is a calendar month by UTC. An answer a person stops is still charged, by an estimate when the model had not yet reported its use. A removed member's usage rows are kept and not purged. The meter can serve TLS, and its first run in a cluster is plan 6's. The plan is built subagent-driven.
 
 **Why:** The estimate leans high on purpose, so a process that drops streams cannot dodge the limit. Usage rows hold no text and are the organization's spending record. How OpenShell's supervisor trusts a private certificate authority is not known, and plan 6 owns the first cluster run.
 
@@ -258,3 +258,12 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Consequence:** The research note's "Built" section and the spec's call 21 say what was built. A worker has no memory limit yet.
 
+## 2026-12-06 - Plan 5: what the build decided
+
+**Decision:** Plan 5 is built as planned, with the changes its "Calls the build made" lists as calls 28 to 45 (`docs/superpowers/plans/completed/2026-12-05-phase-5-budgets.md`). Two of them change what a person is charged. An administrator's own price for a model keeps that model's shipped rates for long prompts, where the plan had it lose them. A 2xx JSON answer with no output count is charged by its size, where the plan's text read it as free. The `403` the meter answers for a bad key or token stands: the bundled `claude` did not ask again.
+
+**Why:** The spec's goal is that spending stops at the limit. As planned, an administrator who pressed Save on Claude Haiku 5.5's shown price would have had every long prompt charged a fifth of its list price, and a person could then pass their limit in real money. Each ruling and its reason is a `Ruling:` line in the build's ledger, `.superpowers/sdd/2026-12-05-phase-5-budgets/progress.md`, with the pre-flight rulings C1 to C12 in `preflight.md` beside it. That folder is in the build's worktree and is not committed, so the plan's list is the kept copy.
+
+**Alternatives considered:** Leaving call 6 as written and warning on the page, which needs a sentence the owner has not read. Holding pull request 50 until the limit could end a turn, turned down because no limit could be set on `main` before the Usage page existed.
+
+**Consequence:** An administrator cannot set a cheaper rate for Haiku 5.5's long prompts. An own price typed under a dated model name gets no long-prompt rate, which is open. The owner has not decided calls 28 to 45 and has not read the words of call 38. The minors each task's review deferred are in the spec, "Open and unverified", "From phase 5's budgets build", for the branch's review to sort. Job `assistant-sandbox` has not run the six new real-sandbox tests on the Docker driver.
