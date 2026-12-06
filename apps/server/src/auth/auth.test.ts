@@ -481,6 +481,9 @@ forEachEngine(
           assistant_notices: write,
           skill_versions: ["SELECT", "INSERT"],
           skills: write,
+          assistant_usage: ["SELECT", "INSERT"],
+          assistant_limits: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+          model_prices: ["SELECT", "INSERT", "UPDATE", "DELETE"],
         },
       });
     });

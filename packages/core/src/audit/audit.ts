@@ -55,6 +55,10 @@ const AUDIT_TYPES = [
   "skill.refused",
   "skill.withdrawn",
   "skill.run",
+  "budget.limit",
+  "budget.default",
+  "budget.reached",
+  "budget.price",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

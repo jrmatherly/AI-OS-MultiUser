@@ -194,4 +194,54 @@ describe("an audit line", () => {
     expect(network).toMatch(/Assistant network record · by admin$/);
     expect(network).not.toContain("anthropic");
   });
+
+  it("a budget row shows its label and whose it is, and no amount", () => {
+    const lines = [
+      auditLine(
+        row({
+          type: "budget.limit",
+          subjectId: "u-bob",
+          data: { before: 5_000_000, after: 7_000_000 },
+        }),
+        names,
+      ),
+      auditLine(
+        row({
+          type: "budget.default",
+          data: { before: null, after: 3_000_000 },
+        }),
+        names,
+      ),
+      auditLine(
+        row({
+          type: "budget.reached",
+          actorId: "u-bob",
+          subjectId: "u-bob",
+          data: { month: "2026-12", limit: 10_000_000, spent: 12_000_000 },
+        }),
+        names,
+      ),
+      auditLine(
+        row({
+          type: "budget.price",
+          data: {
+            model: "claude-sonnet-5-5",
+            input: 2_000_000,
+            output: 10_000_000,
+            cacheRead: 100_000,
+            cacheWrite5m: 2_500_000,
+            cacheWrite1h: 4_000_000,
+          },
+        }),
+        names,
+      ),
+    ];
+    expect(lines[0]).toMatch(/Spending limit set · by admin · bob$/);
+    expect(lines[1]).toMatch(/Default spending limit set · by admin$/);
+    expect(lines[2]).toMatch(/Spending limit reached · by bob$/);
+    expect(lines[3]).toMatch(/Model price set · by admin$/);
+    for (const line of lines) {
+      expect(line).not.toMatch(/000|2026-12 ·|sonnet/);
+    }
+  });
 });
