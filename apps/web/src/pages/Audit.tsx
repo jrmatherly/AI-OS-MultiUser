@@ -60,6 +60,10 @@ const LABELS: Record<string, string> = {
   "skill.withdrawn": "Skill stopped",
   "skill.run": "Skill started",
   "assistant.network": "Assistant network record",
+  "budget.limit": "Spending limit set",
+  "budget.default": "Default spending limit set",
+  "budget.reached": "Spending limit reached",
+  "budget.price": "Model price set",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */

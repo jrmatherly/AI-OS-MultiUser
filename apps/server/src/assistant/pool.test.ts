@@ -6,10 +6,16 @@ import {
   listNotes,
   withUser,
 } from "@aios/core";
+import { asOwner, sql as ownerSql } from "@aios/core/testing";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { createAuth } from "../auth/auth.js";
 import { removeMember } from "../auth/membership.js";
-import { collect, inert, localSandbox } from "../testing/assistant.js";
+import {
+  collect,
+  inert,
+  localSandbox,
+  testMeter,
+} from "../testing/assistant.js";
 import {
   callerOf,
   forEachServerEngine,
@@ -48,7 +54,14 @@ const testAssistantConfig: AssistantConfig = {
   turnSeconds: 60,
   personalNotes: false,
   approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
+
+// The model the kit's own meter forwards to.
+const kitModel = await startFakeModel([]);
+afterAll(() => kitModel.close());
 
 // Each test brings its own fake model, so the kit's pool starts sandboxes on the current test's runtime.
 let current: ReturnType<typeof localSandbox> | undefined;
@@ -90,17 +103,26 @@ forEachServerEngine(
       cfg: Partial<AssistantConfig> = {},
     ) => {
       const model = await startFakeModel(turns);
+      const meter = await testMeter(get().deps, model);
       const rt = localSandbox(model);
       current = rt;
       // The pool reads `config` at each turn, so a test may change it between turns.
-      const config = { ...testAssistantConfig, ...cfg };
-      const pool = createPool(get().deps, config, rt);
+      const config = { ...testAssistantConfig, meterUrl: meter.url, ...cfg };
+      const pool = createPool(get().deps, config, rt, meter);
       get().deps.assistant = pool;
       onTestFinished(async () => {
         await pool.stopAll();
+        await meter.close();
         await model.close();
       });
-      return { model, runtime: rt, pool, config };
+      return { model, meter, runtime: rt, pool, config };
+    };
+
+    /** The kit's own meter, for a pool whose runtime runs no `claude`. */
+    const kitMeter = () => {
+      const meter = get().deps.meter;
+      if (meter === undefined) throw new Error("the kit built no meter");
+      return meter;
     };
 
     /** A new member, in `teamId` when given, so a test may ban or move them. */
@@ -123,14 +145,33 @@ forEachServerEngine(
     const lastOf = async (it: AsyncIterable<unknown>) =>
       (await collect(it)).at(-1);
 
-    it("the kit builds a pool from its assistant config and runtime", async () => {
-      const { runtime } = await setup([{ text: "hi" }]);
-      const { alice } = get().users;
+    it("the kit builds a pool and a meter, and its turn is recorded", async () => {
+      kitModel.script([{ text: "hi" }]);
+      const rt = localSandbox(kitModel);
+      current = rt;
+      const { deps, users } = get();
+      const { alice } = users;
       if (kitPool === undefined) throw new Error("the kit built no pool");
+      const usage = async () =>
+        Number(
+          (
+            await asOwner(
+              deps.db,
+              ownerSql<{ n: string }>`
+                select count(*)::text as n from app.assistant_usage
+                where user_id = ${alice.id}`,
+            )
+          ).rows[0]?.n,
+        );
+      const before = await usage();
       expect(
         await lastOf(await kitPool.turn(alice.actor, { prompt: "a", signal })),
       ).toMatchObject({ type: "done" });
-      expect(runtime.started).toEqual([alice.id]);
+      expect(rt.started).toEqual([alice.id]);
+      expect(deps.meter).toBeDefined();
+      await vi.waitFor(async () =>
+        expect(await usage()).toBeGreaterThan(before),
+      );
       await kitPool.stopUser(alice.id);
     });
 
@@ -273,26 +314,34 @@ forEachServerEngine(
     });
 
     it("a sandbox that fails a turn is dropped, with its conversations, and the next turn starts a fresh one", async () => {
-      const { runtime } = await setup([{ text: "1" }, { text: "2" }]);
+      const { runtime, config, meter } = await setup([
+        { text: "1" },
+        { text: "2" },
+      ]);
       let dead = false;
-      const pool = createPool(get().deps, testAssistantConfig, {
-        async start(userId) {
-          const s = await runtime.start(userId);
-          if (runtime.started.length > 1) return s;
-          return {
-            ...s,
-            spawn: (command, opts) =>
-              dead
-                ? {
-                    stdin: new PassThrough(),
-                    stdout: Readable.from([]),
-                    exit: Promise.resolve(1),
-                    kill: () => {},
-                  }
-                : s.spawn(command, opts),
-          };
+      const pool = createPool(
+        get().deps,
+        config,
+        {
+          async start(userId) {
+            const s = await runtime.start(userId);
+            if (runtime.started.length > 1) return s;
+            return {
+              ...s,
+              spawn: (command, opts) =>
+                dead
+                  ? {
+                      stdin: new PassThrough(),
+                      stdout: Readable.from([]),
+                      exit: Promise.resolve(1),
+                      kill: () => {},
+                    }
+                  : s.spawn(command, opts),
+            };
+          },
         },
-      });
+        meter,
+      );
       onTestFinished(() => pool.stopAll());
       const { alice } = get().users;
       const first = await lastOf(
@@ -569,7 +618,12 @@ forEachServerEngine(
 
     it("a start after stopUser during a slow start waits for that stop", async () => {
       const h = heldRuntime();
-      const pool = createPool(get().deps, testAssistantConfig, h.runtime);
+      const pool = createPool(
+        get().deps,
+        testAssistantConfig,
+        h.runtime,
+        kitMeter(),
+      );
       const { alice } = get().users;
       const first = pool.turn(alice.actor, { prompt: "a", signal });
       const stopped = pool.stopUser(alice.id);
@@ -588,7 +642,12 @@ forEachServerEngine(
 
     it("a start after an idle sweep waits for the sweep's stop", async () => {
       const h = heldRuntime();
-      const pool = createPool(get().deps, testAssistantConfig, h.runtime);
+      const pool = createPool(
+        get().deps,
+        testAssistantConfig,
+        h.runtime,
+        kitMeter(),
+      );
       const { alice } = get().users;
       const stop = new AbortController();
       const first = pool.turn(alice.actor, {
@@ -613,7 +672,12 @@ forEachServerEngine(
 
     it("a second stopUser resolves only when the first one's stop is done", async () => {
       const h = heldRuntime();
-      const pool = createPool(get().deps, testAssistantConfig, h.runtime);
+      const pool = createPool(
+        get().deps,
+        testAssistantConfig,
+        h.runtime,
+        kitMeter(),
+      );
       const { alice } = get().users;
       const turn = pool.turn(alice.actor, { prompt: "a", signal });
       await h.release("start 1");
@@ -630,12 +694,17 @@ forEachServerEngine(
 
     it("a start that fails frees the person: the next turn tries again", async () => {
       let starts = 0;
-      const pool = createPool(get().deps, testAssistantConfig, {
-        async start() {
-          starts += 1;
-          throw new SandboxError("the gateway is down");
+      const pool = createPool(
+        get().deps,
+        testAssistantConfig,
+        {
+          async start() {
+            starts += 1;
+            throw new SandboxError("the gateway is down");
+          },
         },
-      });
+        kitMeter(),
+      );
       const { alice } = get().users;
       for (const prompt of ["a", "b"])
         await expect(
@@ -1374,14 +1443,17 @@ forEachServerEngine(
         return deps.audit(row);
       };
       const model = await startFakeModel(turns);
+      const meter = await testMeter(deps, model);
       const pool = createPool(
         { ...deps, audit },
-        { ...testAssistantConfig, ...cfg },
+        { ...testAssistantConfig, meterUrl: meter.url, ...cfg },
         localSandbox(model),
+        meter,
       );
       onTestFinished(async () => {
         release();
         await pool.stopAll();
+        await meter.close();
         await model.close();
       });
       return { pool, held, release };
@@ -1498,7 +1570,7 @@ forEachServerEngine(
             events.push(e.type);
           },
         },
-        { ...testAssistantConfig, ...cfg },
+        s.config,
         {
           async start(userId) {
             const sb = await s.runtime.start(userId);
@@ -1514,6 +1586,7 @@ forEachServerEngine(
             };
           },
         },
+        s.meter,
       );
       onTestFinished(() => {
         for (const f of feeds.values()) f.end();
@@ -1743,5 +1816,9 @@ forEachServerEngine(
       expect(await netRows(m.id)).toEqual([]);
     });
   },
-  { config: { assistant: testAssistantConfig }, assistantRuntime: runtime },
+  {
+    config: { assistant: testAssistantConfig },
+    assistantRuntime: runtime,
+    assistantUpstream: kitModel.url,
+  },
 );

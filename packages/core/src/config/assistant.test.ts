@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseAssistant } from "./assistant.js";
+import { parseAssistant, parseAssistantKeys } from "./assistant.js";
 import { loadConfig } from "./config.js";
 import { ConfigError } from "./env.js";
 
@@ -7,6 +7,7 @@ const on = {
   ASSISTANT_OPENSHELL_URL: "https://openshell.example.com:8080",
   ASSISTANT_IMAGE: "ghcr.io/example/sandbox:1.2.3",
   ASSISTANT_MODEL: "claude-sonnet-4-5",
+  ASSISTANT_METER_URL: "http://127.0.0.1:8788",
 };
 
 const TLS = {
@@ -33,6 +34,10 @@ test("the defaults apply when only the required variables are set", () => {
     turnSeconds: 300,
     personalNotes: false,
     approvalSeconds: 300,
+    meterUrl: "http://127.0.0.1:8788",
+    meterHost: "127.0.0.1",
+    meterPort: 8788,
+    meterTls: undefined,
   });
 });
 
@@ -103,28 +108,98 @@ test("ASSISTANT_MODEL is required", () => {
   expect(() => parseAssistant(rest)).toThrow(/ASSISTANT_MODEL/);
 });
 
-test("ASSISTANT_MODEL_BASE_URL is an https origin", () => {
+test("the model base URL is still an https origin", () => {
   expect(
     parseAssistant({
       ...on,
       ASSISTANT_MODEL_BASE_URL: "https://llm.example.com/",
     })?.modelBaseUrl,
   ).toBe("https://llm.example.com/");
-  expect(() =>
-    parseAssistant({
-      ...on,
-      ASSISTANT_MODEL_BASE_URL: "http://llm.example.com",
-    }),
-  ).toThrow(/ASSISTANT_MODEL_BASE_URL/);
+  for (const bad of ["http://llm.example.com", "https://llm.example.com/v1"]) {
+    expect(() =>
+      parseAssistant({ ...on, ASSISTANT_MODEL_BASE_URL: bad }),
+    ).toThrow(/ASSISTANT_MODEL_BASE_URL/);
+  }
 });
 
-test("a base URL with a path is refused", () => {
-  expect(() =>
-    parseAssistant({
-      ...on,
-      ASSISTANT_MODEL_BASE_URL: "https://llm.example.com/v1",
-    }),
-  ).toThrow(/ASSISTANT_MODEL_BASE_URL/);
+/** The message, which must name the variable and hold none of `values`. */
+const refusal = (env: Record<string, string>, values: string[]) => {
+  let message = "";
+  try {
+    parseAssistant(env);
+  } catch (error) {
+    message = (error as Error).message;
+  }
+  for (const v of values) expect(message).not.toContain(v);
+  return message;
+};
+
+test("the meter's address is an origin, https anywhere and http only on this machine", () => {
+  const meter = (url: string, gateway = on.ASSISTANT_OPENSHELL_URL) => ({
+    ...on,
+    ASSISTANT_OPENSHELL_URL: gateway,
+    ASSISTANT_METER_URL: url,
+  });
+  expect(parseAssistant(meter("http://127.0.0.1:8788"))?.meterUrl).toBe(
+    "http://127.0.0.1:8788",
+  );
+  expect(parseAssistant(meter("https://meter.example.com"))?.meterUrl).toBe(
+    "https://meter.example.com",
+  );
+  const internal = "http://host.openshell.internal:8788";
+  expect(
+    parseAssistant(meter(internal, "https://127.0.0.1:8080"))?.meterUrl,
+  ).toBe(internal);
+  for (const env of [
+    meter(internal, "https://gateway.example.com"),
+    meter("http://meter.example.com"),
+    meter("https://meter.example.com/v1"),
+  ]) {
+    expect(
+      refusal(env, ["meter.example.com", "host.openshell.internal"]),
+    ).toContain("ASSISTANT_METER_URL");
+  }
+});
+
+test("with the assistant on, the meter's address is required", () => {
+  const { ASSISTANT_METER_URL: _, ...rest } = on;
+  expect(() => parseAssistant(rest)).toThrow(/ASSISTANT_METER_URL/);
+});
+
+test("the meter binds 127.0.0.1 unless told otherwise", () => {
+  expect(parseAssistant(on)?.meterHost).toBe("127.0.0.1");
+  expect(
+    parseAssistant({ ...on, ASSISTANT_METER_HOST: "0.0.0.0" })?.meterHost,
+  ).toBe("0.0.0.0");
+});
+
+test("ASSISTANT_METER_PORT is from 1 to 65,535", () => {
+  expect(parseAssistant({ ...on, ASSISTANT_METER_PORT: "1" })?.meterPort).toBe(
+    1,
+  );
+  expect(
+    parseAssistant({ ...on, ASSISTANT_METER_PORT: "65535" })?.meterPort,
+  ).toBe(65_535);
+  for (const bad of ["0", "65536", "1.5"]) {
+    expect(() => parseAssistant({ ...on, ASSISTANT_METER_PORT: bad })).toThrow(
+      /ASSISTANT_METER_PORT/,
+    );
+  }
+});
+
+test("the meter's certificate and key come together or not at all", () => {
+  const cert = { ASSISTANT_METER_TLS_CERT: "/run/secrets/meter-cert.pem" };
+  const key = { ASSISTANT_METER_TLS_KEY: "/run/secrets/meter-key.pem" };
+  expect(parseAssistant({ ...on, ...cert, ...key })?.meterTls).toEqual({
+    cert: "/run/secrets/meter-cert.pem",
+    key: "/run/secrets/meter-key.pem",
+  });
+  expect(() => parseAssistant({ ...on, ...cert })).toThrow(
+    /ASSISTANT_METER_TLS_KEY/,
+  );
+  expect(() => parseAssistant({ ...on, ...key })).toThrow(
+    /ASSISTANT_METER_TLS_CERT/,
+  );
 });
 
 test.each([
@@ -189,7 +264,35 @@ test("loadConfig carries the assistant", () => {
     PERSONAL_KEY_PEPPER: Buffer.alloc(32, 7).toString("base64"),
   };
   expect(loadConfig(base).assistant).toBeUndefined();
-  expect(loadConfig({ ...base, ...on }).assistant?.model).toBe(
+  const keys = {
+    ASSISTANT_MODEL_KEY: "model-key",
+    ASSISTANT_METER_KEY: "m".repeat(32),
+  };
+  expect(loadConfig({ ...base, ...on, ...keys }).assistant?.model).toBe(
     "claude-sonnet-4-5",
   );
+});
+
+test("a key with surrounding whitespace or a control character is refused, and the message holds no key text", () => {
+  const meter = "meter-key-canary-".padEnd(32, "m");
+  const cases = [
+    { ASSISTANT_MODEL_KEY: "model-key-canary\n", ASSISTANT_METER_KEY: meter },
+    { ASSISTANT_MODEL_KEY: " model-key-canary", ASSISTANT_METER_KEY: meter },
+    {
+      ASSISTANT_MODEL_KEY: "model-key-canary",
+      ASSISTANT_METER_KEY: `${meter.slice(0, 20)}\t${meter.slice(20)}`,
+    },
+  ];
+  for (const [i, keys] of cases.entries()) {
+    const name = i < 2 ? "ASSISTANT_MODEL_KEY" : "ASSISTANT_METER_KEY";
+    let message = "";
+    try {
+      parseAssistantKeys({ ...on, ...keys });
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigError);
+      message = (e as Error).message;
+    }
+    expect(message).toBe(`Missing or invalid: ${name}`);
+    expect(message).not.toContain("canary");
+  }
 });

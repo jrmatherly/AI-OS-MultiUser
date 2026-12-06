@@ -19,7 +19,7 @@ import {
 } from "@aios/core";
 import { withOwnerTx } from "@aios/core/testing";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { collect, localSandbox } from "../testing/assistant.js";
+import { collect, localSandbox, testMeter } from "../testing/assistant.js";
 import {
   forEachServerEngine,
   storedAuditRows,
@@ -43,6 +43,9 @@ const cfg: AssistantConfig = {
   turnSeconds: 60,
   personalNotes: true,
   approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 forEachServerEngine("the skills a turn loads", (get) => {
@@ -85,13 +88,21 @@ forEachServerEngine("the skills a turn loads", (get) => {
     deps = get().deps,
   ) => {
     const model = await startFakeModel(turns);
+    const meter = await testMeter(deps, model);
     const runtime = localSandbox(model);
-    const pool = createPool(deps, cfg, wrap ? wrap(runtime) : runtime);
+    const config = { ...cfg, meterUrl: meter.url };
+    const pool = createPool(
+      deps,
+      config,
+      wrap ? wrap(runtime) : runtime,
+      meter,
+    );
     onTestFinished(async () => {
       await pool.stopAll();
+      await meter.close();
       await model.close();
     });
-    return { model, runtime, pool };
+    return { model, meter, runtime, pool, config };
   };
 
   const call = (name: string): FakeTurn => ({

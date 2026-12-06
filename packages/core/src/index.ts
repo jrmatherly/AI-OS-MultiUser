@@ -13,6 +13,33 @@ export {
   listAudit,
   verifyAuditChain,
 } from "./audit/audit.js";
+export {
+  BudgetInputError,
+  DEFAULT_LIMIT,
+  listLimits,
+  listPrices,
+  MAX_MICROS,
+  monthOf,
+  monthRange,
+  recordUsage,
+  removePrice,
+  type Standing,
+  setLimit,
+  setPrice,
+  standing,
+  usageByMonth,
+} from "./budget/budget.js";
+export {
+  costOf,
+  PRICES_CHECKED,
+  type Price,
+  priceFor,
+  type Rates,
+  type Served,
+  SHIPPED_PRICES,
+  type Tokens,
+  WEB_SEARCH_MICROS,
+} from "./budget/prices.js";
 export { type AssistantConfig, parseAssistant } from "./config/assistant.js";
 export {
   type OAuthClientConfig,
@@ -175,7 +202,12 @@ export {
   wasTold,
 } from "./notice/notice.js";
 export type { Actor } from "./policy/actor.js";
-export { decide, decideSkill, type Target } from "./policy/policy.js";
+export {
+  decide,
+  decideBudget,
+  decideSkill,
+  type Target,
+} from "./policy/policy.js";
 export {
   type Audience,
   approveSkill,

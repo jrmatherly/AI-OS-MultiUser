@@ -6,6 +6,7 @@ import type {
   Shipped,
   UnlockStore,
 } from "@aios/core";
+import type { Meter } from "./assistant/meter.js";
 import type { AssistantPool } from "./assistant/pool.js";
 import type { Auth } from "./auth/auth.js";
 import type { Mailer } from "./auth/mail.js";
@@ -22,6 +23,8 @@ export type ServerDeps = {
   mail?: Mailer;
   /** Set when the assistant is configured. */
   assistant?: AssistantPool;
+  /** Set when the assistant is configured. main.ts listens on it and closes it. */
+  meter?: Meter;
   /** The skills this release ships for the assistant. */
   skills: readonly Shipped[];
   now: () => number;

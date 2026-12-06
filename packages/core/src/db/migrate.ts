@@ -14,6 +14,7 @@ import * as escrow from "./migrations/0009_escrow.js";
 import * as vault from "./migrations/0010_vault.js";
 import * as assistantNotice from "./migrations/0011_assistant_notice.js";
 import * as skills from "./migrations/0012_skills.js";
+import * as budgets from "./migrations/0013_budgets.js";
 
 type Migration = [
   name: string,
@@ -34,6 +35,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0010_vault", vault.up],
   ["0011_assistant_notice", assistantNotice.up],
   ["0012_skills", skills.up],
+  ["0013_budgets", budgets.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

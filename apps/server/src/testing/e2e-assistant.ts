@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { run } from "../main.js";
-import { localSandbox } from "./assistant.js";
+import { localSandbox, TEST_METER_KEY } from "./assistant.js";
 import { type FakeTurn, startFakeModel } from "./model.js";
 
 /**
@@ -9,9 +9,13 @@ import { type FakeTurn, startFakeModel } from "./model.js";
  * POST /script and read what it was offered from GET /requests, on
  * 127.0.0.1:E2E_MODEL_CONTROL_PORT.
  */
+// Set here, not by the callers, so the meter key has one home: the web and
+// desktop tests cannot import it from @aios/server/testing without loading kit.js.
+process.env.ASSISTANT_METER_KEY ??= TEST_METER_KEY;
+process.env.ASSISTANT_MODEL_KEY ??= "e2e-model-key";
 const model = await startFakeModel([]);
 const sandboxes = localSandbox(model);
-await run(() => sandboxes);
+await run(() => ({ runtime: sandboxes, upstream: model.url }));
 
 const control = createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/script") {

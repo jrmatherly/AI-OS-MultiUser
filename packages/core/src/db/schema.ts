@@ -112,10 +112,52 @@ export type SkillsTable = {
   decided_at: Timestamp;
 };
 
+/** A bigint column, written as a number and read only through a `::text` cast, since the two drivers hand bigint back differently. */
+type Bigint = ColumnType<never, number, number>;
+
+/** One row per model response, priced when written. A row never changes. */
+export type AssistantUsageTable = {
+  id: Generated<string>;
+  user_id: string;
+  run_id: string;
+  at: ColumnType<Date, Date | string, never>;
+  model: string | null;
+  input_tokens: Bigint;
+  output_tokens: Bigint;
+  cache_read_tokens: Bigint;
+  cache_write_5m_tokens: Bigint;
+  cache_write_1h_tokens: Bigint;
+  cost_micros: Bigint;
+  estimated: boolean;
+};
+
+/** A monthly limit in micro-dollars. `user_id` '' is the default for everyone. */
+export type AssistantLimitsTable = {
+  user_id: string;
+  limit_micros: Bigint;
+  set_by: string;
+  set_at: Timestamp;
+};
+
+/** Micro-dollars for a million tokens. `model` '' is every model with no row of its own. */
+export type ModelPricesTable = {
+  model: string;
+  input_micros: Bigint;
+  output_micros: Bigint;
+  cache_read_micros: Bigint;
+  cache_write_5m_micros: Bigint;
+  cache_write_1h_micros: Bigint;
+  set_by: string;
+  set_at: Timestamp;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type AppSchema = {
+  "app.assistant_limits": AssistantLimitsTable;
   "app.assistant_notices": AssistantNoticesTable;
+  "app.assistant_usage": AssistantUsageTable;
   "app.attempt_counts": AttemptCountsTable;
+  "app.model_prices": ModelPricesTable;
   "app.notes": NotesTable;
   "app.note_revisions": NoteRevisionsTable;
   "app.user_keys": UserKeysTable;

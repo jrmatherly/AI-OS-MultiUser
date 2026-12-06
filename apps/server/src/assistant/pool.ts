@@ -19,6 +19,7 @@ import {
   MAX_CHAT_BYTES,
   type PersonChats,
 } from "./chats.js";
+import type { Meter } from "./meter.js";
 import { createNetworkLog, LOG_DRAIN_MS } from "./network.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
@@ -143,6 +144,7 @@ export function createPool(
   deps: ServerDeps,
   cfg: AssistantConfig,
   runtime: SandboxRuntime,
+  meter: Meter,
 ): AssistantPool {
   const people = new Map<string, Person>();
   // A user's stops not yet settled. A runtime may name a sandbox by user id, so
@@ -310,6 +312,7 @@ export function createPool(
           signal,
           skills,
           approvals: run.approvals,
+          meter,
           marked: p.mark.length > 0,
           onPersonal() {
             const c = callerOf(actor);

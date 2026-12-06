@@ -107,6 +107,9 @@ test("the version changes with the host and with the operator's line, and with n
     personalNotes: true,
     modelOperator: "Anthropic, under our agreement",
     approvalSeconds: 300,
+    meterUrl: "http://127.0.0.1:1",
+    meterHost: "127.0.0.1",
+    meterPort: 0,
   };
   const base = noticeFacts(cfg);
   expect(base?.host).toBe("api.anthropic.com");

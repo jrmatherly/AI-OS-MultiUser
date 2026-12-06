@@ -1,6 +1,10 @@
 import { isIP } from "node:net";
 import { z } from "zod";
-import { type AssistantConfig, parseAssistant } from "./assistant.js";
+import {
+  type AssistantConfig,
+  parseAssistant,
+  parseAssistantKeys,
+} from "./assistant.js";
 import {
   type OAuthClientConfig,
   parseClientHosts,
@@ -55,10 +59,15 @@ export type Config = {
   connectTimeoutMs?: number;
   /** Absent when ASSISTANT_OPENSHELL_URL is unset. */
   assistant?: AssistantConfig;
+  /** Set exactly when `assistant` is. `model` is the organization's credential. `meter` is what OpenShell puts in x-api-key. */
+  assistantKeys?: { model: string; meter: string };
 };
 
-/** Everything a migration reads. The pepper is not in it. */
-export type MigrationConfig = Omit<Config, "personalKeyPepper">;
+/** Everything a migration reads. The pepper and the assistant's keys are not in it. */
+export type MigrationConfig = Omit<
+  Config,
+  "personalKeyPepper" | "assistantKeys"
+>;
 
 const migrationSchema = z.object({
   PUBLIC_URL: z.string().refine(isSecureUrl),
@@ -207,10 +216,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...toConfig(v),
     personalKeyPepper: v.PERSONAL_KEY_PEPPER,
     assistant: parseAssistant(env),
+    assistantKeys: parseAssistantKeys(env),
   };
 }
 
-/** `loadConfig` without the pepper: neither it nor its file is read. */
+/** `loadConfig` without the pepper and the assistant's keys: none of them nor their files is read. */
 export function loadMigrationConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): MigrationConfig {

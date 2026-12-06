@@ -7,7 +7,12 @@ import {
   withUser,
 } from "@aios/core";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
-import { collect, inert, localSandbox } from "../testing/assistant.js";
+import {
+  collect,
+  inert,
+  localSandbox,
+  testMeter,
+} from "../testing/assistant.js";
 import {
   callerOf,
   forEachServerEngine,
@@ -47,6 +52,9 @@ const testAssistantConfig: AssistantConfig = {
   turnSeconds: 60,
   personalNotes: false,
   approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 // The kit's own pool starts sandboxes on the current test's runtime.
@@ -106,22 +114,26 @@ forEachServerEngine(
       wrap: (rt: SandboxRuntime) => SandboxRuntime = (rt) => rt,
     ) => {
       const model = await startFakeModel(turns);
+      const meter = await testMeter(get().deps, model);
       const local = localSandbox(model);
       const rt = wrap(local);
       current = rt;
-      const config = { ...testAssistantConfig, ...cfg };
-      const pool = createPool(get().deps, config, rt);
+      const config = { ...testAssistantConfig, meterUrl: meter.url, ...cfg };
+      const pool = createPool(get().deps, config, rt, meter);
       get().deps.assistant = pool;
       onTestFinished(async () => {
         await pool.stopAll();
+        await meter.close();
         await model.close();
       });
-      return { model, runtime: local, pool, config };
+      return { model, meter, runtime: local, pool, config };
     };
 
     /** A pool on `rt` alone, with no model. */
     const bare = (rt: SandboxRuntime) => {
-      const pool = createPool(get().deps, testAssistantConfig, rt);
+      const { meter } = get().deps;
+      if (meter === undefined) throw new Error("the kit built no meter");
+      const pool = createPool(get().deps, testAssistantConfig, rt, meter);
       get().deps.assistant = pool;
       onTestFinished(() => pool.stopAll());
       return pool;

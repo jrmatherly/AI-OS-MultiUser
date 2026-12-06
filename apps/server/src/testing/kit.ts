@@ -21,7 +21,7 @@ import {
 } from "@aios/core/testing";
 import type { User } from "better-auth";
 import type { Hono } from "hono";
-import { beforeAll } from "vitest";
+import { afterAll, beforeAll, expect } from "vitest";
 import {
   createPool,
   revokeAssistant,
@@ -35,6 +35,7 @@ import { createApp } from "../http/app.js";
 import { callerOf as sessionCaller } from "../http/routes/personal.js";
 import type { AppEnv } from "../http/session.js";
 import { authMigrationsFor } from "../migrate-all.js";
+import { droppedBetas, testMeter } from "./assistant.js";
 
 export type { FakeTurn } from "./model.js";
 
@@ -96,8 +97,10 @@ export type Kit = {
 type Overrides = {
   config?: Partial<Config>;
   withMail?: boolean;
-  /** With `config.assistant`, the kit builds `deps.assistant` on it. */
+  /** With `config.assistant`, the kit builds `deps.assistant` and `deps.meter` on it. */
   assistantRuntime?: SandboxRuntime;
+  /** The address the kit's own meter forwards to. Without it the kit's meter forwards to a closed port, which suits a kit whose pool runs no turn. */
+  assistantUpstream?: string;
 };
 
 // The schema Better Auth migrates depends on these fields, not on the engine.
@@ -268,13 +271,6 @@ export function makeBareDeps(
     now: clock.now,
     log,
   };
-  if (config.assistant !== undefined && overrides.assistantRuntime) {
-    deps.assistant = createPool(
-      deps,
-      config.assistant,
-      overrides.assistantRuntime,
-    );
-  }
   return {
     deps,
     auth,
@@ -293,6 +289,19 @@ export async function makeKit(
 ): Promise<Kit> {
   const bare = makeBareDeps(ctx, overrides);
   const { auth } = bare;
+  const { assistant } = bare.deps.config;
+  if (assistant !== undefined && overrides.assistantRuntime) {
+    const meter = await testMeter(bare.deps, {
+      url: overrides.assistantUpstream ?? "http://127.0.0.1:1",
+    });
+    bare.deps.meter = meter;
+    bare.deps.assistant = createPool(
+      bare.deps,
+      { ...assistant, meterUrl: meter.url },
+      overrides.assistantRuntime,
+      meter,
+    );
+  }
 
   const names = Object.keys(PASSWORDS) as (keyof typeof PASSWORDS)[];
   const created = await Promise.all(
@@ -566,6 +575,11 @@ export function forEachServerEngine(
       let kit: Kit | undefined;
       beforeAll(async () => {
         kit = await makeKit(ctx, overrides);
+      });
+      afterAll(async () => {
+        await kit?.deps.meter?.close();
+        // A value the pinned claude sends that BETAS lacks: re-run Task 5a's capture.
+        expect(droppedBetas).toEqual([]);
       });
       body(() => {
         if (kit === undefined) throw new Error("kit: not built yet");

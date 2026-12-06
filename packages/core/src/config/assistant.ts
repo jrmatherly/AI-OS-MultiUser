@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { ConfigError, isSecureUrl, parse, readEnv } from "./env.js";
+import {
+  ConfigError,
+  isLocalhost,
+  isSecureUrl,
+  parse,
+  readEnv,
+} from "./env.js";
 
 export type AssistantConfig = {
   /** The OpenShell gateway. https, or http when the host is a loopback address. */
@@ -11,7 +17,7 @@ export type AssistantConfig = {
   /** The sandbox image, with a tag or digest. `latest` is refused. */
   image: string;
   model: string;
-  /** Set on the sandboxed process as ANTHROPIC_BASE_URL. Absent means Anthropic's API. */
+  /** The meter's upstream. Absent means https://api.anthropic.com. */
   modelBaseUrl?: string;
   /** Who runs the model, as a person is told before the assistant reads their personal notes. Set whenever personalNotes is. */
   modelOperator?: string;
@@ -20,6 +26,14 @@ export type AssistantConfig = {
   turnSeconds: number;
   personalNotes: boolean;
   approvalSeconds: number;
+  /** The meter's address as a sandbox reaches it. Every turn's ANTHROPIC_BASE_URL. */
+  meterUrl: string;
+  /** The address the meter binds. */
+  meterHost: string;
+  /** The port the meter listens on. */
+  meterPort: number;
+  /** Paths to the PEM files the meter serves TLS with. Absent means plain HTTP. */
+  meterTls?: { cert: string; key: string };
 };
 
 function isPinnedImage(image: string): boolean {
@@ -34,6 +48,22 @@ function isOrigin(url: string): boolean {
   if (!URL.canParse(url)) return false;
   const { protocol, pathname, search, hash } = new URL(url);
   return protocol === "https:" && pathname === "/" && !search && !hash;
+}
+
+/**
+ * An origin, https anywhere and http on this machine. `host.openshell.internal`
+ * is this machine only when the gateway, and so its sandboxes, run here too.
+ */
+function isMeterUrl(url: string, gatewayUrl: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { protocol, hostname, pathname, search, hash } = new URL(url);
+  if (pathname !== "/" || search || hash) return false;
+  if (protocol === "https:") return true;
+  return (
+    protocol === "http:" &&
+    (isLocalhost(url) ||
+      (hostname === "host.openshell.internal" && isLocalhost(gatewayUrl)))
+  );
 }
 
 const seconds = (min: number, max: number, fallback: number) =>
@@ -61,6 +91,22 @@ const schema = z.object({
     .default("false")
     .transform((v) => v === "true"),
   ASSISTANT_APPROVAL_SECONDS: seconds(30, 3_600, 300),
+  ASSISTANT_METER_URL: z.string(),
+  ASSISTANT_METER_HOST: z.string().default("127.0.0.1"),
+  ASSISTANT_METER_PORT: seconds(1, 65_535, 8788),
+  ASSISTANT_METER_TLS_CERT: z.string().optional(),
+  ASSISTANT_METER_TLS_KEY: z.string().optional(),
+});
+
+// A plain variable is not trimmed, and a newline in a key would break the header it is sent in.
+const key = z
+  .string()
+  .regex(/^\P{Cc}*$/u)
+  .refine((s) => s === s.trim());
+
+const keysSchema = z.object({
+  ASSISTANT_MODEL_KEY: key,
+  ASSISTANT_METER_KEY: key.min(32),
 });
 
 /** Undefined when ASSISTANT_OPENSHELL_URL is unset, and then no other ASSISTANT_* variable is read. */
@@ -79,6 +125,16 @@ export function parseAssistant(
   if (tls === undefined && (ca ?? cert ?? key) !== undefined) {
     throw new ConfigError(
       "Set all of ASSISTANT_OPENSHELL_CA, ASSISTANT_OPENSHELL_CERT and ASSISTANT_OPENSHELL_KEY, or none",
+    );
+  }
+  if (!isMeterUrl(v.ASSISTANT_METER_URL, v.ASSISTANT_OPENSHELL_URL)) {
+    throw new ConfigError("Missing or invalid: ASSISTANT_METER_URL");
+  }
+  const meterCert = v.ASSISTANT_METER_TLS_CERT;
+  const meterKey = v.ASSISTANT_METER_TLS_KEY;
+  if ((meterCert === undefined) !== (meterKey === undefined)) {
+    throw new ConfigError(
+      "Set both ASSISTANT_METER_TLS_CERT and ASSISTANT_METER_TLS_KEY, or neither",
     );
   }
   // A person is told who runs the model before it reads their personal notes.
@@ -100,5 +156,24 @@ export function parseAssistant(
     turnSeconds: v.ASSISTANT_TURN_SECONDS,
     personalNotes: v.ASSISTANT_PERSONAL_NOTES,
     approvalSeconds: v.ASSISTANT_APPROVAL_SECONDS,
+    meterUrl: v.ASSISTANT_METER_URL,
+    meterHost: v.ASSISTANT_METER_HOST,
+    meterPort: v.ASSISTANT_METER_PORT,
+    meterTls:
+      meterCert !== undefined && meterKey !== undefined
+        ? { cert: meterCert, key: meterKey }
+        : undefined,
   };
+}
+
+/**
+ * The organization's model credential and the key OpenShell puts in x-api-key,
+ * set exactly when the assistant is. Read by `loadConfig` only, as the pepper is.
+ */
+export function parseAssistantKeys(
+  env: NodeJS.ProcessEnv = process.env,
+): { model: string; meter: string } | undefined {
+  if (readEnv("ASSISTANT_OPENSHELL_URL", env) === undefined) return undefined;
+  const v = parse(keysSchema, env);
+  return { model: v.ASSISTANT_MODEL_KEY, meter: v.ASSISTANT_METER_KEY };
 }

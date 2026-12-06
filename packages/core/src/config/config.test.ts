@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { TEST_CERTIFICATE } from "../testing/saml-certificate.js";
 import { TRUSTED_PROXY_ENTRIES } from "../testing/trusted-proxies.js";
@@ -167,6 +170,77 @@ test("loadMigrationConfig still refuses a missing auth secret", () => {
   const { BETTER_AUTH_SECRETS: _, ...env } = migrationEnv;
   expect(() => loadMigrationConfig(env)).toThrow(ConfigError);
   expect(() => loadMigrationConfig(env)).toThrow(/BETTER_AUTH_SECRETS/);
+});
+
+const assistantOn = {
+  ASSISTANT_OPENSHELL_URL: "https://openshell.example.com:8080",
+  ASSISTANT_IMAGE: "ghcr.io/example/sandbox:1.2.3",
+  ASSISTANT_MODEL: "claude-sonnet-4-5",
+  ASSISTANT_METER_URL: "http://127.0.0.1:8788",
+};
+const MODEL_KEY = "sk-model-key-value";
+const METER_KEY = "meter-key-value-".padEnd(32, "x");
+const keys = { ASSISTANT_MODEL_KEY: MODEL_KEY, ASSISTANT_METER_KEY: METER_KEY };
+
+const failure = (env: Record<string, string>) => {
+  try {
+    loadConfig(env);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error("loadConfig accepted it");
+};
+
+test("with the assistant on, both keys are required, and a meter key under 32 characters is refused", () => {
+  const on = { ...base, ...assistantOn };
+  expect(loadConfig({ ...on, ...keys }).assistantKeys).toEqual({
+    model: MODEL_KEY,
+    meter: METER_KEY,
+  });
+  const noModel = failure({ ...on, ASSISTANT_METER_KEY: METER_KEY });
+  expect(noModel).toContain("ASSISTANT_MODEL_KEY");
+  expect(noModel).not.toContain(METER_KEY);
+  const noMeter = failure({ ...on, ASSISTANT_MODEL_KEY: MODEL_KEY });
+  expect(noMeter).toContain("ASSISTANT_METER_KEY");
+  expect(noMeter).not.toContain(MODEL_KEY);
+  const short = METER_KEY.slice(0, 31);
+  const tooShort = failure({ ...on, ...keys, ASSISTANT_METER_KEY: short });
+  expect(tooShort).toContain("ASSISTANT_METER_KEY");
+  expect(tooShort).not.toContain(short);
+  expect(tooShort).not.toContain(MODEL_KEY);
+});
+
+test("a key is read from its file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aios-keys-"));
+  writeFileSync(join(dir, "model"), `${MODEL_KEY}\n`);
+  writeFileSync(join(dir, "meter"), `${METER_KEY}\n`);
+  expect(
+    loadConfig({
+      ...base,
+      ...assistantOn,
+      ASSISTANT_MODEL_KEY_FILE: join(dir, "model"),
+      ASSISTANT_METER_KEY_FILE: join(dir, "meter"),
+    }).assistantKeys,
+  ).toEqual({ model: MODEL_KEY, meter: METER_KEY });
+});
+
+test("with the assistant off, no key is read", () => {
+  const config = loadConfig({
+    ...base,
+    ASSISTANT_MODEL_KEY_FILE: "/nonexistent/aios/model_key",
+    ASSISTANT_METER_KEY: "short",
+  });
+  expect(config.assistant).toBeUndefined();
+  expect(config.assistantKeys).toBeUndefined();
+});
+
+test("a migration reads neither key nor its file", () => {
+  const config = loadMigrationConfig({
+    ...migrationEnv,
+    ...assistantOn,
+    ASSISTANT_MODEL_KEY_FILE: "/nonexistent/aios/model_key",
+  });
+  expect(config).not.toHaveProperty("assistantKeys");
 });
 
 test("loadConfig still refuses a missing pepper", () => {

@@ -11,7 +11,12 @@ import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { localSandbox, sseEvents, sseUntil } from "../testing/assistant.js";
+import {
+  localSandbox,
+  sseEvents,
+  sseUntil,
+  testMeter,
+} from "../testing/assistant.js";
 import {
   forEachServerEngine,
   setupPersonal,
@@ -57,6 +62,9 @@ const cfg: AssistantConfig = {
   personalNotes: true,
   modelOperator: "Example Models Ltd",
   approvalSeconds: 1,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 // Each run builds its own pool; the kit's pool, from these overrides, only needs stopping.
@@ -162,14 +170,17 @@ forEachServerEngine(
         { tool: "mcp__notes__create_note", input: change(path) },
         { text: "Done." },
       ]);
+      const meter = await testMeter(kit.deps, model);
       const pool = createPool(
         kit.deps,
-        { ...cfg, approvalSeconds },
+        { ...cfg, approvalSeconds, meterUrl: meter.url },
         localSandbox(model),
+        meter,
       );
       kit.deps.assistant = pool;
       cleanups.push(async () => {
         await pool.stopAll();
+        await meter.close();
         await model.close();
       });
       const { alice } = kit.users;

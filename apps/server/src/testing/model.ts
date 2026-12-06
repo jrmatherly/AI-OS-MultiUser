@@ -4,11 +4,20 @@ import type { AddressInfo } from "node:net";
 /** In every error body the fake sends. No log line and no event may hold it. */
 export const UPSTREAM_CANARY = "upstream-canary-5f1c";
 
+/** Tokens a scripted answer reports. Absent cache counts report 0. */
+export type FakeUsage = {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+};
+
 export type FakeTurn =
-  | { tool: string; input: Record<string, unknown> }
-  | { text: string; delayMs?: number } // waits delayMs before it sends anything
+  | { tool: string; input: Record<string, unknown>; usage?: FakeUsage }
+  // delayMs waits before anything is sent, gapMs after message_start and before the rest
+  | { text: string; delayMs?: number; gapMs?: number; usage?: FakeUsage }
   | { status: 401 | 429 | 500 }
-  | { hang: true }; // sends message_start, then nothing
+  | { hang: true; usage?: FakeUsage }; // sends message_start, then nothing
 
 export type FakeModel = {
   url: string;
@@ -21,6 +30,8 @@ export type FakeModel = {
   seen: string[];
   /** Replaces the turns in place and empties `requests`, so the next main call gets the first of `turns`. */
   script(turns: FakeTurn[]): void;
+  /** Answers begun and not ended whose connection is still open. */
+  open(): number;
   close(): Promise<void>;
 };
 
@@ -31,7 +42,12 @@ let ids = 0;
 const event = (res: ServerResponse, type: string, data: object) =>
   res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
 
-const messageStart = (res: ServerResponse) => {
+// A main call with no usage scripted reports 1 and 1.
+const ONE: FakeUsage = { input: 1, output: 1 };
+// A side call reports none, so a test's sums are the scripted ones.
+const NONE: FakeUsage = { input: 0, output: 0 };
+
+const messageStart = (res: ServerResponse, usage: FakeUsage) => {
   res.writeHead(200, { "content-type": "text/event-stream" });
   event(res, "message_start", {
     message: {
@@ -42,17 +58,28 @@ const messageStart = (res: ServerResponse) => {
       content: [],
       stop_reason: null,
       stop_sequence: null,
-      usage: { input_tokens: 1, output_tokens: 1 },
+      usage: {
+        input_tokens: usage.input,
+        cache_creation_input_tokens: usage.cacheWrite ?? 0,
+        cache_read_input_tokens: usage.cacheRead ?? 0,
+        output_tokens: usage === NONE ? 0 : 1,
+      },
     },
   });
 };
 
 /** One content block, streamed as a whole message. */
-const answer = (
+const answer = async (
   res: ServerResponse,
-  turn: { text: string } | { tool: string; input: Record<string, unknown> },
+  turn:
+    | { text: string; gapMs?: number }
+    | { tool: string; input: Record<string, unknown> },
+  usage: FakeUsage,
 ) => {
-  messageStart(res);
+  messageStart(res, usage);
+  if ("gapMs" in turn && turn.gapMs) {
+    await new Promise((r) => setTimeout(r, turn.gapMs));
+  }
   const [block, delta] =
     "text" in turn
       ? [
@@ -79,7 +106,7 @@ const answer = (
       stop_reason: "text" in turn ? "end_turn" : "tool_use",
       stop_sequence: null,
     },
-    usage: { output_tokens: 1 },
+    usage: { output_tokens: usage.output },
   });
   event(res, "message_stop", {});
   res.end();
@@ -104,6 +131,7 @@ const fail = (res: ServerResponse, status: number) =>
 export async function startFakeModel(turns: FakeTurn[]): Promise<FakeModel> {
   const requests: FakeModel["requests"] = [];
   const seen: string[] = [];
+  const open = new Set<ServerResponse>();
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -121,18 +149,23 @@ export async function startFakeModel(turns: FakeTurn[]): Promise<FakeModel> {
       return;
     }
     if (!body.tools?.length) {
-      answer(res, { text: "ok" });
+      await answer(res, { text: "ok" }, NONE);
       return;
     }
     requests.push({ body, headers: req.headers as Record<string, string> });
     const turn = turns[requests.length - 1];
-    if (!turn) fail(res, 500);
-    else if ("status" in turn) fail(res, turn.status);
-    else if ("hang" in turn) messageStart(res);
-    else if ("text" in turn && turn.delayMs) {
+    if (!turn || "status" in turn) {
+      fail(res, turn?.status ?? 500);
+      return;
+    }
+    if ("text" in turn && turn.delayMs) {
       await new Promise((r) => setTimeout(r, turn.delayMs));
-      answer(res, turn);
-    } else answer(res, turn);
+    }
+    // Counted from here, so a delayed answer is not open until it begins.
+    open.add(res);
+    res.once("close", () => open.delete(res));
+    if ("hang" in turn) messageStart(res, turn.usage ?? ONE);
+    else await answer(res, turn, turn.usage ?? ONE);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
@@ -143,6 +176,7 @@ export async function startFakeModel(turns: FakeTurn[]): Promise<FakeModel> {
       turns.splice(0, turns.length, ...next);
       requests.length = 0;
     },
+    open: () => open.size,
     close: () =>
       new Promise((resolve) => {
         // A hung answer holds its connection open, and close() waits for it.

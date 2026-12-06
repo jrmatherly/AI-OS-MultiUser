@@ -18,6 +18,7 @@ import {
   localSandbox,
   sseEvents,
   sseUntil,
+  testMeter,
 } from "../../testing/assistant.js";
 import {
   forEachServerEngine,
@@ -46,6 +47,9 @@ const testAssistantConfig: AssistantConfig = {
   turnSeconds: 60,
   personalNotes: false,
   approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 // A GET may carry no body.
@@ -68,18 +72,17 @@ const setupOn =
   ) => {
     const kit = get();
     const model = await startFakeModel(turns);
+    const meter = await testMeter(kit.deps, model);
     const rt = localSandbox(model);
-    const pool = createPool(
-      kit.deps,
-      { ...testAssistantConfig, ...opts.cfg },
-      opts.runtime ?? rt,
-    );
+    const config = { ...testAssistantConfig, meterUrl: meter.url, ...opts.cfg };
+    const pool = createPool(kit.deps, config, opts.runtime ?? rt, meter);
     kit.deps.assistant = pool;
     onTestFinished(async () => {
       await pool.stopAll();
+      await meter.close();
       await model.close();
     });
-    return { model, runtime: rt, pool };
+    return { model, meter, runtime: rt, pool, config };
   };
 
 /** The chat routes, as `user`. */
