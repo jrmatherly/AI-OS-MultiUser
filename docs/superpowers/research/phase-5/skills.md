@@ -198,3 +198,16 @@ Not shown: that the fix ends the failure for good. It passed two whole runs of t
 - **The real-sandbox tests** were not run again for Task 11. Their three runs are in the part above.
 - Firefox and WebKit. A real model. The chart or the compose stack with skills on. More than one server process.
 - The removals each task's step asked for ("remove it once and see the test fail") were done by each task's agent and not repeated here.
+
+## After the review of pull request 46
+
+Six findings of the review, fixed on 2026-12-05 on `phase-5-skills` after `aff42d5`. The plan's calls 56 to 61 say what each changed. Each fix had a test that failed before it, and each was removed once and its test failed again.
+
+- **An approval's `before` could be stale.** `two approvals at once` and `a stop during an approval` in core's `skills.test.ts` failed on PostgreSQL before the lock moved. Removing the stop's lock alone failed the second again. PGlite has one connection, so it passed both ways.
+- **A change during a load left the sandbox.** The rewritten `a decision ends an answer being written that was given the skill, and that person's sandbox and chats` failed with no stop, and again with `changed` not set.
+- **The list was 404 with a dropped name.** `a name a later release no longer ships` failed with 404 before the fix and with the guard removed.
+- **Withdraw's fresh session.** `withdraw needs a fresh session` failed with `requireFreshSession` removed from that route alone. The line it replaced in the approve test would also have caught it.
+- **The network record went dark.** `a log that ends early marks every later row lost, and says so once` failed before the fix and with `net.end()` removed. With the `!lost` guard removed, `the local sandbox writes no network row` failed.
+- **Logged causes.** The read, placement and OpenShell place tests failed before the log lines existed.
+
+Run one suite at a time with `TEST_PG_URL` set, so each database test ran on PGlite and on PostgreSQL: core `skills.test.ts` 60 passed. Server: `assistant/skills.test.ts` 34, `pool.test.ts` 132, `turn.test.ts` 104, `chats.test.ts` 69, `network.test.ts` 7, `openshell.test.ts` 24, `routes/skills.test.ts` 42, all passed. Web unit: 30 files, 287 passed, 5 skipped. `RTK_DISABLED=1 pnpm typecheck` and `pnpm lint` passed. The whole suites, the browser tests and the real-sandbox tests were not run again.
