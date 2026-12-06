@@ -1,6 +1,6 @@
 # Phase 5, plan 5 (budgets and usage): research record
 
-Written 2026-12-05 for plan 5, before the plan was written. The brief is `docs/superpowers/plans/phase-5-5-budgets.skeleton.md`. Code was read at `71a9d25`. Each line says how it is known. "Lead" means the lead session opened the file or ran the command. "Reported" means a research agent read, fetched or ran it and the lead session did not. "Measured" means an agent ran the bundled `claude` 0.3.334 in `-p` mode against a local fake model.
+Written 2026-12-05 for plan 5, before the plan was written. The brief is `docs/superpowers/plans/completed/phase-5-5-budgets.skeleton.md`. The plan it led to is `docs/superpowers/plans/completed/2026-12-05-phase-5-budgets.md`, built on 2026-12-05 and 2026-12-06. "The build" below is that build's record. Code was read at `71a9d25`. Each line says how it is known. "Lead" means the lead session opened the file or ran the command. "Reported" means a research agent read, fetched or ran it and the lead session did not. "Measured" means an agent ran the bundled `claude` 0.3.334 in `-p` mode against a local fake model.
 
 ## How this was gathered
 
@@ -152,3 +152,90 @@ Recommendation (inferred, the lead's): **B**. Both count the same tokens. B give
 
 - First run, on `1c0d51f`: 11 of 12 passed. "the sandbox reaches the model's host and no other" failed, `curl` exit 22, because its probe sent no `x-api-key`. The meter refused it at check 2 before OpenShell had a placeholder to swap. Run `47614295624`.
 - The probe now sends `$ANTHROPIC_API_KEY`, the sandbox's placeholder, as `claude` does. Second run, on `2583c69`: 12 of 12 passed in 2 min 15 s. Run `47614672979`.
+
+### Task 10 on the Mac, 2026-12-06
+
+Runs 1 to 3 at `f2befd8` plus this task's six tests, run 4 at `de05196` plus the review's fixes, on the owner's Apple Silicon Mac. OpenShell 0.1.11 from `~/.p5s/bin`, VM driver, loopback `127.0.0.1:17670`, TLS off and unauthenticated (`~/.p5s/gateway.toml`). Gateway: `nohup ~/.p5s/bin/openshell-gateway --config ~/.p5s/gateway.toml > ~/.p5s/gateway-t10.log 2>&1 &`. Image: `docker build -t aios-assistant:sandbox-test deploy/assistant` on OrbStack. Suite: `OPENSHELL_URL=http://127.0.0.1:17670 pnpm --filter @aios/server test:sandbox --reporter=verbose`. Run 1 put a `--` before `--reporter=verbose`, and vitest then used its default reporter.
+
+| Run | Result | Cold start | Suite |
+|---|---|---|---|
+| 1 | 17 passed, 1 failed: "a stopped answer closes the request at the model" | 23.8 s | 122.5 s |
+| 2 | 18 passed | 1.8 s | 112.3 s |
+| 3 | 18 passed | 1.8 s | 100.7 s |
+| 4, after the review's fixes | 18 passed | 1.8 s | 100.5 s |
+
+- **Run 1's failure was the test's.** It expected the cut answer's row to have 0 output tokens. The row had 1: an estimate takes the larger of `message_start`'s output count, which the fake sends as 1, and the time floor. The input, 6,543, and `estimated` were as scripted, and the fake's connection closed within the 10 seconds. The test now checks the input and `estimated` only, as the plan asks.
+- **The header and the key.** Both passed OpenShell in all four runs: the meter wrote the turn's row, and the fake saw the model key and no `x-aios-turn`. `grep` for the model key under `/sandbox` and in `/proc/self/environ` found nothing. From run 4 the search also reads `/proc/[0-9]*/environ`, and the same search must first find the placeholder's prefix, so it cannot pass without grep running. Pointed once at the prefix instead of the key, the test failed: it found `/proc/self/environ` and one other process's environment. Environments of processes the sandbox user does not own are not readable, and their errors are dropped.
+- **The pause.** A 5-second gap after `message_start` ended `done` with the scripted tokens and `estimated` false, in all four runs.
+- **The limit.** The events ended `LIMIT`, the fake had one request 20 seconds later, and `ps` showed no `claude`.
+- **The model's own port.** `curl` to the fake's port from the sandbox failed, and the fake received nothing. From run 4 the test requires exit 7 or 28, refused or timed out, so a missing `curl` (127) fails it. The `ps` in the limit test must also exit 0.
+- **Other paths of the meter.** `/v1/files` and `//other.example/v1/messages` both reached the meter and got its `404`, in runs 2 to 4. OpenShell passed both to the meter rather than refusing them. The fake received nothing. Run 1 did not print which.
+- **CI's timeout** stays at 20 minutes. The longest local suite was 122.5 s; the six tests add about 27 s, most of it the limit test's 20-second wait and the 5-second pause.
+- **Not checked here.** Job `assistant-sandbox` on the Docker driver: the lead pushes at the end. Why run 1's cold start took 23.8 s and the later ones 1.8 s: the image and VM state were cold, not looked into.
+
+### The shipped prices (Task 1, recorded by Task 11)
+
+In dollars for a million tokens. The source is `https://platform.claude.com/docs/en/about-claude/pricing`. The plan's author read it in the local docs cache fetched 2026-12-03. The plan's fact-check fetched the live page on 2026-12-05 and found every row equal to it (from `budgets-reports/plan5-review-facts.md`, not fetched again here). The code holds the same figures as micro-dollars: Task 11 printed `SHIPPED_PRICES` from the built `@aios/core` at `57f6c56` and compared each row with this table. `PRICES_CHECKED` is `2026-12-05`.
+
+| `model` | Input | Cache write, 5 min | Cache write, 1 h | Cache read | Output |
+|---|---|---|---|---|---|
+| `claude-fable-5-2` | 8 | 10 | 16 | 0.20 | 40 |
+| `claude-fable-5-1` | 10 | 12.50 | 20 | 0.25 | 50 |
+| `claude-fable-5` | 10 | 12.50 | 20 | 1 | 50 |
+| `claude-opus-5-5` | 4 | 5 | 8 | 0.20 | 20 |
+| `claude-opus-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`, `claude-opus-4-5` | 5 | 6.25 | 10 | 0.50 | 25 |
+| `claude-sonnet-5-5` | 2 | 2.50 | 4 | 0.10 | 10 |
+| `claude-sonnet-5` | 2 | 2.50 | 4 | 0.20 | 10 |
+| `claude-sonnet-4-6` | 3 | 3.75 | 6 | 0.30 | 15 |
+| `claude-haiku-5-5`, prompts up to 100,000 tokens | 0.10 | 0.125 | 0.20 | 0.01 | 0.50 |
+| `claude-haiku-5-5`, above 100,000 prompt tokens | 0.50 | 0.625 | 1 | 0.05 | 2.50 |
+| `claude-haiku-4-5` | 1 | 1.25 | 2 | 0.10 | 5 |
+| `""`, any other model | 10 | 12.50 | 20 | 1 | 50 |
+
+- Fast mode is charged at twice the row, United States inference at 1.1 times, and each web search adds 0.01 dollars (read in `packages/core/src/budget/prices.ts`).
+- An administrator's own row for Haiku 5.5 keeps the shipped rates above 100,000 prompt tokens. The plan had it lose them (the plan's call 28).
+- No real bill has been compared with these rows.
+
+### What the plan's reviews changed
+
+Each line is inferred from the plan's "Status" and "Self-review" and from the reports' names in `budgets-reports/`. The reports were not read again for this record.
+
+- **The attacker's review** (`plan5-review-attacker.md`): four high and five medium findings. Each became a rule in the meter and a test that fails without it. A request takes its slot before the meter awaits anything. A request waits for the same person's rows still being written. A cut answer has a floor by time, and three estimated answers close a turn. The path is compared as text and never resolved as a URL. An answer with no readable usage is charged by size. Only listed `anthropic-beta` values are forwarded. The listener has timeouts and a cap on connections. An abandoned request is charged at the row for any other model.
+- **The builder's review** (`plan5-review-build.md`): the kit builds its own meter and every caller of `createPool` is named, Task 5 was split into 5a and 5b, the e2e servers' settings moved to Task 2, and the meter got a listen host, a run id, the timer's 5-second floor and the recipe for a failing insert.
+- **The fact-check** (`plan5-review-facts.md`): corrections to the plan's calls 6, 11, 12, 19, 23 and 24 and to Tasks 2, 7, 9 and 11. It matched the eleven price rows against the live pricing page.
+- **The cold review** (`plan5-review-cold.md`): Task 5a's Steps 5, 10 and 11, the price writes, two read policies, the guide's line on compose and two Global Constraints.
+- **The pre-flight scan,** run before Task 1, found twelve more conflicts between the plan and the code. Its rulings are in the plan's "Corrected after the build" notes, marked C1 to C12. The scan itself is in the build's worktree and is not committed.
+
+### The 403 (Task 5b, from its report)
+
+`claude does not ask again after the meter's 403` passed against the bundled `claude` 2.1.334. The test's server counted one `POST /v1/messages`, and still one 5 seconds later. So the plan's call 12 stands, and its Step 6 for Task 5b, which tries `401`, did nothing.
+
+### The whole suite, 2026-12-06 (Task 11, run here)
+
+One Apple Silicon Mac, at `57f6c56`, after `pnpm -w turbo run build`. One suite at a time, with the model faked and every sandbox a local process. `TEST_PG_URL=postgres://postgres:test@localhost:54329/postgres` runs every database test on PGlite and on PostgreSQL in the same run. The machine was busy throughout: another project's tests and typecheck ran beside these, and `uptime` read a load average between 6 and 23.
+
+| Suite | Command | Result |
+|---|---|---|
+| Core | `TEST_PG_URL=… pnpm --filter @aios/core test` | 800 passed, 3 skipped, 33 files |
+| Skills | `pnpm --filter @aios/skills test` | 21 passed |
+| Server, run 1 | `TEST_PG_URL=… RTK_DISABLED=1 pnpm --filter @aios/server test` | 8 failed, 2,388 passed, 30 skipped |
+| Server, run 2 | the same | 1 failed, 2,395 passed, 30 skipped |
+| Server, run 3 | the same | 4 failed, 2,392 passed, 30 skipped |
+| Server, run 4 | the same | 2,396 passed, 30 skipped, 58 files and 1 skipped, 217 s |
+| Web unit, run 1 | `pnpm --filter @aios/web test` | 1 failed, 310 passed, 5 skipped |
+| Web unit, run 2 | the same | 311 passed, 5 skipped |
+| Web browser, PGlite | `pnpm --filter @aios/web e2e` | 218 passed, 17 skipped |
+| Web browser, PostgreSQL | the same with `E2E_ENGINE=postgres` and `E2E_PG_URL` | 218 passed, 17 skipped |
+| Desktop unit | `pnpm --filter @aios/desktop test` | 297 passed |
+| Desktop browser | `pnpm --filter @aios/desktop e2e` | 116 passed, 1 skipped |
+| Chart | `node deploy/chart/check.mjs` | `chart ok` |
+
+- **The 17 browser skips** are the specs that need Keycloak, which skip when `E2E_OIDC_ISSUER` is unset (from Task 8's report; the count is the same here).
+- **The server's failures were 13 in three runs, in different tests each time, all on PostgreSQL.** Every file that failed passed when run alone straight after: `deprovision.test.ts`, `providers.test.ts` and `vault.test.ts` after run 1 (123 passed), `migrate-all.test.ts` after run 2 (6 passed), and `turn.test.ts`, `provider.test.ts`, `deprovision.test.ts` and `desktop.test.ts` after run 3 (235 passed).
+  - **Twelve were timeouts.** Eleven tests passed the default 5-second test limit, and one, in `migrate-all.test.ts`, lost its PostgreSQL connection to the 5-second connect limit. They are in files plan 5 did not change (`git diff --stat e7e181b..HEAD` on the six files prints nothing). The cause is taken to be the machine's load (inferred: they moved between runs, passed alone and did not recur in run 4).
+  - **One is a race in a plan 5 test.** In run 3, `a stopped turn is still charged for the answer it cut` in `turn.test.ts` found a row with 1,577 input tokens where it expects the scripted 5,000. The test stops the turn as soon as the fake model has begun its answer. It does not wait for the meter to read `message_start`. When the stop comes first, the meter charges the request by its size, which is what the plan's call 10 asks for a request abandoned before any usage was read. So the meter did what it should and the test's wait is too early (inferred from the test and the row; not reproduced, and not fixed here, because this task changes no code). It passed in runs 1, 2 and 4 and alone.
+- **The web unit failure** was `a share from another split rebuilds a wrong key with no error` in `apps/web/src/crypto/escrow.test.ts`: "shares must contain unique values but a duplicate was found". The test joins one share from each of two splits, and the two carried the same coordinate by chance (inferred from the library's error, not read in its code). The file is from phase 4 and plan 5 did not touch it. It passed in the second run.
+- **Plan 5's named tests.** In the two browser runs each of the six tests under "spending limits", and `with the assistant off there is no Usage entry`, shows as passed in the log. In the desktop run `the switch is off on first run and no TCP socket is listed` passed. The server and core runs use the default reporter, which names only failures: apart from the one race above, no plan 5 test is among them.
+- **Not run for this record:** the real-sandbox script (`test:sandbox`), which needs the OpenShell gateway. Its four runs are above. CI's job `assistant-sandbox` has not run the six new tests.
+- `RTK_DISABLED=1 pnpm typecheck`, `RTK_DISABLED=1 pnpm lint` and `pnpm --filter @aios/core test src/repo-rules.test.ts` passed after the record was written (7 of 7 for the last).
+

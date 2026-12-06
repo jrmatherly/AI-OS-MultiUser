@@ -14,9 +14,11 @@ import {
   type AssistantConfig,
   createNote,
   type SkillText,
+  setLimit,
+  standing,
   withUser,
 } from "@aios/core";
-import type { EngineCtx } from "@aios/core/testing";
+import { asOwner, type EngineCtx, sql as ownerSql } from "@aios/core/testing";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { collect } from "../testing/assistant.js";
 import {
@@ -651,4 +653,174 @@ it("a start while the same sandbox is still being stopped gets a working sandbox
   onTestFinished(() => second.stop());
   await stopping;
   expect(await exec(second, ["echo", "up"])).toEqual({ code: 0, out: "up" });
+});
+
+/** Alice's usage rows with `input` input tokens, so earlier turns' rows do not match. */
+const usageRows = async (input: number) =>
+  (
+    await asOwner(
+      kit.deps.db,
+      ownerSql<{ input: string; output: string; estimated: boolean }>`
+        select input_tokens::text as input, output_tokens::text as output, estimated
+        from app.assistant_usage
+        where user_id = ${kit.users.alice.id} and input_tokens = ${input}`,
+    )
+  ).rows;
+
+it("the turn's token and the meter's key pass OpenShell, and the model's key never enters the sandbox", async () => {
+  model.script([{ text: "metered", usage: { input: 4321, output: 87 } }]);
+  const events = await turn("meteredprompt");
+  expect(events.at(-1)).toMatchObject({ type: "done" });
+  // A row shows the meter took the token and the key.
+  await vi.waitFor(async () =>
+    expect(await usageRows(4321)).toEqual([
+      { input: "4321", output: "87", estimated: false },
+    ]),
+  );
+  const [first] = model.requests;
+  expect(first?.headers["x-api-key"]).toBe(MODEL_KEY);
+  expect(first?.headers[TURN_HEADER]).toBeUndefined();
+  const env = await exec(alice, ["printenv", "ANTHROPIC_API_KEY"]);
+  expect(env.out).toMatch(PLACEHOLDER);
+  // Read errors are dropped: processes exit mid-scan, and others' environments are not readable.
+  const search = (value: string) =>
+    exec(alice, [
+      "sh",
+      "-c",
+      'grep -rlF -e "$1" /sandbox /proc/self/environ /proc/[0-9]*/environ 2>/dev/null; true',
+      "sh",
+      value,
+    ]);
+  // The same search finds the placeholder, so an empty answer below is not a grep that never ran.
+  expect((await search("openshell:resolve:env:")).out).toContain(
+    "/proc/self/environ",
+  );
+  expect(await search(MODEL_KEY)).toEqual({ code: 0, out: "" });
+});
+
+it("an answer with a pause in it passes OpenShell and the meter", async () => {
+  model.script([
+    { text: "paused", gapMs: 5_000, usage: { input: 2345, output: 65 } },
+  ]);
+  expect(await turn("pauseprompt")).toEqual([
+    { type: "text", text: "paused" },
+    { type: "done", conversation: expect.any(String), turns: 1 },
+  ]);
+  await vi.waitFor(async () =>
+    expect(await usageRows(2345)).toEqual([
+      { input: "2345", output: "65", estimated: false },
+    ]),
+  );
+});
+
+it("a stopped answer closes the request at the model", async () => {
+  model.script([{ hang: true, usage: { input: 6543, output: 0 } }]);
+  const counts = async () =>
+    (
+      await asOwner(
+        kit.deps.db,
+        ownerSql<{ rows: string; charged: string }>`
+          select count(*)::text as rows,
+            count(*) filter (where estimated and cost_micros > 0)::text as charged
+          from app.assistant_usage where user_id = ${kit.users.alice.id}`,
+      )
+    ).rows[0];
+  const before = await counts();
+  const stop = new AbortController();
+  const events = turn("stopprompt", undefined, { signal: stop.signal });
+  await vi.waitFor(() => expect(model.open()).toBe(1), {
+    timeout: 120_000,
+    interval: 250,
+  });
+  stop.abort();
+  await vi.waitFor(() => expect(model.open()).toBe(0), {
+    timeout: 10_000,
+    interval: 100,
+  });
+  await events;
+  // The abort can reach the meter before it reads message_start, and it then charges by size, so the amount is not pinned here. meter.test.ts pins both.
+  await vi.waitFor(async () =>
+    expect(await counts()).toEqual({
+      rows: String(Number(before?.rows) + 1),
+      charged: String(Number(before?.charged) + 1),
+    }),
+  );
+});
+
+it("a person at their limit is stopped in a real sandbox, and claude does not ask again", async () => {
+  const { admin, alice: a } = kit.users;
+  const limit = (micros: number | null) =>
+    withUser(kit.deps.db, admin.id, (trx) =>
+      setLimit(trx, admin.actor, a.id, micros),
+    );
+  onTestFinished(async () => {
+    await limit(null);
+  });
+  const { spent } = await withUser(kit.deps.db, a.id, (trx) =>
+    standing(trx, a.id, kit.deps.now()),
+  );
+  // One micro above today's spending, so the first answer crosses it.
+  await limit(spent + 1);
+  model.script([
+    {
+      tool: "mcp__notes__read_note",
+      input: { id: teamNote },
+      usage: { input: 10_000, output: 10 },
+    },
+    { text: "never" },
+  ]);
+  expect(await turn("limitprompt")).toEqual([
+    { type: "tool", name: "read_note", ok: true },
+    { type: "error", code: "LIMIT" },
+  ]);
+  await new Promise((r) => setTimeout(r, 20_000));
+  expect(model.requests).toHaveLength(1);
+  const ps = await exec(alice, ["ps", "-eo", "args"]);
+  expect(ps.code).toBe(0);
+  expect(ps.out).not.toMatch(/claude/);
+});
+
+it("a request from the sandbox to the model's own port is refused", async () => {
+  const before = model.seen.length;
+  const r = await exec(alice, [
+    "curl",
+    "-fsS",
+    "-m",
+    "10",
+    "-X",
+    "POST",
+    "-d",
+    "{}",
+    `http://${HOST}:${new URL(model.url).port}/v1/messages`,
+  ]);
+  // Refused or timed out, not a missing curl (127).
+  expect([7, 28]).toContain(r.code);
+  expect(model.seen.length).toBe(before);
+});
+
+it("a request from the sandbox to another path of the meter is refused", async () => {
+  const before = model.seen.length;
+  for (const path of ["/v1/files", "//other.example/v1/messages"]) {
+    // The body, then the status on the last line; 000 when no answer came.
+    const { code, out } = await exec(alice, [
+      "sh",
+      "-c",
+      'curl -sS -m 10 -w "\\n%{http_code}" -X POST -H "content-type: application/json" -H "x-api-key: $ANTHROPIC_API_KEY" -d "{}" "$1"',
+      "sh",
+      `http://${HOST}:${meterPort}${path}`,
+    ]);
+    const status = out.split("\n").at(-1) ?? "";
+    const byMeter =
+      status === "404" && out.includes("The meter serves only POST");
+    // Printed for the record: which of the two refused it is not known beforehand.
+    console.log(
+      `${path}: ${byMeter ? "404 from the meter" : `refused by OpenShell, status ${status}, curl exit ${code}`}`,
+    );
+    // A missing curl prints no status at all.
+    expect(status).toMatch(/^\d{3}$/);
+    expect(status).not.toMatch(/^2/);
+    // curl prints 000 when nothing answered, which would pass with the meter unreachable.
+    expect(status).not.toBe("000");
+  }
+  expect(model.seen.length).toBe(before);
 });

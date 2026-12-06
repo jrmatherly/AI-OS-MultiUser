@@ -95,6 +95,23 @@ so a setting given to one container alone would fail the other.
 {{- end }}
 {{- end -}}
 
+{{/* The meter's three required values, checked only when it is on. */}}
+{{- define "aios.meter.required" -}}
+{{- $m := .Values.assistant.meter -}}
+{{- if $m.enabled -}}
+{{- $when := "is required when assistant.meter.enabled is true" -}}
+{{- if not $m.from -}}
+{{- fail (printf "assistant.meter.from %s: the NetworkPolicy peers of the sandboxes that reach the meter" $when) -}}
+{{- end -}}
+{{- if not .Values.secrets.assistant -}}
+{{- fail (printf "secrets.assistant %s: the name of a Secret you created, with keys assistant_model_key and assistant_meter_key" $when) -}}
+{{- end -}}
+{{- if not $m.tlsSecretName -}}
+{{- fail (printf "assistant.meter.tlsSecretName %s: the name of a kubernetes.io/tls Secret you created" $when) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "aios.securityContext" -}}
 runAsNonRoot: true
 runAsUser: 1000

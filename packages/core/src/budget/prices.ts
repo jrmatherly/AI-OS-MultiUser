@@ -113,7 +113,30 @@ export function priceFor(model: string | null, own: readonly Price[]): Price {
   if (model !== null) {
     for (const rows of [own, SHIPPED_PRICES]) {
       const hit = rows.find((p) => p.model !== "" && matches(model, p.model));
-      if (hit !== undefined) return hit;
+      if (hit === undefined) continue;
+      // An own row sets no long tier, so the shipped one stays: saving the shown rates changes nothing.
+      const long =
+        rows === own
+          ? SHIPPED_PRICES.find(
+              (p) => p.model !== "" && matches(hit.model, p.model),
+            )?.long
+          : undefined;
+      if (long === undefined) return hit;
+      // Each kind at the larger of the two, so a long prompt never costs less per token than a short one.
+      const top = (k: keyof Rates) => Math.max(hit[k], long.rates[k]);
+      return {
+        ...hit,
+        long: {
+          above: long.above,
+          rates: r(
+            top("input"),
+            top("cacheWrite5m"),
+            top("cacheWrite1h"),
+            top("cacheRead"),
+            top("output"),
+          ),
+        },
+      };
     }
   }
   return (

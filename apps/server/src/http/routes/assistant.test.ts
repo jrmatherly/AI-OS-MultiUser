@@ -4,6 +4,9 @@ import {
   type AssistantConfig,
   createNote,
   listNotes,
+  monthOf,
+  recordUsage,
+  setLimit,
   withUser,
 } from "@aios/core";
 import { shippedSkills } from "@aios/skills";
@@ -23,6 +26,7 @@ import {
 import {
   forEachServerEngine,
   type Kit,
+  newMember,
   setupPersonal,
   storedAuditRows,
   type TestUser,
@@ -642,8 +646,132 @@ forEachServerEngine(
           notice: null,
           idleSeconds: 600,
           skills: [],
+          budget: expect.any(Object),
         },
       ]);
+    });
+
+    const limitFor = (userId: string, micros: number) => {
+      const { deps, users } = get();
+      return withUser(deps.db, users.admin.id, (trx) =>
+        setLimit(trx, users.admin.actor, userId, micros),
+      );
+    };
+    /** Charges `user` for one answer now, and gives what they have spent this month. */
+    const spend = async (user: TestUser) => {
+      const { deps, clock } = get();
+      const after = await withUser(deps.db, user.id, (trx) =>
+        recordUsage(
+          trx,
+          {
+            userId: user.id,
+            runId: randomUUID(),
+            served: {
+              model: "claude-test",
+              tokens: {
+                input: 100_000,
+                output: 10_000,
+                cacheRead: 0,
+                cacheWrite5m: 0,
+                cacheWrite1h: 0,
+              },
+              fast: false,
+              usInference: false,
+              webSearches: 0,
+            },
+            estimated: false,
+          },
+          clock.now(),
+        ),
+      );
+      expect(after.spent).toBeGreaterThan(0);
+      return after.spent;
+    };
+    const refusedForLimit = async (res: Response) => {
+      expect([res.status, await res.json()]).toEqual([
+        429,
+        {
+          error: {
+            code: "ASSISTANT_LIMIT",
+            message: "You have reached your spending limit",
+          },
+        },
+      ]);
+    };
+
+    it("a person at their limit is refused a new question, and no sandbox starts", async () => {
+      const m = await newMember(get(), "member");
+      await limitFor(m.id, await spend(m));
+      const { runtime } = await setup([{ text: "never" }]);
+      await refusedForLimit(await turns(m, { prompt: "a" }));
+      expect(runtime.started).toEqual([]);
+    });
+
+    it("a person under their limit, and a person with no limit, are not refused", async () => {
+      const under = await newMember(get(), "member");
+      const unlimited = await newMember(get(), "member");
+      await spend(under);
+      await spend(unlimited);
+      await limitFor(under.id, 1_000_000_000);
+      await setup([{ text: "1" }, { text: "2" }]);
+      for (const m of [under, unlimited]) {
+        const chat = await post(m, { prompt: "a" });
+        expect((await events(m, chat)).at(-1)?.event).toBe("done");
+      }
+    });
+
+    it("another person's spend does not refuse this one", async () => {
+      const spender = await newMember(get(), "member");
+      const other = await newMember(get(), "member");
+      const spent = await spend(spender);
+      await limitFor(spender.id, spent);
+      await limitFor(other.id, spent);
+      await setup([{ text: "hello" }]);
+      await refusedForLimit(await turns(spender, { prompt: "a" }));
+      const chat = await post(other, { prompt: "a" });
+      expect((await events(other, chat)).at(-1)?.event).toBe("done");
+    });
+
+    it("the second after the month ends the same person is not refused", async () => {
+      const m = await newMember(get(), "member");
+      await limitFor(m.id, await spend(m));
+      await setup([{ text: "hello" }]);
+      await refusedForLimit(await turns(m, { prompt: "a" }));
+      const { clock } = get();
+      const by = monthOf(clock.now()).end.getTime() - clock.now() + 1_000;
+      clock.advance(by);
+      onTestFinished(() => clock.advance(-by));
+      const chat = await post(m, { prompt: "a" });
+      expect((await events(m, chat)).at(-1)?.event).toBe("done");
+    });
+
+    it("GET /api/assistant says what the person has used, their limit and when it starts again", async () => {
+      const m = await newMember(get(), "member");
+      const spent = await spend(m);
+      await limitFor(m.id, 5_000_000);
+      const now = get().clock.now();
+      const res = await get().request(m, "GET", "/api/assistant");
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { budget: unknown }).budget).toEqual({
+        month: monthOf(now).month,
+        spent,
+        limit: 5_000_000,
+        resetsAt: monthOf(now).end.toISOString(),
+      });
+    });
+
+    it("a turn stopped at the limit reaches the chat's stream as LIMIT", async () => {
+      const m = await newMember(get(), "member");
+      await limitFor(m.id, 1);
+      await setup([
+        { tool: "mcp__notes__list_notes", input: { scope: "org" } },
+        { text: "never" },
+      ]);
+      const chat = await post(m, { prompt: "a" });
+      expect((await events(m, chat)).at(-1)?.data).toEqual({
+        type: "error",
+        code: "LIMIT",
+      });
     });
 
     it("the assistant's answer lists the skills this person is offered", async () => {
@@ -863,6 +991,7 @@ forEachServerEngine(
           },
           idleSeconds: 600,
           skills: [],
+          budget: expect.any(Object),
         },
       ]);
     });

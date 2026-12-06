@@ -100,7 +100,11 @@ export const test = base.extend<{
     const { id } = (await invite.json()) as { id: string };
     // Accepting signs the new member in, in place of the admin.
     const accepted = await page.request.post(`/api/invite/${id}`, {
-      data: { name: "Personal tester", password: "personal-secret-1" },
+      // A name of its own: the Usage page tells people apart by name.
+      data: {
+        name: `Personal tester ${testInfo.workerIndex}-${personalSeq}`,
+        password: "personal-secret-1",
+      },
       headers,
     });
     expect(accepted.status(), "accept").toBe(200);

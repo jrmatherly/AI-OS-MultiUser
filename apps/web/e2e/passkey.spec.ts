@@ -113,7 +113,9 @@ test("an administrator removes a member's passkeys and the member is told", asyn
     .getByRole("button", { name: "Remove passkeys" })
     .click();
   await expect(
-    admin.getByRole("heading", { name: "Remove Personal tester's passkeys?" }),
+    admin.getByRole("heading", {
+      name: `Remove ${personalUser.name}'s passkeys?`,
+    }),
   ).toBeVisible();
   await admin.getByRole("button", { name: "Remove passkeys" }).click();
   await expect(admin.getByRole("status")).toHaveText("Removed 1 passkeys.");

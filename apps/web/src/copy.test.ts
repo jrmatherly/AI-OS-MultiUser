@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { approvalTime, forgetting, skillsWaiting, vaultLine } from "./copy";
+import {
+  approvalTime,
+  dollars,
+  forgetting,
+  skillsWaiting,
+  vaultLine,
+} from "./copy";
 
 it("no new sentence holds an em dash", () => {
   const text = readFileSync(join(import.meta.dirname, "copy.ts"), "utf8");
@@ -47,4 +53,11 @@ it("the approval time rounds up to whole minutes", () => {
 it("a count of one version has its own sentence", () => {
   expect(skillsWaiting(1)).toBe("1 version is waiting for an owner.");
   expect(skillsWaiting(3)).toBe("3 versions are waiting for an owner.");
+});
+
+it("dollars rounds what was used up and what is left down", () => {
+  expect(dollars(4_195_001, "up")).toBe("$4.20");
+  expect(dollars(4_195_001, "down")).toBe("$4.19");
+  expect(dollars(5, "up")).toBe("$0.01");
+  expect(dollars(0, "up")).toBe("$0.00");
 });

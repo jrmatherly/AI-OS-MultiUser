@@ -4,6 +4,7 @@ metadata:
   name: {{ include "aios.name" . }}
   labels:
     {{- include "aios.labels" . | nindent 4 }}
+{{- include "aios.meter.required" . }}
 spec:
   # Unlock keys live in one process: never two pods, not even during an upgrade.
   replicas: 1
@@ -62,6 +63,10 @@ spec:
           ports:
             - name: http
               containerPort: 8787
+            {{- if .Values.assistant.meter.enabled }}
+            - name: meter
+              containerPort: {{ .Values.assistant.meter.port }}
+            {{- end }}
           securityContext:
             {{- include "aios.securityContext" . | nindent 12 }}
           {{- with .Values.resources }}
@@ -102,11 +107,34 @@ spec:
             - name: CLIENT_IP_TRUSTED_PROXIES
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- if .Values.assistant.meter.enabled }}
+            # The organization's model key, and the meter that spends it: never in the init container.
+            - name: ASSISTANT_METER_HOST
+              value: 0.0.0.0
+            - name: ASSISTANT_METER_PORT
+              value: {{ .Values.assistant.meter.port | quote }}
+            - name: ASSISTANT_METER_TLS_CERT
+              value: /run/secrets/meter-tls/tls.crt
+            - name: ASSISTANT_METER_TLS_KEY
+              value: /run/secrets/meter-tls/tls.key
+            - name: ASSISTANT_MODEL_KEY_FILE
+              value: /run/secrets/assistant/assistant_model_key
+            - name: ASSISTANT_METER_KEY_FILE
+              value: /run/secrets/assistant/assistant_meter_key
+            {{- end }}
           volumeMounts:
             {{- include "aios.volumeMounts.shared" . | nindent 12 }}
             - name: pepper
               mountPath: /run/secrets/pepper
               readOnly: true
+            {{- if .Values.assistant.meter.enabled }}
+            - name: assistant
+              mountPath: /run/secrets/assistant
+              readOnly: true
+            - name: meter-tls
+              mountPath: /run/secrets/meter-tls
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -132,6 +160,21 @@ spec:
             defaultMode: 288
             items:
               {{- range index $keys $name }}
+              - key: {{ . }}
+                path: {{ . }}
+              {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if .Values.assistant.meter.enabled }}
+        {{- range $name, $v := dict
+          "assistant" (list .Values.secrets.assistant "assistant_model_key" "assistant_meter_key")
+          "meter-tls" (list .Values.assistant.meter.tlsSecretName "tls.crt" "tls.key") }}
+        - name: {{ $name }}
+          secret:
+            secretName: {{ first $v | quote }}
+            defaultMode: 288
+            items:
+              {{- range rest $v }}
               - key: {{ . }}
                 path: {{ . }}
               {{- end }}

@@ -40,10 +40,16 @@ export function monthOf(ms: number): { month: string; start: Date; end: Date } {
   const d = new Date(ms);
   const y = d.getUTCFullYear();
   const m = d.getUTCMonth();
+  // Not Date.UTC, which reads years 0 to 99 as 1900 to 1999.
+  const first = (month: number) => {
+    const t = new Date(0);
+    t.setUTCFullYear(y, month, 1);
+    return t;
+  };
   return {
-    month: `${y}-${String(m + 1).padStart(2, "0")}`,
-    start: new Date(Date.UTC(y, m, 1)),
-    end: new Date(Date.UTC(y, m + 1, 1)),
+    month: `${String(y).padStart(4, "0")}-${String(m + 1).padStart(2, "0")}`,
+    start: first(m),
+    end: first(m + 1),
   };
 }
 
@@ -52,9 +58,9 @@ export function monthRange(
   month: string,
 ): { start: Date; end: Date } | undefined {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return undefined;
-  const { start, end } = monthOf(
-    Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1, 1),
-  );
+  const d = new Date(0);
+  d.setUTCFullYear(Number(month.slice(0, 4)), Number(month.slice(5)) - 1, 1);
+  const { start, end } = monthOf(d.getTime());
   return { start, end };
 }
 

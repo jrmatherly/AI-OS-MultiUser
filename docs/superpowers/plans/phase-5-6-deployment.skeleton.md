@@ -54,6 +54,21 @@ Plan 4 was built on 2026-12-05 (`completed/2026-12-05-phase-5-skills.md`). Each 
 - **Standalone has no answer yet for who approves a skill.** The store and its row policies run on PGlite, as every migration does. Whether a person alone on a Mac is the owner of their own skills, and whether the Skills page shows there, is this plan's to decide.
 - **The gateway used for the real-sandbox runs** was OpenShell 0.1.11 from `~/.p5s` on the build Mac, with the VM driver, loopback, TLS off and no sign-in. That is a test setup, not a deployment's.
 
+## What plan 5 leaves this plan
+
+Plan 5 was built on 2026-12-05 and 2026-12-06 (`completed/2026-12-05-phase-5-budgets.md`). Each line is read from that plan, its guide or its code unless it says otherwise.
+
+- **The model's key is the server's now.** The server reads `ASSISTANT_MODEL_KEY` and `ASSISTANT_METER_KEY`, or the file each `_FILE` variable names. OpenShell's provider holds the meter's access key, made from the `aios-meter` profile in `deploy/assistant/profile.yaml`. That profile was not linted or imported with `openshell` (from Task 9's report).
+- **A sandbox must reach the meter and nothing else.** The meter listens on its own port, 8788 by default, and binds `127.0.0.1` unless `ASSISTANT_METER_HOST` says otherwise. On the Mac and on CI's Docker driver a sandbox reaches it as `host.openshell.internal`. Whether that name resolves on OpenShell's Kubernetes driver is not known.
+- **TLS to the meter is this plan's first run.** Off one machine, `ASSISTANT_METER_URL` must be `https`. The meter serves TLS from `ASSISTANT_METER_TLS_CERT` and `ASSISTANT_METER_TLS_KEY` (checked: `the meter serves TLS when given a certificate` in `apps/server/src/assistant/meter.test.ts`). No sandbox has reached it over TLS. How OpenShell's supervisor is told to trust a private certificate authority is not known (the owner's answer of 2026-12-05, item 3, in the plan).
+- **The chart's meter values were rendered and never run.** `assistant.meter.enabled`, `assistant.meter.port`, `assistant.meter.from`, `assistant.meter.tlsSecretName` and `secrets.assistant` pass `node deploy/chart/check.mjs` and have met no cluster. With the meter on and `networkPolicy` off, the meter binds `0.0.0.0` and no policy names its peers (from Task 9's review, open). The chart renders with `env.ASSISTANT_OPENSHELL_URL` set and the meter off, and the server then stops at start.
+- **Compose stays off.** `compose.yaml` passes no `ASSISTANT_*` variable. From inside the container the gateway's address is not local, so the meter's address must be `https` there too.
+- **One server process is assumed, again.** The meter's live turns are in one process's memory. A meter in a second replica would refuse a turn's token.
+- **Standalone needs two answers.** The meter listens on TCP, and standalone must open no TCP port by default (`the switch is off on first run and no TCP socket is listed` in `apps/desktop/e2e/standalone.spec.ts` is the guard). A person alone on a Mac with their own key has no administrator, so who sets a limit, and whether the Usage page shows, is this plan's to decide.
+- **Bedrock, Vertex and Foundry.** The meter speaks the Anthropic Messages protocol to one `https` upstream and sends the key in `x-api-key`. A cloud provider's ids are charged at the price for any other model until an administrator prices them. Opus 4.1 and Opus 4 list above that price, and they are served only on Bedrock and Google-managed Vertex (from the plan, "What is not closed").
+- **A real model and a real bill.** Nothing has shown a provider's `usage` frames, that the forwarded headers and the `BETAS` list are enough for a real provider, or that a month's rows equal the provider's invoice. One answer against a real credential, with the log read after, settles the first two.
+- **Not run on the Docker driver yet:** the six real-sandbox tests plan 5 added. Job `assistant-sandbox` runs them at the branch's last push.
+
 ## To research before planning
 
 - OpenShell on Kubernetes was not run at all. Its docs say it needs a network plugin that enforces NetworkPolicy, a kernel with Landlock ABI 3, the Agent Sandbox controller, and no privileged pods. Check each on kind, and against this chart's own network policy.

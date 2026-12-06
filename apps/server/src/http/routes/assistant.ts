@@ -5,6 +5,7 @@ import {
   recordTold,
   skillSet,
   skillsInUse,
+  standing,
   wasTold,
   withUser,
 } from "@aios/core";
@@ -65,6 +66,11 @@ const refusal = (e: unknown) =>
 const told = (deps: ServerDeps, actor: Actor, version: string) =>
   withUser(deps.db, actor.userId, (trx) => wasTold(trx, actor.userId, version));
 
+const standingOf = (deps: ServerDeps, actor: Actor) =>
+  withUser(deps.db, actor.userId, (trx) =>
+    standing(trx, actor.userId, deps.now()),
+  );
+
 /** Turns and chats as server-sent events, and the caller's sandbox. Not there while the assistant is off. */
 export function assistantRoutes(deps: ServerDeps) {
   const on = () => {
@@ -81,6 +87,7 @@ export function assistantRoutes(deps: ServerDeps) {
       const inUse = await withUser(deps.db, actor.userId, (trx) =>
         skillsInUse(trx, deps.skills),
       );
+      const { month, spent, limit, resetsAt } = await standingOf(deps, actor);
       return c.json({
         available: true,
         personalNotes: cfg.personalNotes,
@@ -90,6 +97,7 @@ export function assistantRoutes(deps: ServerDeps) {
         skills: skillSet(inUse, actor, cfg.personalNotes).skills.map(
           ({ name, personal }) => ({ name, personal }),
         ),
+        budget: { month, spent, limit, resetsAt: resetsAt.toISOString() },
       });
     })
     .post("/api/assistant/notice", requireMember(deps), async (c) => {
@@ -113,6 +121,14 @@ export function assistantRoutes(deps: ServerDeps) {
       const { pool, cfg } = on();
       const input = await readBody(c, turnBody);
       const actor = c.get("actor");
+      const { spent, limit } = await standingOf(deps, actor);
+      if (limit !== null && spent >= limit) {
+        throw new HttpError(
+          429,
+          "ASSISTANT_LIMIT",
+          "You have reached your spending limit",
+        );
+      }
       const facts = noticeFacts(cfg);
       const personal =
         input.personal &&

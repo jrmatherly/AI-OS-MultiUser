@@ -85,6 +85,34 @@ describe("prices", () => {
     expect(priceFor(null, own)).toEqual(own[1]);
   });
 
+  it("an own price for a model with a long tier keeps the shipped long tier", () => {
+    const haiku = shipped("claude-haiku-5-5");
+    const { long: _, ...base } = haiku;
+    const own: Price[] = [
+      base,
+      { model: "claude-sonnet-5-5", ...rates(7_000_000) },
+    ];
+    const long = served({ input: 150_000 });
+    for (const name of ["claude-haiku-5-5", "claude-haiku-5-5-20261001"]) {
+      expect(costOf(long, priceFor(name, own))).toBe(costOf(long, haiku));
+    }
+    const dated: Price[] = [{ ...base, model: "claude-haiku-5-5-20261001" }];
+    expect(costOf(long, priceFor("claude-haiku-5-5-20261001", dated))).toBe(
+      costOf(long, haiku),
+    );
+    // A model with no long tier is charged at its own row alone, as before.
+    expect(priceFor("claude-sonnet-5-5", own)).toEqual(own[1]);
+    expect(costOf(long, priceFor("claude-sonnet-5-5", own))).toBe(1_050_000);
+  });
+
+  it("an own price above the shipped long rate charges a long prompt at the own rate", () => {
+    const { long: _, ...base } = shipped("claude-haiku-5-5");
+    const own: Price[] = [{ ...base, input: 600_000 }];
+    const price = priceFor("claude-haiku-5-5", own);
+    expect(costOf(served({ input: 100_000 }), price)).toBe(60_000);
+    expect(costOf(served({ input: 150_000 }), price)).toBe(90_000);
+  });
+
   it("a row's name is compared as text", () => {
     const own: Price[] = [
       { model: ".*", ...rates(1) },

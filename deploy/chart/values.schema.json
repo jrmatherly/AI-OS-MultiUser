@@ -27,7 +27,8 @@
         "oidc": { "type": "string" },
         "saml": { "type": "string" },
         "scim": { "type": "string" },
-        "smtp": { "type": "string" }
+        "smtp": { "type": "string" },
+        "assistant": { "type": "string" }
       }
     },
     "env": {
@@ -45,7 +46,27 @@
         "RECOVERY_THRESHOLD": { "type": ["string", "integer", "boolean"] },
         "RECOVERY_CUSTODIANS": { "type": ["string", "integer", "boolean"] },
         "PERSONAL_IDLE_SECONDS": { "type": ["string", "integer", "boolean"] },
-        "SMTP_FROM": { "type": ["string", "integer", "boolean"] }
+        "SMTP_FROM": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_OPENSHELL_URL": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_PROVIDER": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_IMAGE": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_MODEL": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_MODEL_BASE_URL": {
+          "type": ["string", "integer", "boolean"]
+        },
+        "ASSISTANT_MODEL_OPERATOR": {
+          "type": ["string", "integer", "boolean"]
+        },
+        "ASSISTANT_IDLE_SECONDS": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_MAX_SANDBOXES": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_TURN_SECONDS": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_PERSONAL_NOTES": {
+          "type": ["string", "integer", "boolean"]
+        },
+        "ASSISTANT_APPROVAL_SECONDS": {
+          "type": ["string", "integer", "boolean"]
+        },
+        "ASSISTANT_METER_URL": { "type": ["string", "integer", "boolean"] }
       }
     },
     "ingress": {
@@ -82,6 +103,22 @@
         "enabled": { "type": "boolean" },
         "ingressNamespace": { "type": "string" },
         "from": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "assistant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "meter": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "from": { "type": "array", "items": { "type": "object" } },
+            "tlsSecretName": { "type": "string" }
+          }
+        }
       }
     },
     "resources": { "type": "object" },

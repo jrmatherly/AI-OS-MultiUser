@@ -4,6 +4,7 @@ import {
   type AssistantConfig,
   createNote,
   listNotes,
+  setLimit,
   withUser,
 } from "@aios/core";
 import { asOwner, sql as ownerSql } from "@aios/core/testing";
@@ -572,6 +573,28 @@ forEachServerEngine(
       pool.stopSession(m.actor.sessionId);
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       expect((await rowsOf(m.id)).map((d) => d.outcome)).toEqual(["done"]);
+    });
+
+    it("a run stopped at the limit is written as LIMIT, and the person is free to be refused next", async () => {
+      const { pool } = await setup([
+        { tool: "mcp__notes__list_notes", input: { scope: "org" } },
+        { text: "never" },
+      ]);
+      const m = await person();
+      const { deps, users } = get();
+      await withUser(deps.db, users.admin.id, (trx) =>
+        setLimit(trx, users.admin.actor, m.id, 1),
+      );
+      const limited = { type: "error", code: "LIMIT" };
+      expect(
+        await lastOf(await pool.turn(m.actor, { prompt: "a", signal })),
+      ).toEqual(limited);
+      await vi.waitFor(async () =>
+        expect((await rowsOf(m.id)).map((d) => d.outcome)).toEqual(["LIMIT"]),
+      );
+      expect(
+        await lastOf(await pool.turn(m.actor, { prompt: "b", signal })),
+      ).toEqual(limited);
     });
 
     /** A runtime whose starts and stops wait until released, recorded in order. Its sandboxes run nothing. */
