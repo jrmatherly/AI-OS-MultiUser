@@ -22,6 +22,7 @@ export const PORTS = {
   escrow: 8791,
   assistant: 8793,
   assistantModel: 8794,
+  assistantMeter: 8795,
 };
 
 const MAIN_JS = fileURLToPath(
@@ -41,6 +42,8 @@ const ASSISTANT_ENV = {
   ASSISTANT_MODEL: "e2e-model",
   ASSISTANT_IDLE_SECONDS: "600",
   ASSISTANT_APPROVAL_SECONDS: "300",
+  ASSISTANT_METER_URL: `http://127.0.0.1:${PORTS.assistantMeter}`,
+  ASSISTANT_METER_PORT: String(PORTS.assistantMeter),
   E2E_MODEL_CONTROL_PORT: String(PORTS.assistantModel),
 };
 

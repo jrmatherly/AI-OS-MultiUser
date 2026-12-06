@@ -57,6 +57,9 @@ const cfg: AssistantConfig = {
   personalNotes: true,
   modelOperator: "Example Models Ltd",
   approvalSeconds: 1,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 // Each run builds its own pool; the kit's pool, from these overrides, only needs stopping.

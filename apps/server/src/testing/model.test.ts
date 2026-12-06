@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
-import { localSandbox, sseEvents } from "./assistant.js";
+import { localSandbox, sseEvents, sseUntil } from "./assistant.js";
 import { type FakeModel, startFakeModel, UPSTREAM_CANARY } from "./model.js";
 
 // Most tests run the real `claude` binary.
@@ -102,6 +102,111 @@ it("script replaces the turns and forgets the requests, and a delayed turn waits
   expect(waited).toBeGreaterThanOrEqual(290);
   expect(JSON.stringify(events)).toContain('"new"');
   expect(model.requests).toHaveLength(1);
+});
+
+const usageOf = async (res: Response) => {
+  const events = await sseEvents(res);
+  const data = (name: string) =>
+    events.find((e) => e.event === name)?.data as {
+      message?: { usage: object };
+      usage?: object;
+    };
+  return {
+    start: data("message_start").message?.usage,
+    delta: data("message_delta").usage,
+  };
+};
+
+it("a scripted turn reports the usage it was given, a turn with none reports 1 and 1, and a side call reports none", async () => {
+  const model = await startFakeModel([
+    {
+      text: "a",
+      usage: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
+    },
+    { tool: "x", input: {}, usage: { input: 5, output: 6 } },
+    { text: "b" },
+  ]);
+  const main = () => post(model, { tools: [{ name: "x" }], messages: [] });
+  const side = await usageOf(await post(model, { tools: [], messages: [] }));
+  const scripted = await usageOf(await main());
+  const tool = await usageOf(await main());
+  const none = await usageOf(await main());
+  await model.close();
+  expect(scripted).toEqual({
+    start: {
+      input_tokens: 10,
+      cache_creation_input_tokens: 40,
+      cache_read_input_tokens: 30,
+      output_tokens: 1,
+    },
+    delta: { output_tokens: 20 },
+  });
+  expect(tool).toEqual({
+    start: {
+      input_tokens: 5,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 1,
+    },
+    delta: { output_tokens: 6 },
+  });
+  expect(none).toEqual({
+    start: {
+      input_tokens: 1,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 1,
+    },
+    delta: { output_tokens: 1 },
+  });
+  expect(side).toEqual({
+    start: {
+      input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 0,
+    },
+    delta: { output_tokens: 0 },
+  });
+});
+
+it("a gap holds the rest of the answer back", async () => {
+  const model = await startFakeModel([{ text: "late", gapMs: 400 }]);
+  const begun = Date.now();
+  const res = await post(model, { tools: [{ name: "x" }], messages: [] });
+  const start = await sseUntil(res, "message_start");
+  const first = Date.now() - begun;
+  const rest = await start.rest();
+  const last = Date.now() - begun;
+  await model.close();
+  expect(first).toBeLessThan(300);
+  expect(last).toBeGreaterThanOrEqual(390);
+  expect(rest.at(-1)?.event).toBe("message_stop");
+  expect(JSON.stringify(rest)).toContain('"late"');
+});
+
+it("open counts a hung answer until its connection closes", async () => {
+  const model = await startFakeModel([
+    { text: "done" },
+    { hang: true, usage: { input: 7, output: 2, cacheRead: 3 } },
+  ]);
+  const main = (signal?: AbortSignal) =>
+    fetch(`${model.url}/v1/messages`, {
+      method: "POST",
+      body: JSON.stringify({ tools: [{ name: "x" }], messages: [] }),
+      signal,
+    });
+  await sseEvents(await main());
+  expect(model.open()).toBe(0);
+  const abort = new AbortController();
+  const start = await sseUntil(await main(abort.signal), "message_start");
+  expect(start.data).toMatchObject({
+    message: { usage: { input_tokens: 7, cache_read_input_tokens: 3 } },
+  });
+  expect(model.open()).toBe(1);
+  abort.abort();
+  await vi.waitFor(() => expect(model.open()).toBe(0));
+  await model.close();
 });
 
 it("a path other than POST /v1/messages answers 404", async () => {

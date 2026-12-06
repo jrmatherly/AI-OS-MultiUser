@@ -31,6 +31,9 @@ const cfg: AssistantConfig = {
   turnSeconds: 60,
   personalNotes: false,
   approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 /** An exec session the test drives. Aborting the exec's signal ends it as the SDK does: output throws and `done` rejects. */

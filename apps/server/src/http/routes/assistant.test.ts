@@ -46,6 +46,9 @@ const testAssistantConfig: AssistantConfig = {
   turnSeconds: 60,
   personalNotes: false,
   approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 // A GET may carry no body.

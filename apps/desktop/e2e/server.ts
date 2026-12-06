@@ -12,7 +12,7 @@ const ENV = {
   PERSONAL_KEY_PEPPER: Buffer.alloc(32).toString("base64"),
 };
 
-// Same as ASSISTANT_ENV in apps/web/e2e/global-setup.ts except the control port, set per run.
+// Same as ASSISTANT_ENV in apps/web/e2e/global-setup.ts except the control and meter ports, set per run.
 const ASSISTANT_ENV = {
   ASSISTANT_PERSONAL_NOTES: "true",
   ASSISTANT_MODEL_OPERATOR: "Example Operator, e2e",
@@ -59,6 +59,7 @@ export async function startServer(
 }> {
   const port = await freePort();
   const modelPort = assistant ? await freePort() : 0;
+  const meterPort = assistant ? await freePort() : 0;
   const own = `http://localhost:${port}`;
   const url = `http://localhost:${publicPort ?? port}`;
   const log = createWriteStream(join(dir, `server-${port}.log`), {
@@ -79,6 +80,8 @@ export async function startServer(
         ...(assistant && {
           ...ASSISTANT_ENV,
           E2E_MODEL_CONTROL_PORT: String(modelPort),
+          ASSISTANT_METER_URL: `http://127.0.0.1:${meterPort}`,
+          ASSISTANT_METER_PORT: String(meterPort),
         }),
         PORT: String(port),
         PUBLIC_URL: url,

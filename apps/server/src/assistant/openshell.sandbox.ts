@@ -205,6 +205,9 @@ beforeAll(async () => {
     turnSeconds: 120,
     personalNotes: false,
     approvalSeconds: 300,
+    meterUrl: "http://127.0.0.1:1",
+    meterHost: "127.0.0.1",
+    meterPort: 0,
   };
   runtime = openShellRuntime(cfg, DEPLOYMENT);
   const t0 = performance.now();

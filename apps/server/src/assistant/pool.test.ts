@@ -48,6 +48,9 @@ const testAssistantConfig: AssistantConfig = {
   turnSeconds: 60,
   personalNotes: false,
   approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 // Each test brings its own fake model, so the kit's pool starts sandboxes on the current test's runtime.

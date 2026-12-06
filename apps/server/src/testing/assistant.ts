@@ -21,6 +21,9 @@ export function claudeBinary(): string {
   );
 }
 
+/** 32 characters or more. From Task 5a, what the local sandbox gives claude as ANTHROPIC_API_KEY. */
+export const TEST_METER_KEY = "test-meter-key-".padEnd(32, "0");
+
 /** For a hand-built sandbox that runs no skill. */
 export const inert: Pick<Sandbox, "place" | "log"> = {
   place: async () => {

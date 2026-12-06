@@ -43,6 +43,9 @@ const cfg: AssistantConfig = {
   turnSeconds: 60,
   personalNotes: true,
   approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 forEachServerEngine("the skills a turn loads", (get) => {
