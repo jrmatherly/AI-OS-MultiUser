@@ -12,7 +12,12 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { type AddressInfo, connect, type Socket } from "node:net";
+import {
+  type AddressInfo,
+  connect,
+  createServer as createNetServer,
+  type Socket,
+} from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -324,7 +329,12 @@ const limitFor = (kit: Kit, userId: string, micros: number) =>
 
 async function begin(
   kit: Kit,
-  o: { upstream?: string; db?: Db; tls?: { cert: string; key: string } } = {},
+  o: {
+    upstream?: string;
+    db?: Db;
+    tls?: { cert: string; key: string };
+    host?: string;
+  } = {},
 ) {
   const up = await startUpstream();
   const lines: string[] = [];
@@ -341,7 +351,7 @@ async function begin(
     await meter.close();
     await up.close();
   });
-  const port = await meter.listen(0, "127.0.0.1", o.tls);
+  const port = await meter.listen(0, o.host ?? "127.0.0.1", o.tls);
   const user = await newMember(kit, "member");
   let told = 0;
   const turn = meter.open(user.id, () => {
@@ -383,6 +393,13 @@ const connects = (port: number, host: string) =>
       resolve(true);
     });
     s.on("error", () => resolve(false));
+  });
+
+const canBind = (host: string) =>
+  new Promise<boolean>((resolve) => {
+    const s = createNetServer();
+    s.once("error", () => resolve(false));
+    s.listen(0, host, () => s.close(() => resolve(true)));
   });
 
 forEachServerEngine("meter", (get) => {
@@ -1101,12 +1118,15 @@ forEachServerEngine("meter", (get) => {
     expect(await text(res)).toBe(ANSWER);
   });
 
-  it("the meter listens on the address it is given", async () => {
-    const t = await begin(get());
-    expect(await connects(t.port, "127.0.0.1")).toBe(true);
-    // Node listens on "::" for every address, which takes IPv6 loopback too.
-    // shortcut: a host with no IPv6 loopback cannot tell the two apart; a LAN address would hang behind macOS's firewall.
-    expect(await connects(t.port, "::1")).toBe(false);
+  it("the meter listens on the address it is given", async (ctx) => {
+    const four = await begin(get());
+    expect(await connects(four.port, "127.0.0.1")).toBe(true);
+    expect(await connects(four.port, "::1")).toBe(false);
+    // An IPv4 bind cannot tell 127.0.0.1 from 0.0.0.0 here (a LAN address hangs behind macOS's firewall), so the IPv6 case carries the check.
+    if (!(await canBind("::1"))) ctx.skip();
+    const six = await begin(get(), { host: "::1" });
+    expect(await connects(six.port, "::1")).toBe(true);
+    expect(await connects(six.port, "127.0.0.1")).toBe(false);
   });
 
   it("closing the meter ends every turn and frees the port", async () => {
