@@ -30,9 +30,10 @@ type Skill = {
   shipped: boolean;
   waiting: number;
   versions: { version: number }[];
-  description: string;
-  personal: boolean;
-  audience: Audience;
+  /** Null for a name a later release dropped that has no version. */
+  description: string | null;
+  personal: boolean | null;
+  audience: Audience | null;
 };
 
 type Listing = { skills: Skill[]; personalNotes: boolean };

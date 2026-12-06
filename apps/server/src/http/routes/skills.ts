@@ -88,6 +88,14 @@ export function skillRoutes(deps: ServerDeps) {
           Promise.all(
             (await listSkills(trx, deps.skills)).map(async (s) => {
               const shown = s.inUse ?? s.versions.at(-1)?.version ?? 0;
+              // A name a later release dropped, with no version of its own, has no text to show.
+              if (shown === 0 && !s.shipped)
+                return {
+                  ...s,
+                  description: null,
+                  personal: null,
+                  audience: null,
+                };
               const v = await getSkillVersion(trx, deps.skills, s.name, shown);
               return {
                 ...s,

@@ -315,9 +315,23 @@ forEachServerEngine(
         200,
       );
       expect((await approve(owner2, "fresh-approve", 1)).status).toBe(401);
-      expect((await withdraw(owner2, SHIPPED.name)).status).toBe(401);
       expect(await skill("fresh-approve")).toMatchObject({ inUse: null });
+    });
+
+    it("withdraw needs a fresh session", async () => {
+      const kit = get();
+      const owner2 = await newMember(kit, "owner");
+      await kit.auth.api.revokeUserSessions({
+        body: { userId: owner2.id },
+        headers: kit.users.admin.headers,
+      });
+      expect((await kit.request(owner2, "GET", "/api/skills")).status).toBe(
+        200,
+      );
+      const rows = (await storedAuditRows(kit, "skill.withdrawn")).length;
+      expect((await withdraw(owner2, SHIPPED.name)).status).toBe(401);
       expect(await skill(SHIPPED.name)).toMatchObject({ inUse: 0 });
+      expect(await storedAuditRows(kit, "skill.withdrawn")).toHaveLength(rows);
     });
 
     it("an owner approves, and the audit row names the author, the approver and the text's hash", async () => {
@@ -419,6 +433,38 @@ forEachServerEngine(
           data: { name: SHIPPED.name, version: 0, sha256: skillHash(SHIPPED) },
         },
       ]);
+    });
+
+    it("a name a later release no longer ships, with no version, is listed without a text", async () => {
+      const { users, deps } = get();
+      const dropped = (name: string): Shipped => ({ ...SHIPPED, name });
+      deps.skills = [
+        SHIPPED,
+        dropped("dropped-stopped"),
+        dropped("dropped-back"),
+      ];
+      onTestFinished(() => {
+        deps.skills = [SHIPPED];
+      });
+      expect((await withdraw(users.owner, "dropped-stopped")).status).toBe(204);
+      expect((await withdraw(users.owner, "dropped-back")).status).toBe(204);
+      expect((await approve(users.owner, "dropped-back", 0)).status).toBe(204);
+      deps.skills = [SHIPPED];
+      const listed = (await list(users.owner)).skills;
+      for (const [name, state] of [
+        ["dropped-stopped", "withdrawn"],
+        ["dropped-back", "shipped"],
+      ]) {
+        expect(listed.find((s) => s.name === name)).toMatchObject({
+          state,
+          inUse: null,
+          description: null,
+          versions: [],
+        });
+      }
+      expect(await skill(SHIPPED.name)).toMatchObject({
+        description: SHIPPED.description,
+      });
     });
 
     it("stopping a skill nobody uses, and version 0 of a name that was not shipped, are 404", async () => {
