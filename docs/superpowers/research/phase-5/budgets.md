@@ -1,0 +1,130 @@
+# Phase 5, plan 5 (budgets and usage): research record
+
+Written 2026-12-05 for plan 5, before the plan was written. The brief is `docs/superpowers/plans/phase-5-5-budgets.skeleton.md`. Code was read at `71a9d25`. Each line says how it is known. "Lead" means the lead session opened the file or ran the command. "Reported" means a research agent read, fetched or ran it and the lead session did not. "Measured" means an agent ran the bundled `claude` 0.3.334 in `-p` mode against a local fake model.
+
+## How this was gathered
+
+- Three read-only agents. One read the server and the web client, one read the providers' and the Agent SDK's docs, and one read OpenShell 0.1.11's docs and SDK and the deploy files.
+- The lead session opened `turn.ts:472-481`, `Chat.tsx:211-214`, and OpenShell's saved supervisor-middleware pages, including `configure.md:104`.
+- Anthropic pages came from the local docs cache, synced between 2026-11-13 and 2026-12-04, not a fresh fetch. No live model call was made: there is no Console key.
+
+## The finding that changes the plan
+
+- **Every number the server sees today is the sandboxed process's own.** The server sets `ANTHROPIC_BASE_URL` in the process's environment and reads its stdout (reported: `turn.ts:189-195`). The only other count is OpenShell's request log per host and path, about four seconds late, with no tokens (reported: `network.ts`).
+- **OpenShell's proxy meters nothing by itself.** It terminates TLS, reads method, path and query, and logs `ALLOWED METHOD url` with no bytes or status. Its metrics carry no sandbox label (reported: `sandbox_pb.d.ts:318-460`, OpenShell `observability/logging.md:53`, `gateway-metrics.md:186`).
+- **OpenShell 0.1.11 has supervisor middleware.** The supervisor calls a gRPC service of ours for each request and response to a chosen host, after the network policy check and before credentials are injected. It can allow, deny or change either (lead: `extensibility/supervisor-middleware.md`, the sequence diagram). The service gets the sandbox's id and streams response bodies, SSE included, and the gateway fails closed (reported: `supervisor-middleware/operations.md:44,68-72,96-101,143-147`). "The gateway does not start if a service is unavailable or incompatible" (lead: `supervisor-middleware/configure.md:104`).
+- So "enforced at the key proxy" can be built two ways: as middleware on OpenShell's proxy, or as a metering proxy of our own that OpenShell's proxy reaches.
+
+## The options
+
+| | Where the count is taken | Trust | Stop within one model turn | Cost |
+|---|---|---|---|---|
+| A. Session stream | The SDK's result message | The sandbox's own number. A killed run never reports its last call | Only with `maxBudgetUsd` inside the sandbox | Nothing new to run |
+| B. Our own metering proxy | A listener of ours that forwards to the model with the real key and reads `usage` from each response | As trustworthy as the key path | Refuses the next request before forwarding. Overshoot is one response | A forwarder that streams SSE without buffering, a per-turn identity header, a new network path from the sandbox to something we run |
+| C. Supervisor middleware | A gRPC service OpenShell calls per request and response | As trustworthy as the key path. Key and network picture unchanged | Denies the next request (403 to the sandbox) | A gRPC service with a proto not in the TS SDK, an API OpenShell calls "still evolving", registration in the operator's gateway TOML, gateway start coupled to ours, policy passed at sandbox create |
+| D. Third-party gateway | LiteLLM, Portkey, Cloudflare, Envoy | Depends on the product | Yes, for LiteLLM | Its own database and user list. Hosted ones would see personal note text |
+
+Each line is reported unless marked. The agent that read the proxy path judged B the smallest design that meets both "a count the sandbox cannot misstate" and "stop within one model turn" with parts we control (inferred).
+
+### Option B in more detail (reported)
+
+- The key moves from OpenShell into the meter. OpenShell still swaps a placeholder, now for the meter's access key, so "the key is never in the sandbox" holds.
+- "Only the model host is reachable" becomes "only the meter is reachable". The meter should listen on its own port, not the server's API port.
+- Which person a request belongs to: a per-turn token the server sets in `ANTHROPIC_CUSTOM_HEADERS` (Claude Code's gateway guide). The same token gives usage per run.
+- It must not buffer, must pass SSE pings, must abort the upstream request when the process is killed, and must refuse with a status Claude Code does not retry. The prototypes below settle which.
+- The chart needs an ingress rule for the meter's port. No egress rule stops the server reaching the model (`networkpolicy.yaml:4,17`).
+- The real-sandbox test already points a profile at a host-side fake over `host.openshell.internal` (`openshell.sandbox.ts:145-202`), so a profile whose endpoint is ours is a known case.
+
+## What the providers offer (reported, fetched)
+
+- **The API's `usage` is the billing basis.** Each response carries input, output, cache-write and cache-read tokens. In a stream they come on `message_start` and `message_delta`.
+- **The SDK's dollar figure is an estimate.** Its docs call `total_cost_usd` and `costUSD` "client-side estimates, not authoritative billing data", priced from a table bundled at build time (`code.claude.com/docs/en/agent-sdk/cost-tracking`).
+- **Anthropic's reports cannot split one key by person.** They group by API key, workspace and model. `metadata.user_id` is not a grouping. They are 30 minutes to 24 hours late and need an Admin API key.
+- **No native per-person cap fits a shared Console key.** Caps are per organization and per workspace, monthly, in dollars. The Admin API can make workspaces (up to 1,000) but not API keys.
+- **Anthropic's Claude apps gateway is a precedent for enforcing at the proxy.** Per-user daily, weekly or monthly dollar caps, metered from each response, 429 at the cap, unknown models priced at $5/$25 per million tokens so they are never free, a floor estimate when a stream ends without usage. Its sign-in is per developer, so it does not fit a server-run sandbox as it is (inferred).
+- **Bedrock** returns tokens per request. Its per-user budgets only alert (preview). **Vertex** has no usage interface. **LiteLLM** has dollar budgets per key, user, team or end user over any period.
+- **Prices** have no machine-readable source: the Models API has none. Cache read costs 0.1, 0.05 or 0.025 of the input rate depending on the model, so it needs its own column. Keeping prices current means a rate table an administrator edits, or the SDK's bundled table, checked against Anthropic's cost report.
+- **Units in practice.** Every per-person cap found in seven products is in money, and monthly is the one period all of them offer. Tokens appear only as per-minute rates. A sample, not a survey.
+
+## What the server does today (reported unless marked)
+
+- **Usage is dropped.** From the result message the server keeps `subtype`, `is_error`, `session_id` and `num_turns` (lead: `turn.ts:474-479`). Cost, `usage`, `modelUsage` and per-message usage are never read.
+- **A resumed turn reports the conversation's total (measured).** A second turn reported `total_cost_usd` 0.04, the first turn's 0.022 plus its own 0.018. `usage` was this turn only. Every later turn of a chat resumes (`turn.ts:435`), so adding up `total_cost_usd` per turn double-counts.
+- **A stopped or timed-out run reports nothing.** `end()` kills the process (`turn.ts:169-178`), so no result message arrives.
+- **Per-message output counts need partial messages (measured).** `assistant` messages carry the right `input_tokens` and a placeholder `output_tokens: 1`. The real count comes on `message_delta`, which needs `includePartialMessages: true`.
+- **`maxBudgetUsd` stops within one model turn (measured).** With a budget of 0.001 and a first response of 0.006, the process stopped before the next request with `error_max_budget_usd`. On a resume it counts only this call's spend. Today that ending shows as `MODEL` (`turn.ts:476-478`). It runs inside the sandbox, so it is a backstop, not the control (inferred).
+- **Dollars in tests are not real (measured).** The fake's model names price at Claude Code's fallback rate (`costBasis: "unknown"`). Tokens pass through exactly, so tests should assert tokens.
+- **The fake reports 1 and 1 tokens** (`apps/server/src/testing/model.ts:46,83`). An optional `usage` on `FakeTurn` is enough, and `/script` in `e2e-assistant.ts` passes it through.
+- **Where a refusal goes.** `POST /api/assistant/turns` already awaits before `pool.start` (`routes/assistant.ts:117-121`). Refusals map in `REFUSALS` (`routes/assistant.ts:44-60`) and `REFUSED` (`Chat.tsx:76-81`). One run per person (`pool.ts:368`), so a person's tally has one writer.
+- **The audit log is a poor ledger.** Writes are best-effort, there is no index on type, time or actor, and a member cannot read their own rows (`0004_audit_log.ts:24-26`). A usage table of its own is cleaner. The next migration is `0013`.
+- **No settings table exists.** Every assistant setting is an environment variable in `parseAssistant` (`packages/core/src/config/assistant.ts:42-104`). A default limit fits there. A per-person limit needs a table.
+- **Admin pages** take their guards from `routes/admin.ts:60`, live in `apps/web/src/pages`, and are registered in `main.tsx:61-65` and linked in `Shell.tsx:117-132`.
+
+## Corrections to the skeleton
+
+- An ending code the page does not know shows an empty alert, not "That did not work. Try again." (lead: `Chat.tsx:213`, `ANSWER_ENDED[e.code]`). Only an unknown refusal code falls back.
+- "One session reported 0.0197 dollars over four turns" is not in `docs/superpowers/research/phase-5/` (reported: grep). Its source is unknown.
+
+## The prototypes, run 2026-12-05
+
+Two throwaway prototypes, each run once on this Mac, with the bundled `claude` 0.3.334 and a fake Messages endpoint that streams SSE with known `usage`. No real model: there is no Console key. Each line is reported unless marked. The lead session read prototype C's logs for the deny, the down service and the gateway's start error.
+
+### B: a forwarder of our own (measured)
+
+- **Counting.** About 90 lines between `claude` and the fake. It counted input, output, cache-write and cache-read tokens exactly as the fake sent them, and equal to the result message's `usage` on a first and a resumed turn.
+- **Streaming.** No buffering: a byte the fake sent at 0.544 s reached `claude` at 0.547 s. Added latency on loopback, 200 requests: about 0.12 ms at the median and 0.21 ms at p95. A floor, not a cluster figure.
+- **Identity.** `ANTHROPIC_CUSTOM_HEADERS` reached the forwarder on every model request. With `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which `turn.ts` sets, there were no side calls. Without it, one `GET /api/hello` came with no header.
+- **Refusal.** `429` without `x-should-retry: false` was retried nine times over two minutes. `429` with it, and `402` with or without it, stopped after one request with our text in the result. `403` read "Failed to authenticate". `413` was replaced by Claude Code's own text. `400` was sent six times. In every case the result was `subtype: "success"`, `is_error: true`, so the server must know it refused from its own tally.
+- **Kill.** Killing `claude` mid-stream closed the forwarder's connection within 6 ms, and the forwarder aborted the upstream request. The partial response counted real input and cache tokens and a placeholder output of 1.
+- **Meter down.** `claude` retried ten times and failed after about 178 s, so a dead meter holds a turn for three minutes unless the server's run timeout is shorter.
+- **Through OpenShell** (on prototype C's gateway). A custom header reached a host-side endpoint unchanged, the placeholder was swapped for the key, and SSE stayed incremental. The sandbox asks for `gzip, deflate, br, zstd`, so a meter must ask its upstream for `identity` or decompress before it reads `usage`.
+
+### C: OpenShell supervisor middleware (measured)
+
+- **Contract.** `proto/supervisor_middleware.proto` at tag `v0.1.11` of `ai-openshell/openshell`, 1,205 lines, Apache-2.0, with no types in the TypeScript SDK. A Python gRPC service built from it received a real `claude` turn's request and its streamed response, each chunk about 2 ms after the fake wrote it, and counted the same tokens as the result's `usage`.
+- **Identity.** The `sandbox_id` the service received equals the `SandboxRef.id` the server gets from `sandbox.create`. The sandbox cannot forge it.
+- **Deny.** Over the limit, the next turn sent one request and stopped, with no retry. The sandbox always gets `403 {"error":"middleware_denied",...,"reason_code":"budget_exceeded"}` (lead: `deny-run.txt`), and `claude` shows "Failed to authenticate". The service cannot choose the status, headers or body (lead: proto lines 508-531).
+- **Policy.** `sandbox.setPolicy` with `networkMiddlewares` took effect on a running sandbox in about 1.7 s. The base from `getConfig` must drop the `_provider_*` policies or the call is refused. The SDK's `wait: true` timed out though the policy applied; the cause was not found. Passing a policy at create replaced the default one and left `/bin`, `/lib` and `/proc` out.
+- **Latency.** About 1 to 1.5 ms per request, measured from inside the sandbox with `curl`.
+- **Fail closed.** With the service killed, every request got `403 middleware_failed`, `middleware_unavailable` (lead: `down-run.txt`), which `claude` shows the same as a deny. Killing it mid-stream cut the answer. With the service down, the gateway does not start (lead: `gw-nomw.log`). The gateway also asks the service to validate config at every policy create or update (reported: `configure.md:240`), so the service must be up for each sandbox create.
+- **Operations.** Registration is in the operator's gateway TOML and needs a gateway restart. Plain http needs `allow_insecure_transport`, which turns off the caller proof, so JWT signing must be on or anything reaching the port can forge usage. `HttpHooks` came in 0.1.9 on 2026-11-12, and the docs say "Expect to update your service when you upgrade OpenShell" (reported).
+
+## Checked again against current sources, 2026-12-05 (reported)
+
+- OpenShell 0.1.11 (2026-12-01) is the latest release. No 0.2.0 is scheduled. `network_middlewares` can change on a running sandbox for services already registered.
+- The Agent SDK's latest is 0.3.337, against the repo's 0.3.334. Nothing between them changes cost reporting, headers or retries.
+- Claude Code documents a gateway's spend-limit refusal as `429` with `error.type: billing_error` and `x-should-retry: false`, which it does not retry. Prototype B's `429` with the header stopped after one request (measured).
+- In a stream, `message_delta.usage` counts are cumulative. The 5-minute and 1-hour cache-write split, `service_tier`, `speed` and `inference_geo` come only on `message_start`, so a meter keeps both.
+- Claude Code re-sends a dropped stream up to ten times, so a meter that cuts a stream will see the request again and must refuse it then.
+- Anthropic's Claude apps gateway is ruled out by its docs: sign-in always runs the browser device flow, with no service token. Its design is still the one to copy.
+- Anthropic's User Profiles (`anthropic-user-profile-id`) attribute requests per end customer in the Analytics API, 4 to 24 hours late and with no cap. Useful for reconciling, not for enforcing.
+- The prices match the live pricing page. No native per-person cap exists for a shared Console key.
+
+## What a meter of our own must refuse (B; reported, from the leak rules and the spec)
+
+- A request with a missing, unknown, ended or reused turn token, or without the access key OpenShell injects.
+- Any path but `POST /v1/messages` and `count_tokens`, so no Batches, Files or Admin calls.
+- An upstream named by the request. The meter overwrites credential and routing headers.
+- It also prices from the model the response says it served, caps or reserves streams near the limit, charges an estimate for an abandoned stream, caps body size and time, and never logs bodies. The hop from the sandbox to the meter carries note text, so it needs TLS in a cluster.
+
+## Comparison and recommendation
+
+| | B: our meter | C: OpenShell middleware |
+|---|---|---|
+| Count | Equal to the result's `usage` (measured) | Equal to the result's `usage` (measured) |
+| Who the request is for | A per-turn token in the sandbox's environment | `sandbox_id` from the supervisor, unforgeable |
+| Refusal `claude` reads | `429 billing_error`, our text, no retry | Fixed `403`, "Failed to authenticate" |
+| Added latency | About 0.1 to 0.2 ms on loopback | About 1 to 1.5 ms |
+| When our service is down | Turns fail after about 3 minutes of retries | Turns refused at once. The gateway will not start and sandboxes cannot be created |
+| Contract | Claude Code's documented gateway protocol | `HttpHooks`, two releases old, "expect to update" |
+| Operator work | One more listener, an ingress rule and TLS in the chart | Gateway TOML, start order, JWT keys |
+| New network path from the sandbox | Yes, to the meter | No |
+
+Recommendation (inferred, the lead's): **B**. Both count the same tokens. B gives `claude` a clean, documented refusal, and keeps our service out of the gateway's start and every sandbox's creation, on a documented and stable contract. C's one clear advantage is identity the sandbox cannot forge. Under B a stolen token can only spend its own person's budget, since each person has their own sandbox, as long as the meter refuses ended and reused tokens. C is the fallback if the owner puts "no new network path from the sandbox" above operator burden.
+
+## Still not checked
+
+- A tool turn of several requests denied partway, and how a cut stream is charged under either option.
+- The Docker driver and Kubernetes addressing for C, and JWT signing.
+- Side calls when the server runs `query()` rather than the `-p` CLI. The order of `message_delta` and a tool call on the pipe.
+- Real Anthropic usage frames and prices: no Console key. Google Cloud and Foundry.
