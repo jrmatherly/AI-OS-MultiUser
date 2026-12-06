@@ -334,6 +334,7 @@ async function begin(
     db?: Db;
     tls?: { cert: string; key: string };
     host?: string;
+    modelKey?: string;
   } = {},
 ) {
   const up = await startUpstream();
@@ -342,7 +343,7 @@ async function begin(
     { db: o.db ?? kit.deps.db, now: kit.clock.now, log: (l) => lines.push(l) },
     {
       upstream: o.upstream ?? up.url,
-      modelKey: MODEL_KEY,
+      modelKey: o.modelKey ?? MODEL_KEY,
       meterKey: TEST_METER_KEY,
       betas: ["a"],
     },
@@ -476,6 +477,7 @@ forEachServerEngine("meter", (get) => {
       "accept-encoding": "gzip",
       "anthropic-beta": "a,b",
       "x-claude-code-session-id": "session-1",
+      "content-length": String(Buffer.byteLength(BODY)),
     };
     expect((await t.send({ headers })).status).toBe(200);
     expect((await t.send({ headers })).status).toBe(200);
@@ -486,6 +488,8 @@ forEachServerEngine("meter", (get) => {
     expect(seen["anthropic-version"]).toBe("2023-06-01");
     expect(seen["x-claude-code-session-id"]).toBe("session-1");
     expect(seen["anthropic-beta"]).toBe("a");
+    expect(seen["content-length"]).toBe(String(Buffer.byteLength(BODY)));
+    expect(seen["transfer-encoding"]).toBeUndefined();
     for (const name of [
       TURN_HEADER,
       "authorization",
@@ -676,6 +680,54 @@ forEachServerEngine("meter", (get) => {
     const r = await second;
     expect(r.status).toBe(429);
     expect(errorType(r)).toBe("billing_error");
+    expect(t.up.got).toHaveLength(1);
+  });
+
+  it("a turn closed while a request waits for the person's row is not forwarded", async () => {
+    const kit = get();
+    const t = await begin(kit);
+    t.up.answer = (g, res) => {
+      if (g !== t.up.got[0]) streamed(res);
+    };
+    const first = t.send();
+    await t.up.arrived(1);
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let locked = () => {};
+    const isLocked = new Promise<void>((r) => {
+      locked = r;
+    });
+    const lock = withUser(kit.deps.db, t.user.id, async (trx) => {
+      await recordUsage(
+        trx,
+        {
+          userId: t.user.id,
+          runId: randomUUID(),
+          served: servedOf(MODEL, 0, 0),
+          estimated: false,
+        },
+        kit.clock.now(),
+      );
+      locked();
+      await gate;
+    });
+    await isLocked;
+    let second: Promise<Reply>;
+    try {
+      streamed((t.up.got[0] as Got).res);
+      expect((await first).status).toBe(200);
+      second = t.send();
+      await delay(300);
+      t.turn.close();
+    } finally {
+      release();
+      await lock;
+    }
+    const r = await second;
+    expect(r.status).toBe(403);
+    expect(errorType(r)).toBe("permission_error");
     expect(t.up.got).toHaveLength(1);
   });
 
@@ -964,6 +1016,27 @@ forEachServerEngine("meter", (get) => {
     socket.destroy();
   });
 
+  it("a request Node cannot send is answered 502, frees its slot and records nothing", async () => {
+    const kit = get();
+    const key = "sk-model-key-canary-nl\n";
+    const t = await begin(kit, { modelKey: key });
+    for (let i = 0; i < 2; i++) {
+      const r = await t.send();
+      expect(r.status).toBe(502);
+      expect(errorType(r)).toBe("api_error");
+      expect(r.headers["x-should-retry"]).toBeUndefined();
+    }
+    const third = await t.send();
+    expect([third.status, errorType(third)]).not.toEqual([
+      429,
+      "rate_limit_error",
+    ]);
+    expect(t.lines).toContain("assistant: model request not sent: TypeError");
+    expect(t.lines.join("\n")).not.toContain("canary");
+    expect(t.up.got).toHaveLength(0);
+    expect(await rows(kit, t.user.id)).toEqual([]);
+  });
+
   it("nothing of a request, an answer, a token or a key is in the log", async () => {
     const kit = get();
     const t = await begin(kit);
@@ -1040,7 +1113,11 @@ forEachServerEngine("meter", (get) => {
     expect((await first).status).toBe(200);
     await vi.waitFor(() =>
       expect(
-        t.lines.some((l) => l.startsWith("assistant: usage row not written: ")),
+        t.lines.some((l) =>
+          l.startsWith(
+            `assistant: usage row not written for user ${t.user.id}, run ${t.turn.runId}: `,
+          ),
+        ),
       ).toBe(true),
     );
     expect((await t.send()).status).toBe(403);

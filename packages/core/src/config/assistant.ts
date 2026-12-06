@@ -98,9 +98,15 @@ const schema = z.object({
   ASSISTANT_METER_TLS_KEY: z.string().optional(),
 });
 
+// A plain variable is not trimmed, and a newline in a key would break the header it is sent in.
+const key = z
+  .string()
+  .regex(/^\P{Cc}*$/u)
+  .refine((s) => s === s.trim());
+
 const keysSchema = z.object({
-  ASSISTANT_MODEL_KEY: z.string(),
-  ASSISTANT_METER_KEY: z.string().min(32),
+  ASSISTANT_MODEL_KEY: key,
+  ASSISTANT_METER_KEY: key.min(32),
 });
 
 /** Undefined when ASSISTANT_OPENSHELL_URL is unset, and then no other ASSISTANT_* variable is read. */

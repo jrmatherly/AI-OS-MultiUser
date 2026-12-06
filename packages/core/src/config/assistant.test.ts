@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseAssistant } from "./assistant.js";
+import { parseAssistant, parseAssistantKeys } from "./assistant.js";
 import { loadConfig } from "./config.js";
 import { ConfigError } from "./env.js";
 
@@ -271,4 +271,28 @@ test("loadConfig carries the assistant", () => {
   expect(loadConfig({ ...base, ...on, ...keys }).assistant?.model).toBe(
     "claude-sonnet-4-5",
   );
+});
+
+test("a key with surrounding whitespace or a control character is refused, and the message holds no key text", () => {
+  const meter = "meter-key-canary-".padEnd(32, "m");
+  const cases = [
+    { ASSISTANT_MODEL_KEY: "model-key-canary\n", ASSISTANT_METER_KEY: meter },
+    { ASSISTANT_MODEL_KEY: " model-key-canary", ASSISTANT_METER_KEY: meter },
+    {
+      ASSISTANT_MODEL_KEY: "model-key-canary",
+      ASSISTANT_METER_KEY: `${meter.slice(0, 20)}\t${meter.slice(20)}`,
+    },
+  ];
+  for (const [i, keys] of cases.entries()) {
+    const name = i < 2 ? "ASSISTANT_MODEL_KEY" : "ASSISTANT_METER_KEY";
+    let message = "";
+    try {
+      parseAssistantKeys({ ...on, ...keys });
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigError);
+      message = (e as Error).message;
+    }
+    expect(message).toBe(`Missing or invalid: ${name}`);
+    expect(message).not.toContain("canary");
+  }
 });

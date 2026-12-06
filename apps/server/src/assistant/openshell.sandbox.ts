@@ -52,7 +52,7 @@ if (!tls && (ca || cert || key))
 
 const IMAGE = "aios-assistant:sandbox-test";
 const PROFILE = "aios-sandbox-test";
-// The meter refuses an access key under 32 characters.
+// loadConfig refuses a meter key under 32 characters.
 const KEY = "sandbox-test-key".padEnd(32, "0");
 const MODEL_KEY = "sandbox-model-key";
 const PLACEHOLDER = /^openshell:resolve:env:/;

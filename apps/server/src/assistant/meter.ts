@@ -69,6 +69,7 @@ const MESSAGES = "/v1/messages";
 const PATHS = new Set([MESSAGES, "/v1/messages/count_tokens"]);
 // Plan 5, call 11. It departs from the gateway guide's open anthropic-* list on purpose.
 const REQUEST_HEADERS = new Set([
+  "content-length",
   "content-type",
   "accept",
   "user-agent",
@@ -187,7 +188,9 @@ export function createMeter(
           for (const line of lines) deps.log(line);
         },
         (e: unknown) => {
-          deps.log(`assistant: usage row not written: ${kind(e)}`);
+          deps.log(
+            `assistant: usage row not written for user ${userId}, run ${live.turn.runId}: ${kind(e)}`,
+          );
           live.turn.close();
         },
       );
@@ -292,14 +295,23 @@ export function createMeter(
       }
     };
 
-    const up = client.request({
-      hostname: upstream.hostname,
-      port: upstream.port === "" ? undefined : upstream.port,
-      method: "POST",
-      // Check 1 has shown it is one of the two paths, and a query at most.
-      path: req.url,
-      headers: forwardHeaders(req, live),
-    });
+    let up: http.ClientRequest;
+    try {
+      up = client.request({
+        hostname: upstream.hostname,
+        port: upstream.port === "" ? undefined : upstream.port,
+        method: "POST",
+        // Check 1 has shown it is one of the two paths, and a query at most.
+        path: req.url,
+        headers: forwardHeaders(req, live),
+      });
+    } catch (e) {
+      // Node refuses a header value it cannot send, such as a key holding a newline.
+      release();
+      deps.log(`assistant: model request not sent: ${kind(e)}`);
+      refuse(req, res, 502, "api_error", "The model could not be reached.", {});
+      return;
+    }
 
     const onData = (chunk: Buffer) => {
       reqBytes += chunk.length;
