@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`. Read "Intent", "Goals", "Anti-goals", "Owner decisions", "### Deployment", "### Personal-space encryption" and "Phases" before any task. The "Owner decisions" table is settled. This plan covers the Helm chart in the Phase 4 row and the first line of that row's "Done when": a Helm install passes its probes.
 
-**Skeleton:** `docs/superpowers/plans/phase-4-hardening.skeleton.md`. This is the first of its four plans. Identity, recovery and the vault each get their own.
+**Skeleton:** `docs/superpowers/plans/completed/phase-4-hardening.skeleton.md`. This is the first of its four plans. Identity, recovery and the vault each get their own.
 
 **Research:** `docs/superpowers/research/phase-4/kubernetes.md`, and "Phase 4 research (2026-12-01)" in `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`. A finding there is a lead. "Checked for this plan" below lists the ones this plan read or ran again. Any other fact a task depends on is marked **Spike first** in that task: check it before building on it, and record the result in the research record with "Ran it".
 
@@ -539,7 +539,7 @@ Tests:
 ### Task 10: The record, and the first release
 
 **Files:**
-- Modify: `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("Phases" paragraph, "### Deployment", "Open and unverified"), `docs/superpowers/plans/phase-4-hardening.skeleton.md`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, `deploy/KUBERNETES.md`, this plan (a revision note for whatever building changed)
+- Modify: `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("Phases" paragraph, "### Deployment", "Open and unverified"), `docs/superpowers/plans/completed/phase-4-hardening.skeleton.md`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, `deploy/KUBERNETES.md`, this plan (a revision note for whatever building changed)
 
 **Interfaces:**
 - Consumes: every task's run ids and spike results.

@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`. Read "Intent", "Goals", "Anti-goals", the whole "Owner decisions" table, "### Personal-space encryption" and "### Sign-in and membership" before any task. The "Owner decisions" table is settled.
 
-**Skeleton:** `docs/superpowers/plans/phase-4-hardening.skeleton.md`. This is the third of its four plans. It covers the Recovery block and this line of "Done when": an escrow recovery cannot happen without two custodians, and the affected user can see that it happened.
+**Skeleton:** `docs/superpowers/plans/completed/phase-4-hardening.skeleton.md`. This is the third of its four plans. It covers the Recovery block and this line of "Done when": an escrow recovery cannot happen without two custodians, and the affected user can see that it happened.
 
 **Research:** `docs/superpowers/research/phase-4/recovery.md`, written 2026-12-01, before the identity build. A finding there is a lead. "Checked for this plan" lists what was read again. Its "For the owner" section is out of date: the owner has decided all four items.
 
@@ -622,7 +622,7 @@ Tests (`escrow.spec.ts`, tagged `@escrow`, Chromium; "ann" is the test's `escrow
 
 **Files:**
 - Create: `deploy/RECOVERY.md`
-- Modify: `deploy/README.md`, `deploy/compose.yaml`, `deploy/KUBERNETES.md`, `deploy/chart/values.yaml`, `values.schema.json`, `templates/deployment.yaml`, `check.mjs`, `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, `docs/superpowers/plans/phase-4-hardening.skeleton.md`, this plan ("Revision after building"), `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
+- Modify: `deploy/README.md`, `deploy/compose.yaml`, `deploy/KUBERNETES.md`, `deploy/chart/values.yaml`, `values.schema.json`, `templates/deployment.yaml`, `check.mjs`, `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, `docs/superpowers/plans/completed/phase-4-hardening.skeleton.md`, this plan ("Revision after building"), `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`
 
 **Interfaces:**
 - Consumes: how `AUTH_PASSKEYS` and `AUTH_SCIM_PROVIDER` reach the chart and `compose.yaml`; `deploy/IDENTITY.md` as the model for the guide's "how it is known" marks and its last section.

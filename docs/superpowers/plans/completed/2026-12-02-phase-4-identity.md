@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`. Read "Intent", "Goals", "Anti-goals", "Constraints", the whole "Owner decisions" table, "### Sign-in and membership", "### Personal-space encryption", "### Web UI", "### Desktop app" and "Phases" before any task. The "Owner decisions" table is settled.
 
-**Skeleton:** `docs/superpowers/plans/phase-4-hardening.skeleton.md`. This is the second of its four plans. It covers the Identity block and this line of "Done when": a user deactivated in the identity provider loses access and their unlocked key within one request.
+**Skeleton:** `docs/superpowers/plans/completed/phase-4-hardening.skeleton.md`. This is the second of its four plans. It covers the Identity block and this line of "Done when": a user deactivated in the identity provider loses access and their unlocked key within one request.
 
 **Research:** `docs/superpowers/research/phase-4/identity.md`, and "Phase 4 research (2026-12-01)" in `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`. A finding there is a lead. "Checked for this plan" lists what this plan read or ran again. Any other fact a task rests on is marked **Spike first** in that task.
 
@@ -681,7 +681,7 @@ Tests (`identity.spec.ts`, skipped without `E2E_OIDC_ISSUER`):
 ### Task 10: The record, and what was not run
 
 **Files:**
-- Modify: `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("Phases" paragraph, "### Sign-in and membership", "Open and unverified"), `docs/superpowers/plans/phase-4-hardening.skeleton.md`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, `deploy/IDENTITY.md`, `README.md` (one line), this plan (a "Revision after building" section)
+- Modify: `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("Phases" paragraph, "### Sign-in and membership", "Open and unverified"), `docs/superpowers/plans/completed/phase-4-hardening.skeleton.md`, `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, `deploy/IDENTITY.md`, `README.md` (one line), this plan (a "Revision after building" section)
 
 **Interfaces:**
 - Consumes: every task's spike results, run ids and the names of the tests the guide cites.

@@ -106,7 +106,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Audit rows without the person, and no row at all. Both leave the choice findable and remove a record. Another secret-sharing library: five were looked at, and none is both maintained and audited.
 
-**Consequence:** Someone who refuses can be asked why by an administrator. No audit covers the library as published: version 0.0.4 undoes one audit fix and returns to the scheme as Shamir gave it. The findings are in `docs/superpowers/plans/2026-12-03-phase-4-recovery.md`, "After the merge".
+**Consequence:** Someone who refuses can be asked why by an administrator. No audit covers the library as published: version 0.0.4 undoes one audit fix and returns to the scheme as Shamir gave it. The findings are in `docs/superpowers/plans/completed/2026-12-03-phase-4-recovery.md`, "After the merge".
 
 ## 2026-12-03 - The vault: what the server holds and how a person gets back in
 
@@ -116,7 +116,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Storing nothing derived from the key. Moving the key between computers through a relay. An idle timer. A device key that signs every vault request, which would stop a session-holder deleting notes. Each is left out for now.
 
-**Consequence:** Whoever runs the server, or holds a person's session, can delete vault notes or the vault and cannot read them. A vault recovery key that leaks stays good, since no key rotation is built. Windows, a second real computer, a pod and the vault window in a packaged build were never run. The guide is `deploy/VAULT.md`. What building changed is in `docs/superpowers/plans/2026-12-03-phase-4-vault.md`, "Revision after building".
+**Consequence:** Whoever runs the server, or holds a person's session, can delete vault notes or the vault and cannot read them. A vault recovery key that leaks stays good, since no key rotation is built. Windows, a second real computer, a pod and the vault window in a packaged build were never run. The guide is `deploy/VAULT.md`. What building changed is in `docs/superpowers/plans/completed/2026-12-03-phase-4-vault.md`, "Revision after building".
 
 ## 2026-12-04 - The vault window's wording
 
@@ -126,7 +126,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** A side-by-side layout for the stale alert. He kept the layout and changed the sentence.
 
-**Consequence:** Built on branch `vault-wording`. The answers, one line each, are in `docs/superpowers/plans/2026-12-03-phase-4-vault.md`, "Answered on 2026-12-04". The desktop end-to-end suite, vault tests included, passed on `windows-latest` in CI run 47266938680. A person at a Windows computer has still not run it.
+**Consequence:** Built on branch `vault-wording`. The answers, one line each, are in `docs/superpowers/plans/completed/2026-12-03-phase-4-vault.md`, "Answered on 2026-12-04". The desktop end-to-end suite, vault tests included, passed on `windows-latest` in CI run 47266938680. A person at a Windows computer has still not run it.
 
 ## 2026-12-04 - Phase 5 is six plans, and where the assistant's model comes from
 
@@ -136,7 +136,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** The chat before the leak rules. Anthropic's API only, with no base URL. A real model in CI. The package `@copilotkit/aimock`, the only maintained fake found.
 
-**Consequence:** A real deployment needs a Console key or a cloud provider's credential, and the owner has neither yet. No test calls a real model. The plan is `docs/superpowers/plans/2026-12-04-phase-5-session-core.md`, the skeletons of plans 2 to 6 are beside it, and the research is `docs/superpowers/research/phase-5/`.
+**Consequence:** A real deployment needs a Console key or a cloud provider's credential, and the owner has neither yet. No test calls a real model. The plan is `docs/superpowers/plans/completed/2026-12-04-phase-5-session-core.md`, the skeletons of plans 2 to 6 are beside it, and the research is `docs/superpowers/research/phase-5/`.
 
 ## 2026-12-04 - Plan 1 of phase 5 is built
 
@@ -146,7 +146,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Keeping `allowedTools` and trusting the tool list alone. A name of 19 hex characters with no prefix. Running the real-sandbox script by hand on the owner's Mac only.
 
-**Consequence:** The name keeps 56 bits of its hash. The credential must be a Console API key or a cloud provider's, and a proxy backed by subscription-plan logins may not serve a deployment's users, so no test calls a real model until there is such a credential. The CI job had not run when this was written. The assistant has no screen and no spending limit, and is for trusted members until plans 3 and 5. What is proven, what is not, and the limits the reviews found are in `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Open and unverified". The operator's guide is `deploy/README.md`, "The assistant (not finished)". The plan is `docs/superpowers/plans/2026-12-04-phase-5-session-core.md`, and the runs are in `docs/superpowers/research/phase-5/session-core.md`.
+**Consequence:** The name keeps 56 bits of its hash. The credential must be a Console API key or a cloud provider's, and a proxy backed by subscription-plan logins may not serve a deployment's users, so no test calls a real model until there is such a credential. The CI job had not run when this was written. The assistant has no screen and no spending limit, and is for trusted members until plans 3 and 5. What is proven, what is not, and the limits the reviews found are in `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Open and unverified". The operator's guide is `deploy/README.md`, "The assistant (not finished)". The plan is `docs/superpowers/plans/completed/2026-12-04-phase-5-session-core.md`, and the runs are in `docs/superpowers/research/phase-5/session-core.md`.
 
 ## 2026-12-04 - Plan 2 of phase 5: what the assistant may write, and when it asks
 
@@ -176,7 +176,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** A grantable approver permission, or owners and administrators. All six kit skills, level-up as prompts, or grill-me alone. A second sandbox for the shell in this plan, Claude Code's own sandbox, or running the shell through exec in the same sandbox. Personal skills in plan 4.
 
-**Consequence:** The skeleton's "Done when" line about a refused host moves to the plan that adds a shell. Plan 4 still builds the record of a run's network requests, from the sandbox's log. Plan 4 must also stop Claude Code's own calls to `api.anthropic.com`, which the run saw get through with a base URL set. Both first-release skills need a deployment's personal-notes switch on. The research and the run are in `docs/superpowers/research/phase-5/skills.md`, and the decisions are in the spec's table and `docs/superpowers/plans/phase-5-4-skills.skeleton.md`.
+**Consequence:** The skeleton's "Done when" line about a refused host moves to the plan that adds a shell. Plan 4 still builds the record of a run's network requests, from the sandbox's log. Plan 4 must also stop Claude Code's own calls to `api.anthropic.com`, which the run saw get through with a base URL set. Both first-release skills need a deployment's personal-notes switch on. The research and the run are in `docs/superpowers/research/phase-5/skills.md`, and the decisions are in the spec's table and `docs/superpowers/plans/completed/phase-5-4-skills.skeleton.md`.
 
 ## 2026-12-05 - Plan 4 of phase 5 approved: shipped skills load at first start, and the glob 7 alert is dismissed
 
@@ -186,7 +186,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Shipped skills that wait until an owner approves each once. Leaving the `glob` alert open.
 
-**Consequence:** The build starts with Task 1 of `docs/superpowers/plans/2026-12-05-phase-5-skills.md`. Look at the `glob` alert again when a newer `electron-builder` drops `glob` 7.
+**Consequence:** The build starts with Task 1 of `docs/superpowers/plans/completed/2026-12-05-phase-5-skills.md`. Look at the `glob` alert again when a newer `electron-builder` drops `glob` 7.
 
 ## 2026-12-05 - Plan 4: the server keeps the main thread on no agent
 
@@ -237,3 +237,14 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Months by the organization's time zone. Deleting usage on purge. Routing the meter through the ingress on the public name, which puts an endpoint that holds the organization's key on the internet. Building in this session with one review at the end.
 
 **Consequence:** The plan's "Answered by the owner" section records these. The build starts at Task 1 once the plan is on `main`.
+
+## 2026-12-06 - The server keeps `marked`, bounded
+
+**Decision:** `apps/server` keeps its dependency on `marked`, at the web's version, to list the links on an approval (plan 2, call 21). Its parse gets two bounds: a body over 1 MiB is refused before the approval is built, and the parse runs in a worker thread with a 1-second deadline, a timeout or a throw refusing the write. Both packages move to 18.4.0 at the next routine bump.
+
+**Why:** The list must agree with what the page renders, and the regular expressions it replaced disagreed in each of three review rounds. Unbounded, the parse is a denial of service: about 1,000 levels of nested list in a 1 MiB body hold the server for 4 seconds (measured), and recent releases keep fixing quadratic inputs. A worker with a deadline bounded the same input at 1 second with the main thread free (measured).
+
+**Alternatives considered:** Keeping it unbounded. Removing it and returning to the regular expressions, as plan 2 was approved. Listing links in the browser, which needs the raw body there. Another parser for web and server.
+
+**Consequence:** The bound is not built yet. Until it is, a member who can steer the model can stall the server for seconds per approval. The research and the scripts are in `docs/superpowers/research/phase-5/marked.md`.
+
