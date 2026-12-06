@@ -12,7 +12,7 @@ The question: does `apps/server` keep `marked`, which plan 2 added against its "
 
 ## `marked` as of December 2026
 
-- Pinned 18.3.0 (2026-11-24). Latest 18.4.0 (2026-11-30), bug fixes only. Releases come weekly. Read: npm registry, GitHub releases.
+- Pinned 18.3.0 (2026-11-24). Latest 18.4.0 (2026-11-30), bug fixes and one change to its types. Releases come weekly. Read: npm registry, GitHub releases.
 - GitHub's advisory database lists 18 advisories. Every one is a denial of service, or cross-site scripting and content injection in versions before 4.0.10. The newest, GHSA-6v9c-7cg6-27q7 (2026-04-29, high), is unbounded recursion in the tokenizer, affecting 18.0.0 to 18.0.1. None affects 18.3.0. Read: `gh api /advisories?affects=marked`.
 - Releases since 18.1 keep fixing quadratic-time inputs without an advisory: unmatched emphasis delimiters (18.1.3), adjacent inline links and long email local parts (18.3.0). Read: release notes. So superlinear inputs are still being found.
 
