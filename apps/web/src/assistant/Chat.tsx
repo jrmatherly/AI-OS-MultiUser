@@ -22,6 +22,7 @@ import {
   END_CONVERSATION,
   FORGOTTEN,
   forgetting,
+  limitReached,
   moreTimeGiven,
   NEW_CONVERSATION,
   NOTICE_READ_AGAIN,
@@ -38,6 +39,7 @@ import {
   UNLOCK_TO_SAVE,
   UNLOCK_TO_USE,
   USE_PERSONAL,
+  usageLine,
   WAITING,
   WAITING_LONG,
 } from "../copy";
@@ -49,10 +51,8 @@ import { Approval } from "./Approval";
 import { renderAnswer } from "./answer";
 import {
   type ApprovalEvent,
-  type AssistantInfo,
   agreeToNotice,
   answerApproval,
-  assistantInfo,
   type ChatEvent,
   type ChatSummary,
   endChat,
@@ -79,6 +79,9 @@ const REFUSED: Record<string, string> = {
   ASSISTANT_FULL: POOL_FULL,
   ASSISTANT_SANDBOX: ANSWER_ENDED.SANDBOX,
 };
+
+// A server newer than this page may end an answer with a code it does not know.
+const ENDED: Partial<Record<string, string>> = ANSWER_ENDED;
 
 /** One entry of the log as shown. `live` when it came after the stream caught up; `at` when it, or its extension, came. */
 type Item = { seq: number; event: ChatEvent; live: boolean; at: number };
@@ -210,7 +213,7 @@ function Entry({
     case "error":
       return (
         <p role="alert" className="error">
-          {ANSWER_ENDED[e.code]}
+          {ENDED[e.code] ?? ANSWER_ENDED.MODEL}
         </p>
       );
     case "approval":
@@ -230,10 +233,7 @@ function Entry({
 
 /** The assistant: a person's conversations, one of them open, and the box to ask in. */
 export function Chat() {
-  const { info: loaded, failed } = useAssistant();
-  // Read again after the notice changed under the person, and marked told once they agree.
-  const [fresh, setFresh] = useState<AssistantInfo>();
-  const info = fresh ?? loaded;
+  const { info, failed, reload } = useAssistant();
   const [status, setStatus] = useState<Status | null>();
   const [personal, setPersonal] = useState(false);
   const [notice, setNotice] = useState<"ask" | "read" | null>(null);
@@ -301,8 +301,10 @@ export function Chat() {
             lastSeq.current = id;
             attempt = 0;
             if (event.type === "prompt") running.current = true;
-            if (event.type === "done" || event.type === "error")
+            if (event.type === "done" || event.type === "error") {
               running.current = false;
+              if (caughtUp.current) reload();
+            }
             if (event.type === "extended" && caughtUp.current)
               setGiven({
                 id: event.id,
@@ -331,7 +333,7 @@ export function Chat() {
       }
     })();
     return () => stop.abort();
-  }, [chat, following, navigate]);
+  }, [chat, following, navigate, reload]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new chat or turn is what changes the list.
   useEffect(() => {
@@ -401,6 +403,13 @@ export function Chat() {
       if (isGone(err)) {
         forgot.current = true;
         navigate("/assistant");
+      } else if (
+        err instanceof ApiError &&
+        err.code === "ASSISTANT_LIMIT" &&
+        info
+      ) {
+        setAlert(limitReached(info.budget.resetsAt));
+        reload();
       } else {
         setAlert(
           (err instanceof ApiError && REFUSED[err.code]) || failure(err),
@@ -414,7 +423,7 @@ export function Chat() {
   async function onAgree(version: string) {
     try {
       await agreeToNotice(version);
-      if (info) setFresh({ ...info, told: true });
+      reload();
       setNotice(null);
       setChanged(false);
       setPersonal(true);
@@ -422,7 +431,7 @@ export function Chat() {
       if (!(e instanceof ApiError && e.code === "NOTICE_CHANGED"))
         return setAlert(failure(e));
       setChanged(true);
-      assistantInfo().then(setFresh, (e) => setAlert(failure(e)));
+      reload();
     }
   }
 
@@ -667,6 +676,12 @@ export function Chat() {
               </p>
             ))}
             <p className="hint">{forgetting(info.idleSeconds)}</p>
+            <p className="hint">
+              {info.budget.limit !== null &&
+              info.budget.spent >= info.budget.limit
+                ? limitReached(info.budget.resetsAt)
+                : usageLine(info.budget)}
+            </p>
           </>
         )}
       </div>

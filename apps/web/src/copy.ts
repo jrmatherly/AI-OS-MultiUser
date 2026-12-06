@@ -208,7 +208,33 @@ export const ANSWER_ENDED = {
   SANDBOX: "The assistant could not start. Try again in a minute.",
   STOPPED: "This answer was stopped.",
   TIMEOUT: "This answer took too long, so the assistant stopped it.",
+  LIMIT:
+    "You have reached your spending limit for this month, so the assistant stopped this answer.",
 } as const;
+
+/** Micro-dollars as `$4.20`, to the cent in the direction given. */
+export function dollars(micros: number, round: "up" | "down"): string {
+  const cents = (round === "up" ? Math.ceil : Math.floor)(micros / 10_000);
+  return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
+
+const resetDay = (resetsAt: string) =>
+  new Date(resetsAt).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "long",
+  });
+
+export const limitReached = (resetsAt: string) =>
+  `You have reached your spending limit for this month. You can ask again on ${resetDay(resetsAt)}, or ask an administrator to raise your limit.`;
+
+export const usageLine = (b: {
+  spent: number;
+  limit: number | null;
+  resetsAt: string;
+}) =>
+  b.limit === null
+    ? `You have used ${dollars(b.spent, "up")} this month.`
+    : `You have used ${dollars(b.spent, "up")} of your ${dollars(b.limit, "down")} for this month. ${dollars(Math.max(0, b.limit - b.spent), "down")} is left. It starts again on ${resetDay(b.resetsAt)}.`;
 export const CONNECTION_LOST =
   "The connection to the assistant was lost. Try again.";
 export const OTHER_FAILURE = "That did not work. Try again.";

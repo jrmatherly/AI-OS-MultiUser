@@ -9,6 +9,15 @@ export type AssistantInfo = {
   idleSeconds: number;
   /** The skills in use that this person can be offered. A personal one is offered only with personal notes on for the turn. */
   skills: { name: string; personal: boolean }[];
+  budget: Budget;
+};
+
+/** This month's spend and limit, in micro-dollars. `resetsAt` is an ISO instant. */
+export type Budget = {
+  month: string;
+  spent: number;
+  limit: number | null;
+  resetsAt: string;
 };
 
 export type ApprovalOutcome = "allowed" | "refused" | "expired";
@@ -44,7 +53,10 @@ export type ChatEvent =
   | { type: "settled"; id: string; outcome: ApprovalOutcome }
   | { type: "extended"; id: string; seconds: number }
   | { type: "done"; conversation: string; turns: number }
-  | { type: "error"; code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" };
+  | {
+      type: "error";
+      code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" | "LIMIT";
+    };
 
 export type ChatSummary = {
   id: string;
