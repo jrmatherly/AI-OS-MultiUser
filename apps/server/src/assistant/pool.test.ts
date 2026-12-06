@@ -1448,6 +1448,7 @@ forEachServerEngine(
       const items: ({ line: string } | { lost: true })[] = [];
       let wake = () => {};
       let ended = false;
+      let failure: Error | undefined;
       return {
         push(line: string) {
           items.push({ line });
@@ -1457,12 +1458,22 @@ forEachServerEngine(
           ended = true;
           wake();
         },
+        /** Ends as OpenShell's watch does when the gateway goes: lines lost, then the end. */
+        lose() {
+          items.push({ lost: true });
+          this.end();
+        },
+        fail(e: Error) {
+          failure = e;
+          this.end();
+        },
         async *log(signal: AbortSignal) {
           const aborted = new Promise<void>((r) =>
             signal.addEventListener("abort", () => r(), { once: true }),
           );
           for (;;) {
             for (let i = items.shift(); i; i = items.shift()) yield i;
+            if (failure) throw failure;
             if (ended || signal.aborted) return;
             await Promise.race([new Promise<void>((r) => (wake = r)), aborted]);
           }
@@ -1681,6 +1692,41 @@ forEachServerEngine(
         vi.useRealTimers();
       }
       expect(await lastOf(await started)).toMatchObject({ type: "done" });
+    });
+
+    it("a log that ends early marks every later row lost, and says so once", async () => {
+      const { pool, feedOf } = await fed([
+        { text: "1" },
+        { text: "2" },
+        { text: "3" },
+        { text: "4" },
+      ]);
+      const kit = get();
+      const from = kit.log.lines.length;
+      const m = await person();
+      const n = await person();
+      const first = await pool.turn(m.actor, { prompt: "a", signal });
+      feedOf(m.id).push(lineTo("a.example"));
+      feedOf(m.id).lose();
+      await collect(first);
+      for (const prompt of ["b", "c"])
+        await collect(await pool.turn(m.actor, { prompt, signal }));
+      const dark = { ...recordOf(), lost: true };
+      expect(await netRows(m.id)).toEqual([
+        { ...recordOf("a.example"), lost: true },
+        dark,
+        dark,
+      ]);
+      const failed = await pool.turn(n.actor, { prompt: "d", signal });
+      feedOf(n.id).fail(new TypeError("gateway text"));
+      await collect(failed);
+      expect(await netRows(n.id)).toEqual([dark]);
+      expect(
+        kit.log.lines.slice(from).filter((l) => l.includes("network log")),
+      ).toEqual([
+        "assistant: network log ended",
+        "assistant: network log ended: TypeError",
+      ]);
     });
 
     it("the local sandbox writes no network row, and its stop does not wait", async () => {

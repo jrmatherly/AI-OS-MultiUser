@@ -27,6 +27,7 @@ export type Sandbox = {
   /**
    * The sandbox's own log about network requests, from its start until `signal` aborts or the sandbox goes.
    * `lost` means the gateway said lines were dropped. A runtime with no such log yields nothing and ends.
+   * It may throw after its last `lost`; only the error's class is logged.
    */
   log(signal: AbortSignal): AsyncIterable<{ line: string } | { lost: true }>;
   /** Tears the sandbox down. Safe to call twice. */

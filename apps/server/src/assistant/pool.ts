@@ -79,7 +79,7 @@ export type AssistantPool = {
   /**
    * For a skill stopped or moved to another version. Drops the sandbox of every person whose sandbox loaded
    * `name`, and aborts every other run that is reading the skills or was given `name`. The runs are aborted
-   * before it returns, and the chats of each dropped person go.
+   * before it returns, and the chats of each dropped person go. A run given `name` drops its person when it ends.
    */
   skillChanged(name: string): void;
 };
@@ -101,6 +101,8 @@ type Run = {
   reading?: boolean;
   /** The names this run was given, set in the tick its read resolves. */
   placed?: Set<string>;
+  /** skillChanged aborted it for a name in `placed`. */
+  changed?: boolean;
 };
 
 /**
@@ -266,9 +268,11 @@ export function createPool(
           inUse = await withUser(deps.db, actor.userId, (trx) =>
             skillsInUse(trx, deps.skills),
           );
-        } catch {
+        } catch (e) {
           run.reading = false;
-          deps.log("assistant: skills not read");
+          deps.log(
+            `assistant: skills not read: ${e instanceof Error ? e.name : typeof e}`,
+          );
           outcome = "MODEL";
           yield { type: "error", code: "MODEL" } as const;
           return;
@@ -292,7 +296,10 @@ export function createPool(
               ),
             };
             given = set.skills.map((s) => s.name);
-          } catch {
+          } catch (e) {
+            deps.log(
+              `assistant: skills not placed: ${e instanceof Error ? e.name : typeof e}`,
+            );
             outcome = "SANDBOX";
             yield { type: "error", code: "SANDBOX" } as const;
             return;
@@ -331,6 +338,10 @@ export function createPool(
           p.chats.fail();
           void drop(actor.userId, p);
         }
+        // Claude Code may have loaded the changed skill before onSkill recorded it.
+        // `given` is empty, or the names in `placed`, the changed one among them.
+        if (run.changed && given.length > 0 && people.get(actor.userId) === p)
+          void drop(actor.userId, p);
         await finish({ ...counts, outcome });
       }
     })();
@@ -402,11 +413,24 @@ export function createPool(
         // One reader for the sandbox's life, from when it is up.
         netRead: sandbox.then(
           async (s) => {
+            let lost = false;
+            let error: unknown;
             try {
-              for await (const item of s.log(netStop.signal)) net.add(item);
-            } catch {
+              for await (const item of s.log(netStop.signal)) {
+                net.add(item);
+                lost = "lost" in item;
+              }
+            } catch (e) {
+              lost = true;
+              error = e;
               net.add({ lost: true });
             }
+            // A log with nothing to read, the local sandbox's, ends at once and loses nothing.
+            if (netStop.signal.aborted || !lost) return;
+            net.end();
+            deps.log(
+              `assistant: network log ended${error instanceof Error ? `: ${error.name}` : ""}`,
+            );
           },
           () => {},
         ),
@@ -597,8 +621,10 @@ export function createPool(
     skillChanged(name) {
       for (const [id, p] of people) {
         if (p.loaded.has(name)) void drop(id, p);
-        else if (p.run?.reading || p.run?.placed?.has(name))
+        else if (p.run?.placed?.has(name)) {
+          p.run.changed = true;
           p.run.abort.abort();
+        } else if (p.run?.reading) p.run.abort.abort();
       }
     },
 

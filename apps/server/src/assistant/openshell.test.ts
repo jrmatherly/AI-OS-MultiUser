@@ -461,13 +461,15 @@ describe("the OpenShell runtime", () => {
 
   const started = async () => {
     const fake = fakeApi();
+    const lines: string[] = [];
     const sandbox = await openShellRuntime(
       cfg,
       "https://a.example",
       fake.api,
+      (l) => lines.push(l),
     ).start("user-1");
     fake.calls.length = 0;
-    return { fake, sandbox };
+    return { fake, sandbox, lines };
   };
   const execs = (fake: ReturnType<typeof fakeApi>) =>
     fake.calls.filter((c) => c[0] === "exec");
@@ -537,8 +539,8 @@ describe("the OpenShell runtime", () => {
     expect(execs(fake)).toEqual([]);
   });
 
-  it("a place whose exec fails rejects with SandboxError, and its message holds none of the gateway's text", async () => {
-    const { fake, sandbox } = await started();
+  it("a place whose exec fails rejects with SandboxError, its message holds none of the gateway's text, and the log says which way it failed", async () => {
+    const { fake, sandbox, lines } = await started();
     fake.exec.exitCode = 1;
     fake.exec.stderr = "gateway text at /sandbox/.aios";
     const exited = await sandbox.place("abc", {}).catch((e: unknown) => e);
@@ -551,6 +553,10 @@ describe("the OpenShell runtime", () => {
       expect((e as Error).message).not.toContain("/sandbox");
       expect((e as Error).cause).toBeUndefined();
     }
+    expect(lines).toEqual([
+      "assistant: skills place exited 1",
+      "assistant: skills place exec failed: Error",
+    ]);
   });
 
   const logLine = (source: string, target: string, message: string) =>
@@ -609,14 +615,18 @@ describe("the OpenShell runtime", () => {
     ]);
   });
 
-  it("log yields lost and ends when the watch throws, and only ends when signal was aborted", async () => {
+  it("log yields lost and throws the watch's error when the watch throws, and only ends when signal was aborted", async () => {
     const { fake, sandbox } = await started();
     fake.watch.events = [logLine("sandbox", "ocsf", "NET:OPEN a")];
     fake.watch.error = new Error("stream reset");
-    expect(await collect(sandbox.log(new AbortController().signal))).toEqual([
-      { line: "NET:OPEN a" },
-      { lost: true },
-    ]);
+    const items: unknown[] = [];
+    await expect(
+      (async () => {
+        for await (const i of sandbox.log(new AbortController().signal))
+          items.push(i);
+      })(),
+    ).rejects.toBe(fake.watch.error);
+    expect(items).toEqual([{ line: "NET:OPEN a" }, { lost: true }]);
     const ac = new AbortController();
     ac.abort();
     expect(await collect(sandbox.log(ac.signal))).toEqual([

@@ -203,19 +203,18 @@ forEachServerEngine("the skills a turn loads", (get) => {
     expect(offered(model)).toEqual([offeredTools(false).sort()]);
   });
 
-  it("a decision ends an answer being written that was given the skill", async () => {
+  it("a decision ends an answer being written that was given the skill, and that person's sandbox and chats", async () => {
     const { users } = get();
     await approve(text("probe-e", "canaryaaa"));
     const { model, runtime, pool } = await setup([{ hang: true }]);
-    const events = collect(
-      await pool.turn(users.bob.actor, { prompt: "a", signal }),
-    );
+    pool.start(users.bob.actor, { prompt: "a", personal: false });
     await vi.waitFor(() => expect(model.requests).toHaveLength(1), {
       timeout: 60_000,
     });
+    // Claude Code may have loaded the skill before its call reached the server.
     pool.skillChanged("probe-e");
-    expect((await events).at(-1)).toEqual({ type: "error", code: "STOPPED" });
-    expect(runtime.stopped).toEqual([]);
+    await vi.waitFor(() => expect(runtime.stopped).toEqual([users.bob.id]));
+    expect(pool.list(users.bob.actor, true)).toEqual([]);
   });
 
   /** Passes claude's output on until a line holds a tool result, then holds the rest and calls `onHeld`. */
@@ -337,6 +336,7 @@ forEachServerEngine("the skills a turn loads", (get) => {
     expect(await events).toEqual([{ type: "error", code: "STOPPED" }]);
     expect(model.requests).toHaveLength(0);
     expect(runtime.placed).toEqual([]);
+    expect(runtime.stopped).toEqual([]);
   });
 
   it("a decision leaves an answer that was not given the skill", async () => {
@@ -380,7 +380,9 @@ forEachServerEngine("the skills a turn loads", (get) => {
     });
     const events = await turn(pool, kit.users.bob);
     expect(events).toEqual([{ type: "error", code: "MODEL" }]);
-    expect(kit.log.lines.slice(from)).toContain("assistant: skills not read");
+    expect(
+      kit.log.lines.slice(from).filter((l) => l.includes("skills not read")),
+    ).toEqual([expect.stringMatching(/^assistant: skills not read: \w+$/)]);
     expect(model.requests).toHaveLength(0);
     expect(runtime.stopped).toEqual([]);
   });
@@ -436,9 +438,13 @@ forEachServerEngine("the skills a turn loads", (get) => {
         };
       },
     }));
+    const from = get().log.lines.length;
     expect(await turn(pool, users.bob)).toEqual([
       { type: "error", code: "SANDBOX" },
     ]);
+    expect(get().log.lines.slice(from)).toContain(
+      "assistant: skills not placed: Error",
+    );
     await vi.waitFor(() => expect(runtime.stopped).toEqual([users.bob.id]));
     expect((await turn(pool, users.bob)).at(-1)).toMatchObject({
       type: "done",

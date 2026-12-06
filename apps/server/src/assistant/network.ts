@@ -67,8 +67,13 @@ export function createNetworkLog() {
   let refusedOnly = 0;
   let more = false;
   let lost = false;
+  let ended = false;
   let unparsed = 0;
   return {
+    /** The log ended while the sandbox lives: every row from here on is lost. */
+    end() {
+      ended = lost = true;
+    },
     add(item: { line: string } | { lost: true }) {
       if ("lost" in item) {
         lost = true;
@@ -110,7 +115,8 @@ export function createNetworkLog() {
       const record = { requests: [...byKey.values()], more, lost, unparsed };
       byKey = new Map();
       refusedOnly = 0;
-      more = lost = false;
+      more = false;
+      lost = ended;
       unparsed = 0;
       return record;
     },
