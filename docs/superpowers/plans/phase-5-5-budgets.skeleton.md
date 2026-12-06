@@ -38,6 +38,17 @@ Plan 3 was built on 2026-12-05 (`completed/2026-12-04-phase-5-chat.md`). Each li
 - **Memory is a budget too.** Conversations are kept in the server's memory, at most 20 for each person and 2 MiB of events for each before it takes no further turn. That use is not measured.
 - **The browser-test server** (`apps/server/src/testing/e2e-assistant.ts`) scripts the fake model. The first "Done when" line below needs the fake to report known usage, which it does not do today.
 
+## What plan 4 leaves this plan
+
+Plan 4 was built on 2026-12-05 (`completed/2026-12-05-phase-5-skills.md`). Each line is read from that plan or its code unless it says otherwise.
+
+- **A skill is more turns of the model.** A started skill's text goes into the next request, at most 64 KB of it, and each skill the person is offered adds its description to every request. Neither is counted anywhere today.
+- **Which skill ran is recorded.** Each started skill writes one `skill.run` audit row with the name, the version and the SHA-256 of its text, and adds 1 to `tools` in the turn's `assistant.turn` row. So usage could be shown by skill. Neither row carries a cost.
+- **A way to stop one run and keep the sandbox.** `skillChanged` in `apps/server/src/assistant/pool.ts` aborts a run and leaves the person's sandbox and conversations. The run ends with `STOPPED`, and the page says "This answer was stopped.". A run stopped at a limit could end the same way with a code of its own.
+- **Stopping a sandbox now takes up to five seconds.** The server waits for the sandbox's log before it deletes a live sandbox (`LOG_DRAIN_MS`). A limit that stops a sandbox waits that long too. The run itself ends at once.
+- **Every turn pays for placing the skills.** One exec at the start of each turn writes the folder. It took 19 to 130 ms for one small skill on the VM driver (measured, three calls in one run, `docs/superpowers/research/phase-5/skills.md`). The time for 50 skills of 64 KB is not measured.
+- **No shell.** A run still spends only on the model. The plan that adds a shell adds a second sandbox for each person who uses one, which is memory, not money.
+
 ## To research before planning
 
 - Where the limit is enforced. The spec says at the key proxy. OpenShell's proxy is the key proxy, and it is not known to meter spend. The choices are the server counting from the session stream and refusing the next turn, a metering proxy of our own in front of the model, or a gateway product. A count taken from the sandboxed process's own report is a number the sandbox could misstate.

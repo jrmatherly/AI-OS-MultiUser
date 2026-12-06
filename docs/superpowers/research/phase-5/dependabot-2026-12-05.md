@@ -32,3 +32,15 @@ All lead: `gh api repos/jrmatherly/AI-OS-MultiUser/dependabot/alerts`, `pnpm why
 - What `standardwebhooks` 1.4.2 uses to verify, and whether its changelog names this advisory.
 - Whether `@stablelib/ed25519` 2.1.0 or 2.1.1 fixes the flaw. The advisory names 2.0.2 as the latest it tested.
 - A desktop build with a `minimatch` override.
+
+## What Task 10 did
+
+Plan 4's Task 10, on branch `phase-5-skills`, pull request 46. Each line says how it is known. "Checked here" means Task 11 ran the command on 2026-12-05 at `16d5832`.
+
+- **Alert 20, `@stablelib/ed25519`.** Route a was taken: `@anthropic-ai/sdk` moved from 1.16.0 to 1.17.0 in `apps/server/package.json` (`233ad2b`). The Agent SDK stayed at 0.3.334. The lock holds `standardwebhooks` 1.3.0, and `pnpm why -r @stablelib/ed25519` finds nothing (checked here). The server suite passed on both engines after it (checked here, `skills.md`, "The build").
+- **Alerts 1 and 2, `minimatch`.** `pnpm-workspace.yaml` overrides `minimatch@9` and `minimatch@10` to 11.0.10, with a comment that says when to remove it (`b1e327e`). The plan wrote 11.0.8. 11.0.10 was the newest release, published 2026-11-30 (checked here: `npm view minimatch time`). The commit does not say why it was chosen. The lock holds `minimatch` 3.1.5, 5.1.9 and 11.0.10 (checked here: `grep -nE "^  minimatch@" pnpm-lock.yaml`).
+- **The desktop build with the override.** `pnpm --filter @aios/desktop package` and `check:packaged` passed on the Mac (from the commit message of `b1e327e`, not run again here). In CI, the `Desktop` workflow's `package` job passed on `macos-latest` and on `windows-latest` at `16d5832`, run 47581618508 (checked here: `gh run view`). So the second commit stays.
+- **Alert 21, `glob` 7.** The owner dismissed it as a tolerable risk on 2026-12-05 (checked here: `gh api .../dependabot/alerts` shows it dismissed, reason `tolerable_risk`). Nothing was changed for it. Look again when a newer `electron-builder` drops `glob` 7.
+- **The alerts' state.** Alerts 1, 2 and 20 still show open, because GitHub reads the default branch and pull request 46 is not merged (checked here). Not checked: that each closes after the merge.
+
+Still not checked, from the list above: what `standardwebhooks` 1.4.2 verifies with, and whether `@stablelib/ed25519` 2.1.x fixes the flaw. Neither is in the lock now.

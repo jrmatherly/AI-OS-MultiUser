@@ -15,6 +15,23 @@
 
 **Open:** how the user sees and ends that link, and that the client's other tools are outside our control and could leak what it reads.
 
+## A shell for the assistant's skills
+
+**What:** a skill in the built-in assistant runs a shell command.
+
+**Decided:** not in phase 5's plan 4 (the owner, 2026-12-05). When a shell arrives it runs in a second sandbox with no network, because a command `claude` starts inherits its network rule and its credential (`docs/superpowers/research/phase-5/skills.md`, "Second round").
+
+**Known:** in the prototype a second sandbox with no provider and no rule refused every request, each in its own log. A shell child in the first sandbox could write into `claude`'s message pipe. Claude Code's own sandbox setting does not start inside OpenShell.
+
+**Done when, moved here from plan 4:** a shell-running skill's request to any host is refused, shown in the sandbox's own log.
+
+**Open, moved here from plans 2 and 4:**
+- Whether a process inside the sandbox can send a tool call of its own. The ticket is built so that such a call writes nothing. Nothing in plan 4 runs such a process, so plan 4 did not try it.
+- The placed skills folder belongs to the sandbox's own user. Plan 4 writes it again at every turn. A process that could write during a turn needs a guard on that folder.
+- What the network record shows for a host a command chose. In plan 4 no tool lets the model choose a host, and every allowed destination is kept with no cap.
+- How a skill's files reach both sandboxes. A version is one text today, with no scripts or assets.
+- A confirmation for a shell command. The approval event and its screen carry a note's path, title and two bodies.
+
 ## The standalone assistant on Windows
 
 **What:** the built-in assistant running on a Windows machine with no server.
