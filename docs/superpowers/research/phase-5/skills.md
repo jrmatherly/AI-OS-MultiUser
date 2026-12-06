@@ -192,7 +192,7 @@ Not shown: that the fix ends the failure for good. It passed two whole runs of t
 
 ### Not run here
 
-- **Job `assistant-sandbox`, Task 9's Step 7.** It passed on pull request 46 at `16d5832`, in run 47581618485 of workflow `CI` on the Docker driver (checked here with `gh pr checks 46`). Its log could not be read while the run's `browser` job was still going, so the count of tests and the time `place` took there are not recorded. Pending: the lead fills them in.
+- **Job `assistant-sandbox`, Task 9's Step 7.** It passed on pull request 46 at `16d5832`, in run 47581618485 of workflow `CI` on the Docker driver (checked here with `gh pr checks 46`). Its log could not be read while the run's `browser` job was still going. The figures come from the pull request's last head, `555d585`, run 47586764056, job `assistant-sandbox` (read with `gh run view --log`): 12 tests passed, `place` took 42, 50 and 40 ms for d1, d1 and d2, and the suite took 72.7 s.
 - **The `Desktop` workflow.** `package` passed on `macos-latest` and `windows-latest`, and `test` on both, at `16d5832`, run 47581618508 (checked here with `gh run view`). The Windows desktop tests ran nowhere else.
 - **The `browser` job of `CI`** was still running when this was written.
 - **The real-sandbox tests** were not run again for Task 11. Their three runs are in the part above.
