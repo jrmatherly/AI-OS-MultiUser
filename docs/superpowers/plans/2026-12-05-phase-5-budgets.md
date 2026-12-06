@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Draft, written 2026-12-05 and revised the same day after three reviews: an attacker's, a builder's and a fact-check. Each finding was checked against the code before it was applied. The code was read at `4c0ec08` for the draft and at `9de47ad` for the revision. The two hold the same files: `git diff --stat 4c0ec08 9de47ad` prints nothing. Run for the revision: `git diff --stat`, greps for callers, and one `node -e` line that printed `https://evil.example/v1/messages 56 55` (see "Checked for this plan"). Nothing else was run, because the meter does not exist yet. Every measurement here is the research record's, from two throwaway prototypes run once on one Apple Silicon Mac against a fake model. The reviews are `plan5-review-attacker.md`, `plan5-review-build.md` and `plan5-review-facts.md` in `/private/tmp/claude-501/s/462415502413/scratchpad/`, which a reboot may clear. After the reviews the lead session priced Claude Haiku 5.5 by prompt length (call 6). The owner answered the three questions below on 2026-12-05 and chose subagent-driven execution.
+**Status:** Draft, written 2026-12-05 and revised the same day after three reviews: an attacker's, a builder's and a fact-check. Each finding was checked against the code before it was applied. The code was read at `4c0ec08` for the draft and at `9de47ad` for the revision. The two hold the same files: `git diff --stat 4c0ec08 9de47ad` prints nothing. Run for the revision: `git diff --stat`, greps for callers, and one `node -e` line that printed `https://evil.example/v1/messages 56 55` (see "Checked for this plan"). Nothing else was run, because the meter does not exist yet. Every measurement here is the research record's, from two throwaway prototypes run once on one Apple Silicon Mac against a fake model. The reviews, with the cold review that followed, are `plan5-review-attacker.md`, `plan5-review-build.md`, `plan5-review-facts.md` and `plan5-review-cold.md` in `docs/superpowers/research/phase-5/budgets-reports/`. After the reviews the lead session priced Claude Haiku 5.5 by prompt length (call 6). The owner answered the three questions below on 2026-12-05 and chose subagent-driven execution. A cold review of the revision followed, and its fixes are in (Task 5a's Steps 5, 10 and 11, the price writes, two read policies, the guide's compose line and two Global Constraints).
 
 **Goal:** A person's model spending stops at their monthly dollar limit, and an administrator sees who used what under the one organization key.
 
@@ -14,7 +14,7 @@
 
 **Skeleton:** `docs/superpowers/plans/phase-5-5-budgets.skeleton.md`. This plan replaces it. Task 11 moves both to `plans/completed/`.
 
-**Research:** `docs/superpowers/research/phase-5/budgets.md`. Read "The prototypes", "Checked again against current sources" and "What a meter of our own must refuse" before Task 4. Prototype B's code, about 90 lines of forwarder, is at `/private/tmp/claude-501/s/462415502413/scratchpad/proto-b/proto.mjs`, which a reboot may clear. The plan does not depend on it. **Plans 1 to 4 as built:** `docs/superpowers/plans/completed/2026-12-04-phase-5-session-core.md`, `completed/2026-12-04-phase-5-leak-rules.md`, `completed/2026-12-04-phase-5-chat.md`, `completed/2026-12-05-phase-5-skills.md`.
+**Research:** `docs/superpowers/research/phase-5/budgets.md`. Read "The prototypes", "Checked again against current sources" and "What a meter of our own must refuse" before Task 4. Prototype B's code, about 90 lines of forwarder, is at `docs/superpowers/research/phase-5/scripts/budgets/proto-b/proto.mjs`, and prototype C's at `scripts/budgets/proto-c/`. Both are throwaway. The plan does not depend on them. **Plans 1 to 4 as built:** `docs/superpowers/plans/completed/2026-12-04-phase-5-session-core.md`, `completed/2026-12-04-phase-5-leak-rules.md`, `completed/2026-12-04-phase-5-chat.md`, `completed/2026-12-05-phase-5-skills.md`.
 
 **Rules for the server code:** `.claude/rules/server.md`. Read it before Task 1.
 
@@ -66,6 +66,7 @@ This plan moves the organization's key into the server and gives every sandbox a
 - **Some of the provider's charges are not in the table.** Fast mode is charged at twice the row and United States inference at 1.1 times, from the pricing page. Priority Tier, and tokens the provider reports outside `usage` (the beta `iterations` entries for compaction), are not modelled. Claude Haiku 5.5's two tiers are shipped, but an administrator's own row for it has one set of rates and loses them (call 6). The Mythos models are not shipped, so they are charged at the default row, which is above Mythos 5.2's list price. Opus 4.1 and Opus 4 list at 15 and 75 dollars, above the default row's 10 and 50. They are retired except on Bedrock and Google-managed Vertex, so this matters only once plan 6 adds those providers (pricing page, the same cache).
 - **Prices go stale.** No provider publishes prices a program can read. The shipped list says the day it was checked, and an administrator's own row wins.
 - **The header lists depart from Claude Code's gateway guide.** The guide says to pass `anthropic-*` request headers and `anthropic-beta` values through unchanged, because a gateway pinned to a list strips the next capability on the release that introduces it (`https://code.claude.com/docs/en/llm-gateway-protocol.md`, "Request headers" and "Forward as open lists", cache fetched 2026-12-03). This meter pins both on purpose, because stripping `anthropic-workspace-id`, `anthropic-user-profile-id` and unlisted beta values is the safety point. What may break: a later Agent SDK release whose `claude` sends a new `anthropic-*` header or beta value loses that capability here. `claude` is pinned by the SDK version, and Task 5a's test fails when the pinned `claude` sends a value the list lacks, so a bump has to look. A real model may still draw a value the fake does not ("Not covered").
+- **A wrong meter key is silent in the log.** Check 2 refuses it with `403` and logs nothing, so a request a hostile process forges cannot fill the log. The turn ends `MODEL`.
 - **A dead meter still fails slowly for some causes.** If the sandbox cannot reach the meter at all, the turn ends within 30 seconds with a line in the log (call 16). If the meter's upstream is down, `claude` retries for about three minutes or until the turn's time limit.
 - **A real model.** Nothing here shows a real provider's `usage` frames or a real bill. The counts were equal to `claude`'s own in a prototype against a fake.
 
@@ -166,7 +167,7 @@ The owner did not decide these. Each is open to correction.
 3. **Money is whole micro-dollars everywhere but the screen.** Costs and limits are integers of millionths of a dollar. A rate is micro-dollars for a million tokens, so 0.125 dollars is 125,000. A cost is rounded up to the next micro-dollar. The page turns dollars into micro-dollars and back.
 4. **A month is a calendar month by UTC.** The page shows the day it starts again in the reader's own time zone.
 5. **Limits live in one table, set on the Usage page.** A row per person, and the row whose user id is empty is the default for everyone. No environment variable sets a limit, so a change is audited and needs no restart. The decision log's "an administrator" is read as the web role, the same one the usage page is for.
-6. **Prices are a list that ships with the server, and an administrator's own rows win.** `SHIPPED_PRICES` in `@aios/core` holds the list prices checked on 2026-12-05, so a release can correct them with no migration. A served model matches a row when its name is the row's name, or the row's name followed by `-` or `@` and eight digits. Names are compared as strings: no regular expression is built from a name an administrator typed. Anything else is charged at the row with the empty name, "any other model", which ships at the dearest shipped rate of each kind. So a new model, a Bedrock id and a misspelt row are all charged at the default until an administrator prices them, and the page names them. Claude Haiku 5.5 is priced by prompt length, and the meter can tell the tiers apart, because a response's input, cache-read and cache-write counts sum to the prompt length. So its shipped row carries a `long` part for prompts over 100,000 tokens. Charging every request at the dearer tier would have stopped a person at about a fifth of their real spend. An administrator's own row has one set of rates, and the page says so. The shorter tier's cache rates are the standard multipliers of its input rate (1.25, 2 and 0.1), the same as every other row. Task 1 checks them against the pricing page.
+6. **Prices are a list that ships with the server, and an administrator's own rows win.** `SHIPPED_PRICES` in `@aios/core` holds the list prices checked on 2026-12-05, so a release can correct them with no migration. A served model matches a row when its name is the row's name, or the row's name followed by `-` or `@` and eight digits. Names are compared as strings: no regular expression is built from a name an administrator typed. Anything else is charged at the row with the empty name, "any other model", which ships at the dearest shipped rate of each kind. So a new model, a Bedrock id and a misspelt row are all charged at the default until an administrator prices them, and the page names them. Claude Haiku 5.5 is priced by prompt length, and the meter can tell the tiers apart, because a response's input, cache-read and cache-write counts sum to the prompt length. So its shipped row carries a `long` part for prompts over 100,000 tokens. Charging every request at the dearer tier would have stopped a person at about a fifth of their real spend. An administrator's own row has one set of rates, so an own row for Haiku 5.5 loses the two tiers. The shorter tier's cache rates are the standard multipliers of its input rate (1.25, 2 and 0.1), the same as every other row. Task 1 checks them against the pricing page.
 7. **The meter prices from the response and does not parse a request's body.** The response says which model, speed and place served it. Fast mode costs twice the row, United States inference 1.1 times, and each web search 10,000 micro-dollars. These three are constants, not settings. The multipliers are applied as whole numbers, 2 and 11 over 10, because `Math.ceil(50 * 1.1)` is 56.
 8. **At most two requests in flight for a turn.** A request takes its slot in the same tick it is checked, before the meter awaits anything, and gives it back when it settles or is refused later. A third gets a `429` with `rate_limit_error` and `retry-after: 1`, which `claude` waits out and sends again. A cap needs no knowledge of a request's size. A reservation would need the meter to parse each body.
 9. **No stream is cut at the limit.** The answer that crosses the limit is finished and paid for, and the next request is refused. That is "within one model turn". Cutting mid-stream would need an estimate of a running stream's cost and would have `claude` send the request again.
@@ -187,7 +188,7 @@ The owner did not decide these. Each is open to correction.
 19. **A new question at the limit is `429 ASSISTANT_LIMIT`,** checked in the route before `pool.start`. For an ordinary question this is the route's first database read: `told` is awaited only for a question with personal notes. `begin` stays synchronous.
 20. **An ending the page does not know reads as `MODEL`'s sentence.** This fixes the empty alert for every later code too.
 21. **A usage row that cannot be written ends the turn's token.** The next request is refused and the turn ends with `MODEL`. Spend that cannot be recorded stops at one answer. This rests on `claude` not asking again after a `403`, which Task 5b pins.
-22. **The chart gains what the meter itself needs, and compose gains a paragraph.** The meter's port, a policy rule, the two keys' Secret and a TLS Secret, all behind `assistant.meter.enabled`, checked by rendering only. The chart's `env` learns the `ASSISTANT_*` names. Installing OpenShell and a first run on a cluster stay plan 6's.
+22. **The chart gains what the meter itself needs, and the guide says compose waits for plan 6.** The meter's port, a policy rule, the two keys' Secret and a TLS Secret, all behind `assistant.meter.enabled`, checked by rendering only. The chart's `env` learns the `ASSISTANT_*` names. Installing OpenShell and a first run on a cluster stay plan 6's.
 23. **Every test that runs a turn goes through a meter.** One helper puts a meter between the local sandbox and the fake model, so plans 1 to 4's tests also show the meter breaks nothing. The three tests of `testing/model.test.ts` run `claude -p` with no turn and stay on the fake directly: they test the fake and the local sandbox.
 24. **The two keys are read like the pepper.** They sit beside `AssistantConfig`, not in it, and only `loadConfig` reads them. `loadMigrationConfig` reads no `ASSISTANT_*` variable today and must not start, so the migration container never mounts the model's key. Task 9's check on the init container enforces it for the chart.
 25. **Only listed `anthropic-beta` values are forwarded.** The list, `BETAS`, is what the pinned `claude` sends for each shipped model name, captured in Task 5a. A value not on it is dropped and the request still goes. The first drop in a turn logs `assistant: anthropic-beta values not forwarded: <n>`, a count and no value. A test fails when the pinned `claude` sends a value the list lacks, so an Agent SDK bump cannot strip a capability silently. This departs from the gateway guide ("What is not closed").
@@ -213,7 +214,8 @@ The owner did not decide these. Each is open to correction.
 - A test file that starts a `claude` process sets one `testTimeout` of 120,000 ms for the file. Of the new files, `usage.test.ts` (Task 7) runs turns and sets it. `meter.test.ts` starts no `claude`. Every existing file this plan adds a turn to already sets it (`turn.test.ts:40`, `pool.test.ts:39`, `routes/assistant.test.ts:37`).
 - One agent runs tests at a time, because the suites share one test database.
 - Server tests read core's built output. Run `pnpm --filter @aios/core build` after a change to core. PostgreSQL tests need `TEST_PG_URL=postgres://postgres:test@localhost:54329/postgres`.
-- Every task ends with `RTK_DISABLED=1 pnpm typecheck` and `RTK_DISABLED=1 pnpm lint` passing. Typecheck covers `openshell.sandbox.ts`.
+- Every task ends with `RTK_DISABLED=1 pnpm typecheck` and `RTK_DISABLED=1 pnpm lint` passing. A task that adds or changes a test file under `apps/server/src/assistant/` also runs `pnpm --filter @aios/core test src/repo-rules.test.ts`.
+- A change to `.claude/rules/server.md` that a task names is made by the lead session after it reviews that task, not by the task's agent. Typecheck covers `openshell.sandbox.ts`.
 - A new behaviour gets a test that fails when the behaviour is removed. Remove it once and see the test fail. Where a test can only fail on PostgreSQL, because PGlite has one connection, the step says so.
 - Tests below are given as a name and what it asserts. Write each as one `it` or `test` with that name.
 
@@ -227,7 +229,7 @@ Inputs the spec implies and a person will meet. Each has its test in the task na
 4. **A model with no price of its own.** A new model name, a dated snapshot and a cloud provider's id each get a price, never zero, and the page names the ones charged at the default (Tasks 1 and 7).
 5. **A person who has left.** Their usage is still on the month's page under their name (Task 7).
 6. **A page that was open when the server was updated.** An ending code it does not know reads as a sentence, not an empty alert (Task 6).
-7. **A wrong meter address or a wrong meter key in a deployment.** The answer ends within 30 seconds, the person reads the ordinary sentence, and the log says why without the address (Task 5b).
+7. **A wrong meter address in a deployment.** The answer ends within 30 seconds, the person reads the ordinary sentence, and the log says why without the address (Task 5b). A wrong meter key ends the answer at its first request with the same sentence and no log line of its own, which "What is not closed" names.
 
 ## Sentences for the owner
 
@@ -312,7 +314,7 @@ export function setLimit(trx: Tx, actor: Actor, userId: string, limit: number | 
 export function listLimits(trx: Tx): Promise<{ userId: string; limit: number }[]>; // the default's row included
 /** Every shipped model and every own row, an own row winning, by name, "" last. */
 export function listPrices(trx: Tx): Promise<(Price & { shipped: boolean })[]>;
-export function setPrice(trx: Tx, actor: Actor, price: Price): Promise<void>; // ForbiddenError, BudgetInputError
+export function setPrice(trx: Tx, actor: Actor, price: Rates & { model: string }): Promise<void>; // ForbiddenError, BudgetInputError
 export function removePrice(trx: Tx, actor: Actor, model: string): Promise<void>; // NotFoundError with no own row
 /** The rows the caller may read, summed by person, and the served names charged at the "" row. */
 export function usageByMonth(trx: Tx, month: { start: Date; end: Date }): Promise<{ people: { userId: string; spent: number; answers: number; estimated: number; tokens: Tokens }[]; unpriced: string[] }>;
@@ -376,7 +378,7 @@ create table app.assistant_usage (
   user_id text not null,
   run_id uuid not null,
   at timestamptz not null,
-  model text,
+  model text check (length(model) <= 200),
   input_tokens bigint not null check (input_tokens >= 0),
   output_tokens bigint not null check (output_tokens >= 0),
   cache_read_tokens bigint not null check (cache_read_tokens >= 0),
@@ -415,7 +417,7 @@ create policy assistant_usage_insert on app.assistant_usage for insert
 grant select, insert on app.assistant_usage to aios_app;
 
 create policy assistant_limits_read on app.assistant_limits for select
-  using (user_id in ((select app.current_user_id()), '')
+  using ((select app.current_user_id()) is not null and user_id in ((select app.current_user_id()), '')
     or (select app.org_roles()) && array['owner', 'admin']);
 create policy assistant_limits_insert on app.assistant_limits for insert
   with check (set_by = (select app.current_user_id())
@@ -429,7 +431,7 @@ create policy assistant_limits_delete on app.assistant_limits for delete
 grant select, insert, update, delete on app.assistant_limits to aios_app;
 ```
 
-  `app.model_prices` takes the same four policies as `assistant_limits`, with its read policy `using (true)`: a price is no secret, and a late row for a removed person must still find it.
+  `app.model_prices` takes the same four policies as `assistant_limits`, with its read policy `using ((select app.current_user_id()) is not null)`: a price is no secret to a person, and a late row for a removed person must still find it.
 - [ ] **Step 4: Write `decideBudget`, `prices.ts`, `budget.ts`, the four audit types and their labels.**
 - [ ] **Step 5: Run** both suites on both engines. Expected: PASS, the catalog suite included. "a database at 0012 that holds a note takes 0013" is the run against a database that already holds data, which `.claude/rules/server.md` asks for.
 - [ ] **Step 6: Run** `RTK_DISABLED=1 pnpm --filter @aios/server test src/migrate-all.test.ts src/http/app.test.ts src/auth/auth.test.ts` on both engines. Expected: PASS, with `/readyz` answering on `0013_budgets`.
@@ -591,7 +593,7 @@ export type Meter = {
   /** A new token for one turn of `userId`. `onLimit` is called once, before the first refusal for the limit is answered. */
   open(userId: string, onLimit: () => void): MeterTurn;
   /** Resolves with the port it listens on. */
-  listen(port: number, host: string, tls?: { cert: string; key: string }): Promise<number>;
+  listen(port: number, host: string, tls?: { cert: string; key: string }): Promise<number>; // tls: paths to PEM files, as cfg.meterTls holds
   /** Closes every turn, then the listener and its connections. */
   close(): Promise<void>;
 };
@@ -630,7 +632,7 @@ export function createMeter(
 - The reading is `started` and not `final`: a row from the reading, with output the larger of the reading's and the floor, `estimated` true.
 - The reading is not `started`, and the sender went away or the turn closed before the response ended: a row with `model` null, input tokens of the request's bytes divided by `CHARS_PER_TOKEN` and rounded up, output the floor, `estimated` true.
 - The reading is not `started` and a 2xx response ended by itself: a row with `model` null, input from the request's bytes and output from the response's bytes, each divided by `CHARS_PER_TOKEN` and rounded up, `estimated` true, and one log line `assistant: an answer carried no usage`.
-- A row is written with `withUser(deps.db, userId, (trx) => recordUsage(...))`. The write is chained onto the person's promise of writes in progress, which check 6 awaits. When the upstream's response ends, the meter starts the write, and so joins that promise, before it ends the sender's response. So a sender cannot have the whole answer and ask again before the wait exists. The audit line it may give goes to `deps.log` after the commit.
+- A row is written with `withUser(deps.db, userId, (trx) => recordUsage(...))`. The write is chained onto the person's promise of writes in progress, which check 6 awaits. When the reader has seen the stream's last event, or the upstream's response ends, whichever is first, the meter starts the write, and so joins that promise, before it passes that chunk on. So a sender cannot have the whole answer and ask again before the wait exists. The audit line it may give goes to `deps.log` after the commit.
 - If the write rejects: log `assistant: usage row not written: <error class>` and close the turn (call 21). Its next request is refused by check 3 or check 6.
 - The third estimated row of a turn that is still open: log `assistant: turn closed after 3 estimated answers` and close the turn. Rows settled because the turn closed do not count.
 
@@ -745,7 +747,7 @@ assistantUpstream?: string;
   - "each turn has a token of its own, and the first turn's is refused once it ended": a second, resumed turn carries a different value, and a `fetch` to the meter with the first is `403`.
   - "every ending closes the turn's token": after `done`, after a timeout and after a `MODEL` error, a `fetch` with that turn's token is `403`.
   - "a stop closes the turn's token and its request at the model before anyone reads the ending": a `{ hang: true }` turn. The test reads events until the fake has the request, then aborts and pulls no more. Within two seconds the fake's `open()` is 0 and a `fetch` with the token is `403`. Only then does it read the ending, `STOPPED`.
-  - "the bundled claude sends no anthropic-beta value the meter drops, for any shipped model": one `it.each` case for each name in `SHIPPED_PRICES` but `""`, so each has its own time limit. A text turn with `cfg.model` that name. No log line begins `assistant: anthropic-beta values not forwarded`.
+  - "the bundled claude sends no anthropic-beta value the meter drops, for any shipped model": one `it.each` case for each name in `SHIPPED_PRICES` but `""`, so each has its own time limit, on PGlite only, since it reads no table. A text turn with `cfg.model` that name. No log line begins `assistant: anthropic-beta values not forwarded`.
 
   In `pool.test.ts`: rename the test at `:126` to "the kit builds a pool and a meter, and its turn is recorded". After the turn, `get().deps.meter` is defined and alice has a usage row.
 
@@ -753,12 +755,13 @@ assistantUpstream?: string;
 - [ ] **Step 2: Run** `RTK_DISABLED=1 pnpm --filter @aios/server test src/assistant/turn.test.ts src/assistant/pool.test.ts src/http/app.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Change `turn.ts`, `pool.ts`, `deps.ts` and `main.ts`.**
 - [ ] **Step 4: Change the kit, the local sandbox, every caller in the table and the real-sandbox script.** Where a test looked for `test-key` it now looks for `TEST_METER_KEY` (`turn.test.ts:343`).
-- [ ] **Step 5: Fill `BETAS`.** For one run, have the meter collect every `anthropic-beta` value it receives, and print the union when the beta test ends. The meter sees side calls too, which the fake's `requests` does not list. Write the union as `BETAS`, sorted, and record the list and the `claude` version in `docs/superpowers/research/phase-5/budgets.md` under "The build". Remove the collecting line. If the list holds a value that names remote MCP servers, files or code execution, stop and tell the owner before listing it.
+- [ ] **Step 5: Fill `BETAS`.** For one run of the whole server suite, have the meter collect every `anthropic-beta` value it receives, and print the union at the end, so skills, resumed and tool turns count, not only the beta test's text turns. The meter sees side calls too, which the fake's `requests` does not list. Write the union as `BETAS`, sorted, and record the list and the `claude` version in `docs/superpowers/research/phase-5/budgets.md` under "The build". Remove the collecting line. If the list holds a value that names remote MCP servers, files or code execution, stop and tell the owner before listing it. Then keep a guard: `testMeter` records each value it drops, and the kit's `afterAll` fails the file when any was dropped, so a turn of any kind that sends a new value fails the suite.
 - [ ] **Step 6: Run the whole server suite** on both engines: `RTK_DISABLED=1 pnpm --filter @aios/server test`. Expected: PASS. Every test of plans 1 to 4 that runs a turn now runs it through the meter. The tests that look for `UPSTREAM_CANARY` are the check that the meter passes an error's body on and logs none of it.
 - [ ] **Step 7: Build, then run the browser tests' assistant project:** `pnpm -w turbo run build --filter=@aios/web --filter=@aios/server`, then from `apps/web` `pnpm exec playwright test --project=assistant`. Expected: PASS. This is where the built server first listens on the meter.
 - [ ] **Step 8: Remove each behaviour once.** The `metered.close()` in `end`: "a stop closes the turn's token and its request at the model before anyone reads the ending" fails, and "every ending closes the turn's token" still passes, because `finally` closes it for a reader. The `metered.close()` in `finally`: "every ending closes the turn's token" fails after `done`. One value out of `BETAS`: the beta test fails. Put each back.
 - [ ] **Step 9: Change the row of `.claude/rules/server.md`** that names the turn's options, so it also says a turn's process is given four variables and no key, enforced by the renamed test. Add a row: "`BETAS` holds every `anthropic-beta` value the pinned `claude` sends. An Agent SDK bump re-runs the capture" enforced by the beta test.
-- [ ] **Step 10: Commit.**
+- [ ] **Step 10: Delete `a base URL in the configuration reaches the process`** (`turn.test.ts:309`). The process's base URL is now the meter's, which the renamed variables test covers.
+- [ ] **Step 11: Commit, push the branch, and read job `assistant-sandbox` of workflow `CI`.** The real-sandbox script changed here with no gateway to run it. It must pass before Task 5b starts. Record the run's id in the research record under "The build".
 
 ### Task 5b: The limit ends a turn, and a silent meter
 
@@ -781,7 +784,7 @@ assistantUpstream?: string;
   - "a limit set while an answer is being written ends it at its next model request".
   - "a stopped turn is still charged for the answer it cut": a `{ hang: true, usage: { input: 5000, output: 0 } }` turn, aborted. A row with 5,000 input tokens and `estimated` true, and the fake's `open()` is 0 within two seconds.
   - "a turn whose usage cannot be recorded ends with MODEL": the test adds `check (false) not valid` to `app.assistant_usage` with `withOwnerTx` before the turn and drops it in `onTestFinished`. A tool turn then a text. The turn ends `MODEL`, the fake's `requests` has one entry, and the log has `assistant: usage row not written`. It ends by `claude`'s own result after the meter's `403`, so it also needs the next test to hold.
-  - "a turn whose model requests never reach the meter ends early and says why": `meterUrl` at a closed port and `turnSeconds` 10. The turn ends `MODEL` in under 7 seconds, the log has `assistant: no model request reached the meter`, and no log line holds the address.
+  - "a turn whose model requests never reach the meter ends early and says why": `meterUrl` at a closed port and `turnSeconds` 10. The turn ends `MODEL`, not `TIMEOUT`, the log has `assistant: no model request reached the meter`, and no log line holds the address.
   - "claude does not ask again after the meter's 403": `meterUrl` at a `createServer` the test writes, which counts requests and answers each `403` with `permission_error` and `x-should-retry: false`. The turn ends `MODEL`. The server counted one `POST /v1/messages`, and still one 5 seconds later. This pins what calls 10, 12 and 21 rest on to the bundled `claude`.
 
   In `pool.test.ts`: "a run stopped at the limit is written as LIMIT, and the person is free to be refused next": the `assistant.turn` row's `outcome` is `LIMIT`, and `p.run` is clear.
@@ -848,7 +851,7 @@ assistantUpstream?: string;
 | `PUT /api/admin/usage/default-limit` | `{ limit: number \| null }` | `204`. Audit `budget.default`, no subject, data `{ before, after }` |
 | `PUT /api/admin/usage/limits/:userId` | `{ limit: number \| null }` | `204`. `404` when no user has that id, read through Better Auth's adapter before the transaction, as `admin.ts:174` does. Audit `budget.limit`, subject the person, data `{ before, after }` |
 | `GET /api/admin/prices` | | `{ checked: PRICES_CHECKED, prices: (Price & { shipped: boolean })[] }` |
-| `PUT /api/admin/prices` | a `Price` | `204`. Audit `budget.price`, no subject, data the price |
+| `PUT /api/admin/prices` | a `Rates & { model }`, no `long` | `204`. Audit `budget.price`, no subject, data the price |
 | `DELETE /api/admin/prices` | `{ model: string }` | `204`, or `404` with no own row. Audit `budget.price`, data `{ model, removed: true }` |
 
 - A `BudgetInputError` is `400 INVALID_INPUT`, through `NOTE_ERRORS`. Every answer carries `cache-control: no-store`, as the members route does.
@@ -910,7 +913,7 @@ assistantUpstream?: string;
 
 **Files:**
 - Modify: `deploy/assistant/profile.yaml`, `deploy/chart/values.yaml`, `deploy/chart/values.schema.json`, `deploy/chart/templates/deployment.yaml`, `deploy/chart/templates/service.yaml`, `deploy/chart/templates/networkpolicy.yaml`, `deploy/chart/templates/_helpers.tpl`, `deploy/chart/check.mjs`, `deploy/README.md` ("Configuration" and "The assistant (not finished)"), `deploy/KUBERNETES.md`
-- Not changed: `deploy/compose.yaml`. It passes no `ASSISTANT_*` variable today and still passes none. The guide says what to add by hand.
+- Not changed: `deploy/compose.yaml`. It passes no `ASSISTANT_*` variable today and still passes none. The guide says the assistant stays off in compose until plan 6.
 
 **The profile.** Its id becomes `aios-meter` and its name "AI OS model meter". The credential is described as the meter's access key and still travels in `x-api-key` from `ANTHROPIC_API_KEY`. The one endpoint is `host.openshell.internal`, port 8788, with a comment that a deployment whose sandboxes reach the server by another name writes that name and port here, and that it must be the host and port of `ASSISTANT_METER_URL`. `binaries` is unchanged. The header comment's two commands change to match, still marked as not run. No path rule is added. OpenShell's network policy takes path rules, but whether a provider profile's YAML does was not checked, and the meter refuses every other path itself.
 
@@ -942,8 +945,8 @@ The schema's `env` admits the plain names: `ASSISTANT_OPENSHELL_URL`, `ASSISTANT
   - What the meter does not stop: a server tool asked for in a request's body. An operator who wants web search off turns it off for the organization in the provider's Console (from the attacker's review, marked not checked).
   - The audit log: an `assistant.network` row now names the meter's host and port, not the model's, because it is read from the sandbox's own log (`pool.ts:159`).
   - Upgrades: a new Agent SDK version re-runs Task 5a's beta test, and a `not forwarded` line in the log after an upgrade means the list is behind.
-  - TLS: on one host the address may be `http://host.openshell.internal:<port>` when the gateway's address is local. Anywhere else it must be `https`, and the certificate must chain to a root OpenShell's supervisor trusts. Marked not run, with "For the owner before building", item 3.
-  - Compose: add the variables and the two secret files to `app`, set `ASSISTANT_METER_HOST` to `0.0.0.0` inside the container, and add one `ports` line for the meter bound to the address the gateway's sandboxes reach the host at, never every address. Marked not run.
+  - TLS: on one host the address may be `http://host.openshell.internal:<port>` when the gateway's address is local. Anywhere else it must be `https`, and the certificate must chain to a root OpenShell's supervisor trusts. Marked not run, with "Answered by the owner", item 3.
+  - Compose: the assistant stays off in compose until plan 6. From inside the container the gateway's address is not local, so Task 2's rule needs an `https` meter address, and how OpenShell trusts the meter's certificate is not known.
   - In `deploy/KUBERNETES.md`: the four values, marked rendered and not run on a cluster.
 - [ ] **Step 6: Commit.**
 
@@ -975,7 +978,7 @@ The schema's `env` admits the plain names: `ASSISTANT_OPENSHELL_URL`, `ASSISTANT
 ### Task 11: The record
 
 **Files:**
-- Modify: `deploy/README.md` (the first paragraph of "The assistant (not finished)": five of six plans are built), `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("### Assistant", where "Spend" and "Model key" say what was built; the "Owner decisions" row "The assistant's model source", which gains a note that the 2026-12-05 decision moved the credential from the sandbox's key proxy to the server's meter; "Calls made in this design"; "Phases"; "Open and unverified"), `docs/superpowers/research/phase-5/budgets.md` ("The build", the price table with the pricing page's address and the day it was read, and what the three reviews changed if their files are still in the scratchpad), `docs/superpowers/plans/phase-5-assistant.skeleton.md` and `phase-5-6-deployment.skeleton.md` (what plan 5 leaves them: "The desktop app" above, the TLS question, the chart's values that no cluster has run, and that the meter assumes one server process), `decisions/log.md` (one entry for what the build decided), `.claude/rules/server.md` (a row for any rule here that a test now enforces and a later change could break)
+- Modify: `deploy/README.md` (the first paragraph of "The assistant (not finished)": five of six plans are built), `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md` ("### Assistant", where "Spend" and "Model key" say what was built; the "Owner decisions" row "The assistant's model source", which gains a note that the 2026-12-05 decision moved the credential from the sandbox's key proxy to the server's meter; "Calls made in this design"; "Phases"; "Open and unverified"), `docs/superpowers/research/phase-5/budgets.md` ("The build", the price table with the pricing page's address and the day it was read, and what the reviews in `budgets-reports/` changed), `docs/superpowers/plans/phase-5-assistant.skeleton.md` and `phase-5-6-deployment.skeleton.md` (what plan 5 leaves them: "The desktop app" above, the TLS question, the chart's values that no cluster has run, and that the meter assumes one server process), `decisions/log.md` (one entry for what the build decided), `.claude/rules/server.md` (a row for any rule here that a test now enforces and a later change could break)
 - Move: this plan and `phase-5-5-budgets.skeleton.md` to `docs/superpowers/plans/completed/`
 
 - [ ] **Step 1: Run the whole suite** once on each engine, one suite at a time: `pnpm --filter @aios/core test`, `pnpm --filter @aios/skills test`, `RTK_DISABLED=1 pnpm --filter @aios/server test`, `pnpm --filter @aios/web test`, the web e2e, the desktop e2e, and `node deploy/chart/check.mjs`. Record the counts and any failure with its cause in `budgets.md`.
@@ -1022,5 +1025,5 @@ Run on 2026-12-05 by the drafting agent against the skeleton, the two decisions 
 - **Step scan.** Each test is a name and its assertions with the plan's values. Each code step names its file and signature. Three steps decide by a run and say so: Task 5a's Step 5 fills `BETAS` from a capture, Task 5b's Step 6 says what to do if the bundled `claude` asks again after a `403`, and Task 10's Step 3 lists what each failure means.
 - **Names.** `Served`, `Tokens`, `Rates`, `Price`, `Standing`, `Meter`, `MeterTurn`, `TURN_HEADER`, `BETAS`, `MAX_ESTIMATED`, `CUT_TOKENS_PER_SECOND`, `testMeter`, `TEST_METER_KEY` and `assistantUpstream` are each defined in one task's Interfaces and used under that name after. `open` takes the user id and `onLimit` in Tasks 4, 5a and 5b. `listen` takes the port, then the host, then TLS in Tasks 4 and 5a. `createMeter` takes no `model`: nothing is priced at the deployment's model any more.
 - **Review Focus.** Seven inputs, each with a test in the task named. The hostile inputs the attacker's review found are in "Done when", not there: a person does not meet them.
-- **A gap left open on purpose.** Task 9's guide and chart name a certificate OpenShell must trust and cannot say how. It is item 3 for the owner and in "Not covered".
+- **A gap left open on purpose.** Task 9's guide and chart name a certificate OpenShell must trust and cannot say how. The owner left it to plan 6 ("Answered by the owner", item 3), and it is in "Not covered".
 - **Proportion.** The plan is several times the skeleton's length, as plan 4's was (936 lines), and the reviews added to it. Its code blocks are two SQL blocks and signatures. No function body is written out.

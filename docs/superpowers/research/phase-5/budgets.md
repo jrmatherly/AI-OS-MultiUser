@@ -4,6 +4,8 @@ Written 2026-12-05 for plan 5, before the plan was written. The brief is `docs/s
 
 ## How this was gathered
 
+- The agents' full reports and the plan's four reviews are in `budgets-reports/`. The prototypes' sources are in `scripts/budgets/`, without the generated gRPC stubs or the VM image cache. Paths inside them that start `/private/tmp/` were a scratch folder that is gone.
+
 - Three read-only agents. One read the server and the web client, one read the providers' and the Agent SDK's docs, and one read OpenShell 0.1.11's docs and SDK and the deploy files.
 - The lead session opened `turn.ts:472-481`, `Chat.tsx:211-214`, and OpenShell's saved supervisor-middleware pages, including `configure.md:104`.
 - Anthropic pages came from the local docs cache, synced between 2026-11-13 and 2026-12-04, not a fresh fetch. No live model call was made: there is no Console key.
