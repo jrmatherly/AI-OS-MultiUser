@@ -155,19 +155,20 @@ Recommendation (inferred, the lead's): **B**. Both count the same tokens. B give
 
 ### Task 10 on the Mac, 2026-12-06
 
-Run at `f2befd8` plus this task's six tests, on the owner's Apple Silicon Mac. OpenShell 0.1.11 from `~/.p5s/bin`, VM driver, loopback `127.0.0.1:17670`, TLS off and unauthenticated (`~/.p5s/gateway.toml`). Gateway: `nohup ~/.p5s/bin/openshell-gateway --config ~/.p5s/gateway.toml > ~/.p5s/gateway-t10.log 2>&1 &`. Image: `docker build -t aios-assistant:sandbox-test deploy/assistant` on OrbStack. Suite: `OPENSHELL_URL=http://127.0.0.1:17670 pnpm --filter @aios/server test:sandbox --reporter=verbose`. Run 1 put a `--` before `--reporter=verbose`, and vitest then used its default reporter.
+Runs 1 to 3 at `f2befd8` plus this task's six tests, run 4 at `de05196` plus the review's fixes, on the owner's Apple Silicon Mac. OpenShell 0.1.11 from `~/.p5s/bin`, VM driver, loopback `127.0.0.1:17670`, TLS off and unauthenticated (`~/.p5s/gateway.toml`). Gateway: `nohup ~/.p5s/bin/openshell-gateway --config ~/.p5s/gateway.toml > ~/.p5s/gateway-t10.log 2>&1 &`. Image: `docker build -t aios-assistant:sandbox-test deploy/assistant` on OrbStack. Suite: `OPENSHELL_URL=http://127.0.0.1:17670 pnpm --filter @aios/server test:sandbox --reporter=verbose`. Run 1 put a `--` before `--reporter=verbose`, and vitest then used its default reporter.
 
 | Run | Result | Cold start | Suite |
 |---|---|---|---|
 | 1 | 17 passed, 1 failed: "a stopped answer closes the request at the model" | 23.8 s | 122.5 s |
 | 2 | 18 passed | 1.8 s | 112.3 s |
 | 3 | 18 passed | 1.8 s | 100.7 s |
+| 4, after the review's fixes | 18 passed | 1.8 s | 100.5 s |
 
 - **Run 1's failure was the test's.** It expected the cut answer's row to have 0 output tokens. The row had 1: an estimate takes the larger of `message_start`'s output count, which the fake sends as 1, and the time floor. The input, 6,543, and `estimated` were as scripted, and the fake's connection closed within the 10 seconds. The test now checks the input and `estimated` only, as the plan asks.
-- **The header and the key.** Both passed OpenShell in all three runs: the meter wrote the turn's row, and the fake saw the model key and no `x-aios-turn`. `grep` for the model key under `/sandbox` and in `/proc/self/environ` found nothing.
-- **The pause.** A 5-second gap after `message_start` ended `done` with the scripted tokens and `estimated` false, in all three runs.
+- **The header and the key.** Both passed OpenShell in all four runs: the meter wrote the turn's row, and the fake saw the model key and no `x-aios-turn`. `grep` for the model key under `/sandbox` and in `/proc/self/environ` found nothing. From run 4 the search also reads `/proc/[0-9]*/environ`, and the same search must first find the placeholder's prefix, so it cannot pass without grep running. Pointed once at the prefix instead of the key, the test failed: it found `/proc/self/environ` and one other process's environment. Environments of processes the sandbox user does not own are not readable, and their errors are dropped.
+- **The pause.** A 5-second gap after `message_start` ended `done` with the scripted tokens and `estimated` false, in all four runs.
 - **The limit.** The events ended `LIMIT`, the fake had one request 20 seconds later, and `ps` showed no `claude`.
-- **The model's own port.** `curl` to the fake's port from the sandbox failed, and the fake received nothing.
-- **Other paths of the meter.** `/v1/files` and `//other.example/v1/messages` both reached the meter and got its `404`, in runs 2 and 3. OpenShell passed both to the meter rather than refusing them. The fake received nothing. Run 1 did not print which.
+- **The model's own port.** `curl` to the fake's port from the sandbox failed, and the fake received nothing. From run 4 the test requires exit 7 or 28, refused or timed out, so a missing `curl` (127) fails it. The `ps` in the limit test must also exit 0.
+- **Other paths of the meter.** `/v1/files` and `//other.example/v1/messages` both reached the meter and got its `404`, in runs 2 to 4. OpenShell passed both to the meter rather than refusing them. The fake received nothing. Run 1 did not print which.
 - **CI's timeout** stays at 20 minutes. The longest local suite was 122.5 s; the six tests add about 27 s, most of it the limit test's 20-second wait and the 5-second pause.
-- **Not checked here.** Job `assistant-sandbox` on the Docker driver: the lead pushes at the end. Why run 1's cold start took 23.8 s and the later two 1.8 s: the image and VM state were cold, not looked into.
+- **Not checked here.** Job `assistant-sandbox` on the Docker driver: the lead pushes at the end. Why run 1's cold start took 23.8 s and the later ones 1.8 s: the image and VM state were cold, not looked into.

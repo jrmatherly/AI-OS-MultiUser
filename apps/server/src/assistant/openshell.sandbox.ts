@@ -682,15 +682,20 @@ it("the turn's token and the meter's key pass OpenShell, and the model's key nev
   expect(first?.headers[TURN_HEADER]).toBeUndefined();
   const env = await exec(alice, ["printenv", "ANTHROPIC_API_KEY"]);
   expect(env.out).toMatch(PLACEHOLDER);
-  expect(
-    await exec(alice, [
+  // Read errors are dropped: processes exit mid-scan, and others' environments are not readable.
+  const search = (value: string) =>
+    exec(alice, [
       "sh",
       "-c",
-      'grep -rlF -e "$1" /sandbox /proc/self/environ 2>/dev/null; true',
+      'grep -rlF -e "$1" /sandbox /proc/self/environ /proc/[0-9]*/environ 2>/dev/null; true',
       "sh",
-      MODEL_KEY,
-    ]),
-  ).toEqual({ code: 0, out: "" });
+      value,
+    ]);
+  // The same search finds the placeholder, so an empty answer below is not a grep that never ran.
+  expect((await search("openshell:resolve:env:")).out).toContain(
+    "/proc/self/environ",
+  );
+  expect(await search(MODEL_KEY)).toEqual({ code: 0, out: "" });
 });
 
 it("an answer with a pause in it passes OpenShell and the meter", async () => {
@@ -758,7 +763,9 @@ it("a person at their limit is stopped in a real sandbox, and claude does not as
   ]);
   await new Promise((r) => setTimeout(r, 20_000));
   expect(model.requests).toHaveLength(1);
-  expect((await exec(alice, ["ps", "-eo", "args"])).out).not.toMatch(/claude/);
+  const ps = await exec(alice, ["ps", "-eo", "args"]);
+  expect(ps.code).toBe(0);
+  expect(ps.out).not.toMatch(/claude/);
 });
 
 it("a request from the sandbox to the model's own port is refused", async () => {
@@ -774,7 +781,8 @@ it("a request from the sandbox to the model's own port is refused", async () => 
     "{}",
     `http://${HOST}:${new URL(model.url).port}/v1/messages`,
   ]);
-  expect(r.code).not.toBe(0);
+  // Refused or timed out, not a missing curl (127).
+  expect([7, 28]).toContain(r.code);
   expect(model.seen.length).toBe(before);
 });
 
