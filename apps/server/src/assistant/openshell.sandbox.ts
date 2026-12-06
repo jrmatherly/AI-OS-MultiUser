@@ -590,17 +590,13 @@ it("the sandbox reaches the model's host and no other", async () => {
   // A live turn's token, so the meter passes the request on to the fake.
   const metered = meter.open(kit.users.alice.id, () => {});
   onTestFinished(() => metered.close());
+  // The placeholder in x-api-key is what OpenShell swaps for the meter's key, as for claude.
   const fake = await exec(alice, [
-    "curl",
-    "-fsS",
-    "-X",
-    "POST",
-    "-H",
-    "content-type: application/json",
-    "-H",
+    "sh",
+    "-c",
+    'curl -fsS -X POST -H "content-type: application/json" -H "x-api-key: $ANTHROPIC_API_KEY" -H "$1" -d \'{"messages":[]}\' "$2"',
+    "sh",
     `${TURN_HEADER}: ${metered.token}`,
-    "-d",
-    '{"messages":[]}',
     `http://${HOST}:${meterPort}/v1/messages`,
   ]);
   expect(fake).toEqual({
