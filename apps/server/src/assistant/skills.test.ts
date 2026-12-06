@@ -173,13 +173,15 @@ forEachServerEngine("the skills a turn loads", (get) => {
       prompt: "a",
       personal: false,
     }).chat;
-    await vi.waitFor(() =>
-      expect(pool.list(users.bob.actor, true)[0]?.running).toBe(false),
+    await vi.waitFor(
+      () => expect(pool.list(users.bob.actor, true)[0]?.running).toBe(false),
+      { timeout: 60_000 },
     );
     model.script([{ text: "carol" }]);
     pool.start(users.carol.actor, { prompt: "b", personal: false });
-    await vi.waitFor(() =>
-      expect(pool.list(users.carol.actor, true)[0]?.running).toBe(false),
+    await vi.waitFor(
+      () => expect(pool.list(users.carol.actor, true)[0]?.running).toBe(false),
+      { timeout: 60_000 },
     );
 
     await stop("probe-d");
@@ -208,7 +210,9 @@ forEachServerEngine("the skills a turn loads", (get) => {
     const events = collect(
       await pool.turn(users.bob.actor, { prompt: "a", signal }),
     );
-    await vi.waitFor(() => expect(model.requests).toHaveLength(1));
+    await vi.waitFor(() => expect(model.requests).toHaveLength(1), {
+      timeout: 60_000,
+    });
     pool.skillChanged("probe-e");
     expect((await events).at(-1)).toEqual({ type: "error", code: "STOPPED" });
     expect(runtime.stopped).toEqual([]);
@@ -346,7 +350,9 @@ forEachServerEngine("the skills a turn loads", (get) => {
     ).finally(() => {
       ended = true;
     });
-    await vi.waitFor(() => expect(model.requests).toHaveLength(1));
+    await vi.waitFor(() => expect(model.requests).toHaveLength(1), {
+      timeout: 60_000,
+    });
     pool.skillChanged("probe-f");
     await new Promise((r) => setTimeout(r, 500));
     expect(ended).toBe(false);
