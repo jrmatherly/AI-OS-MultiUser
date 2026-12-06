@@ -26,6 +26,7 @@ import { Skills } from "./pages/Skills";
 import { SkillVersion } from "./pages/SkillVersion";
 import { Teams } from "./pages/Teams";
 import { Transfer } from "./pages/Transfer";
+import { Usage } from "./pages/Usage";
 import "./styles.css";
 
 // The server's gates do not refresh a session; Better Auth's own handler does, here.
@@ -63,6 +64,7 @@ const router = createBrowserRouter([
       { path: "/members", element: <Members /> },
       { path: "/teams", element: <Teams /> },
       { path: "/audit", element: <Audit /> },
+      { path: "/usage", element: <Usage /> },
       { path: "/identity", element: <Identity /> },
       { path: "/connections", element: <Connections /> },
       { path: "/passkeys", element: <Passkeys /> },

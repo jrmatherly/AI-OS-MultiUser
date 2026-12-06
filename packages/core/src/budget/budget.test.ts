@@ -639,3 +639,10 @@ forEachEngine(
   },
   { authMigrations: seedMembers },
 );
+
+it("a month before the year 100 starts in that year, not in the 1900s", () => {
+  const r = monthRange("0050-01");
+  expect(r?.start.getUTCFullYear()).toBe(50);
+  expect(r?.end.toISOString()).toBe("0050-02-01T00:00:00.000Z");
+  expect(monthOf(r?.start.getTime() ?? 0).month).toBe("0050-01");
+});

@@ -22,6 +22,7 @@ import { searchRoutes } from "./routes/search.js";
 import { setupRoutes } from "./routes/setup.js";
 import { skillRoutes } from "./routes/skills.js";
 import { transferRoutes } from "./routes/transfer.js";
+import { usageRoutes } from "./routes/usage.js";
 import { vaultRoutes } from "./routes/vault.js";
 import { type AppEnv, sessionGate } from "./session.js";
 
@@ -135,6 +136,8 @@ export function createApp(
   app.route("/", inviteRoutes(deps));
   app.route("/", meRoutes(deps));
   app.route("/", adminRoutes(deps));
+  // After adminRoutes, whose gate its paths pass first.
+  app.route("/", usageRoutes(deps));
   app.route("/", providerRoutes(deps));
   app.route("/", noteRoutes(deps));
   app.route("/", personalRoutes(deps));

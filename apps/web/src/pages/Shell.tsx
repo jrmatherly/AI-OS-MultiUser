@@ -9,7 +9,7 @@ import {
 } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { useAssistant } from "../assistant/useAssistant";
-import { ASSISTANT, SKILLS } from "../copy";
+import { ASSISTANT, SKILLS, USAGE } from "../copy";
 import { isStandalone } from "../desktop";
 import { passkeysHere, usePasskeysOn } from "../passkey";
 
@@ -131,6 +131,11 @@ export function Shell() {
                 <li>
                   <NavLink to="/audit">Audit log</NavLink>
                 </li>
+                {assistant && (
+                  <li>
+                    <NavLink to="/usage">{USAGE}</NavLink>
+                  </li>
+                )}
               </>
             )}
           </ul>

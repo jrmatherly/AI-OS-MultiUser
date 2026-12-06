@@ -399,3 +399,56 @@ export const skillsOffered = (names: string[]) =>
   `Skills you can ask for: ${list(names)}.`;
 export const skillsHeld = (names: string[]) =>
   `To use ${list(names)}, tick Use my personal notes.`;
+
+export const USAGE = "Usage";
+export const USAGE_INTRO =
+  "What the assistant has cost for each person this month, at the prices below. A person whose use reaches their limit gets no more answers until the next month. A month starts on the 1st, by UTC.";
+export const USAGE_MONTH = "Month";
+export const USAGE_COLUMNS = ["Person", "Used", "Limit", "Answers"] as const;
+export const NO_LIMIT = "No limit";
+export const defaultLimitCell = (amount: string) => `${amount}, the default`;
+export const ownLimitCell = (amount: string) => `${amount}, their own`;
+export const noLongerMember = (name: string) => `${name}, no longer a member`;
+export const UNKNOWN_USER = "unknown user";
+export const usageTotal = (month: string, amount: string) =>
+  `Total for ${month}: ${amount}`;
+export const estimatedAnswers = (n: number) =>
+  n === 1
+    ? "1 answer was cut off before the model reported its use, so its cost is an estimate."
+    : `${n} answers were cut off before the model reported their use, so their cost is an estimate.`;
+export const DEFAULT_LIMIT_FIELD =
+  "Default limit for everyone, in dollars a month";
+export const SAVE = "Save";
+export const REMOVE_DEFAULT = "Remove the default";
+export const personLimitField = (name: string) =>
+  `Limit for ${name}, in dollars a month`;
+export const USE_DEFAULT = "Use the default";
+export const defaultLimitNow = (amount: string) =>
+  `Everyone's default limit is now ${amount}.`;
+export const NO_DEFAULT_NOW = "There is no default limit now.";
+export const personLimitNow = (name: string, amount: string) =>
+  `${name}'s limit is now ${amount}.`;
+export const personUsesDefault = (name: string) =>
+  `${name} now has the default limit.`;
+export const BAD_LIMIT = "A limit is a number of dollars from 0 to 1,000,000.";
+export const PRICES = "Prices";
+export const PRICES_INTRO =
+  "In dollars for each million tokens. A change applies to answers from now on, not to what is already recorded.";
+export const PRICE_COLUMNS = [
+  "Model",
+  "Input",
+  "Output",
+  "Cache read",
+  "Cache write, 5 minutes",
+  "Cache write, 1 hour",
+] as const;
+export const priceShipped = (date: string) =>
+  `It came with the server, checked on ${date}.`;
+export const PRICE_SET_HERE = "Set here.";
+export const ANY_OTHER_MODEL = "Any other model";
+export const unpricedModel = (model: string) =>
+  `${model} has no price of its own, so its use is charged at the price for any other model.`;
+export const USE_SHIPPED_PRICE = "Use the price that came with the server";
+export const BAD_PRICE = "A price is a number of dollars from 0 to 1,000,000.";
+export const priceField = (column: string, model: string) =>
+  `${column}, ${model}`;

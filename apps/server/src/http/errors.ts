@@ -1,4 +1,5 @@
 import {
+  BudgetInputError,
   DecryptError,
   EscrowNotAllowedError,
   EscrowRequestClosedError,
@@ -164,6 +165,7 @@ const NOTE_ERRORS: [
   [VaultFullError, 409, "VAULT_FULL"],
   [NoteExistsError, 409, "NOTE_EXISTS"],
   [VaultStaleError, 409, "STALE_REVISION"],
+  [BudgetInputError, 400, "INVALID_INPUT"],
 ];
 
 // Answered as an unknown route is, so a refusal says nothing of why.
