@@ -106,7 +106,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Audit rows without the person, and no row at all. Both leave the choice findable and remove a record. Another secret-sharing library: five were looked at, and none is both maintained and audited.
 
-**Consequence:** Someone who refuses can be asked why by an administrator. No audit covers the library as published: version 0.0.4 undoes one audit fix and returns to the scheme as Shamir gave it. The findings are in `docs/superpowers/plans/2026-12-03-phase-4-recovery.md`, "After the merge".
+**Consequence:** Someone who refuses can be asked why by an administrator. No audit covers the library as published: version 0.0.4 undoes one audit fix and returns to the scheme as Shamir gave it. The findings are in `docs/superpowers/plans/completed/2026-12-03-phase-4-recovery.md`, "After the merge".
 
 ## 2026-12-03 - The vault: what the server holds and how a person gets back in
 
@@ -116,7 +116,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Storing nothing derived from the key. Moving the key between computers through a relay. An idle timer. A device key that signs every vault request, which would stop a session-holder deleting notes. Each is left out for now.
 
-**Consequence:** Whoever runs the server, or holds a person's session, can delete vault notes or the vault and cannot read them. A vault recovery key that leaks stays good, since no key rotation is built. Windows, a second real computer, a pod and the vault window in a packaged build were never run. The guide is `deploy/VAULT.md`. What building changed is in `docs/superpowers/plans/2026-12-03-phase-4-vault.md`, "Revision after building".
+**Consequence:** Whoever runs the server, or holds a person's session, can delete vault notes or the vault and cannot read them. A vault recovery key that leaks stays good, since no key rotation is built. Windows, a second real computer, a pod and the vault window in a packaged build were never run. The guide is `deploy/VAULT.md`. What building changed is in `docs/superpowers/plans/completed/2026-12-03-phase-4-vault.md`, "Revision after building".
 
 ## 2026-12-04 - The vault window's wording
 
@@ -126,7 +126,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** A side-by-side layout for the stale alert. He kept the layout and changed the sentence.
 
-**Consequence:** Built on branch `vault-wording`. The answers, one line each, are in `docs/superpowers/plans/2026-12-03-phase-4-vault.md`, "Answered on 2026-12-04". The desktop end-to-end suite, vault tests included, passed on `windows-latest` in CI run 47266938680. A person at a Windows computer has still not run it.
+**Consequence:** Built on branch `vault-wording`. The answers, one line each, are in `docs/superpowers/plans/completed/2026-12-03-phase-4-vault.md`, "Answered on 2026-12-04". The desktop end-to-end suite, vault tests included, passed on `windows-latest` in CI run 47266938680. A person at a Windows computer has still not run it.
 
 ## 2026-12-04 - Phase 5 is six plans, and where the assistant's model comes from
 

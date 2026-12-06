@@ -1,6 +1,6 @@
 # Phase 4 research: identity
 
-Date: 2026-12-01. Research for the Identity list of `../../plans/phase-4-hardening.skeleton.md`. It designs nothing. Status words are those of `../2026-11-28-multi-user-aios-research.md`.
+Date: 2026-12-01. Research for the Identity list of `../../plans/completed/phase-4-hardening.skeleton.md`. It designs nothing. Status words are those of `../2026-11-28-multi-user-aios-research.md`.
 
 Versions checked: `better-auth` 1.7.29, `@better-auth/sso` 1.7.29 (installed), `@better-auth/scim` 1.7.29 and `@better-auth/passkey` 1.7.29 (not yet in the repository, installed in a scratch folder), `samlify` 2.15.1, `xml-crypto` 6.4.0, `@xmldom/xmldom` 0.9.12 and 0.8.15, `@authenio/xml-encryption` 6.0.2, `fast-xml-parser` 5.12.1, `@simplewebauthn/server` 13.3.3, PGlite 0.6.0, Kysely 0.29.9, Electron 45.5.0, Node 24.22.3.
 
@@ -201,7 +201,7 @@ Each has a recommendation. None reopens an owner decision.
 
 ## Four decisions, researched (2026-12-02)
 
-The review of the identity plan raised four decisions for the owner. A researcher looked for what standards and comparable products do. Every source below was fetched on 2026-12-02 by that researcher. This section records them as given, each with its address. None was fetched again when the section was written, so each is "Reported". The owner's choices are in `../../plans/2026-12-02-phase-4-identity.md`, "Decided by the owner (2026-12-02)".
+The review of the identity plan raised four decisions for the owner. A researcher looked for what standards and comparable products do. Every source below was fetched on 2026-12-02 by that researcher. This section records them as given, each with its address. None was fetched again when the section was written, so each is "Reported". The owner's choices are in `../../plans/completed/2026-12-02-phase-4-identity.md`, "Decided by the owner (2026-12-02)".
 
 ### D1. How the directory treats existing owners and administrators
 

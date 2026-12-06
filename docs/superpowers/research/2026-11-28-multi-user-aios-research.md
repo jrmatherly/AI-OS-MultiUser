@@ -474,7 +474,7 @@ One correction to what the researchers were told: the server does not take `TRUS
 
 ### Kubernetes plan: what its author checked (2026-12-01)
 
-The plan is `../plans/2026-12-02-phase-4-kubernetes.md`. Its table "Checked for this plan" lists every finding of `phase-4/kubernetes.md` that was read in the code again. These were run, with no cluster and no container:
+The plan is `../plans/completed/2026-12-02-phase-4-kubernetes.md`. Its table "Checked for this plan" lists every finding of `phase-4/kubernetes.md` that was read in the code again. These were run, with no cluster and no container:
 
 | Finding | How it was checked | Status |
 |---|---|---|
@@ -638,7 +638,7 @@ Not run at this step: anything on CloudNativePG 1.31; `podman compose up` with t
 
 ### Identity plan: what its author checked (2026-12-02)
 
-The plan is `../plans/2026-12-02-phase-4-identity.md`. Its table "Checked for this plan" lists every finding of `phase-4/identity.md` that was read in the code or in the plugins' source again. These were run. Each ran on PGlite in memory with a bare Better Auth 1.7.29 and only the plugins under test, in a scratch install of `phase-4/scripts/identity/package.json`. None ran through this repository's `createAuth`, its hooks or PostgreSQL. No container was started.
+The plan is `../plans/completed/2026-12-02-phase-4-identity.md`. Its table "Checked for this plan" lists every finding of `phase-4/identity.md` that was read in the code or in the plugins' source again. These were run. Each ran on PGlite in memory with a bare Better Auth 1.7.29 and only the plugins under test, in a scratch install of `phase-4/scripts/identity/package.json`. None ran through this repository's `createAuth`, its hooks or PostgreSQL. No container was started.
 
 | Finding | How it was checked | Status |
 |---|---|---|
@@ -837,7 +837,7 @@ Two final reviews read the whole branch. This wave fixed their confirmed finding
 
 ### Recovery plan, Task 1 (2026-12-03)
 
-The plan is `../plans/2026-12-03-phase-4-recovery.md`. Chromium through Playwright 1.65.1 against the built web app; the desktop window is Electron 45.5.0, unpackaged, on macOS; Node 24.23.0 for the library.
+The plan is `../plans/completed/2026-12-03-phase-4-recovery.md`. Chromium through Playwright 1.65.1 against the built web app; the desktop window is Electron 45.5.0, unpackaged, on macOS; Node 24.23.0 for the library.
 
 | Finding | How it was checked | Status |
 |---|---|---|

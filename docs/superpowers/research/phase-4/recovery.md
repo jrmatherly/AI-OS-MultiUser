@@ -1,6 +1,6 @@
 # Phase 4 research: recovery and escrow
 
-Date: 2026-12-01. Research for the "Recovery" list of `docs/superpowers/plans/phase-4-hardening.skeleton.md`. It records findings and options. It is not a plan and nothing here is built.
+Date: 2026-12-01. Research for the "Recovery" list of `docs/superpowers/plans/completed/phase-4-hardening.skeleton.md`. It records findings and options. It is not a plan and nothing here is built.
 
 Status words, as in `../2026-11-28-multi-user-aios-research.md`:
 

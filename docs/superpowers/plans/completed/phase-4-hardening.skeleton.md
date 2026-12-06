@@ -1,6 +1,6 @@
 # Phase 4: Hardening (skeleton)
 
-**Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
+**Status:** Built. The phase was planned as four plans, all built and merged by 2026-12-03: Kubernetes (PRs 28 and 29), identity (PR 31), recovery (PR 32) and vault (PR 37). Each section below says what was built and what was not done. Every "Done when" line is met. The four plans are beside this file in `plans/completed/`.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, sections "Sign-in and membership", "Personal-space encryption" and "Deployment".
 **Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Better Auth" and "Encrypting the personal space". The research for this phase, done on 2026-12-01, is under "Phase 4 research" in the same file and in `docs/superpowers/research/phase-4/`. It answers the list under "To research before planning" and leaves choices for the owner.
@@ -14,13 +14,13 @@ This phase is several independent pieces. The full plan may split it.
 
 ## What will be built
 
-**Kubernetes** (built 2026-12-02, plan: `docs/superpowers/plans/2026-12-02-phase-4-kubernetes.md`)
+**Kubernetes** (built 2026-12-02, plan: `docs/superpowers/plans/completed/2026-12-02-phase-4-kubernetes.md`)
 - A Helm chart for the server, with probes, secrets, an ingress and a migration job.
 - Guidance for the database, backups and the personal-space pepper as a cluster secret.
 - As built: the chart is `deploy/chart/` and the guidance is `deploy/KUBERNETES.md`. The migration is an init container, not a job, so the old pod is gone before a schema changes. The chart creates no Secret: the operator makes them and names them. What building changed is in the plan's "Revision after building".
 - Not done: publishing. `.github/workflows/server-release.yml` is built and has never published. No tag `server-v0.1.0` exists, and the first release waits for the owner's tag.
 
-**Identity** (built 2026-12-02, plan: `docs/superpowers/plans/2026-12-02-phase-4-identity.md`)
+**Identity** (built 2026-12-02, plan: `docs/superpowers/plans/completed/2026-12-02-phase-4-identity.md`)
 - SAML single sign-on, through the same Better Auth plugin that provides OpenID Connect in phase 1.
 - SCIM, so an identity provider creates and deactivates users automatically.
 - An owner adding and editing identity providers in the UI. Phase 1 takes them from the deployment only.
@@ -28,13 +28,13 @@ This phase is several independent pieces. The full plan may split it.
 - As built: one pull request, number 31, not the four that were planned, by the owner's word. The guide is `deploy/IDENTITY.md`. An owner adds SAML providers only, and OpenID Connect providers stay in the deployment. SCIM tokens are deploy-time secrets. Passkeys are off by default. The directory never deactivates the last active owner. What building changed is in the plan's "Revision after building".
 - Not done: no real directory and no identity provider but Keycloak 26.8.2 has been run. Entra is the owner's to run or to ask for, by the steps in the guide's last section. The plan's "For the owner, after building" holds two questions, two notes and one open item for him.
 
-**Recovery** (built 2026-12-03, plan: `docs/superpowers/plans/2026-12-03-phase-4-recovery.md`)
+**Recovery** (built 2026-12-03, plan: `docs/superpowers/plans/completed/2026-12-03-phase-4-recovery.md`)
 - The recovery mode as a per-deployment setting, shown to every user before they write anything.
 - Organization escrow as the second mode: a recovery key split between two or more named custodians, with every use logged and visible to the affected user.
 - As built: three deploy-time settings, `RECOVERY_MODE`, `RECOVERY_THRESHOLD` and `RECOVERY_CUSTODIANS`. The guide is `deploy/RECOVERY.md`. No recovery key exists: each person's own key is split in their browser, and each share is sealed to one custodian's key. A custodian is named by user id and key fingerprint, by whoever deploys, and a key counts only while the settings name it. A recovery ends in a new key for the person. What building changed is in the plan's "Revision after building".
 - In CI at commit `aeacccf`, the pull request's first push: `CI` 47113674612, `Desktop` 47113674541 and `kubernetes` 47113674416 passed. The fixes from the pull request's review came after it. Not done: no browser but Chromium, no ceremony in the desktop window, and no real deployment has been run. One gap is narrowed and open in part: between a completed recovery and the new key, which the next unlock through the page now forces, but a client that unlocks without the page does not. The plan's "For the owner, after building" holds twelve lines of copy he did not approve and nine items for him.
 
-**Vault** (built 2026-12-03, plan: `docs/superpowers/plans/2026-12-03-phase-4-vault.md`)
+**Vault** (built 2026-12-03, plan: `docs/superpowers/plans/completed/2026-12-03-phase-4-vault.md`)
 - A third tier of personal notes, encrypted and decrypted only on the user's device. The server stores ciphertext and never receives the key.
 - The assistant, server search and the connector cannot read vault notes.
 - Search over vault notes on the device.

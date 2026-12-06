@@ -1,6 +1,6 @@
 # Phase 4 research: the vault
 
-Date: 2026-12-01. Research for the Vault part of `../../plans/phase-4-hardening.skeleton.md`. It designs nothing. The status words are those of `../2026-11-28-multi-user-aios-research.md`:
+Date: 2026-12-01. Research for the Vault part of `../../plans/completed/phase-4-hardening.skeleton.md`. It designs nothing. The status words are those of `../2026-11-28-multi-user-aios-research.md`:
 
 - **Ran it:** a script or command produced the result.
 - **Checked at source:** the cited page or file was read directly for this claim.
@@ -205,7 +205,7 @@ The catalog test and the denial tests are in `packages/core/src/testing/suites.t
 
 ## Research round for the owner's decisions (2026-12-03)
 
-The owner asked for this before answering the plan's "For the owner". Four delegates each tried to break one set of the plan's recommendations, and a fifth and sixth reviewed the revised plan. Labels: "read" means read at the source that day by a delegate, "ran" means run here, "inferred" means reasoned from what was read. The author re-ran or re-read the lines marked "author". What the owner decided is in the plan, `../../plans/2026-12-03-phase-4-vault.md`, "For the owner".
+The owner asked for this before answering the plan's "For the owner". Four delegates each tried to break one set of the plan's recommendations, and a fifth and sixth reviewed the revised plan. Labels: "read" means read at the source that day by a delegate, "ran" means run here, "inferred" means reasoned from what was read. The author re-ran or re-read the lines marked "author". What the owner decided is in the plan, `../../plans/completed/2026-12-03-phase-4-vault.md`, "For the owner".
 
 ### The check value on the server
 
