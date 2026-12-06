@@ -207,3 +207,23 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Counting a skill as loaded only on a successful result, as the plan first wrote it. Ending conversations on every approval. No locks, with the limits checked by a count alone.
 
 **Consequence:** Built on branch `phase-5-skills`, pull request 46. A person may lose a conversation to an owner's decision about a skill their conversation never loaded, when their run was cut short or they typed a `/` prompt. The full list is in `docs/superpowers/plans/completed/2026-12-05-phase-5-skills.md`, "Calls the build made", calls 38 to 55. The suite counts and what was not run are in `docs/superpowers/research/phase-5/skills.md`, "The build". Still open and the owner's: one run of each shipped skill against a real model, and the calls above.
+
+## 2026-12-05 - Plan 5: a budget is dollars per month, unlimited until set, and people see their own
+
+**Decision:** A person's budget limit is in dollars per calendar month. A new person has no limit until an administrator sets the default or that person's own limit, and spend is recorded from the start either way. A person sees their own spend for the month and what is left. Administrators see everyone's. Where spend is counted is the next entry.
+
+**Why:** Every per-person cap in the seven products sampled is in money, and monthly is the one period all of them offer (`docs/superpowers/research/phase-5/budgets.md`). No limit by default keeps a deployment from needing a setup step before anyone can use the assistant, which the spec's first anti-goal warns against.
+
+**Alternatives considered:** Tokens per month. Several periods at once (daily, weekly and monthly). A fixed starting cap. Showing spend only at the limit, or only to administrators.
+
+**Consequence:** Plan 5 needs a price table an administrator can edit, since no provider publishes prices a program can read. The wording a person reads at their limit is still the owner's to approve in the plan.
+
+## 2026-12-05 - Plan 5: spend is counted and refused by a meter of our own
+
+**Decision:** The sandbox's model requests go to a meter the server runs, which forwards them to the model with the organization's key, counts the tokens in each response, and refuses a person's next request with `429`, `error.type: billing_error` and `x-should-retry: false` once they are over their limit. Each turn carries a token, set in `ANTHROPIC_CUSTOM_HEADERS`, that says whose turn it is. OpenShell keeps swapping a placeholder, now for the meter's access key.
+
+**Why:** Both a meter of our own and OpenShell's supervisor middleware counted the same tokens as the run's own `usage` and stopped the next request, measured in throwaway prototypes on 2026-12-05. Only the meter can send the refusal Claude Code documents for a spend limit and does not retry. The middleware's refusal is a fixed 403 that `claude` reads as "Failed to authenticate", its interface is two releases old and expected to change, and with it down the gateway does not start and no sandbox can be created (`docs/superpowers/research/phase-5/budgets.md`).
+
+**Alternatives considered:** OpenShell's supervisor middleware, which keeps identity the sandbox cannot forge and adds no network path. Counting from the session stream, which is the sandbox's own number. A third-party gateway such as LiteLLM.
+
+**Consequence:** The sandbox gains a network path to the meter. The meter must refuse every path but model calls, any token that is missing, ended or reused, and any upstream named by the request, and the hop needs TLS in a cluster. A dead meter holds a turn for about three minutes of retries unless the server's run timeout is shorter. The spec's "enforced at the key proxy" now means this meter.
