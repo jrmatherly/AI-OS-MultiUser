@@ -82,7 +82,10 @@ export type AssistantEvent =
   | { type: "settled"; id: string; outcome: ApprovalOutcome }
   | { type: "extended"; id: string; seconds: number }
   | { type: "done"; conversation: string; turns: number }
-  | { type: "error"; code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" };
+  | {
+      type: "error";
+      code: "LIMIT" | "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT";
+    };
 
 export type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
 
@@ -159,7 +162,7 @@ export async function* runTurn(
     meter: Meter;
   },
 ): AsyncIterable<AssistantEvent> {
-  const metered = input.meter.open(actor.userId, () => {});
+  const metered = input.meter.open(actor.userId, () => stop("LIMIT"));
   const queue: AssistantEvent[] = [];
   let wake = () => {};
   let ended = false;
@@ -181,11 +184,11 @@ export async function* runTurn(
       // Now, not in `finally`: that runs only when a reader comes back.
       metered.close();
       kill.abort();
-      if (event.code !== "STOPPED")
+      if (event.code !== "STOPPED" && event.code !== "LIMIT")
         deps.log(`assistant turn failed: ${event.code}`);
     }
   };
-  const stop = (code: "STOPPED" | "TIMEOUT") => {
+  const stop = (code: "LIMIT" | "STOPPED" | "TIMEOUT") => {
     end({ type: "error", code });
     abort.abort();
   };
@@ -387,6 +390,7 @@ export async function* runTurn(
   // A person's own "/name" can load a skill with no Skill call the server sees.
   if (placed && input.prompt.trimStart().startsWith("/"))
     input.onSkill?.(Object.keys(placed.skills));
+  let silent: NodeJS.Timeout | undefined;
   void (async () => {
     let started = false;
     try {
@@ -453,8 +457,18 @@ export async function* runTurn(
           maxTurns: 20,
         },
       })) {
-        if (m.type === "system" && m.subtype === "init") started = true;
-        else if (m.type === "assistant") {
+        if (m.type === "system" && m.subtype === "init") {
+          started = true;
+          // claude retries an unreachable model for minutes, so a turn whose requests never arrive would wait out its whole deadline.
+          silent = setTimeout(
+            () => {
+              if (ended || metered.seen() > 0) return;
+              deps.log("assistant: no model request reached the meter");
+              end({ type: "error", code: "MODEL" });
+            },
+            Math.min(30_000, Math.max(5_000, cfg.turnSeconds * 500)),
+          );
+        } else if (m.type === "assistant") {
           for (const block of m.message.content)
             if (block.type === "text") {
               if (m.error === undefined)
@@ -515,6 +529,7 @@ export async function* runTurn(
     }
   } finally {
     budget.stop();
+    clearTimeout(silent);
     input.signal.removeEventListener("abort", onAbort);
     // The caller left before the end: nobody reads what the process does next.
     if (!ended) stop("STOPPED");

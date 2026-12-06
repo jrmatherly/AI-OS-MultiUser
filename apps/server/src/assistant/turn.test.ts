@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -11,11 +13,12 @@ import {
   MAX_BODY_BYTES,
   SHIPPED_PRICES,
   type SkillVersion,
+  setLimit,
   type Target,
   updateNote,
   withUser,
 } from "@aios/core";
-import { asOwner, sql as ownerSql } from "@aios/core/testing";
+import { asOwner, sql as ownerSql, withOwnerTx } from "@aios/core/testing";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -30,6 +33,7 @@ import {
 } from "../testing/assistant.js";
 import {
   forEachServerEngine,
+  newMember,
   setupPersonal,
   storedAuditRows,
   type TestUser,
@@ -521,6 +525,158 @@ forEachServerEngine("one assistant turn", (get) => {
     );
     expect((await ending).value).toEqual({ type: "error", code: "STOPPED" });
     await events.return?.(undefined);
+  });
+
+  const limitFor = (userId: string, micros: number) => {
+    const { deps, users } = get();
+    return withUser(deps.db, users.admin.id, (trx) =>
+      setLimit(trx, users.admin.actor, userId, micros),
+    );
+  };
+  const listOrg = (): FakeTurn => ({
+    tool: "mcp__notes__list_notes",
+    input: { scope: "org" },
+  });
+  /** A closed port's address, so a request to it is refused. */
+  const closedUrl = async () => {
+    const s = createServer();
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    const { port } = s.address() as AddressInfo;
+    await new Promise((r) => s.close(r));
+    return `http://127.0.0.1:${port}`;
+  };
+  const failedLines = (from: number) =>
+    get()
+      .log.lines.slice(from)
+      .filter((l) => l.startsWith("assistant turn failed"));
+
+  it("a turn that crosses the limit ends with LIMIT before its next model request", async () => {
+    const m = await newMember(get(), "member");
+    await limitFor(m.id, 1);
+    const from = get().log.lines.length;
+    const { events, model, runtime } = await turn(
+      [listOrg(), { text: "never" }],
+      { actor: m.actor },
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "list_notes", ok: true },
+      { type: "error", code: "LIMIT" },
+    ]);
+    expect(model.requests).toHaveLength(1);
+    expect(
+      (await storedAuditRows(get(), "budget.reached")).filter(
+        (r) => r.subjectId === m.id,
+      ),
+    ).toHaveLength(1);
+    await vi.waitFor(() => expect(runtime.live()).toBe(0), { timeout: 30_000 });
+    expect(failedLines(from)).toEqual([]);
+  });
+
+  it("a limit set while an answer is being written ends it at its next model request", async () => {
+    const m = await newMember(get(), "member");
+    const { model, sandbox } = await start([
+      { ...listOrg(), gapMs: 3_000 },
+      { text: "never" },
+    ]);
+    const events = run(sandbox, { actor: m.actor });
+    await vi.waitFor(() => expect(model.open()).toBe(1), { timeout: 60_000 });
+    await limitFor(m.id, 1);
+    expect(await events).toEqual([
+      { type: "tool", name: "list_notes", ok: true },
+      { type: "error", code: "LIMIT" },
+    ]);
+    expect(model.requests).toHaveLength(1);
+  });
+
+  it("a stopped turn is still charged for the answer it cut", async () => {
+    const m = await newMember(get(), "member");
+    const { model, sandbox } = await start([
+      { hang: true, usage: { input: 5_000, output: 0 } },
+    ]);
+    const stop = new AbortController();
+    const events = run(sandbox, { actor: m.actor, signal: stop.signal });
+    await vi.waitFor(() => expect(model.open()).toBe(1), { timeout: 60_000 });
+    stop.abort();
+    await vi.waitFor(() => expect(model.open()).toBe(0), { timeout: 2_000 });
+    expect(await events).toEqual([{ type: "error", code: "STOPPED" }]);
+    await vi.waitFor(async () => {
+      const r = await asOwner(
+        get().deps.db,
+        ownerSql<{ input: string; estimated: boolean }>`
+          select input_tokens::text as input, estimated
+          from app.assistant_usage where user_id = ${m.id} and estimated`,
+      );
+      expect(r.rows).toEqual([{ input: "5000", estimated: true }]);
+    });
+  });
+
+  it("a turn whose usage cannot be recorded ends with MODEL", async () => {
+    const { db } = get().deps;
+    await withOwnerTx(db, (trx) =>
+      ownerSql`alter table app.assistant_usage
+        add constraint turn_test_no_rows check (false) not valid`.execute(trx),
+    );
+    onTestFinished(async () => {
+      await withOwnerTx(db, (trx) =>
+        ownerSql`alter table app.assistant_usage
+          drop constraint turn_test_no_rows`.execute(trx),
+      );
+    });
+    const m = await newMember(get(), "member");
+    const { events, model } = await turn([listOrg(), { text: "never" }], {
+      actor: m.actor,
+    });
+    expect(events.at(-1)).toEqual({ type: "error", code: "MODEL" });
+    expect(model.requests).toHaveLength(1);
+    expect(get().log.text()).toContain("assistant: usage row not written");
+  });
+
+  it("a turn whose model requests never reach the meter ends early and says why", async () => {
+    const meterUrl = await closedUrl();
+    const from = get().log.lines.length;
+    const { events } = await turn([{ text: "never" }], {
+      cfg: { meterUrl, turnSeconds: 10 },
+    });
+    expect(events).toEqual([{ type: "error", code: "MODEL" }]);
+    const lines = get().log.lines.slice(from);
+    expect(lines).toContain("assistant: no model request reached the meter");
+    expect(lines.join("\n")).not.toContain(meterUrl.slice("http://".length));
+  });
+
+  it("claude does not ask again after the meter's 403", async () => {
+    let asked = 0;
+    const refusing = createServer((req, res) => {
+      if (req.method === "POST" && req.url?.split("?")[0] === "/v1/messages")
+        asked += 1;
+      req.resume();
+      res
+        .writeHead(403, {
+          "content-type": "application/json",
+          "x-should-retry": "false",
+        })
+        .end(
+          JSON.stringify({
+            type: "error",
+            error: { type: "permission_error", message: "refused" },
+          }),
+        );
+    });
+    await new Promise<void>((r) => refusing.listen(0, "127.0.0.1", r));
+    onTestFinished(
+      () =>
+        new Promise<void>((r) => {
+          refusing.closeAllConnections();
+          refusing.close(() => r());
+        }),
+    );
+    const { port } = refusing.address() as AddressInfo;
+    const { events } = await turn([{ text: "never" }], {
+      cfg: { meterUrl: `http://127.0.0.1:${port}` },
+    });
+    expect(events).toEqual([{ type: "error", code: "MODEL" }]);
+    expect(asked).toBe(1);
+    await new Promise((r) => setTimeout(r, 5_000));
+    expect(asked).toBe(1);
   });
 
   it.for(SHIPPED_PRICES.map((p) => p.model).filter((m) => m !== ""))(

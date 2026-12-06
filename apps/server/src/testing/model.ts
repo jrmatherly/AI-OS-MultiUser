@@ -13,8 +13,13 @@ export type FakeUsage = {
 };
 
 export type FakeTurn =
-  | { tool: string; input: Record<string, unknown>; usage?: FakeUsage }
   // delayMs waits before anything is sent, gapMs after message_start and before the rest
+  | {
+      tool: string;
+      input: Record<string, unknown>;
+      gapMs?: number;
+      usage?: FakeUsage;
+    }
   | { text: string; delayMs?: number; gapMs?: number; usage?: FakeUsage }
   | { status: 401 | 429 | 500 }
   | { hang: true; usage?: FakeUsage }; // sends message_start, then nothing
@@ -73,7 +78,7 @@ const answer = async (
   res: ServerResponse,
   turn:
     | { text: string; gapMs?: number }
-    | { tool: string; input: Record<string, unknown> },
+    | { tool: string; input: Record<string, unknown>; gapMs?: number },
   usage: FakeUsage,
 ) => {
   messageStart(res, usage);
