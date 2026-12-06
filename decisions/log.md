@@ -237,3 +237,14 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Months by the organization's time zone. Deleting usage on purge. Routing the meter through the ingress on the public name, which puts an endpoint that holds the organization's key on the internet. Building in this session with one review at the end.
 
 **Consequence:** The plan's "Answered by the owner" section records these. The build starts at Task 1 once the plan is on `main`.
+
+## 2026-12-06 - The server keeps `marked`, bounded
+
+**Decision:** `apps/server` keeps its dependency on `marked`, at the web's version, to list the links on an approval (plan 2, call 21). Its parse gets two bounds: a body over 1 MiB is refused before the approval is built, and the parse runs in a worker thread with a 1-second deadline, a timeout or a throw refusing the write. Both packages move to 18.4.0 at the next routine bump.
+
+**Why:** The list must agree with what the page renders, and the regular expressions it replaced disagreed in each of three review rounds. Unbounded, the parse is a denial of service: about 1,000 levels of nested list in a 1 MiB body hold the server for 4 seconds (measured), and recent releases keep fixing quadratic inputs. A worker with a deadline bounded the same input at 1 second with the main thread free (measured).
+
+**Alternatives considered:** Keeping it unbounded. Removing it and returning to the regular expressions, as plan 2 was approved. Listing links in the browser, which needs the raw body there. Another parser for web and server.
+
+**Consequence:** The bound is not built yet. Until it is, a member who can steer the model can stall the server for seconds per approval. The research and the scripts are in `docs/superpowers/research/phase-5/marked.md`.
+

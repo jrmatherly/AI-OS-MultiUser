@@ -273,6 +273,8 @@ The plan the owner approved said it added no dependency. The build added one: `a
 
 If the owner prefers the plan as approved, one dependency is removed and the regular expressions return, with the misses the reviews found listed as known gaps.
 
+**Decided 2026-12-06:** the server keeps `marked`, bounded by a size check and a parse in a worker with a deadline. The research and measurements are in `marked.md`.
+
 ### Small findings left for the final review
 
 From the build's ledger, as they stand. None was judged to need a fix before the task was accepted. Each is reported by a task's reviewer or implementer, and not checked here unless it says so.

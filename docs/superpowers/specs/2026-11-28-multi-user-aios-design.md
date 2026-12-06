@@ -205,7 +205,7 @@ The owner did not decide these. Each is open to correction.
   - Call 18. An approval names the team, not only its id.
   - Call 19. The turn's stream sends a comment line every 15 seconds. Since the chat plan the line is sent on the conversation's stream, `GET /api/assistant/chats/<id>/events`.
   - Call 20. `runTurn`'s and `pool.turn`'s new inputs are optional.
-  - Call 21. The list of links on an approval is read with `marked`, the parser the web page renders with, and lists every link and image address and every raw HTML tag whole. The server depends on `marked` 18.3.0 for it, against the approved plan's "adds no dependency". The owner has not decided this: see "Open and unverified".
+  - Call 21. The list of links on an approval is read with `marked`, the parser the web page renders with, and lists every link and image address and every raw HTML tag whole. The server depends on `marked` 18.3.0 for it, against the approved plan's "adds no dependency". Decided 2026-12-06: the server keeps it, bounded by a size check and a parse in a worker with a deadline (`decisions/log.md`; `../research/phase-5/marked.md`). The bound is not built yet.
   - Call 22. A session with no key of its own does not continue a marked sandbox. It gets 409 while a run is active, and otherwise a fresh sandbox.
   - Call 23. A session with its own key that continues a marked sandbox joins the mark.
   - Call 24. The key check comes before the busy check, so a turn after the key is gone stops the marked run it would otherwise wait behind.
@@ -782,7 +782,7 @@ Closed by this build, of the lines under "From phase 5's session-core build":
 Found while building, and open:
 
 - Server tests that time out at 5 seconds under heavy load in a whole run and pass alone, in the auth and connector files named above. The plan's "Done when" asks for the whole suite to pass, and it did in 2 of 3 whole runs after the fix (reported), not in the one run here.
-- The owner has not decided whether the server keeps its dependency on `marked` (call 21). Both sides are in `leak-rules.md`, "One decision for the owner".
+- The server keeps `marked` (call 21, decided 2026-12-06), but its parse is not bounded yet: about 1,000 levels of nested list in a 1 MiB body hold the server for 4 seconds, measured in `../research/phase-5/marked.md`.
 - The owner has not read the sentences this plan proposed. They are listed in `leak-rules.md`, "Sentences for the owner", with one inconsistency between two of them.
 - A person can approve a change that carries their own private text, and nothing limits how often a run may ask (by design: the owner's decision that every shared write asks, and the plan's "What this plan leaves out").
 - A new personal note needs no approval, so a planted instruction can have a run save text there, where a later run reads it. The read tools' sentence that note text is not an instruction is the only guard (by design; not tested).
