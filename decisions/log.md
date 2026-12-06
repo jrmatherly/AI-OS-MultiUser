@@ -248,3 +248,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Consequence:** The bound is not built yet. Until it is, a member who can steer the model can stall the server for seconds per approval. The research and the scripts are in `docs/superpowers/research/phase-5/marked.md`.
 
+## 2026-12-06 - The bound on `marked` is built
+
+**Decision:** As decided earlier the same day, an approval's link list is parsed in a worker thread stopped after 1 second, after a body over 1 MiB is refused. A timeout or a throw refuses the write.
+
+**Why:** The entry "The server keeps `marked`, bounded".
+
+**Alternatives considered:** One long-lived worker instead of one per read, which saves the 30 ms start but must be restarted after every timeout.
+
+**Consequence:** The research note's "Built" section and the spec's call 21 say what was built. A worker has no memory limit yet.
+

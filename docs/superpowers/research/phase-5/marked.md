@@ -43,3 +43,12 @@ A different parser for both web and server (for example `micromark`, a state mac
 ## Recommendation
 
 Option 3. Keep `marked` on the server at the web's version, and bound it with a size check and a worker with a 1 s deadline. Move both to 18.4.0 at the next routine bump.
+
+## Built (2026-12-06)
+
+- `linksOf` (`apps/server/src/assistant/approval.ts`) parses in a `node:worker_threads` worker, stopped at `LINKS_DEADLINE_MS`, 1,000 ms. A timeout or a throw rejects with `LinksUnreadError`, the write is refused with "The change is too complex to check.", and the log gets `assistant: approval links not read: <timeout | class>`.
+- A body over `MAX_BODY_BYTES` is refused before the approval is built (`apps/server/src/assistant/turn.ts`).
+- The worker's code is source text, not a file, so it loads the same from vitest and from `dist`. Checked under vitest, from `dist`, and in one browser run of the built server.
+- 1 MiB of `>` now ends at the deadline in the worker, not in a stack overflow. A separate test makes the parser throw.
+- Not done: a memory limit or a cap on workers. Each approval starts two, one for the title and one for the body.
+
