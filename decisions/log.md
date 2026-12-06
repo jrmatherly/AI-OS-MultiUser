@@ -227,3 +227,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** OpenShell's supervisor middleware, which keeps identity the sandbox cannot forge and adds no network path. Counting from the session stream, which is the sandbox's own number. A third-party gateway such as LiteLLM.
 
 **Consequence:** The sandbox gains a network path to the meter. The meter must refuse every path but model calls, any token that is missing, ended or reused, and any upstream named by the request, and the hop needs TLS in a cluster. A dead meter holds a turn for about three minutes of retries unless the server's run timeout is shorter. The spec's "enforced at the key proxy" now means this meter.
+
+## 2026-12-05 - Plan 5: the owner's answers before the build
+
+**Decision:** The sentences a person reads at their limit and on the Usage page are built as drafted in `docs/superpowers/plans/2026-12-05-phase-5-budgets.md`. A month is a calendar month by UTC. An answer a person stops is still charged, by an estimate when the model had not yet reported its use. A removed member's usage rows are kept and not purged. The meter can serve TLS, and its first run in a cluster is plan 6's. The plan is built subagent-driven.
+
+**Why:** The estimate leans high on purpose, so a process that drops streams cannot dodge the limit. Usage rows hold no text and are the organization's spending record. How OpenShell's supervisor trusts a private certificate authority is not known, and plan 6 owns the first cluster run.
+
+**Alternatives considered:** Months by the organization's time zone. Deleting usage on purge. Routing the meter through the ingress on the public name, which puts an endpoint that holds the organization's key on the internet. Building in this session with one review at the end.
+
+**Consequence:** The plan's "Answered by the owner" section records these. The build starts at Task 1 once the plan is on `main`.
