@@ -5,7 +5,12 @@ import type { Config } from "../config/config.js";
 import { openDatabase } from "../db/connect.js";
 import { latestMigration, migrate } from "../db/migrate.js";
 import { type Tx, withUser } from "../db/tx.js";
-import { createNote, ForbiddenError, getNote } from "../notes/repo.js";
+import {
+  createNote,
+  ForbiddenError,
+  getNote,
+  NotFoundError,
+} from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import {
   asAuthOwner,
@@ -20,16 +25,19 @@ import {
 import {
   type BudgetInputError,
   DEFAULT_LIMIT,
+  listLimits,
+  listPrices,
   MAX_MICROS,
   monthOf,
   monthRange,
   recordUsage,
+  removePrice,
   setLimit,
   setPrice,
   standing,
   usageByMonth,
 } from "./budget.js";
-import type { Rates, Served } from "./prices.js";
+import { type Rates, type Served, SHIPPED_PRICES } from "./prices.js";
 
 type Role = Actor["orgRole"];
 
@@ -495,6 +503,65 @@ forEachEngine(
       // 300 at a micro-dollar each, one output token, and four rows at nothing.
       expect(mine?.spent).toBe(301);
       expect(u.unpriced).toEqual(["unknown-a", "unknown-z"]);
+    });
+
+    it("an own price replaces the shipped row in the list, the default lists last, and removing it brings the shipped row back; removing a price that is not there is NotFound", async () => {
+      const name = "claude-haiku-4-5";
+      const shippedRow = SHIPPED_PRICES.find((p) => p.model === name);
+      const list = () => as(adm, (trx) => listPrices(trx));
+      const remove = (model: string, a: Actor = adm) =>
+        as(a, (trx) => removePrice(trx, a, model));
+      try {
+        await as(adm, (trx) =>
+          setPrice(trx, adm, { model: name, ...rates(3) }),
+        );
+        await as(adm, (trx) => setPrice(trx, adm, { model: "", ...rates(4) }));
+        const set = await list();
+        expect(set.filter((p) => p.model === name)).toEqual([
+          { model: name, ...rates(3), shipped: false },
+        ]);
+        expect(set.at(-1)).toEqual({ model: "", ...rates(4), shipped: false });
+        const names = set.map((p) => p.model);
+        expect(names.slice(0, -1)).toEqual(names.slice(0, -1).sort());
+        expect(names).toContain(UNIT);
+        for (const p of SHIPPED_PRICES) expect(names).toContain(p.model);
+        await expect(remove(name, ed)).rejects.toBeInstanceOf(ForbiddenError);
+        await remove(name);
+        await remove("");
+        const back = await list();
+        expect(back.filter((p) => p.model === name)).toEqual([
+          { ...shippedRow, shipped: true },
+        ]);
+        expect(back.at(-1)).toMatchObject({ model: "", shipped: true });
+        await expect(remove(name)).rejects.toBeInstanceOf(NotFoundError);
+      } finally {
+        await remove(name).catch(() => {});
+        await remove("").catch(() => {});
+      }
+    });
+
+    it("the limits list holds the default's row, and a member sees only their own and the default", async () => {
+      const p = await person();
+      try {
+        await limit(DEFAULT_LIMIT, 4_000);
+        await limit(p.userId, 6_000);
+        const all = await as(adm, (trx) => listLimits(trx));
+        expect(all).toEqual(
+          expect.arrayContaining([
+            { userId: DEFAULT_LIMIT, limit: 4_000 },
+            { userId: p.userId, limit: 6_000 },
+          ]),
+        );
+        expect(await as(p, (trx) => listLimits(trx))).toEqual([
+          { userId: DEFAULT_LIMIT, limit: 4_000 },
+          { userId: p.userId, limit: 6_000 },
+        ]);
+        expect(await as(bob, (trx) => listLimits(trx))).toEqual([
+          { userId: DEFAULT_LIMIT, limit: 4_000 },
+        ]);
+      } finally {
+        await limit(DEFAULT_LIMIT, null);
+      }
     });
 
     it("each bad input is refused by its field", async () => {
