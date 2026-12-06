@@ -335,6 +335,39 @@ forEachEngine(
       expect((await approve(s, 1, shipped)).before).toBe(0);
     });
 
+    /** Runs `fn` as the owner and holds its transaction open 300 ms after it, so a second call starts while the first is uncommitted. */
+    const held = <T>(fn: (trx: Tx) => Promise<T>) =>
+      as(owner, async (trx) => {
+        const r = await fn(trx);
+        await delay(300);
+        return r;
+      });
+
+    it("two approvals at once: the second says what the first put in use", async () => {
+      const me = await person("owner");
+      const n = fresh();
+      await submit(me, text(n));
+      await submit(me, text(n, "two"));
+      const first = held((trx) => approveSkill(trx, owner, [], n, 1));
+      await delay(50);
+      const second = held((trx) => approveSkill(trx, owner, [], n, 2));
+      expect((await first).before).toBeNull();
+      expect((await second).before).toBe(1);
+    });
+
+    it("a stop during an approval says what the approval put in use", async () => {
+      const me = await person("owner");
+      const n = fresh();
+      await submit(me, text(n));
+      await submit(me, text(n, "two"));
+      await approve(n, 1);
+      const approving = held((trx) => approveSkill(trx, owner, [], n, 2));
+      await delay(50);
+      const stopped = held((trx) => withdrawSkill(trx, owner, [], n));
+      await approving;
+      expect(await stopped).toEqual({ version: 2 });
+    });
+
     it("a shipped skill is in use with no row, an owner can stop it, and version 0 brings it back", async () => {
       const n = fresh();
       const shipped = [shippedText(n)];

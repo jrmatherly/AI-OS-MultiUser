@@ -83,6 +83,9 @@ const rowOf = (trx: Tx, name: string): Promise<Row | undefined> =>
     .where("name", "=", name)
     .executeTakeFirst();
 
+const lockDecisions = (trx: Tx) =>
+  sql`select pg_advisory_xact_lock(${SKILL_LOCK}, 0)`.execute(trx);
+
 const shippedOf = (shipped: readonly Shipped[], name: string) =>
   shipped.find((s) => s.name === name);
 
@@ -212,11 +215,10 @@ export async function approveSkill(
 ): Promise<{ now: SkillVersion; before: number | null }> {
   if (!decideSkill(actor, "approve")) throw new ForbiddenError();
   const now = await getSkillVersion(trx, shipped, name, version);
-  const row = await rowOf(trx, name);
-  const own = shippedOf(shipped, name);
-  const before = inUseOf(row, own);
-  // One lock for every approval, so two owners cannot both take the 50th name.
-  await sql`select pg_advisory_xact_lock(${SKILL_LOCK}, 0)`.execute(trx);
+  // One lock for every approval and stop, taken before the read, so two owners cannot both
+  // take the 50th name and `before` is what the one committed just before this one left in use.
+  await lockDecisions(trx);
+  const before = inUseOf(await rowOf(trx, name), shippedOf(shipped, name));
   if (
     before === null &&
     (await namesInUse(trx, shipped)) >= SKILL_LIMITS.names
@@ -262,6 +264,7 @@ export async function withdrawSkill(
   name: string,
 ): Promise<{ version: number }> {
   if (!decideSkill(actor, "approve")) throw new ForbiddenError();
+  await lockDecisions(trx);
   const was = inUseOf(await rowOf(trx, name), shippedOf(shipped, name));
   if (was === null) throw new NotFoundError();
   await decideRow(
