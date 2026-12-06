@@ -5,8 +5,10 @@ import {
   decide,
   ForbiddenError,
   getNote,
+  MAX_BODY_BYTES,
   NotFoundError,
   StaleRevisionError,
+  TooLargeError,
   withUser,
 } from "@aios/core";
 import {
@@ -34,6 +36,7 @@ import {
   createApprovals,
   createBudget,
   createTickets,
+  LinksUnreadError,
   linksOf,
   needsApproval,
   showHidden,
@@ -231,6 +234,9 @@ export async function* runTurn(
     change: z.output<typeof createInput> | z.output<typeof updateInput>,
     id: string,
   ): Promise<ApprovalAsked> => {
+    // Measured as the repository does, so the person is never asked about a write it would refuse.
+    if (Buffer.byteLength(change.body, "utf8") > MAX_BODY_BYTES)
+      throw new TooLargeError();
     const updated = async (update: z.output<typeof updateInput>) => {
       // The column is a uuid, and the database would raise on a malformed one.
       if (!UUID.test(update.id)) throw new NotFoundError();
@@ -273,6 +279,8 @@ export async function* runTurn(
       teamId !== undefined && actor.teamIds.includes(teamId)
         ? await teamName(teamId)
         : undefined;
+    // Apart: the page renders the body alone, and a title such as ``` would hide the body's links.
+    const links = await Promise.all([linksOf(title), linksOf(change.body)]);
     return {
       type: "approval",
       id,
@@ -287,8 +295,7 @@ export async function* runTurn(
       beforeTitle: before && showHidden(before.title),
       before: before && showHidden(before.body),
       after: showHidden(change.body),
-      // Apart: the page renders the body alone, and a title such as ``` would hide the body's links.
-      links: [...new Set([...linksOf(title), ...linksOf(change.body)])],
+      links: [...new Set(links.flat())],
       personal,
       seconds: cfg.approvalSeconds,
     };
@@ -319,6 +326,10 @@ export async function* runTurn(
       event = await approvalOf(name, parsed.data, toolUseID);
     } catch (e) {
       if (e instanceof ToolFailure) return refuse(e.message);
+      if (e instanceof LinksUnreadError) {
+        deps.log(`assistant: approval links not read: ${e.reason}`);
+        return refuse("The change is too complex to check.");
+      }
       const known = refusalOf(e);
       if (known === undefined)
         deps.log(

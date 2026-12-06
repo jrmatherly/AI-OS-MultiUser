@@ -4,6 +4,8 @@ import {
   createApprovals,
   createBudget,
   createTickets,
+  LINKS_DEADLINE_MS,
+  LinksUnreadError,
   linksOf,
   needsApproval,
   showHidden,
@@ -144,8 +146,8 @@ const LINK_ROWS: [string, string[]][] = [
   ["<secret@x.example>", ["mailto:secret@x.example"]],
 ];
 
-it.each(LINK_ROWS)("linksOf(%j)", (text, expected) => {
-  expect(linksOf(text)).toEqual(expected);
+it.each(LINK_ROWS)("linksOf(%j)", async (text, expected) => {
+  expect(await linksOf(text)).toEqual(expected);
 });
 
 const unescapeHtml = (s: string) =>
@@ -156,10 +158,10 @@ const unescapeHtml = (s: string) =>
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
 
-it("every address the parser renders is listed in full", () => {
+it("every address the parser renders is listed in full", async () => {
   for (const [text] of LINK_ROWS) {
     // A listed entity may be one the browser decodes in the rendered attribute.
-    const listed = linksOf(text).flatMap((l) => [l, unescapeHtml(l)]);
+    const listed = (await linksOf(text)).flatMap((l) => [l, unescapeHtml(l)]);
     const html = marked.parse(text, { async: false });
     for (const [, href] of html.matchAll(/href="([^"]*)"/g)) {
       // The renderer percent-encodes what the parser read.
@@ -170,6 +172,43 @@ it("every address the parser renders is listed in full", () => {
       ).toBeDefined();
     }
   }
+});
+
+/** About 1 MiB of list nested ever deeper, which the parser reads in seconds. */
+const slowBody = () => {
+  let s = "";
+  for (let i = 0; s.length < 1_048_576; i++) s += `${" ".repeat(i * 2)}- x\n`;
+  return s.slice(0, 1_048_576);
+};
+
+it("a body built to be slow to read is refused within the deadline, and the server keeps answering", async () => {
+  let ticks = 0;
+  const tick = setInterval(() => ticks++, 10);
+  const started = performance.now();
+  try {
+    await expect(linksOf(slowBody())).rejects.toEqual(
+      new LinksUnreadError("timeout"),
+    );
+  } finally {
+    clearInterval(tick);
+  }
+  const took = performance.now() - started;
+  expect(ticks).toBeGreaterThan(30);
+  expect(took).toBeGreaterThanOrEqual(LINKS_DEADLINE_MS);
+  expect(took).toBeLessThan(2000);
+});
+
+it("a body that overflows the parser is refused", async () => {
+  await expect(linksOf(">".repeat(1_048_576))).rejects.toBeInstanceOf(
+    LinksUnreadError,
+  );
+});
+
+it("a throw in the parser is refused by its class, before the deadline", async () => {
+  // Not a string, so the lexer throws.
+  await expect(linksOf(undefined as never)).rejects.toEqual(
+    new LinksUnreadError("TypeError"),
+  );
 });
 
 const live = () => new AbortController().signal;
