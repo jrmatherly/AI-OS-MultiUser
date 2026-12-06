@@ -204,6 +204,26 @@ describe("usageReader", () => {
     });
   });
 
+  it("a JSON answer with no readable usage reads as not started", () => {
+    for (const body of [
+      { model: "claude-opus-5-5", content: [] },
+      { model: "claude-opus-5-5", usage: { input_tokens: 9 } },
+      {
+        model: "claude-opus-5-5",
+        usage: { input_tokens: 9, output_tokens: 1.5 },
+      },
+      {
+        model: "claude-opus-5-5",
+        usage: { input_tokens: 9, output_tokens: "4" },
+      },
+    ]) {
+      const r = read("application/json", [JSON.stringify(body)]);
+      expect(r.started).toBe(false);
+      expect(r.final).toBe(false);
+      expect(r.served.model).toBeNull();
+    }
+  });
+
   it("a JSON answer is read whole", () => {
     const body = JSON.stringify({
       id: "msg_1",

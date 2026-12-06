@@ -141,10 +141,11 @@ export function usageReader(contentType: string | undefined): {
           parsed = true;
           try {
             const o = obj(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-            if (o !== undefined) {
+            const u = obj(o?.usage);
+            // With no output count it is not the model's answer: the meter charges it by size.
+            if (count(u?.output_tokens) !== undefined) {
               start(o);
-              delta(obj(o.usage));
-              s.final = true;
+              delta(u);
             }
           } catch {}
           chunks = [];
