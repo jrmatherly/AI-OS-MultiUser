@@ -923,7 +923,7 @@ Found while building, and open:
 
 From phase 5's budgets build (2026-12-06):
 
-What ran, on one Apple Silicon Mac at `57f6c56`, one suite at a time, with the model faked and every sandbox a local process (run here, 2026-12-06). With `TEST_PG_URL` set, which runs every database test on PGlite and on PostgreSQL: core 800 passed, server 2,396 passed on the fourth whole run. The skills package 21, the web unit suite 311 on its second run, the desktop unit suite 297. The web's browser tests: 218 passed and 17 skipped of 235, once on PGlite and once on PostgreSQL. The desktop's browser tests: 116 passed and 1 skipped. The chart's check passed. The first three whole server runs had 8, 1 and 4 failures, all on PostgreSQL and in different tests each time, on a machine that other work kept busy. The full table and each failure's cause are in `../research/phase-5/budgets.md`, "The whole suite". The eighteen real-sandbox tests passed three times on the VM driver during the build (from the same file, "Task 10 on the Mac", not run again for the record).
+What ran, on one Apple Silicon Mac at `57f6c56`, one suite at a time, with the model faked and every sandbox a local process (run here, 2026-12-06). With `TEST_PG_URL` set, which runs every database test on PGlite and on PostgreSQL: core 800 passed, server 2,396 passed on the fourth whole run. The skills package 21, the web unit suite 311 on its second run, the desktop unit suite 297. The web's browser tests: 218 passed and 17 skipped of 235, once on PGlite and once on PostgreSQL. The desktop's browser tests: 116 passed and 1 skipped. The chart's check passed. The first three whole server runs had 8, 1 and 4 failures, all on PostgreSQL and in different tests each time, on a machine that other work kept busy. The full table and each failure's cause are in `../research/phase-5/budgets.md`, "The whole suite". The eighteen real-sandbox tests passed three times on the VM driver during the build (from the same file, "Task 10 on the Mac", not run again for the record). The default reporter names only failures, so a test this section calls checked here is read as passed because no failure named it and it is not conditionally skipped.
 
 Not run:
 
@@ -941,6 +941,9 @@ Closed or narrowed by the build:
 - `claude` 2.1.334 does not ask again after the meter's `403` (checked here: `claude does not ask again after the meter's 403` in `turn.test.ts`, in the whole server run).
 - On OpenShell 0.1.11's VM driver, a request from the sandbox to `/v1/files` or to `//other.example/v1/messages` on the meter's address reached the meter, which answered `404`. OpenShell did not refuse either (from the same record).
 - An administrator's own price for Claude Haiku 5.5 keeps the two tiers. The plan had it lose them.
+- An own price typed under a dated name, such as `claude-haiku-5-5-20261001`, now keeps the shipped long-prompt rates too (checked here: `an own price for a model with a long tier keeps the shipped long tier` in `packages/core/src/budget/prices.test.ts`, which failed with the fix removed).
+- `a stopped turn is still charged for the answer it cut` in `turn.test.ts` failed once in four whole runs. The stop can reach the meter before it reads `message_start`, and the meter then charges by size, as designed. The test now asserts one estimated row with a cost above 0 and no longer pins the amount. `meter.test.ts` pins both amounts. Its real-sandbox twin in `openshell.sandbox.ts` changed the same way and was typechecked, not run.
+- With the chart's meter on and `networkPolicy.enabled=false`, nothing limits who reaches the meter's port. `deploy/KUBERNETES.md` now says so, and that the meter's key and a live turn's token are then the only guards (read in the chart's templates).
 
 Carried from the plan's "What is not closed". None of these is closed:
 
@@ -968,35 +971,25 @@ Carried from the plan's "Not covered", beyond the lines above:
 - A server restart during an answer. The request in flight is charged only if the meter settled it before the process ended.
 - A limit lowered below what a person has spent refuses their next request and writes no `budget.reached` row.
 
-Deferred by the tasks' reviews, and open. Each is from a "minor (deferred)" line of the build's ledger. None was checked again for this record, and none is fixed. The review of the whole branch sorts them.
+Deferred by the tasks' reviews, and open. Each is from a "minor (deferred)" line of the build's ledger, or from the review of the whole branch on 2026-12-06. That review sorted every deferred line: it kept the lines below and dropped those that were fixed, cannot happen, or were only tidiness or wording. It read the code for each. It did not run it.
 
 - **Could misprice, or weaken a guard.**
-  - An own price typed under a dated name, such as `claude-haiku-5-5-YYYYMMDD`, gets no long-prompt rates, and a long prompt is then charged a fifth of its list price. The page saves the name it shows, so this needs the API.
-  - With the chart's meter on and `networkPolicy` off, the meter binds `0.0.0.0` and no policy names its peers.
-  - No test asserts that the request refused at the limit leaves no usage row. It holds by reading `meter.ts`.
   - An upstream that fails before its headers is answered `502` and charges nothing. 256 connections without a key can fill the listener.
-  - A request the meter cuts for its size is read to 64 MiB, not 32.
-  - `ASSISTANT_METER_HOST` is not validated. `ASSISTANT_METER_URL` accepts a user name and password. The chart's schema lets the meter's port be 8787. The chart renders with the gateway's address set and the meter off, and the server then stops at start.
-  - `setLimit` reads the old limit without a lock, so two administrators at the same moment can both record the same `before`.
-  - On a real sandbox, "claude does not ask again" is seen at the fake model, where a retry the meter refused would not show. The key search's control shows `grep` read `/proc/self/environ`, not `/sandbox`.
-  - The chart's check that the migration container gets neither key passes only because its fixture sets no plain `ASSISTANT_*` value.
+  - `setLimit` reads the old limit without a lock, so two administrators at the same moment can both record the same `before`. The limit itself is right.
 - **What a person or an administrator reads.**
-  - "{n} answers were cut off" counts estimated rows, and Answers counts runs, so the sentence can overstate.
-  - "Model price set" also labels a removal in the audit log.
+  - "{n} answers were cut off" counts estimated rows, and Answers counts runs, so the sentence can overstate by up to three for each turn.
+  - "Model price set" also labels a removal in the audit log. The label is the owner's sentence, so the owner changes it.
   - An amount has no thousands separator: `$1234.56`.
-  - After a refusal for the limit, the sentence shows as the alert and again under the box.
+  - The line under the box can be one answer behind. The page reads the assistant again at `done`, and the meter can write the last row after that read. A `LIMIT` ending is not affected, because the meter waits for the row before it refuses (from the review, read in `Chat.tsx` and `meter.ts`).
   - The day a limit starts again is the reader's own local day, so west of UTC it reads as the last day of the month before. A page left open across a month's end shows the old day until it reads again.
-  - An error answer from the usage routes carries no `cache-control: no-store`.
 - **Reading a response.**
-  - A stream whose `message_start` has no usage reads as started with 0 input tokens. A frame with no `event:` line is ignored. No test pins a stream with no usage.
-  - When the beta guard fails, it does not name the value that was dropped.
-- **Tests and tidiness.** Helpers repeated across two core test files, two loose patterns in tests, a literal amount in a browser test, a fixed 5-second wait in the `403` test, a test that never stops its pool, three transactions in `GET /api/assistant`, and two comments in the wrong place. In `deploy/README.md`, "Spending limits", one test is cited under the wrong file and one clause can be read two ways.
+  - A stream whose `message_start` has no usage reads as started with 0 input tokens, so only a cut stream from a gateway that omits usage is undercharged. A frame with no `event:` line is ignored: such a gateway is charged by size, and its turn closes after three answers.
+- **Tests.** The `403` test waits a fixed 5 seconds.
 
 Found while building or recording, and open:
 
 - The owner has not decided calls 28 to 45 of the plan, and has not read the sentence of call 36 or the words of call 38.
 - The whole server suite passed once in four runs. Twelve of the 13 failures were 5-second timeouts on PostgreSQL in files plan 5 did not change, and each failing file passed alone. That they come from the machine's load is inferred, not shown.
-- `a stopped turn is still charged for the answer it cut` in `apps/server/src/assistant/turn.test.ts` failed once in those runs. It stops the turn before the meter has read `message_start`, and the meter then charges the request by its size, as designed. The test's wait is too early (inferred from the test and the row, not reproduced).
 - `a share from another split rebuilds a wrong key with no error` in `apps/web/src/crypto/escrow.test.ts`, a phase 4 test, failed once by chance: the two shares it joins carried the same coordinate (inferred from the library's error).
 
 ## Left to the builder
