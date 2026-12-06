@@ -14,7 +14,9 @@ import {
 } from "@aios/core";
 import { asBareApp, withOwnerTx } from "@aios/core/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TURN_HEADER } from "../assistant/meter.js";
 import { buildDeps } from "../main.js";
+import { TEST_METER_KEY, TEST_MODEL_KEY } from "../testing/assistant.js";
 import {
   auditRows,
   countUsersWithEmail,
@@ -22,6 +24,7 @@ import {
   type Kit,
   signIn,
 } from "../testing/kit.js";
+import { startFakeModel } from "../testing/model.js";
 import { createApp } from "./app.js";
 import { requireFreshSession, requireMember } from "./session.js";
 
@@ -914,6 +917,66 @@ forEachServerEngine("http app", (get) => {
       expect(deps.unlock.get(caller)).toBeUndefined();
     } finally {
       deps.unlock.stop();
+    }
+  });
+
+  it("with the assistant configured buildDeps makes a meter, and without it none", async () => {
+    const kit = get();
+    const without = buildDeps(kit.deps.config, kit.deps.db, () => {});
+    without.unlock.stop();
+    expect(without.meter).toBeUndefined();
+
+    const model = await startFakeModel([{ text: "hi" }]);
+    const deps = buildDeps(
+      {
+        ...kit.deps.config,
+        assistant: {
+          gatewayUrl: "http://127.0.0.1:1",
+          provider: "model",
+          image: "sandbox:1",
+          model: "claude-test",
+          modelBaseUrl: "https://models.invalid",
+          idleSeconds: 600,
+          maxSandboxes: 4,
+          turnSeconds: 60,
+          personalNotes: false,
+          approvalSeconds: 300,
+          meterUrl: "http://127.0.0.1:1",
+          meterHost: "127.0.0.1",
+          meterPort: 0,
+        },
+        assistantKeys: { model: TEST_MODEL_KEY, meter: TEST_METER_KEY },
+      },
+      kit.deps.db,
+      () => {},
+      {
+        runtime: { start: () => Promise.reject(new Error("no sandbox")) },
+        upstream: model.url,
+      },
+    );
+    try {
+      const { meter } = deps;
+      if (meter === undefined) throw new Error("buildDeps made no meter");
+      expect(deps.assistant).toBeDefined();
+      // The test's upstream, the access key and the model key are the ones given.
+      const port = await meter.listen(0, "127.0.0.1");
+      const turn = meter.open(kit.users.alice.id, () => {});
+      const r = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": TEST_METER_KEY,
+          [TURN_HEADER]: turn.token,
+        },
+        body: JSON.stringify({ tools: [{ name: "t" }], messages: [] }),
+      });
+      await r.text();
+      expect(r.status).toBe(200);
+      expect(model.requests[0]?.headers["x-api-key"]).toBe(TEST_MODEL_KEY);
+    } finally {
+      deps.unlock.stop();
+      await deps.meter?.close();
+      await model.close();
     }
   });
 });

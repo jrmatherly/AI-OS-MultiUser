@@ -38,6 +38,7 @@ import {
   needsApproval,
   showHidden,
 } from "./approval.js";
+import { type Meter, TURN_HEADER } from "./meter.js";
 import type { Sandbox, SandboxProcess } from "./sandbox.js";
 import { PLUGIN, type TurnSkills } from "./skills.js";
 import { noteServer, TOOLS, type ToolName, toolNames } from "./tools.js";
@@ -151,8 +152,11 @@ export async function* runTurn(
     skills?: TurnSkills;
     /** Called at each `Skill` call, before its text can load, with every name it may load. */
     onSkill?(names: string[]): void;
+    /** The meter this turn's model requests go through. */
+    meter: Meter;
   },
 ): AsyncIterable<AssistantEvent> {
+  const metered = input.meter.open(actor.userId, () => {});
   const queue: AssistantEvent[] = [];
   let wake = () => {};
   let ended = false;
@@ -171,6 +175,8 @@ export async function* runTurn(
     push(event);
     ended = true;
     if (event.type === "error") {
+      // Now, not in `finally`: that runs only when a reader comes back.
+      metered.close();
       kill.abort();
       if (event.code !== "STOPPED")
         deps.log(`assistant turn failed: ${event.code}`);
@@ -189,9 +195,8 @@ export async function* runTurn(
   const env: Record<string, string> = {
     CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    ...(cfg.modelBaseUrl !== undefined && {
-      ANTHROPIC_BASE_URL: cfg.modelBaseUrl,
-    }),
+    ANTHROPIC_BASE_URL: cfg.meterUrl,
+    ANTHROPIC_CUSTOM_HEADERS: `${TURN_HEADER}: ${metered.token}`,
   };
 
   const tickets = createTickets();
@@ -503,5 +508,6 @@ export async function* runTurn(
     // The caller left before the end: nobody reads what the process does next.
     if (!ended) stop("STOPPED");
     abort.abort();
+    metered.close();
   }
 }

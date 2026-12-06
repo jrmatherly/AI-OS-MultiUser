@@ -130,3 +130,20 @@ Recommendation (inferred, the lead's): **B**. Both count the same tokens. B give
 - The Docker driver and Kubernetes addressing for C, and JWT signing.
 - Side calls when the server runs `query()` rather than the `-p` CLI. The order of `message_delta` and a tool call on the pipe.
 - Real Anthropic usage frames and prices: no Console key. Google Cloud and Foundry.
+
+## The build
+
+### `BETAS`, captured 2026-12-06 (Task 5a, measured)
+
+- The pinned `claude` is 2.1.334, bundled by `@anthropic-ai/claude-agent-sdk` 0.3.334 (`claude --version` on the darwin-arm64 binary).
+- For one run of the whole server suite on both engines, the meter appended every `anthropic-beta` value it received to a file. Every turn of the suite went through the meter: text, tool, skill, resumed and stopped turns, side calls, and the beta test's text turn under each of the 14 shipped model names. The union had 11 values. Three came from `meter.test.ts`'s own requests (`a`, `b`, `beta-canary-0e12`) and are not `claude`'s. The other eight are `BETAS`, sorted:
+  - `claude-code-20250219`
+  - `context-management-2025-06-27`
+  - `effort-2025-11-24`
+  - `interleaved-thinking-2025-05-14`
+  - `mid-conversation-tool-changes-2026-07-01`
+  - `per-turn-control-2026-07-01`
+  - `thinking-display-updates-2026-08-18`
+  - `thinking-token-count-2026-05-13`
+- None names remote MCP servers, files or code execution.
+- The values were drawn against the fake model. A real model, or a model name not on the shipped list, may draw another; the meter then drops it and logs the count.

@@ -15,7 +15,7 @@ process.env.ASSISTANT_METER_KEY ??= TEST_METER_KEY;
 process.env.ASSISTANT_MODEL_KEY ??= "e2e-model-key";
 const model = await startFakeModel([]);
 const sandboxes = localSandbox(model);
-await run(() => sandboxes);
+await run(() => ({ runtime: sandboxes, upstream: model.url }));
 
 const control = createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/script") {

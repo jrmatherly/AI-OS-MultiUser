@@ -27,6 +27,7 @@ import {
   storedAuditRows,
 } from "../testing/kit.js";
 import { type FakeModel, startFakeModel } from "../testing/model.js";
+import { BETAS, createMeter, type Meter, TURN_HEADER } from "./meter.js";
 import { parseNetLine } from "./network.js";
 import { openShellRuntime, sandboxName } from "./openshell.js";
 import { createPool } from "./pool.js";
@@ -51,7 +52,9 @@ if (!tls && (ca || cert || key))
 
 const IMAGE = "aios-assistant:sandbox-test";
 const PROFILE = "aios-sandbox-test";
-const KEY = "sandbox-test-key";
+// The meter refuses an access key under 32 characters.
+const KEY = "sandbox-test-key".padEnd(32, "0");
+const MODEL_KEY = "sandbox-model-key";
 const PLACEHOLDER = /^openshell:resolve:env:/;
 const HOST = "host.openshell.internal";
 // Unique per run, so the sandbox names are too.
@@ -86,6 +89,8 @@ let ctx: EngineCtx;
 let kit: Kit;
 let teamNote: string;
 let model: FakeModel;
+let meter: Meter;
+let meterPort: number;
 let other: { port: number; hits: number; close(): void };
 let client: OpenShellClient;
 let cfg: AssistantConfig;
@@ -119,7 +124,13 @@ beforeAll(async () => {
     { text: "The note says quokka." },
     { text: "second answer" },
   ]);
-  const port = Number(new URL(model.url).port);
+  meter = createMeter(kit.deps, {
+    upstream: model.url,
+    modelKey: MODEL_KEY,
+    meterKey: KEY,
+    betas: BETAS,
+  });
+  meterPort = await meter.listen(0, "127.0.0.1");
   const otherServer = createServer((_, res) => {
     other.hits += 1;
     res.end("other");
@@ -142,7 +153,7 @@ beforeAll(async () => {
     }),
   });
   await removeProvider();
-  // A credential is bound to its profile's host, so the fake gets its own profile.
+  // A credential is bound to its profile's host, so the meter gets its own profile.
   const imported = await client.raw.importProviderProfiles({
     ...workspace,
     profiles: [
@@ -150,8 +161,8 @@ beforeAll(async () => {
         source: "openshell.sandbox.ts",
         profile: {
           id: PROFILE,
-          displayName: "Fake model",
-          description: "The fake model on the test host",
+          displayName: "Test meter",
+          description: "The meter in front of the fake model on the test host",
           category: ProviderProfileCategory.INFERENCE,
           inferenceCapable: true,
           credentials: [
@@ -167,7 +178,7 @@ beforeAll(async () => {
           endpoints: [
             {
               host: HOST,
-              port,
+              port: meterPort,
               protocol: "rest",
               access: NetworkAccessPreset.READ_WRITE,
               enforcement: NetworkEnforcementMode.ENFORCE,
@@ -199,15 +210,14 @@ beforeAll(async () => {
     provider: PROFILE,
     image: IMAGE,
     model: "claude-test",
-    modelBaseUrl: `http://${HOST}:${port}`,
     idleSeconds: 600,
     maxSandboxes: 4,
     turnSeconds: 120,
     personalNotes: false,
     approvalSeconds: 300,
-    meterUrl: "http://127.0.0.1:1",
+    meterUrl: `http://${HOST}:${meterPort}`,
     meterHost: "127.0.0.1",
-    meterPort: 0,
+    meterPort,
   };
   runtime = openShellRuntime(cfg, DEPLOYMENT);
   const t0 = performance.now();
@@ -243,6 +253,7 @@ afterAll(async () => {
       ),
     () => client && removeProvider(),
     () => other?.close(),
+    () => meter?.close(),
     () => model?.close(),
     () => ctx?.db.close(),
   ];
@@ -267,6 +278,7 @@ const turn = (
       prompt,
       conversation,
       signal: new AbortController().signal,
+      meter,
       ...more,
     }),
   );
@@ -356,7 +368,6 @@ const requested = (n: number) =>
 
 // Before the tests that run curl, so alice's log holds only what claude asked for.
 it("a turn asks the model's host for its messages and nothing else", async () => {
-  const fakePort = Number(new URL(model.url).port);
   const items = await readLog(alice);
   // Printed for the record: Task 9, Step 3 writes these down if this fails.
   const lines = linesOf(items);
@@ -370,7 +381,7 @@ it("a turn asks the model's host for its messages and nothing else", async () =>
   for (const { line, n } of parsed) {
     if (n.kind === "unknown") continue;
     expect(n.host, line).toBe(HOST);
-    if (n.kind !== "refuse") expect(n.port, line).toBe(fakePort);
+    if (n.kind !== "refuse") expect(n.port, line).toBe(meterPort);
     if (n.kind === "http") expect(n.path, line).toBe("/v1/messages");
     if (n.kind === "open") expect(line).toContain("claude.exe");
   }
@@ -518,13 +529,18 @@ done; true`;
 it("a request refused just before a stop is in the record", async () => {
   const { bob } = kit.users;
   const started: Sandbox[] = [];
-  const pool = createPool(kit.deps, cfg, {
-    async start(userId) {
-      const sandbox = await runtime.start(userId);
-      started.push(sandbox);
-      return sandbox;
+  const pool = createPool(
+    kit.deps,
+    cfg,
+    {
+      async start(userId) {
+        const sandbox = await runtime.start(userId);
+        started.push(sandbox);
+        return sandbox;
+      },
     },
-  });
+    meter,
+  );
   onTestFinished(() => pool.stopAll());
   model.script([{ hang: true }]);
   const events = collect(
@@ -571,14 +587,21 @@ it("a stopped turn's process is gone", async () => {
 });
 
 it("the sandbox reaches the model's host and no other", async () => {
+  // A live turn's token, so the meter passes the request on to the fake.
+  const metered = meter.open(kit.users.alice.id, () => {});
+  onTestFinished(() => metered.close());
   const fake = await exec(alice, [
     "curl",
     "-fsS",
     "-X",
     "POST",
+    "-H",
+    "content-type: application/json",
+    "-H",
+    `${TURN_HEADER}: ${metered.token}`,
     "-d",
     '{"messages":[]}',
-    `http://${HOST}:${new URL(model.url).port}/v1/messages`,
+    `http://${HOST}:${meterPort}/v1/messages`,
   ]);
   expect(fake).toEqual({
     code: 0,
@@ -602,7 +625,7 @@ it("the credential is a placeholder in the sandbox", async () => {
   expect(out).not.toContain(KEY);
   expect(model.requests.length).toBeGreaterThan(0);
   for (const { headers } of model.requests)
-    expect(headers["x-api-key"]).toBe(KEY);
+    expect(headers["x-api-key"]).toBe(MODEL_KEY);
 });
 
 it("a sandbox left by an earlier process is replaced", async () => {

@@ -10,6 +10,7 @@ import {
 } from "@aios/core";
 import { shippedSkills } from "@aios/skills";
 import { serve } from "@hono/node-server";
+import { BETAS, createMeter } from "./assistant/meter.js";
 import { openShellRuntime } from "./assistant/openshell.js";
 import {
   createPool,
@@ -40,7 +41,7 @@ export function buildDeps(
   config: Config,
   db: Db,
   log: (line: string) => void,
-  runtime?: SandboxRuntime,
+  test?: { runtime?: SandboxRuntime; upstream?: string },
 ): ServerDeps {
   const unlock = createUnlockStore({ idleSeconds: config.personalIdleSeconds });
   const mail = config.smtp && createMailer(config.smtp);
@@ -69,20 +70,32 @@ export function buildDeps(
     now: Date.now,
     log,
   };
-  if (config.assistant) {
+  const cfg = config.assistant;
+  if (cfg) {
+    // loadConfig sets the keys exactly when the assistant is.
+    const keys = config.assistantKeys;
+    if (keys === undefined) throw new Error("the assistant has no keys");
+    const meter = createMeter(deps, {
+      upstream:
+        test?.upstream ?? cfg.modelBaseUrl ?? "https://api.anthropic.com",
+      modelKey: keys.model,
+      meterKey: keys.meter,
+      betas: BETAS,
+    });
+    deps.meter = meter;
     deps.assistant = createPool(
       deps,
-      config.assistant,
-      runtime ??
-        openShellRuntime(config.assistant, config.publicUrl, undefined, log),
+      cfg,
+      test?.runtime ?? openShellRuntime(cfg, config.publicUrl, undefined, log),
+      meter,
     );
   }
   return deps;
 }
 
-/** Starts the server and stops it on SIGINT or SIGTERM. `runtime` replaces OpenShell's sandboxes. */
+/** Starts the server and stops it on SIGINT or SIGTERM. `test` replaces OpenShell's sandboxes and the model the meter forwards to. */
 export async function run(
-  runtime?: (config: Config) => SandboxRuntime,
+  test?: (config: Config) => { runtime: SandboxRuntime; upstream: string },
 ): Promise<void> {
   // As process 1 in a container, node ignores a signal it has no handler for, so a pod
   // deleted before the listener exists would wait out its whole grace period.
@@ -96,7 +109,7 @@ export async function run(
     await migrateAll(config);
   }
   const db = await openDatabase(config);
-  const deps = buildDeps(config, db, log, runtime?.(config));
+  const deps = buildDeps(config, db, log, test?.(config));
   await assertNoShadowedProviders(deps);
   const { token } = await prepareBootstrap(deps);
   if (token !== undefined) {
@@ -116,6 +129,13 @@ export async function run(
   );
   // Not HTTP/2: serve() makes that only when given a createServer of its own.
   trackRequests(server as Server);
+  const { meter } = deps;
+  if (meter && config.assistant) {
+    const { meterPort, meterHost, meterTls } = config.assistant;
+    log(
+      `meter listening on port ${await meter.listen(meterPort, meterHost, meterTls)}`,
+    );
+  }
   const stop = () => {
     deps.unlock.stop();
     // Ends the runs whose streams the close below would otherwise wait on.
@@ -129,7 +149,10 @@ export async function run(
     // once: a browser's spare one would hold the process until it let go.
     void Promise.all([
       closeWithin(server, STOP_GRACE_MS).catch(() => {}),
-      assistant?.catch(() => {}),
+      assistant
+        ?.catch(() => {})
+        .then(() => meter?.close())
+        .catch(() => {}),
     ])
       .then(() => db.close())
       .then(() => process.exit(0));

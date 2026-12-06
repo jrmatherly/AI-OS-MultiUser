@@ -3,11 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { BETAS, createMeter, type Meter } from "../assistant/meter.js";
 import {
   type Sandbox,
   SandboxError,
   type SandboxRuntime,
 } from "../assistant/sandbox.js";
+import type { ServerDeps } from "../deps.js";
 import type { FakeModel } from "./model.js";
 
 /** The `claude` the Agent SDK bundles for this platform: require.resolve of `@anthropic-ai/claude-agent-sdk-<platform>-<arch>/claude`. */
@@ -21,8 +23,36 @@ export function claudeBinary(): string {
   );
 }
 
-/** 32 characters or more. From Task 5a, what the local sandbox gives claude as ANTHROPIC_API_KEY. */
+/** 32 characters or more. What the local sandbox gives claude as ANTHROPIC_API_KEY. */
 export const TEST_METER_KEY = "test-meter-key-".padEnd(32, "0");
+/** The organization's model key a test meter sends to the fake. */
+export const TEST_MODEL_KEY = "test-model-key";
+
+const BETA_DROP = "assistant: anthropic-beta values not forwarded";
+/** The drop lines this file's test meters logged. The kit's `afterAll` fails the file when any is here. */
+export const droppedBetas: string[] = [];
+
+/** A meter listening on 127.0.0.1 in front of `model`, with TEST_METER_KEY and BETAS, and the address to put in a test's `meterUrl`. */
+export async function testMeter(
+  deps: Pick<ServerDeps, "db" | "log" | "now">,
+  model: { url: string },
+): Promise<Meter & { url: string }> {
+  const log = (line: string) => {
+    if (line.startsWith(BETA_DROP)) droppedBetas.push(line);
+    deps.log(line);
+  };
+  const meter = createMeter(
+    { db: deps.db, now: () => deps.now(), log },
+    {
+      upstream: model.url,
+      modelKey: TEST_MODEL_KEY,
+      meterKey: TEST_METER_KEY,
+      betas: BETAS,
+    },
+  );
+  const port = await meter.listen(0, "127.0.0.1");
+  return { ...meter, url: `http://127.0.0.1:${port}` };
+}
 
 /** For a hand-built sandbox that runs no skill. */
 export const inert: Pick<Sandbox, "place" | "log"> = {
@@ -32,7 +62,7 @@ export const inert: Pick<Sandbox, "place" | "log"> = {
   async *log() {},
 };
 
-/** Runs `claude` as a child process with a temporary HOME, ANTHROPIC_BASE_URL at the fake and ANTHROPIC_API_KEY=test-key. */
+/** Runs `claude` as a child process with a temporary HOME and ANTHROPIC_API_KEY=TEST_METER_KEY. ANTHROPIC_BASE_URL is the turn's, or the fake's when the turn gives none. */
 export function localSandbox(model: FakeModel): SandboxRuntime & {
   started: string[]; // user ids, in order
   stopped: string[];
@@ -90,8 +120,8 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
               HOME: home,
               PATH: process.env.PATH ?? "",
               TMPDIR: tmpdir(),
-              ANTHROPIC_BASE_URL: model.url,
-              ANTHROPIC_API_KEY: "test-key",
+              ANTHROPIC_BASE_URL: opts.env.ANTHROPIC_BASE_URL ?? model.url,
+              ANTHROPIC_API_KEY: TEST_METER_KEY,
               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
             },
             signal: opts.signal,

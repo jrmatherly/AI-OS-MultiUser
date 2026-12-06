@@ -10,7 +10,7 @@ import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { createPool } from "../../assistant/pool.js";
 import type { SandboxRuntime } from "../../assistant/sandbox.js";
 import { skillHash } from "../../assistant/skills.js";
-import { localSandbox, sseEvents } from "../../testing/assistant.js";
+import { localSandbox, sseEvents, testMeter } from "../../testing/assistant.js";
 import {
   forEachServerEngine,
   type Kit,
@@ -151,15 +151,18 @@ forEachServerEngine(
       const kit = get();
       const kept = kit.deps.assistant;
       const model = await startFakeModel(turns);
+      const meter = await testMeter(kit.deps, model);
       const runtime = localSandbox(model);
-      const pool = createPool(kit.deps, cfg, runtime);
+      const config = { ...cfg, meterUrl: meter.url };
+      const pool = createPool(kit.deps, config, runtime, meter);
       kit.deps.assistant = pool;
       onTestFinished(async () => {
         kit.deps.assistant = kept;
         await pool.stopAll();
+        await meter.close();
         await model.close();
       });
-      return { runtime };
+      return { runtime, meter, config };
     };
     const call = (name: string): FakeTurn => ({
       tool: "Skill",

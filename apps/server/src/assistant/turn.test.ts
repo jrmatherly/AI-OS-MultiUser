@@ -8,16 +8,25 @@ import {
   createNote,
   getNote,
   listNotes,
+  SHIPPED_PRICES,
   type SkillVersion,
   type Target,
   updateNote,
   withUser,
 } from "@aios/core";
+import { asOwner, sql as ownerSql } from "@aios/core/testing";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
-import { collect, inert, localSandbox } from "../testing/assistant.js";
+import {
+  collect,
+  inert,
+  localSandbox,
+  TEST_METER_KEY,
+  TEST_MODEL_KEY,
+  testMeter,
+} from "../testing/assistant.js";
 import {
   forEachServerEngine,
   setupPersonal,
@@ -31,6 +40,7 @@ import {
   UPSTREAM_CANARY,
 } from "../testing/model.js";
 import { type Approvals, createApprovals } from "./approval.js";
+import { TURN_HEADER } from "./meter.js";
 import type { Sandbox } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type noteServer, toolNames } from "./tools.js";
@@ -184,21 +194,34 @@ forEachServerEngine("one assistant turn", (get) => {
     skills?: TurnSkills;
   };
 
+  type TestMeter = Awaited<ReturnType<typeof testMeter>>;
+  /** The meter each started sandbox's turns go through. */
+  const meters = new WeakMap<Sandbox, TestMeter>();
+
   const start = async (turns: FakeTurn[]) => {
     const model = await startFakeModel(turns);
+    const meter = await testMeter(get().deps, model);
     const runtime = localSandbox(model);
     const sandbox = await runtime.start(get().users.alice.id);
+    meters.set(sandbox, meter);
     onTestFinished(async () => {
       await sandbox.stop();
+      await meter.close();
       await model.close();
     });
-    return { model, runtime, sandbox };
+    return { model, meter, runtime, sandbox };
+  };
+
+  const meterOf = (sandbox: Sandbox) => {
+    const meter = meters.get(sandbox);
+    if (meter === undefined) throw new Error("test: a sandbox with no meter");
+    return meter;
   };
 
   const turnOf = (sandbox: Sandbox, opts: Opts, approvals?: Approvals) =>
     runTurn(
       get().deps,
-      { ...baseCfg, ...opts.cfg },
+      { ...baseCfg, meterUrl: meterOf(sandbox).url, ...opts.cfg },
       sandbox,
       opts.actor ?? get().users.alice.actor,
       {
@@ -210,6 +233,7 @@ forEachServerEngine("one assistant turn", (get) => {
         onPersonal: opts.onPersonal,
         approvals,
         skills: opts.skills,
+        meter: meterOf(sandbox),
       },
     );
 
@@ -284,14 +308,23 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(events.filter((e) => e.type === "tool")).toEqual([]);
   });
 
-  it("the process is given three variables, no key and no server path", async () => {
-    const { runtime } = await turn([{ text: "hi" }]);
-    expect(runtime.spawns[0]?.env).toEqual({
+  it("the process is given four variables, no key and no server path", async () => {
+    const { meter, runtime } = await turn([{ text: "hi" }]);
+    expect(runtime.spawns[0]?.env).toStrictEqual({
       CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      ANTHROPIC_BASE_URL: meter.url,
+      ANTHROPIC_CUSTOM_HEADERS: expect.stringMatching(
+        /^x-aios-turn: [A-Za-z0-9_-]{43}$/,
+      ),
     });
     expect(runtime.spawns[0]?.command[0]).toBe("claude");
     expect(runtime.spawns[0]?.command.join(" ")).not.toContain(process.cwd());
+    for (const spawn of runtime.spawns) {
+      const all = JSON.stringify(spawn);
+      expect(all).not.toContain(TEST_METER_KEY);
+      expect(all).not.toContain(TEST_MODEL_KEY);
+    }
   });
 
   it("a turn answers on a server whose platform has no bundled claude", async () => {
@@ -307,12 +340,6 @@ forEachServerEngine("one assistant turn", (get) => {
       { type: "text", text: "hi" },
       { type: "done", conversation: expect.stringMatching(UUID), turns: 1 },
     ]);
-  });
-
-  it("a base URL in the configuration reaches the process", async () => {
-    const modelBaseUrl = "https://models.example.com";
-    const { runtime } = await turn([{ text: "hi" }], { cfg: { modelBaseUrl } });
-    expect(runtime.spawns[0]?.env.ANTHROPIC_BASE_URL).toBe(modelBaseUrl);
   });
 
   it("a second turn with the first's conversation carries the first's messages", async () => {
@@ -343,7 +370,9 @@ forEachServerEngine("one assistant turn", (get) => {
       expect(events).toEqual([{ type: "error", code: "MODEL" }]);
       const log = get().log.text();
       expect(log).toContain("assistant turn failed: MODEL");
-      expect(log).not.toMatch(/promptcanary|test-key/);
+      expect(log).not.toContain("promptcanary");
+      expect(log).not.toContain(TEST_METER_KEY);
+      expect(log).not.toContain(TEST_MODEL_KEY);
       expect(log).not.toContain(UPSTREAM_CANARY);
       expect(JSON.stringify(events)).not.toContain(UPSTREAM_CANARY);
     },
@@ -385,6 +414,133 @@ forEachServerEngine("one assistant turn", (get) => {
     await vi.waitFor(() => expect(runtime.live()).toBe(0), { timeout: 30_000 });
   });
 
+  const tokenOf = (spawn: { env: Record<string, string> } | undefined) =>
+    (spawn?.env.ANTHROPIC_CUSTOM_HEADERS ?? "").slice(
+      `${TURN_HEADER}: `.length,
+    );
+  /** The meter's status for a request that names `token`. A live token's request reaches the fake and is 200. */
+  const statusWith = async (meter: TestMeter, token: string) => {
+    const r = await fetch(`${meter.url}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": TEST_METER_KEY,
+        [TURN_HEADER]: token,
+      },
+      body: "{}",
+    });
+    await r.text();
+    return r.status;
+  };
+  const usageOf = async (userId: string) => {
+    const r = await asOwner(
+      get().deps.db,
+      ownerSql<{ runId: string; input: string; output: string }>`
+        select run_id::text as "runId", input_tokens::text as input,
+          output_tokens::text as output
+        from app.assistant_usage where user_id = ${userId}`,
+    );
+    return r.rows.map((x) => ({
+      runId: x.runId,
+      input: Number(x.input),
+      output: Number(x.output),
+    }));
+  };
+
+  it("a turn's usage is recorded for its person and its run", async () => {
+    const alice = get().users.alice.id;
+    const known = new Set((await usageOf(alice)).map((r) => r.runId));
+    const { events } = await turn([
+      {
+        tool: "mcp__notes__read_note",
+        input: { id: t1Note },
+        usage: { input: 1_000, output: 200 },
+      },
+      { text: "read", usage: { input: 2_000, output: 300 } },
+    ]);
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    const rows = await vi.waitFor(async () => {
+      const mine = (await usageOf(alice)).filter((r) => !known.has(r.runId));
+      expect(mine.reduce((n, r) => n + r.input, 0)).toBe(3_000);
+      return mine;
+    });
+    expect(rows.reduce((n, r) => n + r.output, 0)).toBe(500);
+    expect(new Set(rows.map((r) => r.runId)).size).toBe(1);
+  });
+
+  it("each turn has a token of its own, and the first turn's is refused once it ended", async () => {
+    const { meter, runtime, sandbox } = await start([
+      { text: "first" },
+      { text: "second" },
+    ]);
+    const done = (await run(sandbox)).at(-1);
+    if (done?.type !== "done") throw new Error("the first turn did not end");
+    const second = await run(sandbox, { conversation: done.conversation });
+    expect(second.at(-1)).toMatchObject({ type: "done" });
+    expect(runtime.spawns).toHaveLength(2);
+    const [first, next] = runtime.spawns.map(tokenOf);
+    expect(first).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(next).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(next).not.toBe(first);
+    expect(await statusWith(meter, first ?? "")).toBe(403);
+  });
+
+  it("every ending closes the turn's token", async () => {
+    for (const [turns, cfg, ending] of [
+      [[{ text: "hi" }], {}, { type: "done" }],
+      [
+        [{ hang: true }],
+        { turnSeconds: 2 },
+        { type: "error", code: "TIMEOUT" },
+      ],
+      [[{ status: 500 }], {}, { type: "error", code: "MODEL" }],
+    ] as const) {
+      const { events, meter, runtime } = await turn([...turns], { cfg });
+      expect(events.at(-1)).toMatchObject(ending);
+      expect(await statusWith(meter, tokenOf(runtime.spawns[0]))).toBe(403);
+    }
+  });
+
+  it("a stop closes the turn's token and its request at the model before anyone reads the ending", async () => {
+    const { meter, model, runtime, sandbox } = await start([{ hang: true }]);
+    const stop = new AbortController();
+    const events = turnOf(sandbox, { signal: stop.signal })[
+      Symbol.asyncIterator
+    ]();
+    // The one pull that starts the turn. Its answer is the ending.
+    const ending = events.next();
+    await vi.waitFor(() => expect(model.open()).toBe(1), { timeout: 60_000 });
+    stop.abort();
+    await vi.waitFor(
+      async () => {
+        expect(model.open()).toBe(0);
+        expect(await statusWith(meter, tokenOf(runtime.spawns[0]))).toBe(403);
+      },
+      { timeout: 2_000 },
+    );
+    expect((await ending).value).toEqual({ type: "error", code: "STOPPED" });
+    await events.return?.(undefined);
+  });
+
+  it.for(SHIPPED_PRICES.map((p) => p.model).filter((m) => m !== ""))(
+    "the bundled claude sends no anthropic-beta value the meter drops, for any shipped model (%s)",
+    async (model, { skip }) => {
+      // What claude sends does not depend on the engine, and each case starts a claude.
+      if (get().deps.config.engine !== "pglite") skip();
+      const { log } = get();
+      const from = log.lines.length;
+      const { events } = await turn([{ text: "hi" }], { cfg: { model } });
+      expect(events.at(-1)).toMatchObject({ type: "done" });
+      expect(
+        log.lines
+          .slice(from)
+          .filter((l) =>
+            l.startsWith("assistant: anthropic-beta values not forwarded"),
+          ),
+      ).toEqual([]);
+    },
+  );
+
   it("a process that cannot start ends the turn with SANDBOX", async () => {
     const dead: Sandbox = {
       ...inert,
@@ -396,6 +552,9 @@ forEachServerEngine("one assistant turn", (get) => {
       }),
       stop: async () => {},
     };
+    const meter = await testMeter(get().deps, { url: "http://127.0.0.1:1" });
+    onTestFinished(() => meter.close());
+    meters.set(dead, meter);
     expect(await run(dead)).toEqual([{ type: "error", code: "SANDBOX" }]);
     expect(get().log.text()).toContain("assistant turn failed: SANDBOX");
   });

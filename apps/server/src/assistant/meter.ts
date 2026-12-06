@@ -25,8 +25,21 @@ export const MAX_BODY_BYTES = 33_554_432;
 export const MAX_ESTIMATED = 3;
 /** The time floor of a cut answer's output. */
 export const CUT_TOKENS_PER_SECOND = 300;
-/** The anthropic-beta values the pinned claude sends. Empty until Task 5a fills it. */
-export const BETAS: readonly string[] = [];
+/**
+ * The anthropic-beta values the pinned claude sends, captured from a run of the
+ * whole server suite. An Agent SDK bump re-runs the capture: the beta test in
+ * turn.test.ts and the kit's afterAll fail when claude sends a value not here.
+ */
+export const BETAS: readonly string[] = [
+  "claude-code-20250219",
+  "context-management-2025-06-27",
+  "effort-2025-11-24",
+  "interleaved-thinking-2025-05-14",
+  "mid-conversation-tool-changes-2026-07-01",
+  "per-turn-control-2026-07-01",
+  "thinking-display-updates-2026-08-18",
+  "thinking-token-count-2026-05-13",
+];
 
 export type MeterTurn = {
   /** The header's value: 32 random bytes in base64url. */
