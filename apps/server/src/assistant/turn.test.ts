@@ -599,14 +599,15 @@ forEachServerEngine("one assistant turn", (get) => {
     stop.abort();
     await vi.waitFor(() => expect(model.open()).toBe(0), { timeout: 2_000 });
     expect(await events).toEqual([{ type: "error", code: "STOPPED" }]);
+    // The abort can reach the meter before it reads message_start, and it then charges by size, so the amount is not pinned here. meter.test.ts pins both.
     await vi.waitFor(async () => {
       const r = await asOwner(
         get().deps.db,
-        ownerSql<{ input: string; estimated: boolean }>`
-          select input_tokens::text as input, estimated
-          from app.assistant_usage where user_id = ${m.id} and estimated`,
+        ownerSql<{ estimated: boolean; charged: boolean }>`
+          select estimated, cost_micros > 0 as charged
+          from app.assistant_usage where user_id = ${m.id}`,
       );
-      expect(r.rows).toEqual([{ input: "5000", estimated: true }]);
+      expect(r.rows).toEqual([{ estimated: true, charged: true }]);
     });
   });
 

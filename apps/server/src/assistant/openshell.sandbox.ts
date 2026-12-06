@@ -715,6 +715,17 @@ it("an answer with a pause in it passes OpenShell and the meter", async () => {
 
 it("a stopped answer closes the request at the model", async () => {
   model.script([{ hang: true, usage: { input: 6543, output: 0 } }]);
+  const counts = async () =>
+    (
+      await asOwner(
+        kit.deps.db,
+        ownerSql<{ rows: string; charged: string }>`
+          select count(*)::text as rows,
+            count(*) filter (where estimated and cost_micros > 0)::text as charged
+          from app.assistant_usage where user_id = ${kit.users.alice.id}`,
+      )
+    ).rows[0];
+  const before = await counts();
   const stop = new AbortController();
   const events = turn("stopprompt", undefined, { signal: stop.signal });
   await vi.waitFor(() => expect(model.open()).toBe(1), {
@@ -727,11 +738,12 @@ it("a stopped answer closes the request at the model", async () => {
     interval: 100,
   });
   await events;
+  // The abort can reach the meter before it reads message_start, and it then charges by size, so the amount is not pinned here. meter.test.ts pins both.
   await vi.waitFor(async () =>
-    // Output not checked: an estimate takes message_start's 1 or more.
-    expect(await usageRows(6543)).toMatchObject([
-      { input: "6543", estimated: true },
-    ]),
+    expect(await counts()).toEqual({
+      rows: String(Number(before?.rows) + 1),
+      charged: String(Number(before?.charged) + 1),
+    }),
   );
 });
 
@@ -804,6 +816,8 @@ it("a request from the sandbox to another path of the meter is refused", async (
     console.log(
       `${path}: ${byMeter ? "404 from the meter" : `refused by OpenShell, status ${status}, curl exit ${code}`}`,
     );
+    // A missing curl prints no status at all.
+    expect(status).toMatch(/^\d{3}$/);
     expect(status).not.toMatch(/^2/);
   }
   expect(model.seen.length).toBe(before);

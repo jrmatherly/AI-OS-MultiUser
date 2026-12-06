@@ -96,6 +96,10 @@ describe("prices", () => {
     for (const name of ["claude-haiku-5-5", "claude-haiku-5-5-20261001"]) {
       expect(costOf(long, priceFor(name, own))).toBe(costOf(long, haiku));
     }
+    const dated: Price[] = [{ ...base, model: "claude-haiku-5-5-20261001" }];
+    expect(costOf(long, priceFor("claude-haiku-5-5-20261001", dated))).toBe(
+      costOf(long, haiku),
+    );
     // A model with no long tier is charged at its own row alone, as before.
     expect(priceFor("claude-sonnet-5-5", own)).toEqual(own[1]);
     expect(costOf(long, priceFor("claude-sonnet-5-5", own))).toBe(1_050_000);

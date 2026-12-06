@@ -117,7 +117,9 @@ export function priceFor(model: string | null, own: readonly Price[]): Price {
       // An own row sets no long tier, so the shipped one stays: saving the shown rates changes nothing.
       const long =
         rows === own
-          ? SHIPPED_PRICES.find((p) => p.model === hit.model)?.long
+          ? SHIPPED_PRICES.find(
+              (p) => p.model !== "" && matches(hit.model, p.model),
+            )?.long
           : undefined;
       return long === undefined ? hit : { ...hit, long };
     }
