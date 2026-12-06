@@ -358,7 +358,7 @@ export function Usage() {
                   {c}
                 </th>
               ))}
-              <th scope="col" />
+              <td />
             </tr>
           </thead>
           <tbody>

@@ -1,6 +1,6 @@
 import type { FakeTurn } from "@aios/server/testing";
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import type { APIRequest, APIRequestContext, Page } from "@playwright/test";
 import { savePath } from "../src/assistant/save";
 import { skillLine, toolLine } from "../src/assistant/tools";
 import {
@@ -17,11 +17,15 @@ import {
   CONVERSATION,
   CONVERSATIONS,
   DONT_ALLOW,
+  dollars,
   END_CONVERSATION,
   FORGOTTEN,
+  LIMIT_REACHED,
+  limitReached,
   MORE_TIME,
   moreTimeGiven,
   NEW_CONVERSATION,
+  NO_LIMIT,
   NOTICE_AGREE,
   NOTICE_CHANGED,
   NOTICE_HEADING,
@@ -30,6 +34,10 @@ import {
   noticeHost,
   noticeOperator,
   OTHER_FAILURE,
+  ownLimitCell,
+  personLimitField,
+  personLimitNow,
+  personUsesDefault,
   SAVE_ANSWER,
   SEND,
   SKILL_BODY,
@@ -50,11 +58,15 @@ import {
   TRY_AGAIN,
   UNLOCK_TO_SAVE,
   UNLOCK_TO_USE,
+  USAGE,
+  USE_DEFAULT,
   USE_PERSONAL,
+  usageLine,
   WAITING,
   WAITING_LONG,
 } from "../src/copy";
 import { expect, test } from "./fixtures";
+import type { SeedInfo } from "./seed";
 
 /** The events of a finished turn: each block's `event:` name and parsed `data:`. */
 const events = (body: string) =>
@@ -1823,6 +1835,280 @@ test.describe("skills", () => {
     ).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
+});
+
+test.describe("spending limits", () => {
+  /** The owner's API session beside the page's own, on the test's address. The caller disposes it. */
+  const ownerApi = async (f: {
+    playwright: { request: APIRequest };
+    baseURL: string | undefined;
+    extraHTTPHeaders: Record<string, string> | undefined;
+    seedInfo: SeedInfo;
+  }) => {
+    const baseURL = f.baseURL ?? "";
+    const api = await f.playwright.request.newContext({
+      baseURL,
+      extraHTTPHeaders: { ...f.extraHTTPHeaders, origin: baseURL },
+    });
+    const r = await api.post("/api/auth/sign-in/email", {
+      data: f.seedInfo.users.owner,
+    });
+    expect(r.status(), "the owner's sign-in").toBe(200);
+    return api;
+  };
+  // A dollar for a million tokens of each kind: 20,000 input tokens cost 2 cents.
+  const priceFake = async (api: APIRequestContext) => {
+    const dollar = 1_000_000;
+    const r = await api.put("/api/admin/prices", {
+      data: {
+        model: "fake",
+        input: dollar,
+        output: dollar,
+        cacheRead: dollar,
+        cacheWrite5m: dollar,
+        cacheWrite1h: dollar,
+      },
+    });
+    expect(r.status()).toBe(204);
+  };
+  const setLimit = async (
+    api: APIRequestContext,
+    userId: string,
+    limit: number,
+  ) => {
+    const r = await api.put(`/api/admin/usage/limits/${userId}`, {
+      data: { limit },
+    });
+    expect(r.status()).toBe(204);
+  };
+  const budget = async (page: Page) =>
+    (
+      (await (await page.request.get("/api/assistant")).json()) as {
+        budget: {
+          spent: number;
+          limit: number | null;
+          resetsAt: string;
+        };
+      }
+    ).budget;
+  const open = async (page: Page) => {
+    await page.goto("/assistant");
+    await expect(heading(page)).toBeVisible();
+  };
+  const usageRow = (page: Page, name: string) =>
+    page
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name, exact: true }) });
+
+  test("a person at their limit is stopped within one model turn and refused a new question @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    personalUser,
+    script,
+    offered,
+  }) => {
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    await priceFake(owner);
+    await setLimit(owner, personalUser.id, 10_000);
+    await owner.dispose();
+
+    await script([
+      {
+        tool: "mcp__notes__list_notes",
+        // The tool refuses an input with no scope, and then shows no line.
+        input: { scope: "org" },
+        usage: { input: 20_000, output: 0 },
+      },
+      { text: "never sent" },
+    ]);
+    await open(page);
+    await ask(page, "What notes are there?");
+    const log = transcript(page);
+    await expect(log.getByText(toolLine("list_notes", true))).toBeVisible();
+    await expect(page.getByText(ANSWER_ENDED.LIMIT)).toBeVisible();
+    await expect(page.getByText("never sent")).toHaveCount(0);
+    expect(await offered()).toHaveLength(1);
+    const { resetsAt } = await budget(page);
+    await expect(page.getByText(limitReached(resetsAt))).toBeVisible();
+
+    await ask(page, "And now?");
+    await expect(
+      page.getByRole("alert").filter({ hasText: limitReached(resetsAt) }),
+    ).toBeVisible();
+    expect(await offered()).toHaveLength(1);
+  });
+
+  test("the usage page shows what the recorded answers cost @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    personalUser,
+    signInAs,
+    script,
+  }) => {
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    await priceFake(owner);
+
+    await script([{ text: "ok", usage: { input: 20_000, output: 0 } }]);
+    await open(page);
+    await ask(page, "Say ok");
+    await expect(
+      transcript(page).getByText("ok", { exact: true }),
+    ).toBeVisible();
+    // The row is written as the answer ends, and may not be committed yet.
+    await expect.poll(async () => (await budget(page)).spent).toBe(20_000);
+
+    await signInAs(page, "owner");
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: USAGE })
+      .click();
+    await expect(
+      usageRow(page, personalUser.name).getByRole("cell"),
+    ).toHaveText(["$0.02", NO_LIMIT, "1"]);
+
+    const { people } = (await (await owner.get("/api/admin/usage")).json()) as {
+      people: { spent: number }[];
+    };
+    await owner.dispose();
+    const sum = people.reduce((n, p) => n + p.spent, 0);
+    await expect(page.getByText(/^Total for /)).toHaveText(
+      new RegExp(`: \\${dollars(sum, "up")}$`),
+    );
+  });
+
+  test("an administrator sets a person's limit on the page and takes it away again @assistant", async ({
+    page,
+    personalUser,
+    signInAs,
+  }) => {
+    const { name } = personalUser;
+    await signInAs(page, "admin");
+    await page.goto("/usage");
+    const form = page.locator("form").filter({
+      has: page.getByLabel(personLimitField(name), { exact: true }),
+    });
+    await form.getByLabel(personLimitField(name), { exact: true }).fill("3.5");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("status")).toHaveText(
+      personLimitNow(name, "$3.50"),
+    );
+    await expect(usageRow(page, name).getByRole("cell").nth(1)).toHaveText(
+      ownLimitCell("$3.50"),
+    );
+
+    await form.getByRole("button", { name: USE_DEFAULT }).click();
+    await expect(page.getByRole("status")).toHaveText(personUsesDefault(name));
+    await expect(usageRow(page, name).getByRole("cell").nth(1)).toHaveText(
+      NO_LIMIT,
+    );
+  });
+
+  test("a person with a limit sees what is left under the box @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    personalUser,
+  }) => {
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    await setLimit(owner, personalUser.id, 5_000_000);
+    await owner.dispose();
+    await open(page);
+    const b = await budget(page);
+    expect(b).toMatchObject({ spent: 0, limit: 5_000_000 });
+    const line = page.getByText(usageLine(b));
+    await expect(line).toBeVisible();
+    await expect(line).toContainText("$5.00 is left");
+    await expect(page.getByText(LIMIT_REACHED)).toHaveCount(0);
+  });
+
+  test("a member has no Usage entry and gets 404 from its routes @assistant", async ({
+    page,
+    baseURL,
+    signInAs,
+  }) => {
+    await signInAs(page, "bob");
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(nav.getByRole("link", { name: "Assistant" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: USAGE })).toHaveCount(0);
+    const bob = (await (await page.request.get("/api/me")).json()) as {
+      user: { id: string };
+    };
+    const price = {
+      model: "fake",
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite5m: 0,
+      cacheWrite1h: 0,
+    };
+    const tried = [
+      ["GET", "/api/admin/usage", undefined],
+      ["GET", "/api/admin/prices", undefined],
+      ["PUT", "/api/admin/usage/default-limit", { limit: 0 }],
+      ["PUT", `/api/admin/usage/limits/${bob.user.id}`, { limit: null }],
+      ["PUT", "/api/admin/prices", price],
+      ["DELETE", "/api/admin/prices", { model: "fake" }],
+    ] as const;
+    for (const [method, path, data] of tried) {
+      const r = await page.request.fetch(path, {
+        method,
+        data,
+        headers: { origin: baseURL ?? "" },
+      });
+      expect([method, path, r.status()]).toEqual([method, path, 404]);
+    }
+  });
+
+  test("the Usage page has no accessibility violations @assistant", async ({
+    page,
+    signInAs,
+  }) => {
+    await signInAs(page, "owner");
+    await page.goto("/usage");
+    await expect(
+      page.getByRole("heading", { level: 1, name: USAGE }),
+    ).toBeVisible();
+    await expect(page.getByText(/^Total for /)).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  });
+});
+
+test("with the assistant off there is no Usage entry", async ({
+  page,
+  signInAs,
+}) => {
+  const answered = page.waitForResponse((r) =>
+    r.url().endsWith("/api/assistant"),
+  );
+  await signInAs(page, "owner");
+  expect((await answered).status()).toBe(404);
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav.getByRole("link", { name: "Audit log" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: USAGE })).toHaveCount(0);
+  expect((await page.request.get("/api/admin/usage")).status()).toBe(404);
 });
 
 test("with the assistant off there is no Skills entry", async ({
