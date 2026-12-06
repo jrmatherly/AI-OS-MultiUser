@@ -156,9 +156,15 @@ export function Usage() {
       if (selected.current !== null && u.month !== selected.current) return;
       setUsage(u);
       setPrices(await api<Prices>("/api/admin/prices"));
+      setError(null);
     } catch (e) {
+      if (month !== selected.current) return;
       if (e instanceof ApiError && e.status === 404) setGone(true);
-      else setError(errorMessage(e));
+      else {
+        // Else the last month's table would stand under the new month's name.
+        setUsage(null);
+        setError(errorMessage(e));
+      }
     }
   }, [month]);
   useEffect(() => {

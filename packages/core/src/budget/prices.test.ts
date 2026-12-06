@@ -105,6 +105,14 @@ describe("prices", () => {
     expect(costOf(long, priceFor("claude-sonnet-5-5", own))).toBe(1_050_000);
   });
 
+  it("an own price above the shipped long rate charges a long prompt at the own rate", () => {
+    const { long: _, ...base } = shipped("claude-haiku-5-5");
+    const own: Price[] = [{ ...base, input: 600_000 }];
+    const price = priceFor("claude-haiku-5-5", own);
+    expect(costOf(served({ input: 100_000 }), price)).toBe(60_000);
+    expect(costOf(served({ input: 150_000 }), price)).toBe(90_000);
+  });
+
   it("a row's name is compared as text", () => {
     const own: Price[] = [
       { model: ".*", ...rates(1) },

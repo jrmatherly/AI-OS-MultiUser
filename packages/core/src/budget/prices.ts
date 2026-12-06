@@ -121,7 +121,22 @@ export function priceFor(model: string | null, own: readonly Price[]): Price {
               (p) => p.model !== "" && matches(hit.model, p.model),
             )?.long
           : undefined;
-      return long === undefined ? hit : { ...hit, long };
+      if (long === undefined) return hit;
+      // Each kind at the larger of the two, so a long prompt never costs less per token than a short one.
+      const top = (k: keyof Rates) => Math.max(hit[k], long.rates[k]);
+      return {
+        ...hit,
+        long: {
+          above: long.above,
+          rates: r(
+            top("input"),
+            top("cacheWrite5m"),
+            top("cacheWrite1h"),
+            top("cacheRead"),
+            top("output"),
+          ),
+        },
+      };
     }
   }
   return (

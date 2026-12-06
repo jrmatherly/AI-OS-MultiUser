@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import {
   type AssistantConfig,
   costOf,
+  listPrices,
   MAX_MICROS,
   monthOf,
   PRICES_CHECKED,
   recordUsage,
   SHIPPED_PRICES,
+  setPrice,
   withUser,
 } from "@aios/core";
 import { asOwner, sql as ownerSql } from "@aios/core/testing";
@@ -54,7 +56,7 @@ const rates = {
   cacheWrite1h: 3,
 };
 
-/** Each route, with a limit for `userId`, so a route that answered would answer 2xx or a refusal of the write. */
+/** Each route, with a limit for `userId`. Give `"m"` an own price first, so a DELETE that got through would remove it. */
 const routes = (userId: string) =>
   [
     ["GET", "/api/admin/usage", undefined],
@@ -204,6 +206,10 @@ forEachServerEngine(
 
     it("a member and an editor get 404 and a signed-out request 401", async () => {
       const editor = await newMember(get(), "editor");
+      expect((await putPrice("m")).status).toBe(204);
+      onTestFinished(async () => {
+        await deletePrice("m");
+      });
       for (const [method, path, body] of routes(get().users.bob.id)) {
         for (const user of [get().users.alice, editor]) {
           expect([path, (await req(user, method, path, body)).status]).toEqual([
@@ -216,6 +222,12 @@ forEachServerEngine(
           401,
         ]);
       }
+      const listed = (
+        (await (await req(admin(), "GET", "/api/admin/prices")).json()) as {
+          prices: { model: string; shipped: boolean }[];
+        }
+      ).prices.find((p) => p.model === "m");
+      expect(listed?.shipped).toBe(false);
     });
 
     it("every answer carries no-store", async () => {
@@ -470,6 +482,19 @@ forEachServerEngine(
 forEachServerEngine("usage routes with the assistant off", (get) => {
   it("with the assistant off an administrator gets 404", async () => {
     const kit = get();
+    const actor = {
+      userId: kit.users.admin.id,
+      sessionId: "test",
+      orgRole: "admin" as const,
+      teamIds: [],
+    };
+    const own = () =>
+      withUser(kit.deps.db, actor.userId, async (trx) =>
+        (await listPrices(trx)).find((p) => p.model === "m"),
+      );
+    await withUser(kit.deps.db, actor.userId, (trx) =>
+      setPrice(trx, actor, { model: "m", ...rates }),
+    );
     for (const [method, path, body] of routes(kit.users.bob.id)) {
       for (const user of [kit.users.admin, kit.users.owner]) {
         expect([
@@ -478,5 +503,6 @@ forEachServerEngine("usage routes with the assistant off", (get) => {
         ]).toEqual([path, 404]);
       }
     }
+    expect((await own())?.shipped).toBe(false);
   });
 });

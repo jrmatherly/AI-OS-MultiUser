@@ -335,6 +335,41 @@ it("an older load that answers after a newer pick does not replace it", async ()
   expect(totalOf(container)).toBe(usageTotal(name, "$0.01"));
 });
 
+it("a failed month hides the table, a good one clears the error, and a late failure for an older pick is dropped", async () => {
+  let late: (r: Response) => void = () => {};
+  const failing = () => Response.json({}, { status: 500 });
+  const months: string[] = [];
+  const { container } = await open({
+    usage: (u) => {
+      const asked = new URL(u, "http://x").searchParams.get("month");
+      if (asked === months[1]) return Promise.resolve(failing());
+      if (asked === months[2]) {
+        return new Promise<Response>((resolve) => {
+          late = resolve;
+        });
+      }
+      return Promise.resolve(usageFor(u));
+    },
+  });
+  months.push(...[...select(container).options].map((o) => o.value));
+  const alert = () => container.querySelector('[role="alert"]');
+  expect(totalOf(container)).toBeDefined();
+
+  await pick(container, months[1] ?? "");
+  expect(alert()).not.toBeNull();
+  expect(totalOf(container)).toBeUndefined();
+
+  await pick(container, months[2] ?? "");
+  await pick(container, months[3] ?? "");
+  const name = select(container).options[3]?.textContent ?? "";
+  expect(alert()).toBeNull();
+  expect(totalOf(container)).toBe(usageTotal(name, "$0.01"));
+
+  await act(async () => late(failing()));
+  expect(alert()).toBeNull();
+  expect(totalOf(container)).toBe(usageTotal(name, "$0.01"));
+});
+
 it("the default form's Save sends micro-dollars, and Remove the default sends null", async () => {
   const { container, fetch } = await open();
   const form = formOf(container, DEFAULT_LIMIT_FIELD);

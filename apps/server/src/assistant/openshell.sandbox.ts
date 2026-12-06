@@ -819,6 +819,8 @@ it("a request from the sandbox to another path of the meter is refused", async (
     // A missing curl prints no status at all.
     expect(status).toMatch(/^\d{3}$/);
     expect(status).not.toMatch(/^2/);
+    // curl prints 000 when nothing answered, which would pass with the meter unreachable.
+    expect(status).not.toBe("000");
   }
   expect(model.seen.length).toBe(before);
 });

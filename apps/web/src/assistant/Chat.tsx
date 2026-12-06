@@ -562,7 +562,8 @@ export function Chat() {
             })}
           </section>
         )}
-        {failed !== undefined && (
+        {/* A failed re-read keeps the old line, so only a first read's failure shows. */}
+        {failed !== undefined && info === undefined && (
           <p role="alert" className="error">
             {errorMessage(failed)}
           </p>

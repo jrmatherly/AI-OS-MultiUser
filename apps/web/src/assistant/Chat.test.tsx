@@ -312,3 +312,29 @@ it("after agreeing to the notice, the line is still read again when an answer en
   );
   unmount();
 });
+
+it("a failed re-read after an answer shows no alert, and the chat still works", async () => {
+  const serve = server(INFO);
+  let answered = 0;
+  const { container, fetch, unmount } = open("/assistant", (url, init) => {
+    if (url.startsWith("/api/assistant/chats/c1/events")) answered++;
+    if (answered > 0 && url === "/api/assistant" && init?.method === undefined)
+      return refused(500, "UNEXPECTED");
+    return serve(url, init);
+  });
+  const reads = () =>
+    fetch.mock.calls.filter(([u, i]) => u === "/api/assistant" && !i?.method)
+      .length;
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain(usageLine(BUDGET)),
+  );
+  ask(container, "a");
+  await vi.waitFor(() => expect(reads()).toBe(2));
+  await act(async () => {});
+  expect(alerts(container)).toEqual([]);
+  expect(container.textContent).toContain(usageLine(BUDGET));
+  ask(container, "b");
+  await vi.waitFor(() => expect(answered).toBe(2));
+  expect(alerts(container)).toEqual([]);
+  unmount();
+});
