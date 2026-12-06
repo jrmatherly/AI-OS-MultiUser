@@ -1,4 +1,10 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { ApiError, api, errorMessage, send } from "../api/client";
 import {
   ANY_OTHER_MODEL,
@@ -69,10 +75,10 @@ type Prices = { checked: string; prices: PriceRow[] };
 
 /** Dollars as typed, in micro-dollars, or null unless 0 to 1,000,000. */
 function microsOf(text: string): number | null {
-  const n = Number(text);
-  return text.trim() === "" || !(n >= 0 && n <= 1_000_000)
-    ? null
-    : Math.round(n * 1_000_000);
+  const t = text.trim();
+  // Digits only: Number() would also take "1e3" and "0x10".
+  if (!/^\d+(\.\d+)?$/.test(t) || Number(t) > 1_000_000) return null;
+  return Math.round(Number(t) * 1_000_000);
 }
 
 const monthName = (month: string) =>
@@ -139,10 +145,16 @@ export function Usage() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
+  const selected = useRef(month);
+  selected.current = month;
+
   const load = useCallback(async () => {
     try {
       const query = month === null ? "" : `?month=${month}`;
-      setUsage(await api<UsageView>(`/api/admin/usage${query}`));
+      const u = await api<UsageView>(`/api/admin/usage${query}`);
+      // An older load that answers after a newer pick is dropped.
+      if (selected.current !== null && u.month !== selected.current) return;
+      setUsage(u);
       setPrices(await api<Prices>("/api/admin/prices"));
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setGone(true);

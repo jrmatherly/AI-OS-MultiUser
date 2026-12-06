@@ -5,16 +5,22 @@ import { renderInto } from "../assistant/test-render";
 import {
   BAD_LIMIT,
   BAD_PRICE,
+  DEFAULT_LIMIT_FIELD,
+  defaultLimitNow,
   estimatedAnswers,
+  NO_DEFAULT_NOW,
   NO_LIMIT,
   noLongerMember,
   personLimitField,
   personLimitNow,
   personUsesDefault,
+  REMOVE_DEFAULT,
   SAVE,
   UNKNOWN_USER,
   USE_DEFAULT,
+  USE_SHIPPED_PRICE,
   unpricedModel,
+  usageTotal,
 } from "../copy";
 import type { Me } from "./Shell";
 import { Usage } from "./Usage";
@@ -66,12 +72,18 @@ const ANY = {
 const PRICES = { checked: "2026-12-05", prices: [ANY] };
 
 type Answers = {
-  usage?: object | Response;
+  /** A function is called with the request's URL. */
+  usage?: object | Response | ((url: string) => Promise<Response>);
+  prices?: object;
   orgRole?: Me["orgRole"];
 };
 
 /** The Usage page inside a shell whose `Me` has `orgRole`. Writes answer 204. */
-async function open({ usage = USAGE, orgRole = "admin" }: Answers = {}) {
+async function open({
+  usage = USAGE,
+  prices = PRICES,
+  orgRole = "admin",
+}: Answers = {}) {
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method !== undefined && init.method !== "GET") {
       return new Response(null, { status: 204 });
@@ -81,9 +93,10 @@ async function open({ usage = USAGE, orgRole = "admin" }: Answers = {}) {
       return Response.json([]);
     }
     if (url.startsWith("/api/admin/usage")) {
+      if (typeof usage === "function") return usage(url);
       return usage instanceof Response ? usage : Response.json(usage);
     }
-    if (url.startsWith("/api/admin/prices")) return Response.json(PRICES);
+    if (url.startsWith("/api/admin/prices")) return Response.json(prices);
     return new Response(null, { status: 404 });
   });
   vi.stubGlobal("fetch", fetch);
@@ -192,7 +205,7 @@ it("saving a person's limit sends micro-dollars, and Use the default sends null"
 
 it("a bad amount shows its sentence and sends nothing", async () => {
   const { container, fetch } = await open();
-  for (const bad of ["", "abc", "-1", "1000001"]) {
+  for (const bad of ["", "abc", "-1", "1000001", "1e3", "0x10", " "]) {
     const form = formOf(container, personLimitField("Bob"));
     (form.querySelector("input") as HTMLInputElement).value = bad;
     await act(async () => button(form, SAVE)?.click());
@@ -273,4 +286,88 @@ it("saving a price sends each rate in micro-dollars, and a bad one sends nothing
     BAD_PRICE,
   );
   expect(writes(fetch)).toHaveLength(1);
+});
+
+const select = (c: HTMLElement) =>
+  c.querySelector("select") as HTMLSelectElement;
+const pick = (c: HTMLElement, month: string) =>
+  act(async () => {
+    select(c).value = month;
+    select(c).dispatchEvent(new Event("change", { bubbles: true }));
+  });
+/** The usage answer for the month a URL asks for, or 2026-12. */
+const usageFor = (url: string) =>
+  Response.json({
+    ...USAGE,
+    month: new URL(url, "http://x").searchParams.get("month") ?? "2026-12",
+  });
+const totalOf = (c: HTMLElement) =>
+  [...c.querySelectorAll("p")].find((p) =>
+    p.textContent?.startsWith("Total for"),
+  )?.textContent;
+
+it("the month picker asks for the month picked and shows it", async () => {
+  const { container, fetch } = await open({ usage: async (u) => usageFor(u) });
+  const earlier = select(container).options[1]?.value ?? "";
+  await pick(container, earlier);
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(
+    `/api/admin/usage?month=${earlier}`,
+  );
+  const name = select(container).options[1]?.textContent ?? "";
+  expect(totalOf(container)).toBe(usageTotal(name, "$0.01"));
+});
+
+it("an older load that answers after a newer pick does not replace it", async () => {
+  let first: (r: Response) => void = () => {};
+  const { container } = await open({
+    usage: (u) =>
+      u.includes("?month=")
+        ? Promise.resolve(usageFor(u))
+        : new Promise<Response>((resolve) => {
+            first = resolve;
+          }),
+  });
+  const earlier = select(container).options[1]?.value ?? "";
+  const name = select(container).options[1]?.textContent ?? "";
+  await pick(container, earlier);
+  expect(totalOf(container)).toBe(usageTotal(name, "$0.01"));
+  await act(async () => first(usageFor("/api/admin/usage")));
+  expect(totalOf(container)).toBe(usageTotal(name, "$0.01"));
+});
+
+it("the default form's Save sends micro-dollars, and Remove the default sends null", async () => {
+  const { container, fetch } = await open();
+  const form = formOf(container, DEFAULT_LIMIT_FIELD);
+  (form.querySelector("input") as HTMLInputElement).value = "3";
+  await act(async () => button(form, SAVE)?.click());
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    defaultLimitNow("$3.00"),
+  );
+  await act(async () =>
+    button(formOf(container, DEFAULT_LIMIT_FIELD), REMOVE_DEFAULT)?.click(),
+  );
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    NO_DEFAULT_NOW,
+  );
+  expect(writes(fetch)).toEqual([
+    ["PUT", "/api/admin/usage/default-limit", { limit: 3_000_000 }],
+    ["PUT", "/api/admin/usage/default-limit", { limit: null }],
+  ]);
+});
+
+it("Use the price that came with the server sends DELETE for that model", async () => {
+  const own = { ...ANY, model: "claude-x", shipped: false };
+  const { container, fetch } = await open({
+    prices: { ...PRICES, prices: [own, ANY] },
+  });
+  const prices = [...container.querySelectorAll("table")].at(-1) as Element;
+  expect(
+    [...prices.querySelectorAll("button")].filter(
+      (b) => b.textContent === USE_SHIPPED_PRICE,
+    ),
+  ).toHaveLength(1);
+  await act(async () => button(prices, USE_SHIPPED_PRICE)?.click());
+  expect(writes(fetch)).toEqual([
+    ["DELETE", "/api/admin/prices", { model: "claude-x" }],
+  ]);
 });
