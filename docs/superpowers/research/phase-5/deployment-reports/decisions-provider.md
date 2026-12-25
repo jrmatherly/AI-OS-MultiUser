@@ -54,7 +54,7 @@ It always writes and never compares. `getProvider` answers `REDACTED` for the ke
 
 ### Names, and where the profile lives
 
-- **Name the profile and the provider after the deployment**, with the 14 characters `sandboxName` already makes. With fixed names, two deployments on one gateway would overwrite each other's meter address and key without an error [I from `:526-530`]. `openshell.ts:61` says a gateway can serve several.
+- **Name the profile and the provider after the deployment**, with 14 hex characters of a SHA-256 of `PUBLIC_URL` alone. With fixed names, two deployments on one gateway would overwrite each other's meter address and key without an error [I from `:526-530`]. `openshell.ts:61` says a gateway can serve several.
 - **Keep the profile only in TypeScript**, as a function of the meter's URL, beside `openshell.ts`. Delete `deploy/assistant/profile.yaml`. The raw call takes a message, not YAML, and the server image does not hold `deploy/`. Today there are three copies: the YAML, `provider.mjs`, and `openshell.sandbox.ts:159-208`. The last should call the same function, with `curl` added.
 - **Port:** `Number(new URL(url).port)` is 0 for `https://host`. The trial's `provider.mjs` does that. Use 443 or 80 instead [R]. `isMeterUrl` accepts such a URL (`packages/core/src/config/assistant.ts:57-67`).
 - `openShellRuntime` does not get the meter's key today. `main.ts:89` must pass `keys.meter`.

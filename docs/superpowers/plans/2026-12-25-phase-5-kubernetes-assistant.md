@@ -14,7 +14,7 @@
 
 **Decisions:** Rows 1 and 3 to 9 of "Decisions for the owner" in `docs/superpowers/research/phase-5/deployment.md`. They are settled. Do not raise them again.
 
-**Research:** the same file, "What the kind trial showed", "Faults found in our code" and "What the second round changed". The three `decisions-*.md` reports in `deployment-reports/` hold the exact calls and values, with a source for each. This plan names the section to read. The trial's scripts are in `docs/superpowers/research/phase-5/scripts/deployment/`.
+**Research:** the same file, "What the kind trial showed", "Faults found in our code" and "What the second round changed". The three `decisions-*.md` reports in `deployment-reports/` hold the exact calls and values, with a source for each. This plan names the section to read. The trial's scripts are in `docs/superpowers/research/phase-5/scripts/deployment/`. **Where this plan and a report differ, this plan is right.** It differs on purpose in five places: registration repeats only after a failure at `attach` or `provider` (Task 3), `ready` tries the kept connection first (Task 5), the log resumes from a cursor (Task 6), a sandbox has no memory limit (call 6), and a private authority is trusted for the model alone (call 3).
 
 **Replaces:** the 6a half of `phase-5-6-deployment.skeleton.md`. The 6b half stays a skeleton.
 
@@ -73,7 +73,7 @@ What a person using this is most likely to meet that the main path does not exer
 |---|---|
 | `apps/server/src/assistant/openshell.ts` | The gateway: connect, start, ready, stop, sweep |
 | `apps/server/src/assistant/provider.ts` (new) | The profile and provider as this deployment registers them |
-| `apps/server/src/assistant/sandbox.ts` | The interface. Gains `ready` and `prepare` |
+| `apps/server/src/assistant/sandbox.ts` | The interface. `Sandbox` gains `ready` |
 | `apps/server/src/assistant/network.ts` | The log's line forms |
 | `deploy/assistant/openshell/values.yaml` (new) | The values an operator installs OpenShell with |
 | `deploy/assistant/openshell/policies.yaml` (new) | The LimitRange and the gateway's NetworkPolicy |
@@ -156,7 +156,7 @@ Read `decisions-provider.md`, 2.2 and 2.3, for the raw request shapes.
 - Produces:
 
 ```ts
-/** 14 hex characters of the deployment's public URL. Names its profile, provider and label. */
+/** 14 hex characters of the SHA-256 of the deployment's public URL. Names its profile, provider and label. */
 export function deploymentId(publicUrl: string): string;
 /** `binaries` is for the real-sandbox suite, which adds curl. */
 export function meterProfile(id: string, meterUrl: string, binaries?: string[]): ProviderProfileInit;
@@ -252,7 +252,7 @@ Read `decisions-provider.md`, 2.1. Codes: `failed_precondition` is 9, `unavailab
 - [ ] **Step 2:** Write `a watch cut on the same gateway goes on after its last line`: the second watch is asked for with the last event's cursor, and no `lost` is yielded. Write `a watch on a restarted gateway starts over and says lines were lost`: the cursor is refused with `OUT_OF_RANGE`, the log yields `{ lost: true }`, then the third watch's lines arrive. Write `a watch on a sandbox that is gone ends`, and `an aborted watch does not open again`.
 - [ ] **Step 3:** Run. Expected: FAIL.
 - [ ] **Step 4:** Use the two patterns from the report. An IPv6 host is recorded without its brackets. In `log()`, keep the `cursor` of the last event. When the watch ends and `signal` has not aborted, pause 5 seconds, connect afresh and open it again with `resumeAfterCursor`, until the gateway says `not_found`. The same gateway then goes on after that line, so nothing is lost or counted twice. A restarted gateway refuses the cursor with `OUT_OF_RANGE` (11): yield `{ lost: true }` and open the watch without a cursor, which replays only what the new gateway has received (`proto/openshell.proto`, `resume_after_cursor`, read at v0.1.14). Do not pass `logTailLines: 0` to mean none: the gateway reads 0 as 200.
-- [ ] **Step 5:** Read `pool.ts:425-445`: the reader's `lost` is set per item, so a lost line followed by a real one leaves the record open. Add `a record that lost lines goes on` to `pool.test.ts`.
+- [ ] **Step 5:** Read `pool.ts:417-437`: the reader's `lost` is set per item, so a lost line followed by a real one leaves the record open. Add `a record that lost lines goes on` to `pool.test.ts`.
 - [ ] **Step 6:** Run, then commit: `fix(assistant): keep the network record after a gateway restart`.
 
 ### Task 7: The image, the first pull, and a sandbox's share of the node
@@ -270,7 +270,7 @@ Read `decisions-provider.md`, 2.1. Codes: `failed_precondition` is 9, `unavailab
 
 ### Task 8: Foundry, Bedrock and a private gateway
 
-**Files:** Modify `packages/core/src/config/assistant.ts:46-51,79`, `apps/server/src/main.ts:77-84`, `apps/server/src/assistant/meter.ts:157,298-306`, `packages/core/src/budget/prices.ts:97-130`. Test `packages/core/src/config/assistant.test.ts:111-124`, `meter.test.ts`, `prices.test.ts:67`.
+**Files:** Modify `packages/core/src/config/assistant.ts:46-51,80`, `apps/server/src/main.ts:77-84`, `apps/server/src/assistant/meter.ts:157,298-306`, `packages/core/src/budget/prices.ts:97-130`. Test `packages/core/src/config/assistant.test.ts:111-124`, `meter.test.ts`, `prices.test.ts:67`.
 
 Read `decisions-image-and-clouds.md`, section 3.
 
@@ -296,6 +296,8 @@ const bare = (m: string) =>
 **Interfaces:** the values Task 10 and the guide use:
 
 ```yaml
+secrets:
+  assistant: ""        # required when enabled: assistant_model_key, assistant_meter_key
 assistant:
   enabled: false
   image: ""            # required when enabled
@@ -365,7 +367,7 @@ assistant:
 
 **Interfaces:** `node deploy/assistant/watch.mjs` prints one line for each finding and exits 0, or 1 when it could not find out. `--self-test` runs its asserts. `unfixed(advisories, pin)` returns the advisories whose affected range holds the pin.
 
-- [ ] **Step 1:** Write the self-test with the five published advisories as data. Pin 0.1.11 finds the two critical ones. Pin 0.1.14 finds none. A range it cannot read counts as a finding. A pin more than 30 days behind the newest release is a finding. An API answer that is not a list exits 1, not silence. Each title holds the pin: `GHSA-… affects OpenShell 0.1.14`, `OpenShell 0.1.14 is behind 0.1.16`.
+- [ ] **Step 1:** Write the self-test with the five published advisories as data. Pin 0.1.11 finds the two critical ones. Pin 0.1.14 finds none. A range it cannot read counts as a finding. An OpenShell pin more than 30 days behind the newest release is a finding. Agent Sandbox is checked for advisories only: it is held at the version OpenShell tests. An API answer that is not a list exits 1, not silence. Each title holds the pin: `GHSA-… affects OpenShell 0.1.14`, `OpenShell 0.1.14 is behind 0.1.16`.
 - [ ] **Step 2:** Implement it with `fetch` and no dependency. Pins: the SDK's version in `apps/server/package.json`, and Agent Sandbox's in `openshell.sh`.
 - [ ] **Step 3:** Write the workflow: daily and by hand, `contents: read` and `issues: write`. It opens one issue for each finding, and none when an issue written by `github-actions[bot]`, open or closed, already has that exact title. Only that author counts: the repository is public, and anyone could open and close an issue to silence an advisory. Text from an advisory goes in by environment variable, never into a shell line. Run `--self-test` in job `render` too.
 - [ ] **Step 4:** GitHub runs a workflow by hand only once it is on the default branch. So add a temporary `push` trigger for this branch and an env line that sets the pin to 0.1.11. See two advisory issues and one for the old pin, close them, push again and see none. Then remove the trigger and the line in the same task.

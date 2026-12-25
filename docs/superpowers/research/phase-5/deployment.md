@@ -64,7 +64,7 @@ Each is for plan 6 to fix, whatever the owner decides.
 
 - **A question asked soon after a gateway restart loses the conversation.** The gateway refuses the exec with `failed_precondition` until the sandbox's supervisor has a session again, 17 s in the trial. Our pool reads any failed placing of the skills as a lost sandbox, so the person gets `SANDBOX`, and the sandbox and every conversation in it are dropped (the trial, and lead, in `pool.ts`). A person with no skills takes the same loss another way: `claude` itself never starts, and `turn.ts` ends the turn as `SANDBOX` (lead, read and not run). Fix both.
 - **A gateway that accepts a connection and never answers leaves `start` pending.** The built `openShellRuntime` was pointed at a silent listener. It had not settled after 90 seconds, and it logged nothing (lead, run). `delete`, `create` and `attachProvider` take no deadline in the SDK at 0.1.11 (lead). The same calls through `client.raw` take `timeoutMs` (reported).
-- **The network record can name a process as a host.** OpenShell writes a refused bypass as `NET:REFUSE [MED] DENIED node(1234) -> 93.184.216.34:443/tcp`. `parseNetLine` returns the host `node(1234)` for it (lead, run. The line is from OpenShell's own test).
+- **The network record can name a process as a host.** OpenShell's formatter test, and no code that runs, holds a refused bypass as `NET:REFUSE [MED] DENIED node(1234) -> 93.184.216.34:443/tcp`. `parseNetLine` returns the host `node(1234)` for it (lead, run. The line is from OpenShell's own test).
 - **The network record misses plain HTTP sent through the explicit proxy.** `HTTP:POST [MED] DENIED claude.exe(413) -> POST http://...` counts as `unparsed` (lead, run).
 - **Sandboxes outlive a server crash.** A person who does not come back leaves two pods running. The agent found no idle expiry in OpenShell (reported). The server should label its sandboxes and delete leftovers at start. The SDK has the `labels` field (lead).
 - **A renewed client certificate is not picked up.** The three files are read once, and one client is kept for the life of the process (lead).
@@ -82,7 +82,7 @@ Each is for plan 6 to fix, whatever the owner decides.
 - Our chart gains the client certificate's Secret, and a way to trust a private authority for the model's address. The second is needed by an organization's own gateway and by CI's fake model, because `ASSISTANT_MODEL_BASE_URL` must be `https`.
 - `workspace_volume: empty_dir`, since a conversation ends with its sandbox.
 - Memory requests start from the trial's figures, about 160 MiB for the workload and 20 for the supervisor, and need a long conversation measured first. By default OpenShell sets none, so sandbox pods are the first to be evicted (reported).
-- The CI job is outlined step by step in `deployment-reports/deployment-kubernetes.md`, section 1.7. It pins the kind node to v1.35.8, because our kind action's default, v1.37.0, is one OpenShell has never tested (reported).
+- The CI job is outlined step by step in `deployment-reports/deployment-kubernetes.md`, section 1.7. It pins the kind node to v1.35.8, because our kind action's default, v1.37.0, is one OpenShell has never tested (reported). Plan 6a replaces that outline: it runs 1.35.8 and 1.37.0, and the server registers its own provider.
 
 ### Standalone on a Mac
 

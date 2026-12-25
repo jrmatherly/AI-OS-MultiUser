@@ -81,4 +81,5 @@ The thirteen decisions are in the research record under "Decisions for the owner
 
 - **6a:** The CI job on kind passes: a Helm install with the assistant on, a sandbox ready, one session answered.
 - **6b:** On a clean Apple Silicon Mac with no Homebrew, the desktop app installs the sandbox and a standalone session answers.
-- **6a and 6b:** With no key set, the assistant says so and nothing else in the product is affected.
+- **6a:** With no key set, the install stops and names the missing value.
+- **6b:** With no key set, the assistant says so and nothing else in the product is affected.
