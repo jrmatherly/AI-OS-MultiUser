@@ -689,7 +689,9 @@ test.describe("the vault", () => {
     test.setTimeout(240_000);
     const running = app as ElectronApplication;
     let v = await windowAt(running, "app://vault");
+    const closed = v.waitForEvent("close");
     await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await closed;
     v = await openVault(running);
     await expect(h1(v, "Unlock your vault")).toBeVisible({ timeout: 30_000 });
     await v

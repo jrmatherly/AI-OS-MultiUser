@@ -608,12 +608,14 @@ function main() {
           win.close();
         });
     });
+    // Not at "closed", which comes later: a vault opened again in between would replace vaultWin and stay unlocked.
+    win.webContents.once("destroyed", () => {
+      if (vaultWin !== win) return;
+      vaultWin = undefined;
+      dirtyPath = undefined;
+      vault.lock("asked");
+    });
     win.on("closed", () => {
-      if (vaultWin === win) {
-        vaultWin = undefined;
-        dirtyPath = undefined;
-        vault.lock("asked");
-      }
       if (quitAfterVault) app.quit();
     });
     vaultWin = win;

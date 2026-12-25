@@ -40,6 +40,7 @@ import {
   h1,
   launch,
   openVault,
+  vaultOpen,
   windowAt,
 } from "./app.js";
 import {
@@ -71,16 +72,6 @@ const closeVault = (a: ElectronApplication) =>
           w.webContents.getURL().startsWith("app://vault/"),
       )
       ?.close(),
-  );
-
-const vaultOpen = (a: ElectronApplication) =>
-  a.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows().some(
-      (w) =>
-        !w.isDestroyed() &&
-        !w.webContents.isDestroyed() &&
-        w.webContents.getURL().startsWith("app://vault/"),
-    ),
   );
 
 /** Every message box the main process shows is recorded and answered with button `response`. */
@@ -1020,6 +1011,30 @@ test.describe("standalone", () => {
     await expect(v.getByRole("link", { name: FIRST.path })).toBeVisible({
       timeout: 30_000,
     });
+  });
+
+  test("a vault opened again before its closed window is gone asks for the passphrase", async () => {
+    if (!app) throw new Error("the app is not running");
+    const old = await vaultWindow();
+    await expect(h1(old, "Vault")).toBeVisible();
+    const closed = old.waitForEvent("close");
+    // The window's contents go before the window does. This opens the vault between the two.
+    await app.evaluate(({ BrowserWindow, Menu }) => {
+      const win = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().startsWith("app://vault/"),
+      );
+      win?.webContents.once("destroyed", () =>
+        Menu.getApplicationMenu()
+          ?.items.flatMap((i) => i.submenu?.items ?? [])
+          .find((i) => i.label === "Vault…")
+          ?.click(),
+      );
+      win?.close();
+    });
+    await closed;
+    const v = await vaultWindow();
+    await unlockVault(v);
+    await expect(h1(v, "Vault")).toBeVisible({ timeout: 30_000 });
   });
 
   test("a wrong passphrase is refused and says so", async () => {

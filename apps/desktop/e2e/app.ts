@@ -37,8 +37,24 @@ export async function openSettings(a: ElectronApplication) {
   return shell;
 }
 
+/** Whether the app itself has a vault window. Playwright can still list one that closed. */
+export const vaultOpen = (a: ElectronApplication) =>
+  a.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().some(
+      (w) =>
+        !w.isDestroyed() &&
+        !w.webContents.isDestroyed() &&
+        w.webContents.getURL().startsWith("app://vault/"),
+    ),
+  );
+
 /** "Vault…" in the menu, as a person opens it. */
 export async function openVault(a: ElectronApplication) {
+  // Playwright hears of a close after the app does. Until then windowAt would return the closed page.
+  if (!(await vaultOpen(a)))
+    await expect
+      .poll(() => a.windows().some((w) => w.url().startsWith("app://vault/")))
+      .toBe(false);
   await a.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
       ?.items.flatMap((i) => i.submenu?.items ?? [])
