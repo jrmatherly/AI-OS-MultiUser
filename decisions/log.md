@@ -267,3 +267,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Leaving call 6 as written and warning on the page, which needs a sentence the owner has not read. Holding pull request 50 until the limit could end a turn, turned down because no limit could be set on `main` before the Usage page existed.
 
 **Consequence:** An administrator cannot set a cheaper rate for Haiku 5.5's long prompts. An own price typed under a dated model name keeps the long-prompt rate too, fixed after the branch review. The owner has not decided calls 28 to 45 and has not read the sentence of call 36 or the words of call 38. The branch's review sorted the minors each task's review deferred, and those still open are in the spec, "Open and unverified", "From phase 5's budgets build". Job `assistant-sandbox` has not run the six new real-sandbox tests on the Docker driver.
+
+## 2026-12-25 - An own price for Haiku 5.5 scales its long-prompt price
+
+**Decision:** When an administrator sets their own price for a model with a dearer price for long prompts, each long rate is their rate times the shipped long rate over the shipped short one. Only Claude Haiku 5.5 has one, and it is five times for all five kinds. This replaces the larger-of rule in plan 5's call 28. Claude Opus 5.6 and Claude Sonnet 5.6 get shipped prices, and every shipped row was checked against the pricing page on this day.
+
+**Why:** An own price is there for a rate that differs from the list, such as a negotiated discount or the 10% a cloud's regional endpoint adds. The larger-of rule charged long prompts at the list price in both cases: too much with a discount, and too little with a markup, so a person could pass their limit in real money. Saving the shown price still changes nothing. The two 5.6 models had no row, so they were charged at the price for any other model: 2.5 times the list price for Opus 5.6's input and output, and 5 times for Sonnet 5.6's.
+
+**Alternatives considered:** Five more price fields for long prompts, which needs a migration, a wider form and new words. Keeping the larger-of rule with a sentence on the page, which explains the wrong charge and does not fix it.
+
+**Consequence:** An organization whose discount covers only one of the two tiers cannot enter that. The scaling needs a name that matches a shipped row, so an own price under a Bedrock id, such as `anthropic.claude-haiku-5-5`, gets no long-prompt price. Plan 6, which adds the cloud providers, has to settle that. The Usage page still does not say that long prompts cost more, and a sentence there needs the owner's approval.
