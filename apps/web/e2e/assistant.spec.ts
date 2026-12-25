@@ -238,6 +238,8 @@ test.describe("the chat page", () => {
     await open(page);
     await ask(page, "First question");
     await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    // Its text shows before the turn ends, and until then the server refuses this person another.
+    await expect(transcript(page)).toHaveAttribute("aria-busy", "false");
     await page.getByRole("link", { name: NEW_CONVERSATION }).click();
     await expect(page).toHaveURL(/\/assistant$/);
     await ask(page, "Second question");
