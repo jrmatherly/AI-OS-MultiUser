@@ -164,7 +164,7 @@ export const forgetting = (idleSeconds: number) =>
 
 export const WAITING = "The assistant is getting ready.";
 /** Shown after 5 s of waiting. */
-export const WAITING_LONG = "The first answer can take up to half a minute.";
+export const WAITING_LONG = "This can take a few minutes.";
 
 /** Each tool's line: [the call went through, it did not]. */
 export const TOOL_LINES: Readonly<Record<string, readonly [string, string]>> = {
