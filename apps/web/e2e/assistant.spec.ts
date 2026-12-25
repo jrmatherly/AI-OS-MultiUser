@@ -323,6 +323,8 @@ test.describe("the chat page", () => {
     await open(page);
     await ask(page, "Before the forgetting");
     await expect(transcript(page).getByText("Remember this.")).toBeVisible();
+    // The turn ends after its text shows. A chat forgotten mid-turn leaves the page by itself, and Send would start a new one.
+    await expect(transcript(page)).toHaveAttribute("aria-busy", "false");
     const forgotten = page.url();
     const r = await page.request.delete("/api/assistant/session", {
       headers: { origin: baseURL ?? "" },
