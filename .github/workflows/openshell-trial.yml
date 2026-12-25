@@ -26,7 +26,8 @@ jobs:
           persist-credentials: false
       - run: docker build -f deploy/Containerfile -t aios:ci .
       - run: docker build -t aios-assistant:ci deploy/assistant
-      - run: docker run --rm --entrypoint id aios-assistant:ci sandbox
+      # openshell-values.yaml runs the sandbox as this uid.
+      - run: test "$(docker run --rm --entrypoint id aios-assistant:ci -u sandbox)" = 1001
       # The newest node OpenShell has shown to work on kind is 1.35. The action's default is 1.37.
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:

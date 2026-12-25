@@ -136,17 +136,13 @@ ask() { app node --input-type=module - "$@" <"$here/ask.mjs" || echo '{"ending":
 answered() { jq -e --arg t "$2" '.ending == "done" and (.texts | index($t) != null)' <<<"$1" >/dev/null; }
 
 # --- one question, cold, then one warm ---
+# Every image is on the node first, so the cold time is a start and not a download.
+for image in sandbox supervisor; do docker exec aios-ci-control-plane crictl pull "quay.io/ai-openshell/$image:0.1.14" >/dev/null; done
 cold="$(ask '[{"text":"cold answer"}]')"
 echo "$cold"
-if ! answered "$cold" "cold answer"; then
-  # The first start may only have been slow, so one more attempt tells slow from broken.
-  bad "the first question is answered" "$cold"
-  cold="$(ask '[{"text":"cold answer"}]')"
-  echo "$cold"
-  answered "$cold" "cold answer" || die "a second attempt is answered" "$cold"
-fi
-ok "a question is answered through the meter over TLS"
-note "cold question: first text $(jq .firstText <<<"$cold") s, whole turn $(jq .total <<<"$cold") s (image already on the node)"
+answered "$cold" "cold answer" || die "the first question is answered through the meter over TLS" "$cold"
+ok "the first question is answered through the meter over TLS"
+note "cold question: first text $(jq .firstText <<<"$cold") s, whole turn $(jq .total <<<"$cold") s (every image already on the node)"
 chat="$(jq -r .chat <<<"$cold")"
 warm="$(ask '[{"text":"warm answer"}]' "$chat")"
 echo "$warm"
@@ -163,15 +159,17 @@ k "${boundary[@]}" get pods -o json | jq -c '.items[] | {pod: .metadata.name, ro
 workload="$(k "${boundary[@]}" get pods -o json | jq -r '.items[] | select(.metadata.labels["openshell.ai/boundary-role"] != "supervisor") | .metadata.name' | head -1)"
 [ -n "$workload" ] || bad "there is a workload pod"
 memory() { # when
-  local pod uid
-  k "${boundary[@]}" get pods -o json | jq -r '.items[] | .metadata.name + " " + .metadata.uid' | while read -r pod uid; do
+  local pod uid pods
+  pods="$(k "${boundary[@]}" get pods -o json | jq -r '.items[] | .metadata.name + " " + .metadata.uid')"
+  [ -n "$pods" ] || { echo "no sandbox pods"; return 1; }
+  while read -r pod uid; do
     docker exec aios-ci-control-plane sh -c '
       d="$(find /sys/fs/cgroup -type d -name "*pod$1*" | head -1)"
-      [ -n "$d" ] || { echo "no cgroup"; exit 0; }
+      [ -n "$d" ] || { echo "no cgroup"; exit 1; }
       mib() { echo "$(($1 / 1048576)) MiB"; }
       echo "now $(mib "$(cat "$d/memory.current")"), anonymous $(mib "$(awk "/^anon /{print \$2}" "$d/memory.stat")"), peak $(mib "$(cat "$d/memory.peak")")"
-    ' _ "${uid//-/_}" | sed "s/^/MEASURED: memory $1, $pod: /"
-  done
+    ' _ "${uid//-/_}" </dev/null | sed "s/^/MEASURED: memory $1, $pod: /" || return 1
+  done <<<"$pods"
 }
 memory "idle after two answers" || bad "memory is read"
 
@@ -180,7 +178,10 @@ meter_ip="$(k -n aios get svc aios -o jsonpath='{.spec.clusterIP}')"
 connect="const s = require('node:net').connect(8788, '$meter_ip'); s.setTimeout(5000);
   s.on('connect', () => { console.log('reached'); process.exit(); });
   for (const e of ['timeout', 'error']) s.on(e, (x) => { console.log('refused', x?.code ?? e); process.exit(); });"
-if out="$(k -n openshell exec "$workload" -- node -e "$connect" 2>&1)" && [[ "$out" == refused* ]]; then
+# From the server's own pod first, so a wrong address or port cannot pass for a refusal.
+out="$(app node -e "$connect" </dev/null)" || true
+[ "$out" = reached ] || bad "the meter's address answers from the server's own pod" "$out"
+if out="$(k -n openshell exec "$workload" -c agent -- node -e "$connect" 2>&1)" && [[ "$out" == refused* ]]; then
   ok "the workload pod does not reach the meter by itself ($out)"
 else bad "the workload pod does not reach the meter by itself" "$out"; fi
 k create namespace client
@@ -193,9 +194,9 @@ else bad "another pod does not reach the meter" "$out"; fi
 # --- the network record ---
 rows="$(sql "select data from app.audit_log where type = 'assistant.network' order by seq")"
 echo "$rows"
-if [ -n "$rows" ] && jq -se --arg host "$SERVER" 'all(.unparsed == 0 and .lost == false) and any(.requests[]?; .host == $host and .allowed > 0)' <<<"$rows" >/dev/null; then
+if [ -n "$rows" ] && jq -se --arg host "$SERVER" 'all(.unparsed == 0 and .lost == false) and any(.[].requests[]; .host == $host and .allowed > 0)' <<<"$rows" >/dev/null; then
   ok "the network record names the meter, and every line was read"
-else bad "the network record names the meter, and every line was read"; fi
+else bad "the network record names the meter, and every line was read" "$rows"; fi
 
 # --- would the sandbox pods pass the restricted standard? The server answers with the pods that would not. ---
 pss="$(k label --dry-run=server --overwrite namespace openshell pod-security.kubernetes.io/enforce=restricted 2>&1)"
@@ -207,17 +208,26 @@ restart_gateway() {
   k -n openshell rollout status statefulset/openshell --timeout=180s
 }
 restart_gateway
+# The gateway refuses the sandbox until its supervisor has a session again, and says so only through the pod's readiness.
+t0="$(date +%s%3N)"
+if [ -n "$(k -n openshell get pods -l openshell.ai/boundary-role=supervisor -o name)" ] &&
+  k -n openshell wait --for=condition=Ready pod -l openshell.ai/boundary-role=supervisor --timeout=180s >/dev/null; then
+  note "the supervisor was Ready $((($(date +%s%3N) - t0) / 1000)) s after the gateway's restart finished"
+else bad "the supervisor is Ready again within 180 s of a gateway restart"; fi
 after="$(ask '[{"text":"after idle restart"}]' "$chat")"
 echo "$after"
-if answered "$after" "after idle restart"; then ok "the same sandbox answers after an idle gateway restart"; else bad "the same sandbox answers after an idle gateway restart" "$after"; fi
+if answered "$after" "after idle restart"; then ok "the same conversation goes on after a gateway restart, once the supervisor is Ready"; else bad "the same conversation goes on after a gateway restart, once the supervisor is Ready" "$after"; fi
 
 ask '[{"hang":true}]' >"$tmp/hung.json" &
 hung=$!
 sleep 15
-memory "during a turn" || true
+workload="$(k -n openshell get pods -l openshell.ai/boundary-role=workload -o jsonpath='{.items[0].metadata.name}')"
+if k -n openshell exec "$workload" -c agent -- pgrep -f claude >/dev/null; then memory "during a turn" || bad "memory is read during a turn"
+else bad "claude runs while memory is read"; fi
 restart_gateway
 wait "$hung" || true
 echo "OBSERVED: a turn cut by a gateway restart: $(cat "$tmp/hung.json")"
+# At once, not after a wait: what a person who asks just after a restart gets.
 for try in 1 2 3; do
   after="$(ask '[{"text":"after busy restart"}]')"
   echo "attempt $try: $after"
@@ -227,6 +237,8 @@ done
 if answered "$after" "after busy restart"; then ok "a new question is answered after that, on attempt $try"; else bad "a new question is answered after that" "$after"; fi
 
 # --- a crashed server's sandboxes ---
+echo "the server's log, before its pod goes:"
+k -n aios logs deployment/aios -c app | grep -E '^assistant:|assistant/turns' | sed 's/^/  /' || true
 k -n aios delete pod -l app.kubernetes.io/instance=aios --grace-period=0 --force 2>/dev/null
 k -n aios rollout status deployment/aios --timeout=180s
 sleep 30
