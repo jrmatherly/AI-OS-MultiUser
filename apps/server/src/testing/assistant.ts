@@ -55,7 +55,8 @@ export async function testMeter(
 }
 
 /** For a hand-built sandbox that runs no skill. */
-export const inert: Pick<Sandbox, "place" | "log"> = {
+export const inert: Pick<Sandbox, "ready" | "place" | "log"> = {
+  ready: async () => {},
   place: async () => {
     throw new SandboxError("this sandbox places nothing");
   },
@@ -110,6 +111,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
       const exits = new Set<Promise<number>>();
       let stopping: Promise<void> | undefined;
       return {
+        ready: async () => {},
         spawn(command, opts) {
           spawns.push({ command, env: opts.env });
           const child = spawn(binary, command.slice(1), {

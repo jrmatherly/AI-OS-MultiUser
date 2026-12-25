@@ -33,7 +33,7 @@ import {
   registerProvider,
   WORKSPACE,
 } from "./provider.js";
-import type { Sandbox, SandboxRuntime } from "./sandbox.js";
+import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, offeredTools, runTurn } from "./turn.js";
 
@@ -645,6 +645,17 @@ it("a crashed deployment's sandboxes go, and another deployment's stay", async (
     `leftover gone: ${((performance.now() - t0) / 1000).toFixed(1)} s`,
   );
   expect(await exec(alice, ["echo", "up"])).toEqual({ code: 0, out: "up" });
+
+  // The pool's check before a turn, on a sandbox that is gone and on one that is not.
+  const { signal } = new AbortController();
+  const t1 = performance.now();
+  await expect(left.ready(signal)).rejects.toBeInstanceOf(SandboxError);
+  const t2 = performance.now();
+  await alice.ready(signal);
+  const t3 = performance.now();
+  console.log(
+    `ready: gone in ${Math.round(t2 - t1)} ms, healthy in ${Math.round(t3 - t2)} ms`,
+  );
 });
 
 it("a start while the same sandbox is still being stopped gets a working sandbox", async () => {

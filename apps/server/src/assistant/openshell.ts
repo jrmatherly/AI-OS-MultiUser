@@ -42,9 +42,10 @@ export type OpenShellOptions = {
 
 /**
  * Milliseconds: one short call, each of a registration's five, a create, a
- * placing of the skills, whose own limit in the sandbox is 30 seconds, and all
- * the tries to delete one sandbox. A gateway's restart takes about 50 seconds, and a server
- * that shuts down has 125.
+ * placing of the skills, whose own limit in the sandbox is 30 seconds, all the
+ * tries to delete one sandbox, the first check that a sandbox still answers, and
+ * all the checks before a turn. A gateway's restart takes about 50 seconds, and a
+ * server that shuts down has 125.
  */
 const DEADLINES = {
   call: 30_000,
@@ -52,8 +53,15 @@ const DEADLINES = {
   create: 60_000,
   place: 35_000,
   stop: 90_000,
+  answer: 5_000,
+  ready: 90_000,
 };
-const STOP_PAUSE_MS = 1_000;
+/** Between two tries of a stop or of a check. */
+const PAUSE_MS = 1_000;
+const pause = () => new Promise((r) => setTimeout(r, PAUSE_MS));
+
+/** gRPC's FailedPrecondition: the gateway is back, and the sandbox is not yet. */
+const NOT_READY = 9;
 
 const PROVIDER_READY_MS = 60_000;
 const PROVIDER_POLL_MS = 250;
@@ -156,9 +164,9 @@ export function openShellRuntime(
         await deleteSandbox(conn, name, Math.min(ms.call, left));
         return;
       } catch (e) {
-        if (Date.now() + STOP_PAUSE_MS >= deadline) throw e;
+        if (Date.now() + PAUSE_MS >= deadline) throw e;
         if (unanswered(e)) conn = undefined;
-        await new Promise((r) => setTimeout(r, STOP_PAUSE_MS));
+        await pause();
       }
     }
   };
@@ -298,7 +306,8 @@ export function openShellRuntime(
       }
       return openShellSandbox(api.sandbox, name, {
         log,
-        placeMs: ms.place,
+        ms,
+        connect,
         remove: () => remove(name),
       });
     },
@@ -326,20 +335,67 @@ const placeable = (name: string, files: Record<string, string>) =>
   );
 
 function openShellSandbox(
-  sb: OpenShellApi["sandbox"],
+  first: OpenShellApi["sandbox"],
   name: string,
   {
     log,
-    placeMs,
+    ms,
+    connect,
     remove,
   }: {
     log: (line: string) => void;
-    placeMs: number;
+    ms: typeof DEADLINES;
+    connect: () => Promise<OpenShellApi>;
     remove: () => Promise<void>;
   },
 ): Sandbox {
+  /** The connection the next command uses. */
+  let sb = first;
   let stopped: Promise<void> | undefined;
+  /** Runs `true` in the sandbox until it answers, `ms.ready` is over or `signal` aborts. */
+  const check = async (signal: AbortSignal) => {
+    const deadline = Date.now() + ms.ready;
+    for (let round = 1; !signal.aborted; round++) {
+      // At least 1, as in `remove`.
+      const left = Math.max(1, deadline - Date.now());
+      // A connection that went silent must not take all the time that is left.
+      const limit = AbortSignal.timeout(
+        round === 1 ? ms.answer : Math.min(ms.call, left),
+      );
+      const o = { signal: AbortSignal.any([signal, limit]) };
+      try {
+        if (round > 1) {
+          sb = (await connect()).sandbox;
+          await sb.waitReady(name, left / 1000, o);
+        }
+        // Not `waitReady` alone: a restarted gateway calls a sandbox Ready that it cannot reach yet.
+        await sb.exec(name, ["true"], { noLoginShell: true, ...o });
+        return;
+      } catch (e) {
+        if (signal.aborted) return;
+        const again =
+          limit.aborted ||
+          unanswered(e) ||
+          (e as { connectCode?: unknown }).connectCode === NOT_READY;
+        if (!again || Date.now() + PAUSE_MS >= deadline) {
+          const why = limit.aborted
+            ? "reach"
+            : new StepError("refused", e).message;
+          log(`assistant: sandbox not ready: ${why}`);
+          throw new SandboxError("The sandbox is not ready");
+        }
+      }
+      await pause();
+    }
+  };
   return {
+    async ready(signal) {
+      if (signal.aborted) return;
+      const aborted = new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      await Promise.race([check(signal), aborted]);
+    },
     spawn(command, { env, signal }) {
       const stdin = new PassThrough();
       const stdout = new PassThrough();
@@ -382,7 +438,7 @@ function openShellSandbox(
           noLoginShell: true,
           timeoutSecs: 30,
           // The gateway keeps the limit above. A silent one needs one of ours.
-          signal: AbortSignal.timeout(placeMs),
+          signal: AbortSignal.timeout(ms.place),
         })
         .catch((e: unknown) => {
           log(

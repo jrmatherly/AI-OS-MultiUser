@@ -264,6 +264,14 @@ export function createPool(
       let outcome: Outcome = "STOPPED";
       let given: string[] = [];
       try {
+        try {
+          // Before the skills are read: this may wait, and a skill may change meanwhile.
+          await sandbox.ready(signal);
+        } catch {
+          outcome = "SANDBOX";
+          yield { type: "error", code: "SANDBOX" } as const;
+          return;
+        }
         run.reading = true;
         let inUse: Awaited<ReturnType<typeof skillsInUse>>;
         try {

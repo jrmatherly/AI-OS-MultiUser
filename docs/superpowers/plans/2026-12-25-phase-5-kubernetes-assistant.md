@@ -243,7 +243,7 @@ Read `decisions-provider.md`, 2.1. Codes: `failed_precondition` is 9, `unavailab
   - `a sandbox that is gone still ends the turn as SANDBOX and drops the person`.
   - `a stop while waiting for the gateway ends as STOPPED, and keeps the sandbox`.
 - [ ] **Step 3:** Run both. Expected: FAIL.
-- [ ] **Step 4:** Implement `ready`. The first round runs `["true"]` on the kept connection with 5 seconds to answer. Each later round pauses one second, connects afresh, waits with `waitReady`, then runs `["true"]`, both within the time left of the 90 seconds. It goes round again only on 9, 14, 4 and its own 5-second limit. The SDK's client has no close, so a new connection for every turn would pile up. In `events`, await it before `run.reading = true`. Do not retry in `turn.ts` or `spawn`: code 14 can come after `claude` has read its input.
+- [ ] **Step 4:** Implement `ready`. The first round runs `["true"]` on the kept connection with 5 seconds to answer. Each later round pauses one second, connects afresh, waits with `waitReady`, then runs `["true"]`, both within the time left of the 90 seconds and at most 30 seconds, as a new connection can go silent too. It goes round again only on 9, on its own limits, and when no answer came: 14, 4, and what the SDK gives for a gateway that dies during the call, 1 or 10. The SDK's client has no close, so a new connection for every turn would pile up. In `events`, await it before `run.reading = true`. Do not retry in `turn.ts` or `spawn`: code 14 can come after `claude` has read its input.
 - [ ] **Step 5:** Run both, then `pnpm --filter @aios/server test`. Commit: `fix(assistant): wait for the sandbox after a gateway restart`.
 
 ### Task 6: The network record reads every line, and goes on after a restart

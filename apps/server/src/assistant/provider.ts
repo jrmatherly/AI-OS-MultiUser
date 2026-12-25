@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { OpenShellClient } from "@ai-openshell/sdk";
+import { type OpenShellClient, SdkError } from "@ai-openshell/sdk";
 import {
   NetworkAccessPreset,
   NetworkEnforcementMode,
@@ -34,9 +34,16 @@ const ALREADY_EXISTS = 6;
 /** Canceled, DeadlineExceeded and Unavailable: what the client gives for a refused certificate, a silent gateway and one that is away. */
 const NOT_REACHED = [1, 4, 14];
 
-/** No answer of the gateway came to a raw call that threw `e`, so its connection may be dead. */
+/** The client's error in `e`. A sandbox call of the SDK wraps it, or has none when the SDK itself objects. */
+const rawError = (e: unknown) =>
+  ((e instanceof SdkError ? e.cause : e) ?? {}) as {
+    code?: unknown;
+    cause?: unknown;
+  };
+
+/** No answer of the gateway came to a call that threw `e`, so its connection may be dead. */
 export function unanswered(e: unknown): boolean {
-  const { code, cause } = e as { code?: unknown; cause?: unknown };
+  const { code, cause } = rawError(e);
   // The client's own failures have a cause. An answer of the gateway has none.
   return cause !== undefined || NOT_REACHED.includes(code as number);
 }
@@ -48,7 +55,7 @@ export function unanswered(e: unknown): boolean {
  */
 export class StepError extends Error {
   constructor(step: string, e: unknown) {
-    const { code } = e as { code?: unknown };
+    const { code } = rawError(e);
     const word = unanswered(e) ? "reach" : step;
     super(typeof code === "number" ? `${word} (gRPC ${code})` : word);
   }

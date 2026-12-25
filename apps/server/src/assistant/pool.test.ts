@@ -2,9 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { PassThrough, Readable } from "node:stream";
 import {
   type AssistantConfig,
+  approveSkill,
   createNote,
   listNotes,
   setLimit,
+  submitSkill,
+  withdrawSkill,
   withUser,
 } from "@aios/core";
 import { asOwner, sql as ownerSql } from "@aios/core/testing";
@@ -1857,6 +1860,216 @@ forEachServerEngine(
         vi.useRealTimers();
       }
       expect(await netRows(m.id)).toEqual([]);
+    });
+
+    /**
+     * A person with one answered question in a chat, and then a gateway that is
+     * away: a command in the sandbox fails, and `ready` waits, until `back`.
+     */
+    const awayAfterOne = async (
+      turns: FakeTurn[],
+      cfg: Partial<AssistantConfig> = {},
+      m?: TestUser,
+    ) => {
+      const s = await setup(turns, cfg);
+      const who = m ?? (await person());
+      let away: PromiseWithResolvers<void> | undefined;
+      let waits = 0;
+      const pool = createPool(
+        get().deps,
+        s.config,
+        {
+          async start(userId) {
+            const sb = await s.runtime.start(userId);
+            return {
+              ...sb,
+              async ready(signal) {
+                if (away === undefined) return;
+                waits += 1;
+                const aborted = new Promise<void>((resolve) =>
+                  signal.addEventListener("abort", () => resolve()),
+                );
+                await Promise.race([away.promise, aborted]);
+              },
+              place: async (...args) => {
+                if (away) throw new SandboxError("away");
+                return sb.place(...args);
+              },
+              spawn: (...args) =>
+                away
+                  ? {
+                      stdin: new PassThrough(),
+                      stdout: Readable.from([]),
+                      exit: Promise.resolve(1),
+                      kill: () => {},
+                    }
+                  : sb.spawn(...args),
+            };
+          },
+        },
+        s.meter,
+      );
+      get().deps.assistant = pool;
+      onTestFinished(() => pool.stopAll());
+      const personal = cfg.personalNotes ?? false;
+      const ask = (prompt: string, chat?: string) =>
+        pool.start(who.actor, { prompt, chat, personal }).chat;
+      /** The chat's events from its start to the end of its last turn. */
+      const read = async (chat: string) =>
+        (
+          await collect(pool.follow(who.actor, chat, 0, signal, true).entries)
+        ).map((e) => e.event);
+      const chat = ask("firstquestion");
+      expect((await read(chat)).at(-1)?.type).toBe("done");
+      away = Promise.withResolvers();
+      return {
+        ...s,
+        pool,
+        m: who,
+        chat,
+        ask,
+        read,
+        /** Resolves once a turn waits. */
+        waiting: async () => expect(await soon(() => waits > 0)).toBe(true),
+        back: () => {
+          away?.resolve();
+          away = undefined;
+        },
+        gone: () => away?.reject(new SandboxError("gone")),
+      };
+    };
+    const SANDBOX = { type: "error", code: "SANDBOX" };
+
+    it.each([
+      ["with a skill", 2],
+      ["with no skill", 0],
+    ])(
+      "a gateway that comes back keeps the conversation, %s",
+      async (_, placed) => {
+        const { deps, users } = get();
+        const { owner } = users;
+        if (placed > 0) {
+          const name = "probe-away";
+          await withUser(deps.db, owner.id, async (trx) => {
+            const { version } = await submitSkill(trx, owner.actor, {
+              name,
+              description: "Use it when asked.",
+              body: "b",
+              personal: false,
+              audience: "everyone",
+            });
+            await approveSkill(trx, owner.actor, [], name, version);
+          });
+          onTestFinished(() =>
+            withUser(deps.db, owner.id, async (trx) => {
+              await withdrawSkill(trx, owner.actor, [], name);
+            }),
+          );
+        }
+        const s = await awayAfterOne([{ text: "1" }, { text: "2" }]);
+        expect(s.ask("b", s.chat)).toBe(s.chat);
+        await s.waiting();
+        // One that opens the page now is shown the question, then the answer.
+        const events = s.read(s.chat);
+        s.back();
+        expect((await events).map((e) => e.type)).toEqual([
+          "prompt",
+          "text",
+          "done",
+          "prompt",
+          "text",
+          "done",
+        ]);
+        expect(s.pool.list(s.m.actor, true)).toMatchObject([
+          { id: s.chat, running: false },
+        ]);
+        expect(s.runtime.placed).toHaveLength(placed);
+        expect(s.runtime.started).toEqual([s.m.id]);
+        expect(s.runtime.stopped).toEqual([]);
+        expect(JSON.stringify(s.model.requests[1])).toContain("firstquestion");
+      },
+    );
+
+    it("a sandbox that is gone still ends the turn as SANDBOX and drops the person", async () => {
+      const s = await awayAfterOne([{ text: "1" }, { text: "2" }]);
+      s.ask("b", s.chat);
+      await s.waiting();
+      const events = s.read(s.chat);
+      s.gone();
+      expect((await events).at(-1)).toEqual(SANDBOX);
+      expect(s.pool.list(s.m.actor, true)).toEqual([]);
+      await vi.waitFor(() => expect(s.runtime.stopped).toEqual([s.m.id]));
+      await vi.waitFor(async () =>
+        expect((await rowsOf(s.m.id)).map((d) => d.outcome)).toEqual([
+          "done",
+          "SANDBOX",
+        ]),
+      );
+      s.back();
+      const next = s.ask("c");
+      expect((await s.read(next)).at(-1)?.type).toBe("done");
+      expect(s.runtime.started).toEqual([s.m.id, s.m.id]);
+    });
+
+    it("a stop while waiting for the gateway ends as STOPPED, and keeps the sandbox", async () => {
+      const s = await awayAfterOne([{ text: "1" }, { text: "2" }]);
+      s.ask("b", s.chat);
+      await s.waiting();
+      const events = s.read(s.chat);
+      s.pool.stopRun(s.m.id);
+      expect((await events).at(-1)).toEqual(stopped);
+      expect(s.runtime.stopped).toEqual([]);
+      s.back();
+      s.ask("c", s.chat);
+      expect((await s.read(s.chat)).at(-1)?.type).toBe("done");
+      expect(s.runtime.started).toEqual([s.m.id]);
+    });
+
+    it("the idle clock, the turn's own time and a changed skill leave a turn that waits for the gateway", async () => {
+      const s = await awayAfterOne([{ text: "1" }, { text: "2" }]);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        s.ask("b", s.chat);
+        await s.waiting();
+        vi.advanceTimersByTime(s.config.turnSeconds * 1000);
+      } finally {
+        vi.useRealTimers();
+      }
+      get().clock.advance(s.config.idleSeconds * 1000);
+      await s.pool.sweep();
+      s.pool.skillChanged("any");
+      expect(s.runtime.stopped).toEqual([]);
+      const events = s.read(s.chat);
+      s.back();
+      expect((await events).at(-1)?.type).toBe("done");
+      expect((await rowsOf(s.m.id)).map((d) => d.outcome)).toEqual([
+        "done",
+        "done",
+      ]);
+    });
+
+    it("locking the personal space while a marked turn waits for the gateway ends it and stops the sandbox", async () => {
+      const { m, note } = await unlocked();
+      const s = await awayAfterOne(
+        [readPersonal(note), { text: "read" }],
+        personalCfg,
+        m,
+      );
+      s.ask("b", s.chat);
+      await s.waiting();
+      const events = s.read(s.chat);
+      const r = await get().request(m, "POST", "/api/personal/lock");
+      expect(r.status).toBe(204);
+      // The follower is let go with no word of the chat's text.
+      expect((await events).at(-1)).toEqual({ type: "prompt", text: "b" });
+      expect(s.pool.list(m.actor, true)).toEqual([]);
+      await vi.waitFor(() => expect(s.runtime.stopped).toEqual([m.id]));
+      await vi.waitFor(async () =>
+        expect((await rowsOf(m.id)).map((d) => d.outcome)).toEqual([
+          "done",
+          "STOPPED",
+        ]),
+      );
     });
   },
   {

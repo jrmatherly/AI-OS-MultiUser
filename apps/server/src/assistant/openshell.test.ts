@@ -21,6 +21,7 @@ import { inspect } from "node:util";
 import {
   type ExecStreamEvent,
   OpenShellClient,
+  SdkError,
   type WatchEvent,
 } from "@ai-openshell/sdk";
 import { ProviderReadinessState as State } from "@ai-openshell/sdk/raw";
@@ -282,6 +283,13 @@ const registrations = (calls: unknown[][]) =>
 const grpcError = (code: number) =>
   Object.assign(new Error("gateway text"), { code });
 
+/** What a sandbox call throws: the SDK's error around the raw one. */
+const sdkError = (connectCode: number, cause?: Error) =>
+  new SdkError(connectCode === 5 ? "not_found" : "rpc", "gateway text", {
+    connectCode,
+    cause: Object.assign(grpcError(connectCode), cause && { cause }),
+  });
+
 const flush = () => new Promise((r) => setImmediate(r));
 
 /** Listens until the test ends, then cuts what is still connected. */
@@ -344,6 +352,8 @@ describe("the OpenShell runtime", () => {
         create: 200,
         place: 200,
         stop: 600,
+        answer: 200,
+        ready: 600,
       },
     };
     const ends = async (p: Promise<unknown>) => {
@@ -378,6 +388,7 @@ describe("the OpenShell runtime", () => {
       connect: async () => connections.shift() ?? silent(),
     }).start("user-1");
     await ends(sandbox.place("abc", {}));
+    await ends(sandbox.ready(new AbortController().signal));
     await ends(sandbox.stop());
     expect(lines).toEqual([
       "assistant: the gateway is not ready: reach (gRPC 4); the next question tries again",
@@ -390,6 +401,7 @@ describe("the OpenShell runtime", () => {
       "assistant: sandbox start failed at create",
       "assistant: sandbox start failed at attach",
       "assistant: skills place exec failed: SdkError",
+      "assistant: sandbox not ready: reach",
       "assistant: sandbox stop failed at delete",
     ]);
   });
@@ -1274,6 +1286,326 @@ describe("the OpenShell runtime", () => {
       "assistant: skills place exited 1",
       "assistant: skills place exec failed: Error",
     ]);
+  });
+
+  describe("ready", () => {
+    const NAME = sandboxName("https://a.example", "user-1");
+    const NONE = new AbortController().signal;
+    const TRUE = [
+      "exec",
+      NAME,
+      ["true"],
+      { noLoginShell: true, signal: expect.any(AbortSignal) },
+    ];
+    const waitFor = (seconds: number) => [
+      "waitReady",
+      NAME,
+      seconds,
+      { signal: expect.any(AbortSignal) },
+    ];
+    /** An exec on a silent gateway: it ends when its signal aborts, as the SDK's does. */
+    const silent = ((_name, _command, o) =>
+      new Promise((_resolve, reject) =>
+        o?.signal?.addEventListener("abort", () => reject(sdkError(1))),
+      )) as OpenShellApi["sandbox"]["exec"];
+
+    /** The same for a wait, whose error has no code and no cause. */
+    const silentWait = ((_name, _seconds, o) =>
+      new Promise((_resolve, reject) =>
+        o?.signal?.addEventListener("abort", () =>
+          reject(new SdkError("connect", "aborted")),
+        ),
+      )) as OpenShellApi["sandbox"]["waitReady"];
+
+    /** A started sandbox on `kept`. Every connection after it is `fresh`, unless `connectFails` holds an error. */
+    const setup = async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      // Fake timers leave this one alone.
+      const limits = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockImplementation((ms) => {
+          const c = new AbortController();
+          setTimeout(() => c.abort(), ms);
+          return c.signal;
+        });
+      onTestFinished(() => limits.mockRestore());
+      const kept = fakeApi();
+      const fresh = fakeApi();
+      const lines: string[] = [];
+      const connectFails: Error[] = [];
+      let connections = 0;
+      const sandbox = await runtimeOn(kept.api, {
+        log: (l) => lines.push(l),
+        connect: async () => {
+          if (connections++ === 0) return kept.api;
+          const e = connectFails.shift();
+          if (e) throw e;
+          return fresh.api;
+        },
+      }).start("user-1");
+      kept.calls.length = 0;
+      limits.mockClear();
+      const state = {
+        kept,
+        fresh,
+        lines,
+        connectFails,
+        limits,
+        sandbox,
+        connected: () => connections - 1,
+        end: undefined as unknown,
+        /** Calls `ready` and leaves how it ended in `end`. */
+        wait(signal = NONE) {
+          state.end = undefined;
+          return sandbox.ready(signal).then(
+            () => {
+              state.end = "ready";
+            },
+            (e: unknown) => {
+              state.end = e;
+            },
+          );
+        },
+      };
+      return state;
+    };
+
+    it("a healthy sandbox is ready with one exec on the connection it has", async () => {
+      const s = await setup();
+      await s.wait();
+      expect(s.end).toBe("ready");
+      expect(s.kept.calls).toEqual([TRUE]);
+      expect(s.connected()).toBe(0);
+      expect(s.limits.mock.calls).toEqual([[5_000]]);
+    });
+
+    it.each([
+      ["9, not ready", sdkError(9)],
+      ["14, away", sdkError(14)],
+      ["4, no supervisor yet", sdkError(4)],
+      // What the SDK gives for a gateway that dies during the call.
+      ["10, cut off", sdkError(10, new Error("ECONNRESET"))],
+      ["1, closed", sdkError(1)],
+    ])("ready goes on when the gateway comes back: %s", async (_, error) => {
+      const s = await setup();
+      s.kept.fail("exec", error);
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(s.connected()).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      expect(s.end).toBe("ready");
+      expect(s.kept.calls).toEqual([TRUE]);
+      expect(s.fresh.calls).toEqual([waitFor(89), TRUE]);
+      expect(s.lines).toEqual([]);
+    });
+
+    it("ready goes on when the gateway comes back: 14 from the connect", async () => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(14));
+      s.connectFails.push(sdkError(14), sdkError(14));
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(3_000);
+      await done;
+      expect(s.end).toBe("ready");
+      expect(s.fresh.calls).toEqual([waitFor(87), TRUE]);
+    });
+
+    it("a call cut off by a real gateway's end is one it goes on from", async () => {
+      const port = await listen(
+        createServer((c) => c.once("data", () => c.resetAndDestroy())),
+      );
+      const { sandbox: dying } = await OpenShellClient.connect({
+        gateway: `http://127.0.0.1:${port}`,
+      });
+      const { api } = fakeApi();
+      const connections = [
+        { ...api, sandbox: { ...api.sandbox, exec: dying.exec.bind(dying) } },
+      ];
+      const sandbox = await runtimeOn(api, {
+        connect: async () => connections.shift() ?? api,
+      }).start("user-1");
+      await sandbox.ready(NONE);
+    });
+
+    it("ready does not trust a sandbox that is only marked Ready", async () => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(14));
+      s.fresh.fail("exec", sdkError(14), 2);
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(s.end).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      expect(s.end).toBe("ready");
+      // A new connection for each later round.
+      expect(s.connected()).toBe(3);
+      expect(s.fresh.calls).toEqual(
+        [89, 88, 87].flatMap((left) => [waitFor(left), TRUE]),
+      );
+    });
+
+    it("ready ends at once for a sandbox that is gone: not_found", async () => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(5));
+      await s.wait();
+      expect(s.end).toBeInstanceOf(SandboxError);
+      expect((s.end as Error).message).not.toContain("gateway text");
+      expect((s.end as Error).cause).toBeUndefined();
+      expect(s.connected()).toBe(0);
+      expect(s.lines).toEqual([
+        "assistant: sandbox not ready: refused (gRPC 5)",
+      ]);
+    });
+
+    it.each([
+      "entered error phase",
+      "stopped before becoming ready",
+      "is suspended; resume it before waiting for ready",
+    ])("ready ends at once for a sandbox that is gone: %s", async (message) => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(9));
+      s.fresh.fail(
+        "waitReady",
+        new SdkError("connect", `sandbox '${NAME}' ${message}`),
+      );
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(s.end).toBeInstanceOf(SandboxError);
+      expect(s.fresh.calls).toEqual([waitFor(89)]);
+      expect(s.lines).toEqual(["assistant: sandbox not ready: refused"]);
+    });
+
+    it("ready gives up after 90 seconds: a gateway that stays away", async () => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(14));
+      s.fresh.fail("exec", sdkError(14));
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(88_000);
+      expect(s.end).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await done;
+      expect(s.end).toBeInstanceOf(SandboxError);
+      expect(s.lines).toEqual([
+        "assistant: sandbox not ready: reach (gRPC 14)",
+      ]);
+    });
+
+    it("ready gives up after 90 seconds: an exec that never answers", async () => {
+      const s = await setup();
+      s.kept.api.sandbox.exec = silent;
+      s.fresh.api.sandbox.exec = silent;
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(89_999);
+      expect(s.end).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      expect(s.end).toBeInstanceOf(SandboxError);
+      // A connection that went silent does not take all the time that is left.
+      expect(s.limits.mock.calls.flat()).toEqual([
+        5_000, 30_000, 30_000, 22_000,
+      ]);
+    });
+
+    it("a new connection that goes silent is given up for another", async () => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(14));
+      const { waitReady } = s.fresh.api.sandbox;
+      s.fresh.api.sandbox.waitReady = silentWait;
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(31_000);
+      s.fresh.api.sandbox.waitReady = waitReady;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(s.end).toBe("ready");
+      expect(s.connected()).toBe(2);
+    });
+
+    it("a gateway that stays silent is logged as not reached", async () => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(14));
+      s.fresh.api.sandbox.waitReady = silentWait;
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(90_000);
+      await done;
+      expect(s.end).toBeInstanceOf(SandboxError);
+      expect(s.lines).toEqual(["assistant: sandbox not ready: reach"]);
+    });
+
+    it("a pause that ends after the 90 seconds makes no call without a limit", async () => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(14));
+      s.fresh.fail("exec", sdkError(14));
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(500);
+      // The machine was suspended during the pause.
+      vi.setSystemTime(Date.now() + 120_000);
+      await vi.advanceTimersByTimeAsync(500);
+      await done;
+      expect(s.end).toBeInstanceOf(SandboxError);
+      expect(s.fresh.calls).toEqual([waitFor(0.001), TRUE]);
+      expect(s.limits.mock.calls.flat()).toEqual([5_000, 1]);
+    });
+
+    it("ready resolves when the person stops", async () => {
+      const s = await setup();
+      const stopped = () => {
+        const c = new AbortController();
+        c.abort();
+        return c.signal;
+      };
+      await s.wait(stopped());
+      expect(s.end).toBe("ready");
+      expect(s.kept.calls).toEqual([]);
+
+      // During a call, even one that outlives its signal.
+      const { exec } = s.kept.api.sandbox;
+      s.kept.api.sandbox.exec = () => new Promise(() => {});
+      const during = new AbortController();
+      const first = s.wait(during.signal);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(s.end).toBeUndefined();
+      during.abort();
+      await first;
+      expect(s.end).toBe("ready");
+
+      // In a pause, and then nothing more is asked of the gateway.
+      s.kept.api.sandbox.exec = exec;
+      s.kept.fail("exec", sdkError(14));
+      const between = new AbortController();
+      const second = s.wait(between.signal);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(s.end).toBeUndefined();
+      between.abort();
+      await second;
+      expect(s.end).toBe("ready");
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(s.connected()).toBe(0);
+      expect(s.lines).toEqual([]);
+    });
+
+    it("after ready, the next command uses the new connection", async () => {
+      const s = await setup();
+      s.kept.fail("exec", sdkError(14));
+      const done = s.wait();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      s.kept.calls.length = 0;
+      s.fresh.calls.length = 0;
+      await s.sandbox.place("abc", {});
+      s.sandbox.spawn(["claude"], { env: {} });
+      // And the next turn's check costs one exec there.
+      await s.wait();
+      expect(s.kept.calls).toEqual([]);
+      expect(s.fresh.calls.map((c) => c[0])).toEqual([
+        "exec",
+        "execInteractive",
+        "exec",
+      ]);
+      expect(s.connected()).toBe(1);
+    });
   });
 
   const logLine = (source: string, target: string, message: string) =>
