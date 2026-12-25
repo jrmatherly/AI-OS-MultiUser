@@ -40,6 +40,14 @@ test("an editor creates, edits and finds an org note", async ({
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   await page.getByLabel("Body").fill("Second draft about the **teapot**.");
   await page.getByRole("button", { name: "Save" }).click();
+  // The editor's heading is "Edit Onboarding guide" and its preview already shows the teapot, so only the exact heading says it saved.
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "Onboarding guide",
+      exact: true,
+    }),
+  ).toBeVisible();
   await expect(page.locator("strong", { hasText: "teapot" })).toBeVisible();
 
   await page.getByRole("link", { name: "Search", exact: true }).click();
@@ -66,6 +74,48 @@ test("an editor creates, edits and finds an org note", async ({
       requests.filter((r) => r.url.includes(text)).map((r) => r.url),
     ).toEqual([]);
   }
+});
+
+test("a save that finishes after the person left the editor leaves them where they went", async ({
+  page,
+  baseURL,
+  signInAs,
+}) => {
+  await signInAs(page, "alice");
+  const made = await page.request.post("/api/notes", {
+    data: {
+      scope: "org",
+      path: "guides/left-early.md",
+      title: "Left early",
+      body: "Before.",
+    },
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(made.status()).toBe(201);
+  const { id } = (await made.json()) as Summary;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/api/notes/${id}`, async (route) => {
+    if (route.request().method() === "PUT") await held;
+    await route.continue();
+  });
+
+  await page.goto(`/notes/${id}/edit`);
+  await page.getByLabel("Body").fill("After, about a samovar.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  await page.getByLabel("Search notes").fill("samovar");
+  const saved = page.waitForResponse((r) => r.request().method() === "PUT");
+  release();
+  expect((await saved).status()).toBe(200);
+
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(
+    page.getByRole("list", { name: "Results" }).getByRole("listitem"),
+  ).toHaveCount(1);
+  await expect(page).toHaveURL(/\/search$/);
 });
 
 test("a member sees no Edit button on an org note", async ({

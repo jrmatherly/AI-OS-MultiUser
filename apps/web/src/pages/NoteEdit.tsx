@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { Markdown } from "../markdown/Markdown";
@@ -45,6 +45,13 @@ function Editor(props: { scope: Scope } | { note: Note }) {
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(false);
   const lastBase = useRef<number | undefined>(undefined);
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
 
   async function save(baseRevision?: number) {
     lastBase.current = baseRevision;
@@ -63,7 +70,8 @@ function Editor(props: { scope: Scope } | { note: Note }) {
               method: "PUT",
               body: JSON.stringify({ baseRevision, path, title, body }),
             });
-      navigate(notePath(saved));
+      // A person who left while it was saving stays where they went.
+      if (open.current) navigate(notePath(saved));
     } catch (e) {
       if (e instanceof ApiError && e.code === "STALE_REVISION") {
         setNewer((e.body as { current: Note }).current);
