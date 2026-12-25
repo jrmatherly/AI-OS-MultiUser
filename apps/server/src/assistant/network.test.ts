@@ -14,6 +14,15 @@ describe("network record", () => {
       "HTTP:GET [INFO] ALLOWED GET https://api.anthropic.com/api/directory/server-urls [policy:_provider_p5k_model engine:l7] [http_event_kind:decision request_sequence:1]",
       "HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:62591/v1/messages?beta=true [policy:_provider_p5k_model engine:l7] [http_event_kind:decision request_sequence:1]",
       "NET:LISTEN [INFO] 127.0.0.1:3128",
+      "HTTP:GET [MED] DENIED /usr/bin/curl(385) -> GET http://b.example/x?q=1 [reason:no_policy]",
+      "NET:OPEN [MED] DENIED c.example:443 [reason:no_process]",
+      "NET:FAIL [MED] DENIED d.example:80 [reason:invalid]",
+      "NET:OPEN [MED] DENIED /usr/bin/curl(385) -> 2001:db8::1:443 [reason:x]",
+      "NET:OPEN [MED] DENIED /usr/bin/curl(385) -> [2001:db8::1]:443 [reason:x]",
+      "HTTP:GET [MED] DENIED GET http://[2001:db8::1]:8080/y [reason:x]",
+      "NET:REFUSE [MED] DENIED node(1234) -> 93.184.216.34:443/tcp",
+      "HTTP:GET [MED] DENIED GET [reason:credential_refused]",
+      "NET:OPEN [INFO] ALLOWED no-port.example [p]",
     ];
     expect(lines.map(parseNetLine)).toEqual([
       {
@@ -39,6 +48,27 @@ describe("network record", () => {
         path: "/v1/messages",
       },
       undefined,
+      {
+        kind: "http",
+        allowed: false,
+        host: "b.example",
+        port: 80,
+        path: "/x",
+      },
+      { kind: "open", allowed: false, host: "c.example", port: 443 },
+      { kind: "open", allowed: false, host: "d.example", port: 80 },
+      { kind: "open", allowed: false, host: "2001:db8::1", port: 443 },
+      { kind: "open", allowed: false, host: "2001:db8::1", port: 443 },
+      {
+        kind: "http",
+        allowed: false,
+        host: "2001:db8::1",
+        port: 8080,
+        path: "/y",
+      },
+      { kind: "open", allowed: false, host: "93.184.216.34", port: 443 },
+      { kind: "unknown" },
+      { kind: "unknown" },
     ]);
     expect(parseNetLine("NET:OPEN [INFO] 127.0.0.1:17670")).toBeUndefined();
     expect(

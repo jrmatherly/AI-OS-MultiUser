@@ -188,6 +188,8 @@ export function createPool(
             ]);
           clearTimeout(timer);
           p.netStop.abort();
+          // The log may still say that lines were lost.
+          await Promise.race([p.netRead, new Promise((r) => setImmediate(r))]);
           await writeNet(userId, p);
           await s.stop();
         },

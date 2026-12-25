@@ -27,32 +27,37 @@ export const LOG_DRAIN_MS = 5_000;
 const MAX_HOST = 253;
 const MAX_PATH = 200;
 
-const OPEN =
-  /^NET:OPEN \[\w+\] (ALLOWED|DENIED) \S+ -> ([^\s:]+):(\d+)(?:\s|$)/;
-const REFUSE = /^NET:REFUSE \[\w+\] DENIED (\S+)(?:\s|$)/;
-const HTTP = /^HTTP:\w+ \[\w+\] (ALLOWED|DENIED) \w+ (\S+)(?:\s|$)/;
+// The process is there only when the proxy knows it.
+const NET =
+  /^NET:(?:OPEN|REFUSE|FAIL) \[\w+\] (ALLOWED|DENIED) (?:\S+\(\d+\) -> )?(\S+?)(?::(\d+))?(?:\/\w+)?(?:\s|$)/;
+const HTTP =
+  /^HTTP:\w+ \[\w+\] (ALLOWED|DENIED) (?:\S+\(\d+\) -> )?\w+ (\S+)(?:\s|$)/;
+
+/** An IPv6 address loses its brackets, so one host has one name. */
+const hostOf = (s: string) => s.replace(/^\[(.*)\]$/, "$1").slice(0, MAX_HOST);
 
 /** Undefined for a line that is not a decision about a request. */
 export function parseNetLine(message: string): NetLine | undefined {
   if (!/^(NET|HTTP):/.test(message) || !/\b(ALLOWED|DENIED)\b/.test(message))
     return undefined;
-  const [open, verdict, host = "", port] = OPEN.exec(message) ?? [];
-  if (open)
+  const [, verdict, host = "", port] = NET.exec(message) ?? [];
+  if (port !== undefined)
     return {
       kind: "open",
       allowed: verdict === "ALLOWED",
-      host: host.slice(0, MAX_HOST),
+      host: hostOf(host),
       port: Number(port),
     };
-  const [refuse, refused = ""] = REFUSE.exec(message) ?? [];
-  if (refuse) return { kind: "refuse", host: refused.slice(0, MAX_HOST) };
+  // Only a name refused at DNS has no port.
+  if (verdict === "DENIED" && message.startsWith("NET:REFUSE"))
+    return { kind: "refuse", host: hostOf(host) };
   const [http, said, target = ""] = HTTP.exec(message) ?? [];
   const url = http && URL.parse(target);
   if (url && (url.protocol === "http:" || url.protocol === "https:"))
     return {
       kind: "http",
       allowed: said === "ALLOWED",
-      host: url.hostname.slice(0, MAX_HOST),
+      host: hostOf(url.hostname),
       port: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
       path: url.pathname.slice(0, MAX_PATH),
     };

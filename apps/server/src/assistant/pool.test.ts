@@ -1568,6 +1568,8 @@ forEachServerEngine(
       let ended = false;
       let failure: Error | undefined;
       return {
+        /** As OpenShell's log does when it is stopped with no watch open. */
+        loseAtStop: false,
         push(line: string) {
           items.push({ line });
           wake();
@@ -1576,9 +1578,14 @@ forEachServerEngine(
           ended = true;
           wake();
         },
-        /** Ends as OpenShell's watch does when the gateway goes: lines lost, then the end. */
-        lose() {
+        /** As OpenShell's log does when the gateway restarted: lines lost, and it goes on. */
+        gap() {
           items.push({ lost: true });
+          wake();
+        },
+        /** As OpenShell's log does when the sandbox is gone: lines lost, then the end. */
+        lose() {
+          this.gap();
           this.end();
         },
         fail(e: Error) {
@@ -1592,6 +1599,8 @@ forEachServerEngine(
           for (;;) {
             for (let i = items.shift(); i; i = items.shift()) yield i;
             if (failure) throw failure;
+            if (signal.aborted && this.loseAtStop)
+              yield { lost: true as const };
             if (ended || signal.aborted) return;
             await Promise.race([new Promise<void>((r) => (wake = r)), aborted]);
           }
@@ -1624,7 +1633,7 @@ forEachServerEngine(
             feeds.set(userId, f);
             return {
               ...sb,
-              log: f.log,
+              log: (signal) => f.log(signal),
               stop: () => {
                 events.push("stop");
                 return sb.stop();
@@ -1846,6 +1855,44 @@ forEachServerEngine(
         "assistant: network log ended",
         "assistant: network log ended: TypeError",
       ]);
+    });
+
+    it("a record that lost lines goes on", async () => {
+      const { pool, feedOf } = await fed([
+        { text: "1" },
+        { text: "2" },
+        { text: "3" },
+      ]);
+      const from = get().log.lines.length;
+      const m = await person();
+      const first = await pool.turn(m.actor, { prompt: "a", signal });
+      feedOf(m.id).gap();
+      feedOf(m.id).push(lineTo("a.example"));
+      await collect(first);
+      const second = await pool.turn(m.actor, { prompt: "b", signal });
+      feedOf(m.id).push(lineTo("b.example"));
+      await collect(second);
+      // Nothing new: no row, and so no `lost` that stays.
+      await collect(await pool.turn(m.actor, { prompt: "c", signal }));
+      expect(await netRows(m.id)).toEqual([
+        { ...recordOf("a.example"), lost: true },
+        recordOf("b.example"),
+      ]);
+      expect(
+        get()
+          .log.lines.slice(from)
+          .filter((l) => l.includes("network log")),
+      ).toEqual([]);
+    });
+
+    it("a log that says at the stop that lines were lost has that in the last row", async () => {
+      const { pool, feedOf } = await fed([{ text: "1" }]);
+      const m = await person();
+      await collect(await pool.turn(m.actor, { prompt: "a", signal }));
+      get().clock.advance(6_000);
+      feedOf(m.id).loseAtStop = true;
+      await pool.stopUser(m.id);
+      expect(await netRows(m.id)).toEqual([{ ...recordOf(), lost: true }]);
     });
 
     it("the local sandbox writes no network row, and its stop does not wait", async () => {

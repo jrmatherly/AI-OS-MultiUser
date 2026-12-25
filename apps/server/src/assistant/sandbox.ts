@@ -31,8 +31,8 @@ export type Sandbox = {
   place(name: string, files: Record<string, string>): Promise<string>;
   /**
    * The sandbox's own log about network requests, from its start until `signal` aborts or the sandbox goes.
-   * `lost` means the gateway said lines were dropped. A runtime with no such log yields nothing and ends.
-   * It may throw after its last `lost`; only the error's class is logged.
+   * It goes on after the gateway was away. `lost` means lines are missing, or may be. A runtime with no such log
+   * yields nothing and ends. It may throw; only the error's class is logged.
    */
   log(signal: AbortSignal): AsyncIterable<{ line: string } | { lost: true }>;
   /** Tears the sandbox down. Safe to call twice. May try for 90 seconds, then rejects with SandboxError. */

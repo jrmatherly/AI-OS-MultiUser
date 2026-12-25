@@ -17,7 +17,12 @@ import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 export type OpenShellApi = {
   sandbox: Pick<
     OpenShellClient["sandbox"],
-    "waitReady" | "execInteractive" | "exec" | "watchLogs" | "waitDeleted"
+    | "waitReady"
+    | "execInteractive"
+    | "exec"
+    | "get"
+    | "watchLogs"
+    | "waitDeleted"
   >;
   raw: Pick<
     OpenShellClient["raw"],
@@ -58,10 +63,28 @@ const DEADLINES = {
 };
 /** Between two tries of a stop or of a check. */
 const PAUSE_MS = 1_000;
-const pause = () => new Promise((r) => setTimeout(r, PAUSE_MS));
+/** Between two tries to read a sandbox's log. */
+const LOG_PAUSE_MS = 5_000;
+/** Ends early when `signal` aborts. */
+const pause = (ms = PAUSE_MS, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done);
+  });
 
 /** gRPC's FailedPrecondition: the gateway is back, and the sandbox is not yet. */
 const NOT_READY = 9;
+/** gRPC's NotFound: the sandbox is gone. */
+const NOT_FOUND = 5;
+/** gRPC's InvalidArgument and OutOfRange: the gateway does not know the cursor, as after its restart. */
+const CURSOR_REFUSED = [3, 11];
+const connectCode = (e: unknown) =>
+  (e as { connectCode?: number } | undefined)?.connectCode;
 
 const PROVIDER_READY_MS = 60_000;
 const PROVIDER_POLL_MS = 250;
@@ -374,9 +397,7 @@ function openShellSandbox(
       } catch (e) {
         if (signal.aborted) return;
         const again =
-          limit.aborted ||
-          unanswered(e) ||
-          (e as { connectCode?: unknown }).connectCode === NOT_READY;
+          limit.aborted || unanswered(e) || connectCode(e) === NOT_READY;
         if (!again || Date.now() + PAUSE_MS >= deadline) {
           const why = limit.aborted
             ? "reach"
@@ -453,30 +474,75 @@ function openShellSandbox(
       return dir;
     },
     async *log(signal) {
-      let error: unknown;
-      try {
-        for await (const ev of sb.watchLogs(name, {
-          followLogs: true,
-          logSources: ["sandbox"],
-          logTailLines: 2000,
-          signal,
-        })) {
-          // OpenShell sets source and target, not the line's text, so a process cannot pass for the supervisor by printing.
-          if (ev.kind === "warning") yield { lost: true as const };
-          else if (
-            ev.kind === "log" &&
-            ev.line.source === "sandbox" &&
-            ev.line.target === "ocsf"
-          )
-            yield { line: ev.line.message };
+      let cursor: string | undefined;
+      /** The connection the gateway last gave no answer on. */
+      let dead: OpenShellApi["sandbox"] | undefined;
+      /** From a watch's end to the next event. */
+      let cut = false;
+      for (let first = true; ; first = false) {
+        let open = first;
+        let error: unknown;
+        // `ready` may replace `sb` while this watch is open.
+        let conn = sb;
+        try {
+          if (!first) {
+            if (conn === dead) conn = sb = (await connect()).sandbox;
+            const limit = AbortSignal.timeout(ms.call);
+            // The watch has no limit of its own, so a silent connection must show here.
+            await conn.get(name, { signal: AbortSignal.any([signal, limit]) });
+            open = true;
+          }
+          for await (const ev of conn.watchLogs(name, {
+            followLogs: true,
+            logSources: ["sandbox"],
+            logTailLines: 2000,
+            resumeAfterCursor: cursor,
+            signal,
+          })) {
+            cut = false;
+            if (ev.kind === "warning") {
+              yield { lost: true as const };
+              continue;
+            }
+            cursor = ev.cursor;
+            // OpenShell sets source and target, not the line's text, so a process cannot pass for the supervisor by printing.
+            if (
+              ev.kind === "log" &&
+              ev.line.source === "sandbox" &&
+              ev.line.target === "ocsf"
+            )
+              yield { line: ev.line.message };
+          }
+        } catch (e) {
+          error = e;
         }
-      } catch (e) {
-        error = e;
+        if (!signal.aborted) {
+          if (connectCode(error) === NOT_FOUND) {
+            yield { lost: true as const };
+            return;
+          }
+          if (unanswered(error)) dead = conn;
+          if (CURSOR_REFUSED.includes(connectCode(error) ?? 0))
+            cursor = undefined;
+          // Without a cursor nothing shows whether the gateway is the same one.
+          if (cursor === undefined) yield { lost: true as const };
+          if (!cut) {
+            const step = error === undefined ? "ended" : "refused";
+            const why = new StepError(step, error).message;
+            log(
+              `assistant: network log cut: ${why}; trying again every 5 seconds`,
+            );
+          }
+          cut = true;
+          open = false;
+          await pause(LOG_PAUSE_MS, signal);
+        }
+        if (signal.aborted) {
+          // Stopped with no watch open: what came since the last line is not read.
+          if (!open) yield { lost: true as const };
+          return;
+        }
       }
-      // A live sandbox's watch ends only when aborted: a throw or an early end (a gateway restart) drops lines.
-      if (signal.aborted) return;
-      yield { lost: true as const };
-      if (error !== undefined) throw error;
     },
     stop() {
       stopped ??= remove().catch(() => {
