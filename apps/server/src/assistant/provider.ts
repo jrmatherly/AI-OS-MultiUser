@@ -41,7 +41,10 @@ const rawError = (e: unknown) =>
     cause?: unknown;
   };
 
-/** No answer of the gateway came to a call that threw `e`, so its connection may be dead. */
+/**
+ * No answer came to a call that threw `e`, or the gateway could not reach the sandbox: codes 4 and 14 say either. Its
+ * connection may be dead.
+ */
 export function unanswered(e: unknown): boolean {
   const { code, cause } = rawError(e);
   // The client's own failures have a cause. An answer of the gateway has none.
@@ -49,8 +52,8 @@ export function unanswered(e: unknown): boolean {
 }
 
 /**
- * A failed call to the gateway. Its message is `step`, or `reach` when no
- * answer came, and the gRPC code. It holds nothing the gateway wrote, which
+ * A failed call to the gateway. Its message is `step`, or `reach` when
+ * `unanswered`, and the gRPC code. It holds nothing the gateway wrote, which
  * may quote a key, so a log may have it.
  */
 export class StepError extends Error {

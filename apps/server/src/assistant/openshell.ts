@@ -287,7 +287,7 @@ export function openShellRuntime(
         step = "provider";
         await waitProviderReady(api, name, provider);
       } catch (e) {
-        // The step only: the answer is a 503, which nothing else logs.
+        // Nothing else logs why: the person sees only that the assistant could not start.
         const detail = e instanceof StepError ? `: ${e.message}` : "";
         log(`assistant: sandbox start failed at ${step}${detail}`);
         // The gateway may have lost the provider. Not at any other step: registering

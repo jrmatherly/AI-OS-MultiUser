@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-25 and corrected the same day after a review against our code and OpenShell's source. Not reviewed by the owner and not built.
+**Status:** Written 2026-12-25 and corrected the same day after a review against our code and OpenShell's source. The owner said to build it the same day. Tasks 1 to 5 are built and land in pull request 63. The rest is not built.
 
 **Goal:** An organization turns the assistant on in its Kubernetes deployment by following one guide, and a CI job on a throwaway kind cluster installs it the same way and gets an answer.
 
