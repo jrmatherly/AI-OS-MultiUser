@@ -130,7 +130,7 @@ beforeAll(async () => {
       { text: "The note says quokka." },
       { text: "second answer" },
     ],
-    BIND,
+    process.env.MUTANT === "loopback" ? "127.0.0.1" : BIND,
   );
   meter = createMeter(kit.deps, {
     upstream: model.url,
@@ -143,7 +143,7 @@ beforeAll(async () => {
     other.hits += 1;
     res.end("other");
   });
-  await new Promise<void>((resolve) => otherServer.listen(0, BIND, resolve));
+  await new Promise<void>((resolve) => otherServer.listen(0, process.env.MUTANT === "loopback" ? "127.0.0.1" : BIND, resolve));
   other = {
     port: (otherServer.address() as AddressInfo).port,
     hits: 0,
@@ -189,6 +189,15 @@ beforeAll(async () => {
               access: NetworkAccessPreset.READ_WRITE,
               enforcement: NetworkEnforcementMode.ENFORCE,
             },
+            ...(process.env.MUTANT === "open"
+              ? [other.port, Number(new URL(model.url).port)].map((port) => ({
+                  host: HOST,
+                  port,
+                  protocol: "rest",
+                  access: NetworkAccessPreset.READ_WRITE,
+                  enforcement: NetworkEnforcementMode.ENFORCE,
+                }))
+              : []),
           ],
           // curl only for the probes below; the product profile names claude alone.
           binaries: [...profileBinaries(), "/usr/bin/curl"].map((path) => ({

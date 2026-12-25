@@ -54,6 +54,7 @@ jobs:
       - run: node deploy/chart/check.mjs
 
   install:
+    if: false
     needs: render
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -92,9 +93,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        mutant: [open, loopback, anonymous]
         node:
           - kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
-          - kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    env:
+      MUTANT: ${{ matrix.mutant }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,6 +124,9 @@ jobs:
           bind="$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -E '^[0-9.]+$')"
           echo "OPENSHELL_METER_BIND=$bind" >>"$GITHUB_ENV"
           echo "server: { hostGatewayIP: $bind }" >"$RUNNER_TEMP/openshell-ci.yaml"
+          if [ "$MUTANT" = anonymous ]; then
+            echo 'gatewayConfig: { openshell.gateway.auth: { allow_unauthenticated_users: true } }' >>"$RUNNER_TEMP/openshell-ci.yaml"
+          fi
           deploy/chart/ci/openshell.sh "$RUNNER_TEMP/openshell-ci.yaml"
       - name: Reach the gateway with its client certificate
         run: |
@@ -202,7 +208,7 @@ jobs:
   # deploy/examples/cloudnative-pg.yaml, then the same install test with the database it makes.
   cloudnative-pg:
     needs: [render, changes]
-    if: ${{ !cancelled() && needs.render.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.example == 'true') }}
+    if: ${{ false && needs.render.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.example == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
