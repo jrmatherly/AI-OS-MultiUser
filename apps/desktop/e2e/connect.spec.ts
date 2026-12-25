@@ -25,6 +25,7 @@ import {
 } from "@playwright/test";
 import { type SeedInfo, seed } from "../../web/e2e/seed.js";
 import {
+  clickToClose,
   h1,
   launch,
   openSettings,
@@ -405,7 +406,7 @@ test("switching to standalone and back keeps the server address", async () => {
   let shell = await openSettings(app);
   await expect(shell.getByText(/^Connected to /)).toBeVisible();
   let closed = app.waitForEvent("close");
-  await shell.getByRole("button", { name: "Switch mode" }).click();
+  await clickToClose(shell.getByRole("button", { name: "Switch mode" }));
   await closed;
   app = undefined;
   expect(readFileSync(relaunchedFile(), "utf8")).toBe("1");
@@ -422,7 +423,7 @@ test("switching to standalone and back keeps the server address", async () => {
   expect(existsSync(join(userData, "data"))).toBe(true);
   shell = await openSettings(a);
   closed = a.waitForEvent("close");
-  await shell.getByRole("button", { name: "Switch mode" }).click();
+  await clickToClose(shell.getByRole("button", { name: "Switch mode" }));
   await closed;
   app = undefined;
   expect(savedSettings()).toMatchObject({
