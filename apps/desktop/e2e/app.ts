@@ -44,7 +44,7 @@ export async function shellShowing(
             found = w;
         return found !== undefined;
       },
-      { message: `a shell window showing "${name}"`, timeout: 60_000 },
+      { message: `no shell window shows "${name}"`, timeout: 60_000 },
     )
     .toBe(true);
   return found as Page;
@@ -77,7 +77,7 @@ export async function openVault(a: ElectronApplication) {
   if (!(await vaultOpen(a)))
     await expect
       .poll(() => a.windows().some((w) => w.url().startsWith("app://vault/")), {
-        message: "the closed vault window is still listed",
+        message: "Playwright still lists the closed vault window",
         timeout: 60_000,
       })
       .toBe(false);
