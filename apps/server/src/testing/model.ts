@@ -133,7 +133,10 @@ const fail = (res: ServerResponse, status: number) =>
  * up no turn. A main call past the end of `turns` answers 500. An error's body
  * is {"error":{"message":UPSTREAM_CANARY}}.
  */
-export async function startFakeModel(turns: FakeTurn[]): Promise<FakeModel> {
+export async function startFakeModel(
+  turns: FakeTurn[],
+  host = "127.0.0.1",
+): Promise<FakeModel> {
   const requests: FakeModel["requests"] = [];
   const seen: string[] = [];
   const open = new Set<ServerResponse>();
@@ -172,9 +175,9 @@ export async function startFakeModel(turns: FakeTurn[]): Promise<FakeModel> {
     if ("hang" in turn) messageStart(res, turn.usage ?? ONE);
     else await answer(res, turn, turn.usage ?? ONE);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    url: `http://${host}:${(server.address() as AddressInfo).port}`,
     requests,
     seen,
     script(next) {

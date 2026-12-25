@@ -84,6 +84,97 @@ jobs:
             done
           done
 
+  # The real-sandbox tests, against OpenShell in the cluster. The tests, the meter and the fake model run on the runner.
+  assistant:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node:
+          - kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          - kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@aios/server^..." run build
+      - run: docker build -t aios-assistant:sandbox-test deploy/assistant
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: aios-ci
+          node_image: ${{ matrix.node }}
+      - run: kind load docker-image aios-assistant:sandbox-test --name aios-ci
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      # The runner's own address on kind's network, which sandboxes then know as host.openshell.internal.
+      - name: Install OpenShell
+        run: |
+          bind="$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 -E '^[0-9.]+$')"
+          echo "OPENSHELL_METER_BIND=$bind" >>"$GITHUB_ENV"
+          echo "server: { hostGatewayIP: $bind }" >"$RUNNER_TEMP/openshell-ci.yaml"
+          deploy/chart/ci/openshell.sh "$RUNNER_TEMP/openshell-ci.yaml"
+      - name: Reach the gateway with its client certificate
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          tls="$RUNNER_TEMP/openshell-tls"
+          (
+            umask 077
+            mkdir "$tls"
+            for f in ca.crt tls.crt tls.key; do
+              k -n openshell get secret openshell-client-tls -o "jsonpath={.data.${f/./\\.}}" | base64 -d >"$tls/$f"
+            done
+          )
+          {
+            echo "OPENSHELL_URL=https://127.0.0.1:8080"
+            echo "OPENSHELL_CA=$tls/ca.crt"
+            echo "OPENSHELL_CERT=$tls/tls.crt"
+            echo "OPENSHELL_KEY=$tls/tls.key"
+          } >>"$GITHUB_ENV"
+          nohup kubectl --context kind-aios-ci -n openshell port-forward svc/openshell 8080:8080 >"$RUNNER_TEMP/port-forward.log" 2>&1 &
+          timeout 60 bash -c 'until (: </dev/tcp/127.0.0.1/8080) 2>/dev/null; do sleep 1; done'
+      # First with the certificate, so an unreachable gateway cannot pass for a refusal.
+      - name: A client with no certificate cannot list sandboxes
+        working-directory: apps/server
+        run: |
+          node --input-type=module - <<'JS'
+          import { readFileSync } from "node:fs";
+          import { OpenShellClient } from "@ai-openshell/sdk";
+          const { OPENSHELL_URL: gateway, OPENSHELL_CA, OPENSHELL_CERT, OPENSHELL_KEY } = process.env;
+          const list = async (more) => {
+            const client = await OpenShellClient.connect({ gateway, caCert: readFileSync(OPENSHELL_CA), ...more });
+            return client.sandbox.listAll();
+          };
+          await list({ clientCert: readFileSync(OPENSHELL_CERT), clientKey: readFileSync(OPENSHELL_KEY) });
+          const refusal = await list({}).then(() => "none, it listed them", (e) => e.code);
+          if (refusal !== "auth") throw new Error(`expected the refusal "auth", got: ${refusal}`);
+          console.log("ok: with the certificate the sandboxes are listed, and without it the gateway refuses");
+          JS
+      - run: pnpm --filter @aios/server test:sandbox
+      # The log is public: the end of each container's log, never a Secret.
+      - name: Print the cluster's state
+        if: failure() || cancelled()
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          cat "$RUNNER_TEMP/port-forward.log" || true
+          for ns in agent-sandbox-system openshell; do
+            echo "=== $ns"
+            k -n "$ns" get pods -o wide || true
+            k -n "$ns" get events --sort-by=.lastTimestamp | tail -60 || true
+            for pod in $(k -n "$ns" get pods -o name); do
+              echo "--- $ns $pod"
+              k -n "$ns" logs "$pod" --all-containers --tail=120 || true
+            done
+          done
+
   # The paths filter is per workflow, so this job asks git whether its own files changed.
   changes:
     if: github.event_name != 'workflow_dispatch'

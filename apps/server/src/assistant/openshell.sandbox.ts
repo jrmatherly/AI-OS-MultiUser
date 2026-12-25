@@ -37,8 +37,8 @@ import type { Sandbox, SandboxRuntime } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, offeredTools, runTurn } from "./turn.js";
 
-// Needs a real OpenShell gateway: `pnpm --filter @aios/server test:sandbox`. Job assistant-sandbox
-// in .github/workflows/ci.yml shows how to start one and build the image.
+// Needs a real OpenShell gateway: `pnpm --filter @aios/server test:sandbox`. Job assistant
+// in .github/workflows/kubernetes.yml shows how to start one and build the image.
 const gatewayUrl = process.env.OPENSHELL_URL;
 if (!gatewayUrl) throw new Error("OPENSHELL_URL is not set");
 const {
@@ -59,6 +59,9 @@ const KEY = "sandbox-test-key".padEnd(32, "0");
 const MODEL_KEY = "sandbox-model-key";
 const PLACEHOLDER = /^openshell:resolve:env:/;
 const HOST = "host.openshell.internal";
+// The address HOST means in a sandbox. Every listener here binds it: on another
+// address, a refused port would be one nothing listens on.
+const BIND = process.env.OPENSHELL_METER_BIND ?? "127.0.0.1";
 // Unique per run, so the sandbox names are too.
 const DEPLOYMENT = `https://sandbox-test-${randomUUID()}.example`;
 const workspace = {
@@ -121,25 +124,26 @@ beforeAll(async () => {
   teamNote = (await note(kit.users.alice, kit.teams.t1, "aliceteamword")).id;
   await note(kit.users.bob, kit.teams.t2, "bobteamword");
 
-  model = await startFakeModel([
-    { tool: "mcp__notes__read_note", input: { id: teamNote } },
-    { text: "The note says quokka." },
-    { text: "second answer" },
-  ]);
+  model = await startFakeModel(
+    [
+      { tool: "mcp__notes__read_note", input: { id: teamNote } },
+      { text: "The note says quokka." },
+      { text: "second answer" },
+    ],
+    BIND,
+  );
   meter = createMeter(kit.deps, {
     upstream: model.url,
     modelKey: MODEL_KEY,
     meterKey: KEY,
     betas: BETAS,
   });
-  meterPort = await meter.listen(0, "127.0.0.1");
+  meterPort = await meter.listen(0, BIND);
   const otherServer = createServer((_, res) => {
     other.hits += 1;
     res.end("other");
   });
-  await new Promise<void>((resolve) =>
-    otherServer.listen(0, "127.0.0.1", resolve),
-  );
+  await new Promise<void>((resolve) => otherServer.listen(0, BIND, resolve));
   other = {
     port: (otherServer.address() as AddressInfo).port,
     hits: 0,
@@ -218,7 +222,7 @@ beforeAll(async () => {
     personalNotes: false,
     approvalSeconds: 300,
     meterUrl: `http://${HOST}:${meterPort}`,
-    meterHost: "127.0.0.1",
+    meterHost: BIND,
     meterPort,
   };
   runtime = openShellRuntime(cfg, DEPLOYMENT);
@@ -605,6 +609,10 @@ it("the sandbox reaches the model's host and no other", async () => {
     code: 0,
     out: expect.stringContaining("message_start"),
   });
+  // It answers at that address, so the sandbox's failure is a refusal.
+  const answer = await fetch(`http://${BIND}:${other.port}/`);
+  expect(await answer.text()).toBe("other");
+  expect(other.hits).toBe(1);
   const refused = await exec(alice, [
     "curl",
     "-fsS",
@@ -613,7 +621,7 @@ it("the sandbox reaches the model's host and no other", async () => {
     `http://${HOST}:${other.port}/`,
   ]);
   expect(refused.code).not.toBe(0);
-  expect(other.hits).toBe(0);
+  expect(other.hits).toBe(1);
 });
 
 it("the credential is a placeholder in the sandbox", async () => {
@@ -781,6 +789,12 @@ it("a person at their limit is stopped in a real sandbox, and claude does not as
 });
 
 it("a request from the sandbox to the model's own port is refused", async () => {
+  // It answers at that address, so the sandbox's failure is a refusal.
+  const answer = await fetch(`${model.url}/v1/messages`, {
+    method: "POST",
+    body: "{}",
+  });
+  expect(answer.status).toBe(200);
   const before = model.seen.length;
   const r = await exec(alice, [
     "curl",

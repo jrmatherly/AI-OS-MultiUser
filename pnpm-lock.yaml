@@ -253,8 +253,8 @@ importers:
   apps/server:
     dependencies:
       '@ai-openshell/sdk':
-        specifier: 0.1.11
-        version: 0.1.11
+        specifier: 0.1.14
+        version: 0.1.14
       '@aios/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -417,8 +417,8 @@ importers:
 
 packages:
 
-  '@ai-openshell/sdk@0.1.11':
-    resolution: {integrity: sha512-ebESICKASi4u7DK+Llxm2DwbWPGTk7UmH1a9kjKYZKpaRfu2rtj8aYzzmCHrA4L+UpxeeVrx/gjiqXj25tjIQQ==}
+  '@ai-openshell/sdk@0.1.14':
+    resolution: {integrity: sha512-I327knxA5rL+0i3PDEgQ794b+7B/rfQsp49XjqGJTWtYMrYd7t/O9fB3Tdk9USRviL1hZ8BOucDIqkfh/ZpeTQ==}
     engines: {node: '>=20.3'}
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.334':
@@ -3060,7 +3060,7 @@ packages:
 
 snapshots:
 
-  '@ai-openshell/sdk@0.1.11':
+  '@ai-openshell/sdk@0.1.14':
     dependencies:
       '@bufbuild/protobuf': 2.17.0
       '@connectrpc/connect': 2.3.0(@bufbuild/protobuf@2.17.0)

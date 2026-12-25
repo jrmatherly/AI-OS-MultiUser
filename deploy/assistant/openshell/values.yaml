@@ -1,0 +1,12 @@
+# Values for OpenShell's own chart, 0.1.14. It has no schema, so a misspelled key renders without a warning.
+resources: { requests: { cpu: 500m, memory: 512Mi } } # the chart's own suggestion
+metrics: { enabled: false } # on by default, and answers in plain HTTP to any pod
+supervisor: { network: { additionalCaConfigMapName: meter-ca } }
+server:
+  telemetryEnabled: false
+  sandboxUid: 1001 # the `sandbox` user of ../Dockerfile
+  credentialStorage: { existingSecret: openshell-kek }
+gatewayConfig:
+  openshell.drivers.kubernetes:
+    workspace_volume: empty_dir
+    workspace_default_storage_size: 1Gi
