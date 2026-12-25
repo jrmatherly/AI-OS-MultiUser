@@ -13,7 +13,7 @@ import {
   withSystem,
 } from "@aios/core";
 import { asBareApp, withOwnerTx } from "@aios/core/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { TURN_HEADER } from "../assistant/meter.js";
 import { buildDeps } from "../main.js";
 import { TEST_METER_KEY, TEST_MODEL_KEY } from "../testing/assistant.js";
@@ -32,6 +32,21 @@ type Signed = { id: string; email: string; password: string; headers: Headers };
 
 const INTERNAL = {
   error: { code: "INTERNAL", message: "Something went wrong" },
+};
+
+const assistantConfig = {
+  gatewayUrl: "http://127.0.0.1:1",
+  image: "sandbox:1",
+  model: "claude-test",
+  modelBaseUrl: "https://models.invalid",
+  idleSeconds: 600,
+  maxSandboxes: 4,
+  turnSeconds: 60,
+  personalNotes: false,
+  approvalSeconds: 300,
+  meterUrl: "http://127.0.0.1:1",
+  meterHost: "127.0.0.1",
+  meterPort: 0,
 };
 
 /** A member made for one test, so the kit's users stay as they are. */
@@ -930,21 +945,7 @@ forEachServerEngine("http app", (get) => {
     const deps = buildDeps(
       {
         ...kit.deps.config,
-        assistant: {
-          gatewayUrl: "http://127.0.0.1:1",
-          provider: "model",
-          image: "sandbox:1",
-          model: "claude-test",
-          modelBaseUrl: "https://models.invalid",
-          idleSeconds: 600,
-          maxSandboxes: 4,
-          turnSeconds: 60,
-          personalNotes: false,
-          approvalSeconds: 300,
-          meterUrl: "http://127.0.0.1:1",
-          meterHost: "127.0.0.1",
-          meterPort: 0,
-        },
+        assistant: assistantConfig,
         assistantKeys: { model: TEST_MODEL_KEY, meter: TEST_METER_KEY },
       },
       kit.deps.db,
@@ -977,6 +978,31 @@ forEachServerEngine("http app", (get) => {
       deps.unlock.stop();
       await deps.meter?.close();
       await model.close();
+    }
+  });
+
+  it("a gateway that is away leaves the server up, and one fixed line in the log", async () => {
+    const kit = get();
+    const lines: string[] = [];
+    const deps = buildDeps(
+      {
+        ...kit.deps.config,
+        assistant: assistantConfig,
+        assistantKeys: { model: TEST_MODEL_KEY, meter: TEST_METER_KEY },
+      },
+      kit.deps.db,
+      (l) => lines.push(l),
+    );
+    try {
+      expect((await createApp(deps).request("/healthz")).status).toBe(200);
+      await vi.waitFor(() =>
+        expect(lines.filter((l) => l.startsWith("assistant:"))).toEqual([
+          "assistant: the gateway is not ready; the next question tries again",
+        ]),
+      );
+    } finally {
+      deps.unlock.stop();
+      await deps.meter?.close();
     }
   });
 });

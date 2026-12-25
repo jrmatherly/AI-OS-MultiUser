@@ -83,17 +83,24 @@ export function buildDeps(
       betas: BETAS,
     });
     deps.meter = meter;
-    deps.assistant = createPool(
-      deps,
-      cfg,
-      test?.runtime ??
-        openShellRuntime(cfg, {
-          deployment: config.publicUrl,
-          meterKey: keys.meter,
-          log,
-        }),
-      meter,
-    );
+    let runtime = test?.runtime;
+    if (runtime === undefined) {
+      const openShell = openShellRuntime(cfg, {
+        deployment: config.publicUrl,
+        meterKey: keys.meter,
+        log,
+      });
+      // Not awaited: the rest of the server does not need the gateway.
+      openShell
+        .prepare()
+        .catch(() =>
+          log(
+            "assistant: the gateway is not ready; the next question tries again",
+          ),
+        );
+      runtime = openShell;
+    }
+    deps.assistant = createPool(deps, cfg, runtime, meter);
   }
   return deps;
 }

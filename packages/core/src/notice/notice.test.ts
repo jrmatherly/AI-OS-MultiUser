@@ -98,7 +98,6 @@ forEachEngine(
 test("the version changes with the host and with the operator's line, and with nothing else", () => {
   const cfg: AssistantConfig = {
     gatewayUrl: "https://openshell.example.com",
-    provider: "model",
     image: "sandbox:1",
     model: "claude-sonnet-4-5",
     idleSeconds: 600,

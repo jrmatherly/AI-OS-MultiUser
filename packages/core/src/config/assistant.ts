@@ -12,8 +12,6 @@ export type AssistantConfig = {
   gatewayUrl: string;
   /** Paths to the PEM files the server presents to the gateway. */
   tls?: { ca: string; cert: string; key: string };
-  /** The OpenShell provider that holds the model credential. */
-  provider: string;
   /** The sandbox image, with a tag or digest. `latest` is refused. */
   image: string;
   model: string;
@@ -74,7 +72,6 @@ const schema = z.object({
   ASSISTANT_OPENSHELL_CA: z.string().optional(),
   ASSISTANT_OPENSHELL_CERT: z.string().optional(),
   ASSISTANT_OPENSHELL_KEY: z.string().optional(),
-  ASSISTANT_PROVIDER: z.string().min(1).default("model"),
   ASSISTANT_IMAGE: z.string().refine(isPinnedImage),
   ASSISTANT_MODEL: z.string().min(1),
   ASSISTANT_MODEL_BASE_URL: z.string().refine(isOrigin).optional(),
@@ -146,7 +143,6 @@ export function parseAssistant(
   return {
     gatewayUrl: v.ASSISTANT_OPENSHELL_URL,
     tls,
-    provider: v.ASSISTANT_PROVIDER,
     image: v.ASSISTANT_IMAGE,
     model: v.ASSISTANT_MODEL,
     modelBaseUrl: v.ASSISTANT_MODEL_BASE_URL,

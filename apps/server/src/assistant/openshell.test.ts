@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createTlsServer, type TLSSocket } from "node:tls";
+import { inspect } from "node:util";
 import {
   type ExecStreamEvent,
   OpenShellClient,
@@ -26,17 +27,18 @@ import { ProviderReadinessState as State } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { collect } from "../testing/assistant.js";
+import { fakeProviders } from "../testing/providers.js";
 import {
   type OpenShellApi,
   type OpenShellOptions,
   openShellRuntime,
   sandboxName,
 } from "./openshell.js";
+import { deploymentId } from "./provider.js";
 import { SandboxError } from "./sandbox.js";
 
 const cfg: AssistantConfig = {
   gatewayUrl: "http://127.0.0.1:1",
-  provider: "model",
   image: "sandbox:1",
   model: "claude-test",
   idleSeconds: 600,
@@ -163,7 +165,12 @@ function fakeApi() {
       if (watch.error) throw watch.error;
     },
   };
+  const providers = fakeProviders((method, ...args) => {
+    calls.push([method, ...args]);
+    failNow(method);
+  });
   const raw = {
+    ...providers.raw,
     deleteSandbox: record("deleteSandbox"),
     createSandbox: record("createSandbox"),
     attachSandboxProvider: record("attachSandboxProvider"),
@@ -217,6 +224,16 @@ const deletion = [
   },
   { timeoutMs: 30_000 },
 ];
+
+/** The deployment's profile and provider. */
+const PROVIDER = `aios-${deploymentId("https://a.example")}`;
+const FIRST_REGISTRATION = ["importProviderProfiles", "createProvider"];
+const isRegistration = (method: unknown) =>
+  /Provider(Profiles?)?$/.test(String(method)) &&
+  method !== "attachSandboxProvider";
+/** The registration's calls among `calls`, by name. */
+const registrations = (calls: unknown[][]) =>
+  calls.map((c) => c[0]).filter(isRegistration);
 
 const flush = () => new Promise((r) => setImmediate(r));
 
@@ -274,7 +291,13 @@ describe("the OpenShell runtime", () => {
     const lines: string[] = [];
     const o = {
       log: (l: string) => lines.push(l),
-      deadlines: { call: 200, create: 200, place: 200, stop: 600 },
+      deadlines: {
+        call: 200,
+        register: 200,
+        create: 200,
+        place: 200,
+        stop: 600,
+      },
     };
     const ends = async (p: Promise<unknown>) => {
       const t0 = performance.now();
@@ -284,11 +307,14 @@ describe("the OpenShell runtime", () => {
 
     const { api } = fakeApi();
     const dead = await silent();
+    await ends(runtimeOn(dead, o).prepare());
     await ends(runtimeOn(dead, o).start("user-1"));
-    // The gateway goes silent once the first delete is through.
+    // The gateway goes silent once it is registered with, then once the first delete is through too.
     const { deleteSandbox } = api.raw;
+    const registered = { ...dead.raw, ...fakeProviders(() => {}).raw };
+    await ends(runtimeOn({ ...api, raw: registered }, o).start("user-1"));
     const from = (raw: Partial<OpenShellApi["raw"]>) =>
-      runtimeOn({ ...api, raw: { ...dead.raw, deleteSandbox, ...raw } }, o);
+      runtimeOn({ ...api, raw: { ...registered, deleteSandbox, ...raw } }, o);
     await ends(from({}).start("user-1"));
     await ends(from({ createSandbox: api.raw.createSandbox }).start("user-1"));
 
@@ -305,6 +331,8 @@ describe("the OpenShell runtime", () => {
     await ends(sandbox.place("abc", {}));
     await ends(sandbox.stop());
     expect(lines).toEqual([
+      "assistant: sandbox start failed at register",
+      "assistant: sandbox of a failed start not deleted",
       "assistant: sandbox start failed at delete",
       "assistant: sandbox of a failed start not deleted",
       "assistant: sandbox start failed at create",
@@ -502,10 +530,11 @@ describe("the OpenShell runtime", () => {
       {
         ...workspace,
         sandbox: name,
-        provider: cfg.provider,
+        provider: PROVIDER,
       },
     ];
-    expect(fake.calls).toEqual([
+    expect(registrations(fake.calls)).toEqual(FIRST_REGISTRATION);
+    expect(fake.calls.slice(FIRST_REGISTRATION.length)).toEqual([
       deletion,
       ["waitDeleted", name, 60],
       [
@@ -515,7 +544,7 @@ describe("the OpenShell runtime", () => {
       ],
       [
         "attachSandboxProvider",
-        { ...workspace, sandbox: name, provider: cfg.provider },
+        { ...workspace, sandbox: name, provider: PROVIDER },
         { timeoutMs: 30_000 },
       ],
       ["waitReady", name, 120],
@@ -523,6 +552,146 @@ describe("the OpenShell runtime", () => {
       status,
       status,
     ]);
+  });
+
+  describe("registration", () => {
+    const setup = () => {
+      const fake = fakeApi();
+      const lines: string[] = [];
+      const runtime = runtimeOn(fake.api, { log: (l) => lines.push(l) });
+      /** The registration calls `f` made. */
+      const during = async (f: () => Promise<unknown>) => {
+        fake.calls.length = 0;
+        await f();
+        return registrations(fake.calls);
+      };
+      const failedStart = () =>
+        expect(runtime.start("user-1")).rejects.toBeInstanceOf(SandboxError);
+      return { fake, lines, runtime, during, failedStart };
+    };
+
+    it("prepare registers once, and a start does not register again", async () => {
+      const { runtime, during } = setup();
+      expect(await during(() => runtime.prepare())).toEqual(FIRST_REGISTRATION);
+      expect(
+        await during(async () => {
+          await runtime.prepare();
+          await runtime.start("user-1");
+        }),
+      ).toEqual([]);
+    });
+
+    it("a start while prepare is under way waits for the same registration", async () => {
+      const { runtime, during } = setup();
+      expect(
+        await during(() =>
+          Promise.all([
+            runtime.prepare(),
+            runtime.start("user-1"),
+            runtime.start("user-2"),
+          ]),
+        ),
+      ).toEqual(FIRST_REGISTRATION);
+    });
+
+    it("a start after a failed prepare registers first", async () => {
+      const { fake, runtime, during } = setup();
+      fake.fail("importProviderProfiles", new Error("away"), 1);
+      await expect(runtime.prepare()).rejects.toBeInstanceOf(SandboxError);
+      await during(() => runtime.start("user-1"));
+      expect(fake.calls.map((c) => c[0]).slice(0, 3)).toEqual([
+        ...FIRST_REGISTRATION,
+        "deleteSandbox",
+      ]);
+    });
+
+    it.each([
+      ["attach", "attachSandboxProvider"],
+      ["provider", "getSandboxProviderStatus"],
+    ])(
+      "a start that fails at %s makes the next one register again",
+      async (step, method) => {
+        const { fake, lines, runtime, during, failedStart } = setup();
+        await runtime.prepare();
+        fake.fail(method, new Error("no such provider"), 1);
+        expect(await during(failedStart)).toEqual([]);
+        expect(lines).toEqual([`assistant: sandbox start failed at ${step}`]);
+        expect(await during(() => runtime.start("user-1"))).toEqual([
+          "importProviderProfiles",
+          "getProviderProfile",
+          "updateProviderProfiles",
+          "createProvider",
+          "updateProvider",
+        ]);
+        expect(await during(() => runtime.start("user-1"))).toEqual([]);
+      },
+    );
+
+    it("two starts that fail on one registration make one new one", async () => {
+      const { fake, runtime, during, failedStart } = setup();
+      await runtime.prepare();
+      let fail = () => {};
+      const held = new Promise<never>((_, reject) => {
+        fail = () => reject(new Error("no such provider"));
+      });
+      const attach = fake.api.raw.attachSandboxProvider;
+      fake.api.raw.attachSandboxProvider = () => held;
+      const late = failedStart();
+      await flush();
+      fake.api.raw.attachSandboxProvider = attach;
+      fake.fail("attachSandboxProvider", new Error("no such provider"), 1);
+      await failedStart();
+      await runtime.start("user-2"); // registers again
+      fail();
+      await late;
+      // The late failure was the old registration's, so the new one stands.
+      expect(await during(() => runtime.start("user-1"))).toEqual([]);
+    });
+
+    it("a start that fails at ready does not", async () => {
+      const { fake, runtime, during, failedStart } = setup();
+      await runtime.prepare();
+      fake.fail("waitReady", new Error("slow pull"), 1);
+      await failedStart();
+      expect(await during(() => runtime.start("user-1"))).toEqual([]);
+    });
+
+    it("the key is in no log line and no error", async () => {
+      const first = ["importProviderProfiles", "createProvider"];
+      const again = [
+        "getProviderProfile",
+        "updateProviderProfiles",
+        "updateProvider",
+      ];
+      const inStart = [
+        "deleteSandbox",
+        "waitDeleted",
+        "createSandbox",
+        "attachSandboxProvider",
+        "waitReady",
+        "getSandboxProviderStatus",
+      ];
+      for (const method of [...first, ...again, ...inStart]) {
+        const fake = fakeApi();
+        const lines: string[] = [];
+        const o = { log: (l: string) => lines.push(l) };
+        // The gateway knows the deployment, so the second runtime updates.
+        if (again.includes(method)) await runtimeOn(fake.api, o).prepare();
+        fake.fail(method, new Error("bad key: meter-key"));
+        const runtime = runtimeOn(fake.api, o);
+        const errors = [
+          await runtime.prepare().catch((e: unknown) => e),
+          await runtime.start("user-1").catch((e: unknown) => e),
+        ].filter((e) => e !== undefined);
+        expect(errors.length, method).toBe(inStart.includes(method) ? 1 : 2);
+        for (const e of errors) {
+          expect(e, method).toBeInstanceOf(SandboxError);
+          expect(inspect(e, { depth: null })).not.toContain("meter-key");
+        }
+        expect(lines.length, method).toBeGreaterThan(0);
+        expect(lines.join("\n")).not.toContain("meter-key");
+      }
+    });
   });
 
   it("a provider that cannot be read is a failed start, and the sandbox is deleted", async () => {
@@ -620,6 +789,7 @@ describe("the OpenShell runtime", () => {
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
     expect(fake.calls.map((c) => c[0])).toEqual([
+      ...FIRST_REGISTRATION,
       "deleteSandbox",
       "deleteSandbox",
     ]);

@@ -2,14 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { OpenShellClient } from "@ai-openshell/sdk";
-import {
-  NetworkAccessPreset,
-  NetworkEnforcementMode,
-  ProviderProfileCategory,
-} from "@ai-openshell/sdk/raw";
 import {
   type AssistantConfig,
   createNote,
@@ -33,6 +27,7 @@ import { BETAS, createMeter, type Meter, TURN_HEADER } from "./meter.js";
 import { parseNetLine } from "./network.js";
 import { openShellRuntime, sandboxName } from "./openshell.js";
 import { createPool } from "./pool.js";
+import { CLAUDE_PATH, deploymentId, WORKSPACE } from "./provider.js";
 import type { Sandbox, SandboxRuntime } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, offeredTools, runTurn } from "./turn.js";
@@ -53,7 +48,6 @@ if (!tls && (ca || cert || key))
   );
 
 const IMAGE = "aios-assistant:sandbox-test";
-const PROFILE = "aios-sandbox-test";
 // loadConfig refuses a meter key under 32 characters.
 const KEY = "sandbox-test-key".padEnd(32, "0");
 const MODEL_KEY = "sandbox-model-key";
@@ -64,22 +58,9 @@ const HOST = "host.openshell.internal";
 const BIND = process.env.OPENSHELL_METER_BIND ?? "127.0.0.1";
 // Unique per run, so the sandbox names are too.
 const DEPLOYMENT = `https://sandbox-test-${randomUUID()}.example`;
-const workspace = {
-  workspaceScope: { selection: { case: "workspace", value: "default" } },
-} as const;
+const PROVIDER = `aios-${deploymentId(DEPLOYMENT)}`;
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
-
-/** The product profile's binaries, so a wrong path to `claude` in it fails the turn here. */
-function profileBinaries(): string[] {
-  const yaml = readFileSync(
-    join(import.meta.dirname, "../../../../deploy/assistant/profile.yaml"),
-    "utf8",
-  );
-  const list = /^binaries: \[(.+)\]$/m.exec(yaml)?.[1];
-  if (list === undefined) throw new Error("profile.yaml: no binaries line");
-  return list.split(",").map((b) => b.trim());
-}
 
 /** Runs `command` in `sandbox` the way a turn runs `claude`, with no input. */
 async function exec(sandbox: Sandbox, command: string[]) {
@@ -158,62 +139,9 @@ beforeAll(async () => {
       clientKey: readFileSync(tls.key),
     }),
   });
-  await removeProvider();
-  // A credential is bound to its profile's host, so the meter gets its own profile.
-  const imported = await client.raw.importProviderProfiles({
-    ...workspace,
-    profiles: [
-      {
-        source: "openshell.sandbox.ts",
-        profile: {
-          id: PROFILE,
-          displayName: "Test meter",
-          description: "The meter in front of the fake model on the test host",
-          category: ProviderProfileCategory.INFERENCE,
-          inferenceCapable: true,
-          credentials: [
-            {
-              name: "api_key",
-              envVars: ["ANTHROPIC_API_KEY"],
-              required: true,
-              authStyle: "header",
-              headerName: "x-api-key",
-            },
-          ],
-          discovery: { credentials: ["api_key"] },
-          endpoints: [
-            {
-              host: HOST,
-              port: meterPort,
-              protocol: "rest",
-              access: NetworkAccessPreset.READ_WRITE,
-              enforcement: NetworkEnforcementMode.ENFORCE,
-            },
-          ],
-          // curl only for the probes below; the product profile names claude alone.
-          binaries: [...profileBinaries(), "/usr/bin/curl"].map((path) => ({
-            path,
-          })),
-        },
-      },
-    ],
-  });
-  if (!imported.imported)
-    throw new Error(`profile: ${JSON.stringify(imported.diagnostics)}`);
-  await client.raw.createProvider({
-    ...workspace,
-    provider: {
-      metadata: { name: PROFILE },
-      type: PROFILE,
-      profileWorkspace: "default",
-      credentials: { ANTHROPIC_API_KEY: KEY },
-    },
-  });
-
   cfg = {
     gatewayUrl,
     tls,
-    provider: PROFILE,
     image: IMAGE,
     model: "claude-test",
     idleSeconds: 600,
@@ -225,21 +153,31 @@ beforeAll(async () => {
     meterHost: BIND,
     meterPort,
   };
-  runtime = openShellRuntime(cfg, { deployment: DEPLOYMENT, meterKey: KEY });
+  runtime = newRuntime();
   const t0 = performance.now();
   alice = await runtime.start(kit.users.alice.id);
   console.log(`cold start: ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 });
 
+/** As a server makes one, but curl is on the profile too, for the probes below. */
+const newRuntime = () =>
+  openShellRuntime(cfg, {
+    deployment: DEPLOYMENT,
+    meterKey: KEY,
+    binaries: [CLAUDE_PATH, "/usr/bin/curl"],
+    // Fixed lines with no key and no gateway text, so CI's public log may hold them.
+    log: (line) => console.log(line),
+  });
+
 async function removeProvider() {
   await client.raw.deleteProvider({
-    ...workspace,
-    name: PROFILE,
+    ...WORKSPACE,
+    name: PROVIDER,
     allowMissing: true,
   });
   await client.raw.deleteProviderProfile({
-    ...workspace,
-    id: PROFILE,
+    ...WORKSPACE,
+    id: PROVIDER,
     allowMissing: true,
   });
 }
@@ -316,6 +254,16 @@ it("a second turn in the same sandbox resumes the first's conversation", async (
   const carried = JSON.stringify(model.requests[2]?.body.messages);
   expect(carried).toContain("firstprompt");
   expect(carried).toContain("The note says quokka.");
+});
+
+it("a server that starts again registers again, and a running sandbox still reaches the meter", async () => {
+  // As the gateway knows this deployment, both the profile and the provider are updated.
+  await newRuntime().prepare();
+  model.script([{ text: "still here" }]);
+  expect(await turn("thirdprompt")).toEqual([
+    { type: "text", text: "still here" },
+    { type: "done", conversation: expect.any(String), turns: 1 },
+  ]);
 });
 
 /** What `sandbox.log` yields from the sandbox's start, read for `ms`. */

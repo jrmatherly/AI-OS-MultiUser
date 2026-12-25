@@ -48,7 +48,6 @@
         "PERSONAL_IDLE_SECONDS": { "type": ["string", "integer", "boolean"] },
         "SMTP_FROM": { "type": ["string", "integer", "boolean"] },
         "ASSISTANT_OPENSHELL_URL": { "type": ["string", "integer", "boolean"] },
-        "ASSISTANT_PROVIDER": { "type": ["string", "integer", "boolean"] },
         "ASSISTANT_IMAGE": { "type": ["string", "integer", "boolean"] },
         "ASSISTANT_MODEL": { "type": ["string", "integer", "boolean"] },
         "ASSISTANT_MODEL_BASE_URL": {

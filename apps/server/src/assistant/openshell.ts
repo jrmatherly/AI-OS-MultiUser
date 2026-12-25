@@ -4,6 +4,12 @@ import { PassThrough } from "node:stream";
 import { OpenShellClient } from "@ai-openshell/sdk";
 import { ProviderReadinessState } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
+import {
+  deploymentId,
+  type ProviderApi,
+  registerProvider,
+  WORKSPACE,
+} from "./provider.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 
 export type OpenShellApi = {
@@ -17,35 +23,34 @@ export type OpenShellApi = {
     | "deleteSandbox"
     | "attachSandboxProvider"
     | "getSandboxProviderStatus"
-  >;
+  > &
+    ProviderApi;
 };
 
 export type OpenShellOptions = {
   deployment: string; // the server's public URL
-  meterKey: string; // used from Task 3
+  meterKey: string;
   connect?: () => Promise<OpenShellApi>; // tests only
-  binaries?: string[]; // the real-sandbox suite adds curl; used from Task 3
+  binaries?: string[]; // the real-sandbox suite adds curl
   log?: (line: string) => void;
   /** Tests shorten these. */
   deadlines?: Partial<typeof DEADLINES>;
 };
 
 /**
- * Milliseconds: one short call, a create, a placing of the skills, whose own
- * limit in the sandbox is 30 seconds, and all of a stop's tries. A gateway's
- * restart takes about 50 seconds, and a server that shuts down has 125.
+ * Milliseconds: one short call, each of a registration's five, a create, a
+ * placing of the skills, whose own limit in the sandbox is 30 seconds, and all
+ * of a stop's tries. A gateway's restart takes about 50 seconds, and a server
+ * that shuts down has 125.
  */
 const DEADLINES = {
   call: 30_000,
+  register: 10_000,
   create: 60_000,
   place: 35_000,
   stop: 90_000,
 };
 const STOP_PAUSE_MS = 1_000;
-
-const WORKSPACE = {
-  workspaceScope: { selection: { case: "workspace", value: "default" } },
-} as const;
 
 const PROVIDER_READY_MS = 60_000;
 const PROVIDER_POLL_MS = 250;
@@ -95,8 +100,12 @@ export function sandboxName(deployment: string, userId: string): string {
 export function openShellRuntime(
   cfg: AssistantConfig,
   o: OpenShellOptions,
-): SandboxRuntime {
+): SandboxRuntime & {
+  /** Makes the gateway ready for this deployment. Rejects with SandboxError. A start does it again when it failed. */
+  prepare(): Promise<void>;
+} {
   const { deployment, log = () => {} } = o;
+  const provider = `aios-${deploymentId(deployment)}`;
   const ms = { ...DEADLINES, ...o.deadlines };
   const readTls = () =>
     cfg.tls && {
@@ -140,13 +149,43 @@ export function openShellRuntime(
     }
   };
 
+  let registered: Promise<void> | undefined;
+  /** The registration all starts share. It goes when it fails, so the next start makes a new one. */
+  const register = (api: OpenShellApi) => {
+    registered ??= registerProvider(
+      api.raw,
+      {
+        id: provider,
+        meterUrl: cfg.meterUrl,
+        meterKey: o.meterKey,
+        binaries: o.binaries,
+      },
+      ms.register,
+    ).catch((e) => {
+      registered = undefined;
+      throw e;
+    });
+    return registered;
+  };
+
   return {
+    async prepare() {
+      try {
+        await register(await connect());
+      } catch {
+        throw new SandboxError("The gateway is not ready");
+      }
+    },
     async start(userId) {
       const name = sandboxName(deployment, userId);
       let api: OpenShellApi;
+      let registration: Promise<void> | undefined;
       let step = "connect";
       try {
         api = await connect();
+        step = "register";
+        registration = register(api);
+        await registration;
         step = "delete";
         await deleteSandbox(api, name);
         await api.sandbox.waitDeleted(name, 60);
@@ -157,16 +196,23 @@ export function openShellRuntime(
         );
         step = "attach";
         await api.raw.attachSandboxProvider(
-          { ...WORKSPACE, sandbox: name, provider: cfg.provider },
+          { ...WORKSPACE, sandbox: name, provider },
           { timeoutMs: ms.call },
         );
         step = "ready";
         await api.sandbox.waitReady(name, 120);
         step = "provider";
-        await waitProviderReady(api, name, cfg.provider);
+        await waitProviderReady(api, name, provider);
       } catch {
         // The step only: the answer is a 503, which nothing else logs.
         log(`assistant: sandbox start failed at ${step}`);
+        // The gateway may have lost the provider. Not at any other step: registering
+        // again writes over it under other people's turns. Not when another start already has.
+        if (
+          (step === "attach" || step === "provider") &&
+          registered === registration
+        )
+          registered = undefined;
         // One try, as the person waits for the answer. Their next start deletes it too.
         await connect()
           .then((fresh) => deleteSandbox(fresh, name))
