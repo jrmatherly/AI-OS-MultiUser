@@ -76,7 +76,7 @@
 
 **What:** more than one replica of the application server, for availability and load.
 
-**Known:** phase 1 must run as one replica, because unlock state lives in one process's memory.
+**Known:** the server must run as one replica, because unlock state, the assistant's sandboxes and the meter's live turns live in one process's memory.
 
 **Open:** how replicas share unlock state without writing a key somewhere an operator can read it. Routing each user to one replica is the simplest candidate.
 

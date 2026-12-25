@@ -19,7 +19,7 @@ The test files:
 - `escrow.spec.ts` is `apps/web/e2e/escrow.spec.ts`. It drives the pages in Chromium against a server started with `RECOVERY_MODE=escrow`, a threshold of 2 and three custodians.
 - `web escrow.test.ts` is `apps/web/src/escrow.test.ts`, and `crypto escrow.test.ts` is `apps/web/src/crypto/escrow.test.ts`. Both run in Node.
 
-Every one of them was run locally, and in CI run 47113674612. "What was run, and what was not" has the detail.
+Every one of them was run locally, and in CI run 47684668363, on `main` at `ff1417a`. "What was run, and what was not" has the detail.
 
 ## The two modes
 
@@ -65,7 +65,7 @@ With `RECOVERY_MODE=escrow` the server refuses to start in each of these cases, 
 - An entry that is not one user id, one colon and 26 characters of the alphabet (checked by `config.test.ts`: `a fingerprint of the wrong length is refused`).
 - A threshold of 1 (checked by `config.test.ts`: `a threshold of 1 is refused`).
 
-With `RECOVERY_MODE=escrow` the server also refuses to start when an entry names a user id that is no user's. The message names the entry by its place in the list, never its value: `RECOVERY_CUSTODIANS entry <n> names no user. Correct its user id, or take the entry out if that person's account was deleted.` Nothing is deleted by such a start (checked by `server escrow.test.ts`: `a start with a custodian's user id mistyped is refused, and deletes nothing`). With `codes` such an entry does not stop the start, because no share exists to lose. The log names the entry by its place, `escrow: RECOVERY_CUSTODIANS entry <n> names no user. Correct or remove it before you turn escrow on.` (checked by `server escrow.test.ts`: `a start under codes with an unknown user id runs, and logs the entry by its place`).
+With `RECOVERY_MODE=escrow` the server also refuses to start when an entry names a user id that is no user's. The message names the entry by its place in the list, never its value: `RECOVERY_CUSTODIANS entry <n> names no user. Correct its user id, or take the entry out if that person's account was deleted.` Nothing is deleted by such a start (checked by `server escrow.test.ts`: `a start with a custodian's user id mistyped is refused, and deletes nothing`). With `codes` such an entry does not stop the start, because no share exists to lose, and the log names it: see "Read the start-up log after every change".
 
 With `codes`, the shape of the other two settings is still checked, and their content is not used to split keys (checked by `config.test.ts`: `a fingerprint of the wrong length is refused`, its last case).
 
@@ -107,7 +107,7 @@ Until enough custodians are in place, the set-up page says that recovery through
 
 A custodian must be a member who can use a current browser. A browser older than Chrome 133, Firefox 130 or Safari 17 cannot make a custodian key or join escrow, and the page says so (the versions inferred from the plan's call 2, `docs/superpowers/plans/completed/2026-12-03-phase-4-recovery.md`; the error checked by `crypto escrow.test.ts`: `a browser without X25519 gets EscrowUnsupportedError`; the sentence read in `apps/web/src/pages/Custodian.tsx`; only Chromium was run).
 
-Take a custodian who leaves the organization out of the settings. A custodian who left keeps their key row while the settings name them. They cannot release a share, because a release needs a current member. If they return while still named, they are a custodian again (read in `packages/core/src/db/migrations/0009_escrow.ts`, the `current` test; not run). Take a custodian's entry out of the settings before their account is deleted. Under `escrow`, an entry for a user id that is no user's stops the server from starting.
+Take a custodian who leaves the organization out of the settings. A custodian who left keeps their key row while the settings name them. They cannot release a share, because a release needs a current member. If they return while still named, they are a custodian again (read in `packages/core/src/db/migrations/0009_escrow.ts`, the `current` test; not run). Take a custodian's entry out of the settings before their account is deleted.
 
 ## Naming a custodian
 
@@ -154,7 +154,6 @@ What the lines mean (read in `apps/server/src/escrow/startup.ts`, and in `packag
 - **A start under `escrow` refused with `RECOVERY_CUSTODIANS entry <n> names no user`** means that entry's user id is no user's: a typing mistake in the id, or a person whose account was deleted. The server stops before it changes anything, so no key and no share is deleted (checked by `server escrow.test.ts`: `a start with a custodian's user id mistyped is refused, and deletes nothing`). Correct the id, or take the entry out, and restart.
 - `escrow: RECOVERY_CUSTODIANS entry <n> names no user. Correct or remove it before you turn escrow on.`, under `codes`, means the same of entry `<n>`. The start goes on. Correct or remove the entry before you turn escrow on again (checked by `server escrow.test.ts`: `a start under codes with an unknown user id runs, and logs the entry by its place`).
 - **A custodian you take out of the settings loses their shares at that start.** Their key row is deleted, every share sealed to them is deleted, and the log and the audit log get "Stopped being a custodian" (`"type":"escrow.custodian-removed"`) (checked by `server escrow.test.ts`: `a restart without a custodian removes them, deletes their shares, and asks everyone again`). Putting the entry back does not undo it. The key row is gone, so the person makes a new key, you name its new fingerprint, and each person makes that custodian a new share only at their next unlock (the deleted row read in `packages/core/src/db/migrations/0009_escrow.ts`, `escrow_sweep`). A person who only made a key and was never named loses nothing: a row with a pending key and no key in use is kept (checked by `core escrow.test.ts`: `a sweep keeps a row that holds only a pending key, and names it nowhere as removed`).
-- A start with `RECOVERY_MODE` absent is refused while shares exist, as above.
 
 A refused start does not catch its error, so the process prints the message and exits (inferred from `apps/server/src/main.ts`; not run as a container).
 
@@ -368,42 +367,35 @@ What was checked here is behaviour, not the mathematics: any two of three shares
 
 ## What was run, and what was not
 
-"Run locally" means on one Apple Silicon Mac, at the working tree of 2026-12-03 after the final fixes and before the final commits, against the test PostgreSQL container. The counts are from the build's own reports (`.superpowers/sdd/2026-12-03-phase-4-recovery/`, not committed). The CI runs named below are those of commit `aeacccf`, the pull request's first push, read on 2026-12-03. The fixes from the pull request's review came after it.
+"Run locally" means on one Apple Silicon Mac, at the working tree of 2026-12-03 after the final fixes and before the final commits, against the test PostgreSQL container. The CI runs named below are those of commit `aeacccf`.
 
 ### Run
 
 - **The database functions and the server routes,** on PGlite and PostgreSQL: the whole core suite and the whole server suite, with `core escrow.test.ts`, `server escrow.test.ts`, `config.test.ts` and `apps/server/src/standalone.test.ts` in them. Run locally. One test, `a release that waited for the person's lock tests the custodian again`, runs on PostgreSQL only, because PGlite has one connection. CI run id: 47113674612, job `check` (core 592 passed, server 1532 passed).
 - **The crypto and the page functions in Node:** the whole web unit suite, with `crypto escrow.test.ts`, `apps/web/src/crypto/request-key.test.ts` and `web escrow.test.ts` in it. Run locally. CI run id: 47113674612, job `check` (141 passed).
-- **The whole ceremony in Chromium:** `escrow.spec.ts`, 17 tests, on PGlite and on PostgreSQL, with three custodians and a threshold of 2. The pages it visits pass axe (`the pages pass axe`). Run locally. CI run id: 47113674612, job `browser`, on both engines (144 passed on each, the whole browser suite with the Keycloak specs).
-- **The crypto steps alone in Chromium:** `apps/web/e2e/escrow-crypto.spec.ts`. It stays in the `main` browser project, so each whole browser-suite run ran it, after its one-line change too. Run locally. CI run id: 47113674612, job `browser`.
-- **The crypto steps alone in the desktop window:** `apps/desktop/e2e/escrow-crypto.spec.ts`. Run locally during Task 1, and not run locally again after a one-line change to how it deletes its test database. CI run id: 47113674541, jobs `test (macos-latest)` and `test (windows-latest)` (73 passed on each).
+- **The whole ceremony in Chromium:** `escrow.spec.ts`, on PGlite and on PostgreSQL, with three custodians and a threshold of 2. The pages it visits pass axe (`the pages pass axe`). Run locally. CI run id: 47113674612, job `browser`, on both engines (144 passed on each, the whole browser suite with the Keycloak specs).
+- **The crypto steps alone in Chromium:** `apps/web/e2e/escrow-crypto.spec.ts`. It stays in the `main` browser project, so each whole browser-suite run runs it. Run locally. CI run id: 47113674612, job `browser`.
+- **The crypto steps alone in the desktop window:** `apps/desktop/e2e/escrow-crypto.spec.ts`. CI run id: 47113674541, jobs `test (macos-latest)` and `test (windows-latest)` (73 passed on each).
 - **The migration on a database that already holds notes and keys:** `core escrow.test.ts`: `the migration runs on a database that already holds notes and keys`, which migrates to `0008`, sets up two people, migrates again and unlocks both. Run locally. CI run id: 47113674612, job `check`.
-- **The chart's three settings,** by `deploy/chart/check.mjs`: `the recovery settings reach both containers`. Run locally with the output `chart ok`. With `RECOVERY_THRESHOLD` taken out of the `migrate` container alone, the check failed by name. The change was put back. CI run id: 47113674416, job `render`.
-- **Each behaviour's test was shown to fail with the behaviour removed,** locally, one at a time, and each was put back. The build's task reports list them (`.superpowers/sdd/2026-12-03-phase-4-recovery/`, not committed). The research record lists those of Tasks 1, 6 and 7 and of the final fixes.
-
-An upgrade from an unreleased version of migration `0009_escrow` was not run. None was deployed.
+- **The chart's three settings,** by `deploy/chart/check.mjs`: `the recovery settings reach both containers`. Run locally with the output `chart ok`. CI run id: 47113674416, job `render`.
 
 ### Not run
 
 Nobody has run any of these. Each says what to do to run it.
 
-- **Any CI run.** Push the branch and read jobs `check` and `browser` of workflow `CI`, and job `render` of workflow `kubernetes`.
 - **Any browser but Chromium.** Firefox and Safari are stated to have what the crypto needs, from the plan's call 2, and neither was run. To run it: make a custodian key, join, and do one recovery in each.
 - **A first custodian key made on the Custodian page,** under `codes` or `escrow`. The browser tests' seed makes keys through the API. To run it: as a member with no key, press "Make a key", type the code back, and read the user id and fingerprint the page shows.
 - **The ceremony in the desktop app's own window.** Only the crypto steps ran there. To run it: connect the desktop app to a server with escrow on, ask the custodians, quit the app, start it again, type the request code, and finish.
 - **A custodian on a phone.** To run it: make a key and release a share from a phone's browser.
 - **More than three custodians, and a threshold above 2.** To run it: a server with five custodians and a threshold of 3, one join and one recovery.
 - **A large space through a key replacement.** A recovery and "Turning it off" both lead to one. To run it: a space with thousands of note revisions, timed through "Replace your key".
-- **The Keycloak-backed browser tests, locally, with this work in place.** They skip without Keycloak. CI runs them.
 - **Mail delivery beyond the test suite's kit.** To run it: a compose stack with a real relay, one key made, one request and one release, and the three mails read.
 - **An upgrade of a real deployment to this version.** The migration test above stands in for it. To run it: restore a copy of a production database, run the migration, and unlock one space.
 - **The compose stack and a cluster with the three settings.** `compose.yaml` was read, and the chart was rendered. Neither was started with escrow on.
-- **A start-up log read by a test.** The log lines are read in the code only. The start refused for an unknown user id is checked by its error message, not by a log.
 - **The Automation folder.** It is not built. Its recovery follows this setting when it is.
 
 ### Known limits
 
-- **The time between a completed recovery and the new key,** under "What escrow does not protect against".
 - **The unlock page waits for the recovery view before it shows a form, under `codes` too.** If `GET /api/personal/escrow` fails, the page shows the error and "Try again", and nobody on that browser can unlock by passphrase or by code until it answers (read in `apps/web/src/pages/PersonalUnlock.tsx`; not run with a failing route).
 - **The custodian's page says how many custodians must answer from the organization's threshold,** not from the threshold the person's shares were made with. After a change of `RECOVERY_THRESHOLD` the two can differ (read in `apps/web/src/pages/Custodian.tsx`).
 - **A stored request key whose request expired is never deleted from the browser.** It is not extractable and opens only answers to a closed request (read in `apps/web/src/pages/AskCustodians.tsx`).

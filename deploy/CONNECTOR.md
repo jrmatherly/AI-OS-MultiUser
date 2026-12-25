@@ -138,7 +138,7 @@ A deployed `managed-mcp.json` file blocks every server that a plugin provides (f
 
 The server offers the kit's six skills in two ways:
 
-- **Over the connection**, through the MCP skills extension (from the tests). Claude Code calls this "MCP skills". It is a public beta that needs Claude Code 2.1.331 or later. For Team and Enterprise members who sign in with `/login`, it is off until an administrator sets `disableDirectMcpSkills` to `false` in managed settings (from the vendor, https://code.claude.com/docs/en/mcp).
+- **Over the connection**, through the MCP skills extension (from the tests). Claude Code calls this "MCP skills". It needs Claude Code 2.1.331 or later. For Team and Enterprise members who sign in with `/login`, it is off until an administrator sets `disableDirectMcpSkills` to `false` in managed settings. On 2027-01-21 it turns on by default for them too, unless that setting is `true` or the organization has a compliance setting such as HIPAA or zero data retention (from the vendor, https://code.claude.com/docs/en/mcp, read 2026-12-25).
 - **In the generated plugin.** Skills from the plugin are named with the plugin's name, so a person types `/aios:audit`, not `/audit` (from the tests).
 
 With the plugin installed, leave MCP skills off for this server, or each skill appears twice (inferred: both sources load). A `deny` rule of `Skill(mcp__aios__*)` blocks this server's MCP skills alone (from the vendor, https://code.claude.com/docs/en/mcp).
@@ -159,7 +159,7 @@ The build comes first on a fresh clone: the generator reads the built `packages/
 - It refuses a folder that is not empty, unless the generator made it (from the tests).
 - The plugin carries no version. Claude Code pins an installed copy of a plugin to the version its manifest sets until that version changes, so a version nobody raised would keep a marketplace in a git repository from ever updating (from the vendor, https://code.claude.com/docs/en/plugins/loading). Without one, such a marketplace takes its version from the commit, and updates when the commit changes (from the vendor, same page). A folder added by its path is read again at every session start, whatever its version (from the vendor, same page). After a skill changes, generate the folder again. People who added a git repository then run `/plugin marketplace update aios-marketplace` in a session, or `claude plugin update aios@aios-marketplace` in a shell (from the vendor, https://code.claude.com/docs/en/plugins/host-marketplace). Claude Code 2.1.332 also lists `claude plugin marketplace update` in its help. Neither update path was run here.
 
-Run with Claude Code, on the plugin as it was then generated, with a version of `0.1.0`: `claude plugin marketplace add <folder>` and `claude plugin install aios@aios-marketplace` installed it, and a session offered the six skills as `aios:<name>`. `/aios:audit` ran and declined to score an empty folder. The plugin now names an author and its marketplace has a description (from the tests).
+Run with Claude Code, on the plugin as it was then generated, with a version of `0.1.0`: `claude plugin marketplace add <folder>` and `claude plugin install aios@aios-marketplace` installed it, and a session offered the six skills as `aios:<name>`. `/aios:audit` ran and declined to score an empty folder.
 
 ## Codex and VS Code
 
