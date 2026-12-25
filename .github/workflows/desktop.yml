@@ -52,12 +52,13 @@ jobs:
       - id: e2e
         if: ${{ !cancelled() }}
         run: pnpm --filter @aios/desktop e2e
-      # Each failed test's steps, error and last page snapshot (trace.zip), and a folder aios-e2e-trace-* for each app that
-      # ended during it: screenshots, page contents and requests of the app's windows since that app's launch.
+      # Each failed test's steps, output and error, any browser page it opened (trace.zip), and a folder aios-e2e-trace-*
+      # for each app that ended during it: screenshots, page contents and requests of the app's windows since that app's
+      # launch. A folder directly under test-results is from an app that never closed, or one that could not be moved.
       # Open one with `npx playwright show-trace <folder>`.
-      # Anyone signed in to GitHub can download it. It holds no environment variable of the runner, and the passphrases,
-      # tokens, keys and codes in it belong to the throwaway data folders and servers of the tests. A test that prints
-      # or returns the environment would change that.
+      # Anyone signed in to GitHub can download it. Of the runner it holds folder paths and its local address. The
+      # passphrases, tokens, keys and codes in it belong to the throwaway data folders and servers of the tests. A test
+      # that prints the environment or hands it to a page would change that.
       - if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

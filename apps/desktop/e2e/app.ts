@@ -1,5 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   type ElectronApplication,
@@ -27,21 +26,24 @@ export const h1 = (page: Page, name: string) =>
 export async function launchTraced(
   options: Parameters<typeof electron.launch>[0],
 ): Promise<ElectronApplication> {
-  const tracesDir = mkdtempSync(join(tmpdir(), "aios-e2e-trace-"));
+  // In the folder CI keeps from the start: an app that hangs on quit never says it closed.
+  const { outputDir } = test.info().project;
+  mkdirSync(outputDir, { recursive: true });
+  const tracesDir = mkdtempSync(join(outputDir, "aios-e2e-trace-"));
   const app = await electron.launch({ ...options, tracesDir });
   // The end of the app, not of a test: tests in a file share an app, and one that quits by itself is never closed by
   // a test. After a failure afterAll closes the app while the failed test is still the current one.
   app.once("close", () => {
     try {
-      cpSync(tracesDir, test.info().outputPath(basename(tracesDir)), {
-        recursive: true,
-      });
-      rmSync(tracesDir, { recursive: true, force: true });
+      renameSync(tracesDir, test.info().outputPath(basename(tracesDir)));
     } catch (e) {
-      console.warn("the trace of the app's windows was not kept:", e);
+      console.warn("the trace of the app's windows was not moved:", e);
     }
   });
-  await app.context().tracing.start({ screenshots: true, snapshots: true });
+  await app
+    .context()
+    .tracing.start({ screenshots: true, snapshots: true })
+    .catch((e) => console.warn("the app's windows are not recorded:", e));
   return app;
 }
 
