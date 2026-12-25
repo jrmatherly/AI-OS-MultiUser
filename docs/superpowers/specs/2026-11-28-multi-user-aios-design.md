@@ -1,6 +1,6 @@
 # Multi-user AIOS: design
 
-Date: 2026-11-28. Status: approved and in build. Phases 1 to 4 and plans 1 to 5 of phase 5 are built. Plan 6 of phase 5 (deploying the assistant) and phase 6 are not. "Phases" has the state of each.
+Date: 2026-11-28. Status: approved and in build. Phases 1 to 4 and plans 1 to 5 of phase 5 are built. Plan 6 of phase 5 (deploying the assistant, in two halves: 6a Kubernetes, 6b the Mac) and phase 6 are not. "Phases" has the state of each.
 
 ## Intent
 
@@ -444,11 +444,11 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 | Target | Sandbox |
 |---|---|
-| Kubernetes | OpenShell, through its Helm chart. Plan 6, not built |
-| macOS Apple Silicon, standalone | OpenShell with its lightweight virtual machine, no container runtime. Plan 6, not built |
+| Kubernetes | OpenShell, through its Helm chart. Plan 6a, not built |
+| macOS Apple Silicon, standalone | OpenShell with its lightweight virtual machine, no container runtime. Plan 6b, not built |
 | Windows, standalone | None yet. Windows uses the assistant through an organization's server |
 
-- **Model key.** Organization-held, set once by the administrator. The server holds it, as `ASSISTANT_MODEL_KEY` or the file `ASSISTANT_MODEL_KEY_FILE` names. Its meter adds the key to each model request after the request has left the sandbox. The sandbox holds OpenShell's placeholder, which OpenShell swaps for the meter's access key, and that key buys nothing anywhere else. Only Anthropic's API is built. Bedrock, Vertex, Foundry and standalone mode are plan 6's. In standalone the user may enter their own key, kept in the operating system's secure storage, or connect to an organization's server.
+- **Model key.** Organization-held, set once by the administrator. The server holds it, as `ASSISTANT_MODEL_KEY` or the file `ASSISTANT_MODEL_KEY_FILE` names. Its meter adds the key to each model request after the request has left the sandbox. The sandbox holds OpenShell's placeholder, which OpenShell swaps for the meter's access key, and that key buys nothing anywhere else. Only Anthropic's API is built. Bedrock and Foundry are plan 6a's, standalone mode is plan 6b's, and Google Cloud is recommended for later. In standalone the user may enter their own key, kept in the operating system's secure storage, or connect to an organization's server.
 - **Notes.** The sandbox reads and writes notes through the same policy layer as every other client, not through a mounted directory.
 - **Spend.** Per-user budgets and usage attribution are enforced at a meter the server runs on a port of its own. Every model request a sandbox makes goes through it. It reads the token counts from each response, prices them from a table that ships with the server, and writes one row for each request, for the person and the run. A limit is dollars for a calendar month by UTC. An administrator sets a default, a person's own limit and the prices on the Usage page, and nobody has a limit until one is set. Once a person's month reaches their limit, the meter refuses their next model request, the answer under way ends, and a new question is refused before a sandbox starts. A person can pass their limit by the answers in flight when they cross it, two at most.
 
@@ -488,7 +488,8 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.3 Chat | Built 2026-12-05 | `../plans/completed/2026-12-04-phase-5-chat.md` |
 | 5.4 Skills | Built 2026-12-05 | `../plans/completed/2026-12-05-phase-5-skills.md` |
 | 5.5 Budgets | Built 2026-12-06 | `../plans/completed/2026-12-05-phase-5-budgets.md` |
-| 5.6 Deployment of the assistant | Not planned yet | `../plans/phase-5-6-deployment.skeleton.md` |
+| 5.6a Deployment of the assistant, Kubernetes | Researched, not planned yet | `../plans/phase-5-6-deployment.skeleton.md` |
+| 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
 | 6 Cadence | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.
@@ -530,7 +531,7 @@ Four prototypes were run on 2026-12-04 on an Apple Silicon Mac and passed: the A
 | Platform | Knowledge, web UI, connector | Desktop app | Standalone assistant |
 |---|---|---|---|
 | Kubernetes or a container host | Yes | n/a | n/a, the assistant runs on the server |
-| macOS Apple Silicon | Yes | Yes | Not built. Phase 5, plan 6 |
+| macOS Apple Silicon | Yes | Yes | Not built. Phase 5, plan 6b |
 | macOS Intel | Yes | Not recommended | Unsupported |
 | Windows 11 | Yes | Yes | Later. Needs virtualization enabled |
 

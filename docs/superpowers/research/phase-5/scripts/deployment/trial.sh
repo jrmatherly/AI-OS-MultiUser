@@ -178,9 +178,12 @@ meter_ip="$(k -n aios get svc aios -o jsonpath='{.spec.clusterIP}')"
 connect="const s = require('node:net').connect(8788, '$meter_ip'); s.setTimeout(5000);
   s.on('connect', () => { console.log('reached'); process.exit(); });
   for (const e of ['timeout', 'error']) s.on(e, (x) => { console.log('refused', x?.code ?? e); process.exit(); });"
-# From the server's own pod first, so a wrong address or port cannot pass for a refusal.
-out="$(app node -e "$connect" </dev/null)" || true
-[ "$out" = reached ] || bad "the meter's address answers from the server's own pod" "$out"
+# First from a pod with the one label the policy admits, so a wrong address or port cannot pass for a refusal.
+k -n openshell run control --image=aios:ci --restart=Never --labels=openshell.ai/boundary-role=supervisor --command -- sleep 3600
+k -n openshell wait --for=condition=Ready pod/control --timeout=60s
+out="$(k -n openshell exec control -- node -e "$connect" 2>&1)" || true
+if [ "$out" = reached ]; then ok "a pod labelled as a supervisor reaches the meter"; else bad "a pod labelled as a supervisor reaches the meter" "$out"; fi
+k -n openshell delete pod control --grace-period=0 --force 2>/dev/null
 if out="$(k -n openshell exec "$workload" -c agent -- node -e "$connect" 2>&1)" && [[ "$out" == refused* ]]; then
   ok "the workload pod does not reach the meter by itself ($out)"
 else bad "the workload pod does not reach the meter by itself" "$out"; fi

@@ -1,6 +1,6 @@
-# Phase 5, plan 6: Deploying the assistant (skeleton)
+# Phase 5, plans 6a and 6b: Deploying the assistant (skeleton)
 
-**Status:** Skeleton. It records what this plan builds, what is decided and what still needs research. It is not an implementation plan. The plan is written when its turn comes.
+**Status:** Skeleton. It records what the two halves build, what is decided and what is still open: **6a, Kubernetes, comes first, and 6b, the Mac, after it** (owner, 2026-12-25). It is not an implementation plan. Each half gets its own when its turn comes. Which half an item belongs to follows the research record's decisions table, except the guide, which 6a starts and 6b adds to.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant" (the sandbox table and "Model key"), "Deployment", "Platform support".
 **Umbrella:** `phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`. **Research:** `docs/superpowers/research/phase-5/deployment.md` (2026-12-25).
@@ -12,12 +12,12 @@ An organization turns the assistant on in its Kubernetes deployment, and a perso
 
 ## What will be built
 
-- **Kubernetes:** OpenShell beside the server through its Helm chart, the settings that join the two, and a CI job on a throwaway kind cluster that starts a sandbox and runs one session with the fake model.
-- **macOS Apple Silicon, standalone:** the desktop app downloads OpenShell's release files, verifies their checksums, and starts the gateway with the VM driver. No container runtime. OpenShell v0.1.12 is the last release with that driver, and no maintained one exists today.
-- The sandbox image: built, pinned and published.
-- **Standalone model access:** the person's own key, kept in the operating system's secure storage, or connecting the app to an organization's server.
-- Model sources beyond the first: Bedrock and Foundry by static key. Google Cloud needs expiring tokens and is recommended for later.
-- The guide, `deploy/ASSISTANT.md`.
+- **6a, Kubernetes:** OpenShell beside the server through its Helm chart, the settings that join the two, and a CI job on a throwaway kind cluster that starts a sandbox and runs one session with the fake model.
+- **6b, macOS Apple Silicon, standalone:** the desktop app downloads OpenShell's release files, verifies their checksums, and starts the gateway with the VM driver. No container runtime. OpenShell v0.1.12 is the last release with that driver, and no maintained one exists today.
+- **6a, the sandbox image:** built, pinned and published.
+- **6b, standalone model access:** the person's own key, kept in the operating system's secure storage, or connecting the app to an organization's server.
+- **6a, model sources beyond the first:** Bedrock and Foundry by static key. Google Cloud needs expiring tokens and is recommended for later.
+- **6a, then 6b, the guide:** `deploy/ASSISTANT.md`.
 
 ## Already decided
 
@@ -48,7 +48,7 @@ Plan 4 was built on 2026-12-05 (`completed/2026-12-05-phase-5-skills.md`). Each 
 - **Skills need no new setting.** No `ASSISTANT_*` variable was added (checked: `packages/core/src/config/assistant.ts` names no skill). Migration `0012_skills` adds two tables. The three shipped texts are in the server image, in `@aios/skills`' `dist/assistant/`.
 - **`grill-me` and `onboard` are offered to nobody unless `ASSISTANT_PERSONAL_NOTES` is `true`.** A deployment with it off has one skill, `onboard-organization`, for owners, administrators and editors.
 - **The image must have `node` and a `/sandbox` its user can write.** The server places skills with one exec of `node` that writes `/sandbox/.aios/skills/<digest>`. The image in `deploy/assistant` has both.
-- **The network record reads OpenShell's own log.** It takes lines with source `sandbox` and target `ocsf` and reads four line forms. Those were seen on the VM driver, and the tests that parse them pass on the Docker driver in job `assistant-sandbox`. The Kubernetes driver was not run. All drivers share one formatter, so its lines should match. The parser misreads two forms on every driver (the research record, "Faults found in our code").
+- **The network record reads OpenShell's own log.** It takes lines with source `sandbox` and target `ocsf` and reads four line forms. Those were seen on the VM driver, and the tests that parse them pass on the Docker driver in job `assistant-sandbox`. On the Kubernetes driver a turn's lines matched too, in the kind trial. The parser misreads two forms on every driver (the research record, "Faults found in our code").
 - **Not run, and this plan's to run:** the chart and the compose stack with skills on, `0012_skills` in an upgrade of either, and a sandbox that lives for hours, where the log watch may end. A gateway restart ends the watch, and the record then says lines were lost.
 - **One server process is assumed.** A stop or a new version reaches only the sandboxes of the process that took the request. Read the chart and the compose file for this before the assistant runs on more than one replica.
 - **Standalone has no answer yet for who approves a skill.** The store and its row policies run on PGlite, as every migration does. Whether a person alone on a Mac is the owner of their own skills, and whether the Skills page shows there, is this plan's to decide.
@@ -60,8 +60,8 @@ Plan 5 was built on 2026-12-05 and 2026-12-06 (`completed/2026-12-05-phase-5-bud
 
 - **The model's key is the server's now.** The server reads `ASSISTANT_MODEL_KEY` and `ASSISTANT_METER_KEY`, or the file each `_FILE` variable names. OpenShell's provider holds the meter's access key, made from the `aios-meter` profile in `deploy/assistant/profile.yaml`. That profile was not linted or imported with `openshell` (from Task 9's report).
 - **A sandbox must reach the meter and nothing else.** The meter listens on its own port, 8788 by default, and binds `127.0.0.1` unless `ASSISTANT_METER_HOST` says otherwise. On the Mac and on CI's Docker driver a sandbox reaches it as `host.openshell.internal`. On Kubernetes that name does not resolve unless `server.hostGatewayIP` is set, so the meter's address is its Service's full name.
-- **TLS to the meter is this plan's first run.** Off one machine, `ASSISTANT_METER_URL` must be `https`. The meter serves TLS from `ASSISTANT_METER_TLS_CERT` and `ASSISTANT_METER_TLS_KEY` (checked: `the meter serves TLS when given a certificate` in `apps/server/src/assistant/meter.test.ts`). No sandbox has reached it over TLS. OpenShell's chart value `supervisor.network.additionalCaConfigMapName` names a private certificate authority for its supervisors to trust (not run).
-- **The chart's meter values were rendered and never run.** `assistant.meter.enabled`, `assistant.meter.port`, `assistant.meter.from`, `assistant.meter.tlsSecretName` and `secrets.assistant` pass `node deploy/chart/check.mjs` and have met no cluster. With the meter on and `networkPolicy` off, the meter binds `0.0.0.0` and only its key and a live turn's token guard it (`deploy/KUBERNETES.md` says so). The chart renders with `env.ASSISTANT_OPENSHELL_URL` set and the meter off, and the server then stops at start.
+- **TLS to the meter ran in the kind trial, and has no kept test.** Off one machine, `ASSISTANT_METER_URL` must be `https`. The meter serves TLS from `ASSISTANT_METER_TLS_CERT` and `ASSISTANT_METER_TLS_KEY` (checked: `the meter serves TLS when given a certificate` in `apps/server/src/assistant/meter.test.ts`). OpenShell's chart value `supervisor.network.additionalCaConfigMapName` names a private certificate authority for its supervisors to trust.
+- **The chart's meter values ran in the kind trial, and no kept job runs them.** `assistant.meter.enabled`, `assistant.meter.port`, `assistant.meter.from`, `assistant.meter.tlsSecretName` and `secrets.assistant` pass `node deploy/chart/check.mjs`. With the meter on and `networkPolicy` off, the meter binds `0.0.0.0` and only its key and a live turn's token guard it (`deploy/KUBERNETES.md` says so). The chart renders with `env.ASSISTANT_OPENSHELL_URL` set and the meter off, and the server then stops at start.
 - **Compose stays off.** `compose.yaml` passes no `ASSISTANT_*` variable. From inside the container the gateway's address is not local, so the meter's address must be `https` there too.
 - **One server process is assumed, again.** The meter's live turns are in one process's memory. A meter in a second replica would refuse a turn's token.
 - **Standalone needs two answers.** The meter listens on TCP, and standalone must open no TCP port by default (`the switch is off on first run and no TCP socket is listed` in `apps/desktop/e2e/standalone.spec.ts` is the guard). A person alone on a Mac with their own key has no administrator, so who sets a limit, and whether the Usage page shows, is this plan's to decide.
@@ -71,7 +71,7 @@ Plan 5 was built on 2026-12-05 and 2026-12-06 (`completed/2026-12-05-phase-5-bud
 
 ## Research
 
-Done on 2026-12-25 from source and docs, with no cluster, gateway or provider run: `docs/superpowers/research/phase-5/deployment.md`. It answers every question this section used to list except memory, start time and sessions for each node, which need the kind job.
+Done on 2026-12-25 from source and docs, then run A, the kind trial, which passed its main path the same day: `docs/superpowers/research/phase-5/deployment.md`. It answers the questions this section used to list, except sessions for each node, which nothing has measured. Signing and notarization on the Mac is in `deployment-reports/deployment-standalone-mac.md`, section 1.6.
 
 ## Decisions the owner still has to make
 
@@ -79,6 +79,6 @@ The thirteen decisions, each with a recommendation, are in the research record u
 
 ## Done when
 
-- The CI job on kind passes: a Helm install with the assistant on, a sandbox ready, one session answered.
-- On a clean Apple Silicon Mac with no Homebrew, the desktop app installs the sandbox and a standalone session answers.
-- With no key set, the assistant says so and nothing else in the product is affected.
+- **6a:** The CI job on kind passes: a Helm install with the assistant on, a sandbox ready, one session answered.
+- **6b:** On a clean Apple Silicon Mac with no Homebrew, the desktop app installs the sandbox and a standalone session answers.
+- **6a and 6b:** With no key set, the assistant says so and nothing else in the product is affected.
