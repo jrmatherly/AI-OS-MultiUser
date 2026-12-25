@@ -49,27 +49,42 @@ export function windowsListeners(json, pids) {
     : ["COMMAND PID NODE NAME", ...lines].join("\n");
 }
 
-export function descendants(root) {
-  const rows = win
-    ? jsonRows(
-        powershell(
-          "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json",
-        ),
-      ).map((p) => [p.ProcessId, p.ParentProcessId])
-    : execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
-        .trim()
-        .split("\n")
-        .map((l) => l.trim().split(/\s+/).map(Number));
+/**
+ * `root` and every process below it, from rows of [pid, parent pid, creation time].
+ * Windows never updates the parent id of a process whose parent has exited, and gives that id to a new process. So a
+ * process older than its supposed parent is another one's child: without the time, the system's own services
+ * count as the app's (CI, 2026-12-05). A row with no time keeps its link.
+ */
+export function processTree(root, rows) {
+  const created = new Map(rows.map(([pid, , at]) => [pid, at ?? Number.NaN]));
   const pids = new Set([root]);
   for (let grew = true; grew; ) {
     grew = false;
     for (const [pid, ppid] of rows)
-      if (pids.has(ppid) && !pids.has(pid)) {
+      if (
+        pids.has(ppid) &&
+        !pids.has(pid) &&
+        !(created.get(pid) < created.get(ppid))
+      ) {
         pids.add(pid);
         grew = true;
       }
   }
   return [...pids];
+}
+
+export function descendants(root) {
+  const rows = win
+    ? jsonRows(
+        powershell(
+          "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{n='Created';e={$_.CreationDate.Ticks}} | ConvertTo-Json",
+        ),
+      ).map((p) => [p.ProcessId, p.ParentProcessId, p.Created])
+    : execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
+        .trim()
+        .split("\n")
+        .map((l) => l.trim().split(/\s+/).map(Number));
+  return processTree(root, rows);
 }
 
 export function listening(pids) {
