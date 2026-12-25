@@ -1,0 +1,11 @@
+server:
+  telemetryEnabled: false
+  # The `sandbox` user of deploy/assistant/Dockerfile.
+  sandboxUid: 1001
+supervisor:
+  network:
+    additionalCaConfigMapName: meter-ca
+gatewayConfig:
+  openshell.drivers.kubernetes:
+    workspace_volume: empty_dir
+    workspace_default_storage_size: 1Gi

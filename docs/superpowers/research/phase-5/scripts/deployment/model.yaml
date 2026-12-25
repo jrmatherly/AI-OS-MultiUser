@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model
+spec:
+  selector:
+    matchLabels: { app: model }
+  template:
+    metadata:
+      labels: { app: model }
+    spec:
+      containers:
+        - name: model
+          image: aios:ci
+          command: [node, /fake/front.mjs]
+          ports: [{ containerPort: 8443 }]
+          readinessProbe:
+            tcpSocket: { port: 8443 }
+            periodSeconds: 1
+          volumeMounts:
+            - { name: fake, mountPath: /fake }
+            - { name: tls, mountPath: /tls }
+      volumes:
+        - name: fake
+          configMap: { name: fake }
+        - name: tls
+          secret: { secretName: model-tls }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: model
+spec:
+  selector: { app: model }
+  ports: [{ port: 443, targetPort: 8443 }]
