@@ -1019,18 +1019,23 @@ test.describe("standalone", () => {
     await expect(h1(old, "Vault")).toBeVisible();
     const closed = old.waitForEvent("close");
     // The window's contents go before the window does. This opens the vault between the two.
-    await app.evaluate(({ BrowserWindow, Menu }) => {
-      const win = BrowserWindow.getAllWindows().find((w) =>
-        w.webContents.getURL().startsWith("app://vault/"),
-      );
-      win?.webContents.once("destroyed", () =>
-        Menu.getApplicationMenu()
-          ?.items.flatMap((i) => i.submenu?.items ?? [])
-          .find((i) => i.label === "Vault…")
-          ?.click(),
-      );
-      win?.close();
-    });
+    const windowGone = await app.evaluate(
+      ({ BrowserWindow, Menu }) =>
+        new Promise((r) => {
+          const win = BrowserWindow.getAllWindows().find((w) =>
+            w.webContents.getURL().startsWith("app://vault/"),
+          );
+          win?.webContents.once("destroyed", () => {
+            Menu.getApplicationMenu()
+              ?.items.flatMap((i) => i.submenu?.items ?? [])
+              .find((i) => i.label === "Vault…")
+              ?.click();
+            r(win.isDestroyed());
+          });
+          win?.close();
+        }),
+    );
+    expect(windowGone).toBe(false);
     await closed;
     const v = await vaultWindow();
     await unlockVault(v);

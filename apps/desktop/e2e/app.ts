@@ -25,6 +25,31 @@ export const h1 = (page: Page, name: string) =>
 export const launch = (userData: string, ...flags: string[]) =>
   electron.launch({ args: [APP_DIR, `--user-data-dir=${userData}`, ...flags] });
 
+/** The shell window whose page has the heading `name`. Another shell window can still be closing beside it. */
+export async function shellShowing(
+  a: ElectronApplication,
+  name: string,
+): Promise<Page> {
+  let found: Page | undefined;
+  await expect
+    .poll(
+      async () => {
+        for (const w of a.windows())
+          if (
+            w.url().startsWith("app://shell/") &&
+            (await h1(w, name)
+              .isVisible()
+              .catch(() => false))
+          )
+            found = w;
+        return found !== undefined;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  return found as Page;
+}
+
 export async function openSettings(a: ElectronApplication) {
   await a.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
@@ -32,9 +57,7 @@ export async function openSettings(a: ElectronApplication) {
       .find((i) => i.label === "Settings…")
       ?.click(),
   );
-  const shell = await windowAt(a, "app://shell");
-  await expect(h1(shell, "Settings")).toBeVisible();
-  return shell;
+  return shellShowing(a, "Settings");
 }
 
 /** Whether the app itself has a vault window. Playwright can still list one that closed. */

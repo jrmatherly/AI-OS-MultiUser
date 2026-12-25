@@ -608,7 +608,7 @@ function main() {
           win.close();
         });
     });
-    // Not at "closed", which comes later: a vault opened again in between would replace vaultWin and stay unlocked.
+    // On a close this comes before "closed". Locking there would miss a vault opened again in between, which replaces vaultWin.
     win.webContents.once("destroyed", () => {
       if (vaultWin !== win) return;
       vaultWin = undefined;

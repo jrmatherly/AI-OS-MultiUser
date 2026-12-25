@@ -12,7 +12,6 @@ import {
   type ElectronApplication,
   _electron as electron,
   expect,
-  type Page,
   test,
 } from "@playwright/test";
 import {
@@ -20,6 +19,7 @@ import {
   chooseStandalone,
   h1,
   openSettings,
+  shellShowing,
   windowAt,
 } from "./app.js";
 
@@ -70,26 +70,7 @@ const shells = () =>
     .windows()
     .filter((w) => w.url().startsWith("app://shell/"));
 
-/** The shell window that shows the update view. Another shell window ("Starting AIOS") can still be closing beside it. */
-async function updateWindow(): Promise<Page> {
-  let found: Page | undefined;
-  await expect
-    .poll(
-      async () => {
-        for (const w of shells())
-          if (
-            await h1(w, "Update available")
-              .isVisible()
-              .catch(() => false)
-          )
-            found = w;
-        return found !== undefined;
-      },
-      { timeout: 60_000 },
-    )
-    .toBe(true);
-  return found as Page;
-}
+const updateWindow = () => shellShowing(running(), "Update available");
 
 /** How often the log has `line`: the log outlives a launch, so a line from an earlier one proves nothing. */
 const times = (line: string) => logText().split(line).length - 1;
@@ -134,8 +115,7 @@ test("an update found during first run waits for the notes window, then shows it
 
   await chooseStandalone(running());
   await logged("update window: opened 9.9.9");
-  const shell = await windowAt(running(), "app://shell");
-  await expect(h1(shell, "Update available")).toBeVisible();
+  const shell = await updateWindow();
   await expect(shell.getByText("Version 9.9.9 is downloading.")).toBeVisible();
   const notes = shell.getByRole("region", { name: "Release notes" });
   await expect(notes.getByRole("heading", { level: 3 })).toHaveText("Notes");
@@ -203,8 +183,7 @@ test("a newer version opens it again, and no notes still give a usable window", 
   await quit();
   await launchWith({ plan: "auto", version: "9.9.11" });
   await logged("update window: opened 9.9.11");
-  const shell = await windowAt(running(), "app://shell");
-  await expect(h1(shell, "Update available")).toBeVisible();
+  const shell = await updateWindow();
   await expect(
     shell.getByText("No release notes came with this version."),
   ).toBeVisible();
@@ -222,7 +201,7 @@ test("a build that only gives notice offers the release page and no install", as
   await quit();
   await launchWith({ plan: "notice", version: "9.9.12", notes: "- One" });
   await logged("update window: opened 9.9.12");
-  const shell = await windowAt(running(), "app://shell");
+  const shell = await updateWindow();
   await expect(shell.getByText("Version 9.9.12 is available.")).toBeVisible();
   await expect(
     shell.getByRole("button", { name: "Open the release page" }),
