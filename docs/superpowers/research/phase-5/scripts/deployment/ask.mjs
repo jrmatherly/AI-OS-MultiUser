@@ -12,18 +12,39 @@ const headers = {
 const secret = (name) =>
   readFileSync(`/run/secrets/bootstrap/${name}`, "utf8").trim();
 
-if (!existsSync(JAR)) {
-  const res = await fetch(`${BASE}/api/auth/sign-in/email`, {
+const post = async (path, body) => {
+  const res = await fetch(BASE + path, {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      email: secret("bootstrap_admin_email"),
-      password: secret("bootstrap_admin_password"),
-    }),
+    body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`sign-in answered ${res.status}`);
-  const cookies = res.headers.getSetCookie().map((c) => c.split(";")[0]);
-  writeFileSync(JAR, cookies.join("; "), { mode: 0o600 });
+  if (!res.ok) throw new Error(`${path} answered ${res.status}`);
+  return res;
+};
+if (!existsSync(JAR)) {
+  const password = secret("bootstrap_admin_password");
+  const jar = new Map();
+  const keep = (res) => {
+    for (const c of res.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(c);
+      jar.set(name, value);
+    }
+    headers.cookie = [...jar].map((c) => c.join("=")).join("; ");
+  };
+  keep(
+    await post("/api/auth/sign-in/email", {
+      email: secret("bootstrap_admin_email"),
+      password,
+    }),
+  );
+  // An administrator made at deploy must choose a password before anything else.
+  keep(
+    await post("/api/auth/change-password", {
+      currentPassword: password,
+      newPassword: `${password}-changed`,
+    }),
+  );
+  writeFileSync(JAR, headers.cookie, { mode: 0o600 });
 }
 headers.cookie = readFileSync(JAR, "utf8");
 
