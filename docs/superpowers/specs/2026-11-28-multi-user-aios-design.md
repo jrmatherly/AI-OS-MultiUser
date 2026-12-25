@@ -47,7 +47,7 @@ Each is verified at the source named, unless marked.
 - Skill steps that run shell commands are safe only inside an isolation boundary, with the model key held outside it (Agent SDK secure-deployment guide, as reported by research).
 - Better Auth authenticates and stores membership. It does not guard application data. Our code checks scope on every read and write (Better Auth organization docs, as reported).
 - Electron's built-in passkey support does not provide the PRF extension that turns a passkey into an encryption key, and synced passkeys have reported PRF mismatches between devices (Electron docs and an Apple developer forum thread, as reported). A passphrase is the dependable unlock method.
-- OpenShell supports Kubernetes and Apple Silicon. It refuses Intel Macs, and it has no supported route on Windows today (its installer and support matrix, checked directly).
+- OpenShell supports Kubernetes and Apple Silicon. Its releases have had no macOS virtual machine driver since v0.1.13, and v0.1.12 is the last that does (checked 2026-12-25, `../research/phase-5/deployment.md`). It refuses Intel Macs, and it has no supported route on Windows today (its installer and support matrix, checked directly).
 - Hosted AI clients such as claude.ai and ChatGPT call from the vendor's cloud and cannot reach a private-network server without a public endpoint or a tunnel (as reported).
 
 ## Approaches considered
@@ -135,6 +135,7 @@ Each is verified at the source named, unless marked.
 | The first kit skills in the assistant (phase 5, 2026-12-05) | grill-me and onboard. grill-me saves one personal note per answer. onboard's own half writes the person's notes, and its organization half runs only for those who may write organization notes, each write approved. level-up and audit later. link and 3d-brain are not shipped |
 | Shell commands in skills (phase 5, 2026-12-05) | None in plan 4. When a shell arrives it runs in a second sandbox with no network, because a command `claude` starts inherits its network rule and its credential (`../research/phase-5/skills.md`) |
 | Personal skills (phase 5, 2026-12-05) | Not in plan 4. Only skills the server put in place, approved and pinned, load, and nothing the sandbox writes loads as a skill |
+| Plan 6 in two (phase 5, 2026-12-25) | Kubernetes first, then the Mac. A trial on a throwaway kind cluster in CI comes before the Kubernetes plan is written |
 
 ## Calls made in this design
 
@@ -536,7 +537,7 @@ Four prototypes were run on 2026-12-04 on an Apple Silicon Mac and passed: the A
 ## Open and unverified
 
 - OpenShell is pre-1.0 and at the CNCF's entry tier. Pin its release and match the SDK version to the gateway.
-- OpenShell's memory use per sandbox is not measured. Its virtual machine driver uses a fixed 2 GiB.
+- OpenShell's memory use per sandbox is not measured. Its virtual machine driver uses 2 GiB by default, which is a setting. On Kubernetes it sets no request and no limit.
 - PGlite's behaviour on power loss is not verified. An upstream change that added recovery for a corrupt write-ahead log was closed unmerged on 2026-05-25, so a corrupt log has no repair. Standalone needs a backup and export habit.
 - Passkey unlock is unproven in Electron on Windows and across synced devices.
 - How several server replicas would share state. The unlocked keys, the assistant's sandboxes and the meter's live turns are in one process, so a stop or a new skill version reaches only that process's sandboxes, and a meter in another process would refuse a turn's token.
@@ -681,7 +682,7 @@ Not run:
 - A real model. No test calls one, because there is no credential to run one with, and the fake reads only the fields it needs. So nothing shows: that a Claude Code release has not changed what it sends; that a real model picks a skill from its description or is led well by the three texts; how often its output holds inner runs of spaces; whether it links notes as `/notes/<id>`; a provider's `usage` frames; that the forwarded headers and `BETAS` are enough for a real provider; or that a month's rows equal the provider's invoice. Settled by a person running each skill once against a real credential with the log read after, then a scheduled test.
 - Mutual TLS sign-in to the gateway beyond plan 1's six tests on the Mac. Job `assistant-sandbox` and every later run had TLS and sign-in off.
 - The line of `main.ts` that builds `openShellRuntime`. The browser-test entry point runs the rest of `main.ts` with a local runtime. Settled by one start of the server against a gateway, one removal and one stop.
-- Kubernetes, and OpenShell's VM driver in CI. The chart's meter values are rendered and never run, and how OpenShell's supervisor is told to trust the meter's certificate is not known. Plan 6's kind job is the first run.
+- Kubernetes, and OpenShell's VM driver in CI. The chart's meter values are rendered and never run. OpenShell's chart takes a private certificate authority in `supervisor.network.additionalCaConfigMapName` (read, not run). Plan 6's kind job is the first run.
 - The compose stack or the chart with the assistant or its skills on.
 - More than a handful of sandboxes at once, and memory under load.
 - Long conversations: compaction, and what Claude Code writes in `/sandbox` over many turns.
@@ -697,7 +698,7 @@ Found while building, and open:
 - With the assistant off, a signed-out request to an assistant route gets 401 and a signed-in person who is not a member 403, where a missing route gives 404. So the answer shows the route exists in this build (read in `apps/server/src/http/routes/assistant.ts`).
 - A turn whose audit write fails leaves no row. The server's log line is the only record (read in `pool.ts`).
 - Two people whose sandbox names collide would stop each other's sandboxes. The name keeps 56 bits of the hash, which puts the chance below one in a billion at 10,000 people (calculated, not run).
-- A sandbox start has no overall deadline. OpenShell's `delete`, `create` and `attachProvider` calls have no timeout, so a gateway that accepts a call and never answers leaves that person busy until the server restarts. Left for plan 6 (from review; read in `apps/server/src/assistant/openshell.ts`). The provider status calls added on 2026-12-04 do carry one.
+- A sandbox start has no overall deadline. OpenShell's `delete`, `create` and `attachProvider` calls have no timeout, so a gateway that accepts a call and never answers leaves that person busy until the server restarts. Left for plan 6 (run on 2026-12-25: against a listener that never answers, `start` had not settled after 90 seconds). The provider status calls added on 2026-12-04 do carry one.
 - A member removed while their request body is still arriving can get one last turn. It reads no note, because the row policies refuse it, and it costs up to the turn deadline of model time (from review, not run).
 
 From phase 5's leak-rules build (2026-12-04):
@@ -793,7 +794,7 @@ Carried from the plan's "What is not closed". None of these is closed:
 - The placed folder can be written by the sandbox's own user. It is written again at every turn. A change during a turn would hold until that turn ends.
 - The server's gate is not asked about a `Skill` call. What limits which skill loads is what the server placed and the `skills` list. A Claude Code release that starts asking would fail Task 4's tests.
 - The skill's folder path, which ends in a digest, reaches the model.
-- The network record is the sandbox log, read late. A row at a turn's end usually misses that turn's last requests. A server that crashes loses what it had not written. A line refused at DNS has no port. A change in OpenShell's wording shows as `unparsed`.
+- The network record is the sandbox log, read late. A row at a turn's end usually misses that turn's last requests. A server that crashes loses what it had not written. A line refused at DNS has no port. A change in OpenShell's wording shows as `unparsed`. A refused line that names a process is recorded with the process as its host (run on 2026-12-25 with a line from OpenShell's own test). Left for plan 6.
 - A host name in the record can carry text. In this plan no tool lets the model choose a host.
 - What a stopped skill already did stays: a note it wrote, an answer a person saved.
 

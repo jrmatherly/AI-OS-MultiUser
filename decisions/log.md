@@ -277,3 +277,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Five more price fields for long prompts, which needs a migration, a wider form and new words. Keeping the larger-of rule with a sentence on the page, which explains the wrong charge and does not fix it.
 
 **Consequence:** An organization whose discount covers only one of the two tiers cannot enter that. The scaling needs a name that matches a shipped row, so an own price under a Bedrock id, such as `anthropic.claude-haiku-5-5`, gets no long-prompt price. Plan 6, which adds the cloud providers, has to settle that. The Usage page still does not say that long prompts cost more, and a sentence there needs the owner's approval.
+
+## 2026-12-25 - Plan 6 is split, Kubernetes first
+
+**Decision:** Plan 6 of phase 5 (deploying the assistant) becomes two plans. The Kubernetes half comes first, on OpenShell 0.1.14, and the Mac half after it. Before the Kubernetes plan is written, a trial on a throwaway kind cluster in CI shows whether that release starts a sandbox there and answers through our meter.
+
+**Why:** The Mac half has no maintained driver: OpenShell 0.1.12 is the last release with one. OpenShell stopped testing kind after 0.1.13, so only a run of our own shows whether it still works there (`docs/superpowers/research/phase-5/deployment.md`).
+
+**Alternatives considered:** One plan for both halves, which would hold Kubernetes back until a Mac driver is released.
+
+**Consequence:** The assistant in standalone mode waits. The other decisions that belong to the Mac half are listed in the research record.
