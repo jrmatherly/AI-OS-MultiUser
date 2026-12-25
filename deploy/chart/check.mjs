@@ -821,6 +821,25 @@ const checks = {
     failed([...minimal, "env.ASSISTANT_MODEL_KEY=x"], "ASSISTANT_MODEL_KEY");
   },
 
+  "CI's public log leaves out the gateway's command preview"() {
+    // A line of OpenShell 0.1.14's gateway as run 51831651232 printed it, with another token.
+    const before =
+      "2026-12-25T18:52:02.483222Z  INFO openshell_server::grpc::sandbox: ExecSandboxInteractive (relay): command started sandbox_id=8ddebd42-7d96-40b4-b966-7b64c16f3c4a channel_id=d12f63c3-1402-4908-8c26-5c30d5161875 command_len=568 ";
+    const preview = String.raw`command_preview=cd /sandbox && ANTHROPIC_BASE_URL=\'http://host.openshell.internal:41287\' ANTHROPIC_CUSTOM_HEADERS=\'x-aios-turn: t0ken`;
+    const longer = String.raw`${preview}-and_more\' A=\"b c\" command_len=t0ken sh -c \'echo t0ken\'`;
+    const after =
+      " stdin_len=12 channel_id=d12f63c3-1402-4908-8c26-5c30d5161875";
+    const other = "a line with no preview: command_len=5 x\n";
+    const { status, out } = run(
+      join(chart, "ci/public-log.pl"),
+      [],
+      `${before}${preview}\n${before}${longer}\n${before}${longer}${after}\n${other}${before}${preview}`,
+    );
+    assert.equal(status, 0);
+    const kept = `${before}command_preview=[removed]`;
+    assert.equal(out, `${kept}\n${kept}\n${kept}${after}\n${other}${kept}`);
+  },
+
   "the chart's version is the server's"() {
     const c = parse(readFileSync(join(chart, "Chart.yaml"), "utf8"));
     const server = JSON.parse(

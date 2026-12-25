@@ -14,6 +14,8 @@ on:
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - tsconfig.base.json
+      - vitest.base.ts
+      - vitest.tmp.ts
       - mise.toml
       - .github/workflows/kubernetes.yml
   push:
@@ -159,7 +161,15 @@ jobs:
           console.log("ok: with the certificate the sandboxes are listed, and without it the gateway refuses");
           JS
       - run: pnpm --filter @aios/server test:sandbox
-      # The log is public: the end of each container's log, never a Secret.
+      # From the events, because the sandboxes' pods are gone by now.
+      - name: OpenShell's images ran by the digests in values.yaml
+        run: |
+          used="$(kubectl --context kind-aios-ci -n openshell get events -o json |
+            jq -r '.items[] | select(.reason == "Pulled") | .message' | grep -oE 'quay\.io/ai-openshell/[^"[:space:]]+' | sort -u)"
+          echo "$used"
+          want="$(grep -oE 'sha256:[0-9a-f]{64}' deploy/assistant/openshell/values.yaml | sort)"
+          [ "$(cut -d@ -f2 <<<"$used" | sort)" = "$want" ] || { echo "FAILED: the images are not the three in values.yaml" >&2; exit 1; }
+      # The log is public: the end of each container's log through public-log.pl, never a Secret.
       - name: Print the cluster's state
         if: failure() || cancelled()
         run: |
@@ -171,7 +181,7 @@ jobs:
             k -n "$ns" get events --sort-by=.lastTimestamp | tail -60 || true
             for pod in $(k -n "$ns" get pods -o name); do
               echo "--- $ns $pod"
-              k -n "$ns" logs "$pod" --all-containers --tail=120 || true
+              k -n "$ns" logs "$pod" --all-containers --tail=120 | deploy/chart/ci/public-log.pl || true
             done
           done
 
