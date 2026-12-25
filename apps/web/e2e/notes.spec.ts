@@ -362,6 +362,42 @@ test("a returned text whose save fails again while the person is there is kept w
   );
 });
 
+test("a returned text whose save fails after the person went back to its page still says so there", async ({
+  page,
+  baseURL,
+  signInAs,
+}) => {
+  await signInAs(page, "alice");
+  const { note, release } = await leaveWhileSaving(
+    page,
+    baseURL,
+    "back-by-history",
+    "First words.",
+  );
+  release("fail");
+  await backToText(page).click();
+  let fail = () => {};
+  const held = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
+  await page.route(`**/api/notes/${note.id}`, async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    await held;
+    await route.fulfill({
+      status: 500,
+      json: { error: { code: "INTERNAL", message: "It broke." } },
+    });
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await toSearch(page);
+  await page.goBack();
+  await expect(page.getByLabel("Body")).toHaveValue("Before.");
+  fail();
+  await expect(unsaved(page)).toHaveCount(1);
+  await backToText(page).click();
+  await expect(page.getByLabel("Body")).toHaveValue("First words. And after.");
+});
+
 test("two late saves that fail each say so, and each link opens its own text", async ({
   page,
   baseURL,

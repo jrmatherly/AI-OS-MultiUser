@@ -118,6 +118,7 @@ function Editor(
   /** Keeps the text when nobody is here to see it, and a returned one always, since its author may leave again. */
   const keep = (why: { newer?: Note; error?: string }) => {
     if (open.current && !returned) return;
+    if (returned) forgetUnsaved(returned.id);
     keepUnsaved(
       {
         userId: me.user.id,
@@ -128,7 +129,8 @@ function Editor(
         newer: why.newer ?? null,
         error: why.error ?? null,
       },
-      returned?.id,
+      // A new id once they left: the notice stays hidden on the page whose history entry names the old one.
+      open.current ? returned?.id : undefined,
     );
   };
 
