@@ -169,6 +169,7 @@ jobs:
           echo "$used"
           want="$(grep -oE 'sha256:[0-9a-f]{64}' deploy/assistant/openshell/values.yaml | sort)"
           [ "$(cut -d@ -f2 <<<"$used" | sort)" = "$want" ] || { echo "FAILED: the images are not the three in values.yaml" >&2; exit 1; }
+      - run: exit 1
       # The log is public: the end of each container's log through public-log.pl, never a Secret.
       - name: Print the cluster's state
         if: failure() || cancelled()
