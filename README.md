@@ -133,12 +133,14 @@ The six skills are also installed under `.agents/skills/`. Use the skill picker 
 
 ## Multi-user server and desktop app (in development)
 
-A server that gives an organization three enforced knowledge scopes (organization, team, personal) with sign-in, built on this kit. Phases 1 to 3 of six are built: the knowledge core with a web UI and a container image, a connector that lets a person's own AI client reach the notes they may read, and a desktop app for macOS and Windows. The desktop app is released, at 0.1.3. The server has no release yet, so you build its image yourself with `./deploy/up.sh`. The kit above works without any of it.
+A server that gives an organization three enforced knowledge scopes (organization, team, personal) with sign-in, built on this kit. Phases 1 to 4 of six are built: the knowledge core with a web UI and a container image, a connector that lets a person's own AI client reach the notes they may read, a desktop app for macOS and Windows, and hardening (a Helm chart, SAML, SCIM and passkeys, key recovery, and the vault). Phase 5, a built-in assistant, is built except for its deployment, and is off by default. The desktop app is released, at 0.1.3. The server has no release yet, so you build its image yourself with `./deploy/up.sh`. The kit above works without any of it.
 
 - Design and phases: [docs/superpowers/specs/2026-11-28-multi-user-aios-design.md](docs/superpowers/specs/2026-11-28-multi-user-aios-design.md)
 - Run the server and read its limits: [deploy/README.md](deploy/README.md)
 - Install the server on Kubernetes with its Helm chart: [deploy/KUBERNETES.md](deploy/KUBERNETES.md)
 - Connect an identity provider (SAML, SCIM, passkeys): [deploy/IDENTITY.md](deploy/IDENTITY.md)
+- Recover a member's lost personal space: [deploy/RECOVERY.md](deploy/RECOVERY.md)
+- The vault, which nothing on the server can read: [deploy/VAULT.md](deploy/VAULT.md)
 - Connect an AI client: [deploy/CONNECTOR.md](deploy/CONNECTOR.md)
 - Install or build the desktop app: [deploy/DESKTOP.md](deploy/DESKTOP.md)
 - Plans for each built phase: [docs/superpowers/plans/completed/](docs/superpowers/plans/completed/)

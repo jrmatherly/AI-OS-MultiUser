@@ -41,7 +41,12 @@ A rule stays here only while something below can fail. When a mistake can no lon
 | A usage row is never changed or deleted, and a person cannot write one for someone else. | `the database refuses a usage row for someone else, and any change to a row` in `packages/core/src/budget/budget.test.ts`, on both engines |
 | A shipped assistant skill (`packages/skills/assistant/`) names only the assistant's own note tools and records the SHA-256 of the kit file it was adapted from. When a kit `SKILL.md` changes, read the two side by side, then update the hash. | `packages/skills/src/assistant.test.ts`, which fails when the kit file changes |
 | Agent worktrees go under `.claude/worktrees/`, which git and so Biome ignore. | `.gitignore`. Nothing checks the line stays: without it `pnpm lint` fails the next time a worktree exists |
-| The skill mirror `.agents/skills/` is generated, never edited. | Hooks in `.claude/settings.json` (Claude Code only). `bash scripts/sync-codex-skills.sh` overwrites the mirror, so `git status --short .agents` after it shows any drift |
+
+## Running the tests
+
+- CI's `check` job runs `pnpm lint`, `pnpm typecheck` and `pnpm test`. The browser, desktop, sandbox and chart checks are other jobs. For one file, run `npx vitest run <file>` in its package. Run whole suites one at a time.
+- Packages read each other from `dist`, and the skills tests read their own. After changing `packages/core`, `packages/skills` or `apps/server`, run `pnpm build` in it before a single-file run.
+- Without `TEST_PG_URL` (a superuser URL) the PostgreSQL cases skip, so a local pass covers PGlite only.
 
 ## Judgment calls nothing enforces
 

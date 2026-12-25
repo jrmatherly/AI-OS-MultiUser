@@ -36,7 +36,7 @@ In connect mode the vault protects what a vault note says from:
 
 In standalone it protects a vault note from the local connector and anything else that reads notes through the app's own server, and from anyone who holds the database or a backup (inferred from the same; the backup checked by `backup.spec.ts`, under "Backups and restores").
 
-The vault's guarantee holds only in the signed desktop app (the design's "Personal-space encryption"). macOS builds are signed and notarized. Windows builds are unsigned (`deploy/DESKTOP.md`, section 3), so on Windows nothing ties the app a person runs to this project.
+The vault's guarantee holds only in the signed desktop app (the design's "Personal-space encryption"). macOS releases are signed and notarized. No release has the vault yet: the latest, 0.1.3, was made before it (read in tag `desktop-v0.1.3`, which has no `apps/desktop/src/vault`). Windows builds are unsigned (`deploy/DESKTOP.md`, section 3), so on Windows nothing ties the app a person runs to this project.
 
 ## The proof that the key does not leave
 
@@ -183,8 +183,7 @@ The whole desktop end-to-end suite, vault tests included (the window, the isolat
 - **The vault window's import rule:** the whole web unit suite, with `no-network.test.ts`. Run locally, and in CI (`check`).
 - **The window, the isolation, the proof and the backups** in the unpackaged app: the whole desktop end-to-end suite, with `vault.spec.ts` and `backup.spec.ts`. Run locally, and in CI on macOS and Windows, where the debugging-switch test skips.
 - **The line in the web UI:** the whole web browser suite, with `personal.spec.ts`. Run locally, and in CI (`browser`).
-- **The setting in the chart:** `deploy/chart/check.mjs`. Run locally. It is not in either CI run named here.
-- **The seeded leak** in the proof, as above.
+- **The setting in the chart:** `deploy/chart/check.mjs`. Run locally, and in CI (job `render` of workflow `kubernetes`, run 47266938656).
 
 ### Not run
 
