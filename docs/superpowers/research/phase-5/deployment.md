@@ -37,21 +37,21 @@ Four read-only agents, one for each track. Their full reports are in `deployment
 
 ## What the kind trial showed
 
-Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network plugin: OpenShell 0.1.14, Agent Sandbox v1.0.3, our chart and server image, the SDK at 0.1.11, and a fake model. The scripts are in `scripts/deployment/`, run by `.github/workflows/openshell-trial.yml` on this branch only. The figures are from run 51810654157, one run. An earlier run, 51809274811, gave the same memory figures, and a cold time of 8.8 s that included downloading one of OpenShell's images.
+Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network plugin: OpenShell 0.1.14, Agent Sandbox v1.0.3, our chart and server image, the SDK at 0.1.11, and a fake model. The scripts are in `scripts/deployment/`, run by `.github/workflows/openshell-trial.yml` on the branch `phase-5-deployment-research` only. **The figures are from run 51812019334, which passed every check.** Two runs before it, 51810654157 and 51809274811, each failed on faults in the trial's own checks, and their figures were close. The cold time in 51809274811, 8.8 s, included downloading one of OpenShell's images.
 
 | Question | Answer |
 |---|---|
 | Does 0.1.14 start a sandbox on kind? | Yes, as uid 1001, with no privilege and no AppArmor setting |
-| Does it reach our meter over TLS with a private authority? | Yes, through `additionalCaConfigMapName` and a profile whose endpoint is the Service's full name |
+| Does it reach our meter over TLS with a private authority? | Yes, with `additionalCaConfigMapName` set and a profile whose endpoint is the Service's full name. It was not tried without the authority, so the trial does not show that an untrusted certificate is refused |
 | Does the SDK at 0.1.11 work with a 0.1.14 gateway? | Yes, for the profile, the provider, the sandbox, exec and the log |
-| Time to the first answer | 4.8 s for a new sandbox with every image on the node, 0.5 s in one that is running. The fake model answers at once, so this is our own share |
-| Memory for one session | About 160 MiB during a turn (139 for the workload, 19 for the supervisor). The highest seen was 161 and 20. Idle, the two held 20 MiB of memory that cannot be reclaimed. A long conversation was not measured |
+| Time to the first answer | 5 s for a new sandbox with every image on the node, 0.5 s in one that is running. The fake model answers at once, so this is our own share |
+| Memory for one session | About 160 MiB during a turn (139 for the workload, 20 for the supervisor). The highest seen was 161 and 20. Idle, the two held 20 MiB of memory that cannot be reclaimed. A long conversation was not measured |
 | Quality of service | `BestEffort` for both pods, so they are evicted first |
 | Pod security | Every pod in OpenShell's namespace passes the `restricted` standard (a server-side dry run) |
-| Who reaches the meter? | Not the workload pod by itself, and not a pod in another namespace |
-| Do the log lines match our parser? | Yes for a turn: `unparsed: 0`, `lost: false` |
-| A gateway restart with nobody asking | The supervisor was Ready again 17 s after the restart finished, and the same conversation then went on. A question asked before that fails: see the faults |
-| A gateway restart in the middle of a turn | The turn ends with `MODEL` after 45 s |
+| Who reaches the meter? | A pod in OpenShell's namespace with the supervisor's label. Not the workload pod by itself, and not a pod in another namespace |
+| Do the log lines match our parser? | Yes, for the two lines of one turn: `unparsed: 0`, `lost: false`. The second turn's lines had not been written when the check read the record |
+| A gateway restart with nobody asking | The supervisor was Ready again 17 s after the restart finished, about 50 s after it began, and the same conversation then went on. Two runs agree, but it is when the supervisor next tried, not a fixed wait. A question asked before that fails: see the faults. From the restart on, that sandbox's network record says lines were lost |
+| A gateway restart in the middle of a turn | The turn ends with `MODEL` about 30 s after the restart begins. The script's 45 s counts from the question, asked 15 s earlier |
 | A server that is killed | Both sandbox pods were still there 30 s after it came back |
 
 **Still open:** sessions for each node. The trial ran one sandbox at a time, so four at once was not tried.
@@ -60,8 +60,7 @@ Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network p
 
 Each is for plan 6 to fix, whatever the owner decides.
 
-- **A question asked soon after a gateway restart loses the conversation.** The gateway refuses the exec with `failed_precondition` until the sandbox's supervisor has a session again, 17 s in the trial. Our pool reads any failed placing of the skills as a lost sandbox, so the person gets `SANDBOX`, and the sandbox and every conversation in it are dropped (the trial, and lead, in `pool.ts`).
-
+- **A question asked soon after a gateway restart loses the conversation.** The gateway refuses the exec with `failed_precondition` until the sandbox's supervisor has a session again, 17 s in the trial. Our pool reads any failed placing of the skills as a lost sandbox, so the person gets `SANDBOX`, and the sandbox and every conversation in it are dropped (the trial, and lead, in `pool.ts`). A person with no skills takes the same loss another way: `claude` itself never starts, and `turn.ts` ends the turn as `SANDBOX` (lead, read and not run). Fix both.
 - **A gateway that accepts a connection and never answers leaves `start` pending.** The built `openShellRuntime` was pointed at a silent listener. It had not settled after 90 seconds, and it logged nothing (lead, run). `delete`, `create` and `attachProvider` take no deadline in the SDK at 0.1.11 (lead). The same calls through `client.raw` take `timeoutMs` (reported).
 - **The network record can name a process as a host.** OpenShell writes a refused bypass as `NET:REFUSE [MED] DENIED node(1234) -> 93.184.216.34:443/tcp`. `parseNetLine` returns the host `node(1234)` for it (lead, run. The line is from OpenShell's own test).
 - **The network record misses plain HTTP sent through the explicit proxy.** `HTTP:POST [MED] DENIED claude.exe(413) -> POST http://...` counts as `unparsed` (lead, run).

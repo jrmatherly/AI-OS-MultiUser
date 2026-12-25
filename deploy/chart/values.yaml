@@ -77,8 +77,9 @@ assistant:
     enabled: false
     port: 8788
     # Required when enabled. NetworkPolicy peers that reach the meter's port: OpenShell's
-    # supervisor pods (label openshell.ai/boundary-role: supervisor), not the pods that run
-    # claude. Never the ingress controller.
+    # supervisor pods, not the pods that run claude, and never the ingress controller. Name
+    # their namespace and the label openshell.ai/boundary-role: supervisor in one entry, as
+    # deploy/KUBERNETES.md shows: the label alone matches pods in this release's namespace.
     from: []
     # Required when enabled. An existing kubernetes.io/tls Secret the meter serves with.
     tlsSecretName: ""

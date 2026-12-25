@@ -538,7 +538,7 @@ Four prototypes were run on 2026-12-04 on an Apple Silicon Mac and passed: the A
 ## Open and unverified
 
 - OpenShell is pre-1.0 and at the CNCF's entry tier. Pin its release and match the SDK version to the gateway.
-- OpenShell's memory use per sandbox is not measured. Its virtual machine driver uses 2 GiB by default, which is a setting. On Kubernetes it sets no request and no limit.
+- OpenShell's memory use per sandbox was measured for one short turn on Kubernetes, about 160 MiB (the kind trial, `../research/phase-5/deployment.md`). A long conversation was not. Its virtual machine driver uses 2 GiB by default, which is a setting. On Kubernetes it sets no request and no limit.
 - PGlite's behaviour on power loss is not verified. An upstream change that added recovery for a corrupt write-ahead log was closed unmerged on 2026-05-25, so a corrupt log has no repair. Standalone needs a backup and export habit.
 - Passkey unlock is unproven in Electron on Windows and across synced devices.
 - How several server replicas would share state. The unlocked keys, the assistant's sandboxes and the meter's live turns are in one process, so a stop or a new skill version reaches only that process's sandboxes, and a meter in another process would refuse a turn's token.
@@ -681,10 +681,10 @@ From phase 5's session-core build (2026-12-04):
 Not run:
 
 - A real model. No test calls one, because there is no credential to run one with, and the fake reads only the fields it needs. So nothing shows: that a Claude Code release has not changed what it sends; that a real model picks a skill from its description or is led well by the three texts; how often its output holds inner runs of spaces; whether it links notes as `/notes/<id>`; a provider's `usage` frames; that the forwarded headers and `BETAS` are enough for a real provider; or that a month's rows equal the provider's invoice. Settled by a person running each skill once against a real credential with the log read after, then a scheduled test.
-- Mutual TLS sign-in to the gateway beyond plan 1's six tests on the Mac. Job `assistant-sandbox` and every later run had TLS and sign-in off.
+- Mutual TLS sign-in to the gateway in a kept test. Plan 1's six tests on the Mac and the kind trial of 2026-12-25 used it. Job `assistant-sandbox` and every other run had TLS and sign-in off.
 - The line of `main.ts` that builds `openShellRuntime`. The browser-test entry point runs the rest of `main.ts` with a local runtime. Settled by one start of the server against a gateway, one removal and one stop.
-- Kubernetes, and OpenShell's VM driver in CI. The chart's meter values are rendered and never run. OpenShell's chart takes a private certificate authority in `supervisor.network.additionalCaConfigMapName` (read, not run). Plan 6's kind job is the first run.
-- The compose stack or the chart with the assistant or its skills on.
+- OpenShell's VM driver in CI, and Kubernetes in a kept job. The chart's meter values and a private certificate authority through OpenShell's `supervisor.network.additionalCaConfigMapName` ran once, in the kind trial of 2026-12-25 (`../research/phase-5/deployment.md`). Plan 6a adds the job.
+- The compose stack with the assistant or its skills on. The chart ran with both once, in the kind trial.
 - More than a handful of sandboxes at once, and memory under load.
 - Long conversations: compaction, and what Claude Code writes in `/sandbox` over many turns.
 - A gateway that misbehaves on purpose.
