@@ -9,6 +9,7 @@ import {
   type ProviderApi,
   registerProvider,
   StepError,
+  unanswered,
   WORKSPACE,
 } from "./provider.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
@@ -139,17 +140,24 @@ export function openShellRuntime(
       { ...WORKSPACE, name, allowMissing: true },
       { timeoutMs },
     );
-  /** Tries until the sandbox is deleted or `ms.stop` is over: the pool asks once and forgets the person. */
-  const remove = async (name: string) => {
+  /**
+   * Tries until the sandbox is deleted or `ms.stop` is over: the pool asks once
+   * and forgets the person. The SDK cannot close a connection, so one the
+   * gateway answers on is kept: `api`, when given, then each new one.
+   */
+  const remove = async (name: string, api?: OpenShellApi) => {
+    let conn = api;
     const deadline = Date.now() + ms.stop;
     for (;;) {
       try {
         // At least 1: a pause can end late, and the SDK reads a limit of 0 or less as none.
         const left = Math.max(1, deadline - Date.now());
-        await deleteSandbox(await connect(), name, Math.min(ms.call, left));
+        conn ??= await connect();
+        await deleteSandbox(conn, name, Math.min(ms.call, left));
         return;
       } catch (e) {
         if (Date.now() + STOP_PAUSE_MS >= deadline) throw e;
+        if (unanswered(e)) conn = undefined;
         await new Promise((r) => setTimeout(r, STOP_PAUSE_MS));
       }
     }
@@ -182,7 +190,7 @@ export function openShellRuntime(
     } while (pageToken);
     await Promise.all(
       names.map((name) =>
-        remove(name).catch(() =>
+        remove(name, api).catch(() =>
           log("assistant: sandbox of an earlier server not deleted"),
         ),
       ),

@@ -278,6 +278,10 @@ const isRegistration = (method: unknown) =>
 const registrations = (calls: unknown[][]) =>
   calls.map((c) => c[0]).filter(isRegistration);
 
+/** What a raw call throws: `code` alone when the gateway answered with it. */
+const grpcError = (code: number) =>
+  Object.assign(new Error("gateway text"), { code });
+
 const flush = () => new Promise((r) => setImmediate(r));
 
 /** Listens until the test ends, then cuts what is still connected. */
@@ -469,7 +473,7 @@ describe("the OpenShell runtime", () => {
 
   it("a stop keeps trying until the gateway is back, each time on a new connection", async () => {
     const { fake, sandbox, lines, at } = await stopping();
-    fake.fail("deleteSandbox", new Error("refused"), 50);
+    fake.fail("deleteSandbox", grpcError(14), 50);
     let stopped = false;
     const done = sandbox.stop().then(() => {
       stopped = true;
@@ -481,6 +485,24 @@ describe("the OpenShell runtime", () => {
     expect(at).toEqual(Array.from({ length: 51 }, (_, i) => i));
     expect(fake.calls).toEqual(at.map(() => deletion));
     expect(lines).toEqual([]);
+  });
+
+  it("a stop that the gateway refuses keeps its connection, and one with no answer does not", async () => {
+    const { fake, sandbox, at } = await stopping();
+    const refused = grpcError(9);
+    // The client's own failures have a cause.
+    const cut = Object.assign(grpcError(10), { cause: new Error("reset") });
+    const outcomes = [refused, refused, cut, refused, grpcError(4), refused];
+    fake.api.raw.deleteSandbox = async () => {
+      const e = outcomes.shift();
+      if (e) throw e;
+      return {} as never;
+    };
+    const done = sandbox.stop();
+    await vi.advanceTimersByTimeAsync(6_000);
+    await done;
+    // The first try, then after the third and the fifth.
+    expect(at).toEqual([0, 3, 5]);
   });
 
   it("a stop gives up after 90 seconds, with SandboxError and none of the gateway's text", async () => {
@@ -811,6 +833,24 @@ describe("the OpenShell runtime", () => {
       expect(lines).toEqual([]);
     });
 
+    it("leftovers the gateway refuses to delete open no connection of their own", async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      const fake = fakeApi();
+      for (const name of ["left-1", "left-2"]) fake.held.set(name, ours);
+      fake.fail("deleteSandbox", grpcError(9));
+      let connections = 0;
+      const prepared = runtimeOn(fake.api, {
+        connect: async () => {
+          connections += 1;
+          return fake.api;
+        },
+      }).prepare();
+      await vi.advanceTimersByTimeAsync(90_000);
+      await prepared;
+      expect(connections).toBe(1);
+    });
+
     it("a second page is read", async () => {
       const { fake, runtime } = setup(["left-1", "left-2", "left-3"]);
       fake.paging.most = 2;
@@ -873,14 +913,18 @@ describe("the OpenShell runtime", () => {
       expect(times("listSandboxes")).toBe(3);
     });
 
-    it("a leftover that cannot be deleted is tried for 90 seconds, then logged, and stops nobody", async () => {
+    it("leftovers that cannot be deleted are tried together for 90 seconds, then logged, and stop nobody", async () => {
       vi.useFakeTimers();
       onTestFinished(() => void vi.useRealTimers());
-      const { fake, lines, runtime, times } = setup(["stuck", "left-1"]);
+      const { fake, lines, runtime, times } = setup([
+        "stuck-1",
+        "stuck-2",
+        "left-1",
+      ]);
       const { deleteSandbox } = fake.api.raw;
       let tries = 0;
       fake.api.raw.deleteSandbox = async (req, o) => {
-        if (req.name !== "stuck") return deleteSandbox(req, o);
+        if (!req.name?.startsWith("stuck")) return deleteSandbox(req, o);
         expect(o?.timeoutMs).toBeGreaterThan(0);
         tries += 1;
         throw new Error("bad key: meter-key");
@@ -893,15 +937,20 @@ describe("the OpenShell runtime", () => {
       expect(started).toBe(false);
       await vi.advanceTimersByTimeAsync(2_000);
       await start;
-      expect(tries).toBe(90);
+      expect(tries).toBe(180);
       expect(lines).toEqual([
         "assistant: sandbox of an earlier server not deleted",
+        "assistant: sandbox of an earlier server not deleted",
       ]);
-      expect([...fake.held.keys()]).toEqual(["stuck", own("user-1")]);
+      expect([...fake.held.keys()]).toEqual([
+        "stuck-1",
+        "stuck-2",
+        own("user-1"),
+      ]);
       // Not swept again: a sandbox of this process has started.
       await runtime.start("user-2");
       expect(times("listSandboxes")).toBe(1);
-      expect(tries).toBe(90);
+      expect(tries).toBe(180);
     });
   });
 

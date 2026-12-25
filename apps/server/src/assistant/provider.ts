@@ -34,6 +34,13 @@ const ALREADY_EXISTS = 6;
 /** Canceled, DeadlineExceeded and Unavailable: what the client gives for a refused certificate, a silent gateway and one that is away. */
 const NOT_REACHED = [1, 4, 14];
 
+/** No answer of the gateway came to a raw call that threw `e`, so its connection may be dead. */
+export function unanswered(e: unknown): boolean {
+  const { code, cause } = e as { code?: unknown; cause?: unknown };
+  // The client's own failures have a cause. An answer of the gateway has none.
+  return cause !== undefined || NOT_REACHED.includes(code as number);
+}
+
 /**
  * A failed call to the gateway. Its message is `step`, or `reach` when no
  * answer came, and the gRPC code. It holds nothing the gateway wrote, which
@@ -41,12 +48,8 @@ const NOT_REACHED = [1, 4, 14];
  */
 export class StepError extends Error {
   constructor(step: string, e: unknown) {
-    const { code, cause } = e as { code?: unknown; cause?: unknown };
-    // The client's own failures have a cause. An answer of the gateway has none.
-    const word =
-      cause !== undefined || NOT_REACHED.includes(code as number)
-        ? "reach"
-        : step;
+    const { code } = e as { code?: unknown };
+    const word = unanswered(e) ? "reach" : step;
     super(typeof code === "number" ? `${word} (gRPC ${code})` : word);
   }
 }
