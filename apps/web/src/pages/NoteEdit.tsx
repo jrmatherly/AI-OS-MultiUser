@@ -1,18 +1,42 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { type FormEvent, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { Markdown } from "../markdown/Markdown";
 import { canWrite, type Note, notePath, type Scope, useScope } from "../notes";
+import { useOpen } from "../open";
 import { lockedOut, unlock } from "../personal";
+import {
+  findUnsaved,
+  forgetUnsaved,
+  keepUnsaved,
+  type Unsaved,
+} from "../unsaved";
 import { NoteViewLoading, useNote } from "./NoteView";
 import { NotFound } from "./NotFound";
 import { focusOnMount, KeyForm, PassphraseField } from "./PersonalUnlock";
 import { useMe } from "./Shell";
 
+/** The unsaved text this visit was opened with. A save forgets it, so it is held here for the visit. */
+function useReturned(): Unsaved | undefined {
+  const me = useMe();
+  const { key, state } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a visit is its key; its state does not change.
+  return useMemo(
+    () =>
+      typeof state?.unsaved === "string"
+        ? findUnsaved(state.unsaved, me.user.id)
+        : undefined,
+    [key],
+  );
+}
+
 /** `/org/new` and `/teams/:teamId/new`. */
 export function NoteNew() {
   const me = useMe();
   const scope = useScope();
+  const returned = useReturned();
+  if (returned)
+    return <Editor key={returned.id} {...returned.of} returned={returned} />;
   if (!canWrite(me, scope)) return <NotFound />;
   return <Editor scope={scope} />;
 }
@@ -21,6 +45,10 @@ export function NoteNew() {
 export function NoteEdit() {
   const me = useMe();
   const [note, error] = useNote();
+  const returned = useReturned();
+  // Before the note is looked at: it may be gone, and the text is not.
+  if (returned)
+    return <Editor key={returned.id} {...returned.of} returned={returned} />;
   if (note === "missing") return <NotFound />;
   if (note === null) return <NoteViewLoading error={error} />;
   if (!canWrite(me, note)) return <NotFound />;
@@ -31,30 +59,45 @@ export function NoteEdit() {
  * A text area with a preview. A save that loses to another one keeps the
  * text here and offers the newer version and an overwrite on top of it. A
  * personal save refused as locked keeps it too, asks for the passphrase, and
- * then sends the same save once more.
+ * then sends the same save once more. A save that fails after the person left
+ * keeps the text for them to return to, and `returned` is that text.
  */
-function Editor(props: { scope: Scope } | { note: Note }) {
+function Editor(
+  props: ({ scope: Scope } | { note: Note }) & { returned?: Unsaved },
+) {
+  const { returned } = props;
   const note = "note" in props ? props.note : undefined;
+  const me = useMe();
   const navigate = useNavigate();
-  const [path, setPath] = useState(note?.path ?? "");
-  const [title, setTitle] = useState(note?.title ?? "");
-  const [body, setBody] = useState(note?.body ?? "");
-  const [newer, setNewer] = useState<Note | null>(null);
+  const { pathname } = useLocation();
+  const [path, setPath] = useState(returned?.path ?? note?.path ?? "");
+  const [title, setTitle] = useState(returned?.title ?? note?.title ?? "");
+  const [body, setBody] = useState(returned?.body ?? note?.body ?? "");
+  const [newer, setNewer] = useState<Note | null>(returned?.newer ?? null);
   const [showNewer, setShowNewer] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(returned?.error ?? null);
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(false);
   const lastBase = useRef<number | undefined>(undefined);
-  const open = useRef(false);
-  useEffect(() => {
-    open.current = true;
-    return () => {
-      open.current = false;
-    };
-  }, []);
+  const open = useOpen();
+  // What was typed last, after Save too.
+  const typed = useRef({ path, title, body });
+  typed.current = { path, title, body };
+
+  const keep = (why: { newer?: Note; error?: string }) =>
+    keepUnsaved({
+      userId: me.user.id,
+      at: pathname,
+      of: "note" in props ? { note: props.note } : { scope: props.scope },
+      ...typed.current,
+      newer: why.newer ?? null,
+      error: why.error ?? null,
+    });
 
   async function save(baseRevision?: number) {
     lastBase.current = baseRevision;
+    // This editor holds the text now, and keeps it again if this save fails after the person left.
+    if (returned) forgetUnsaved(returned.id);
     setBusy(true);
     setError(null);
     try {
@@ -74,12 +117,20 @@ function Editor(props: { scope: Scope } | { note: Note }) {
       if (open.current) navigate(notePath(saved));
     } catch (e) {
       if (e instanceof ApiError && e.code === "STALE_REVISION") {
-        setNewer((e.body as { current: Note }).current);
+        const { current } = e.body as { current: Note };
+        if (!open.current) return keep({ newer: current });
+        setNewer(current);
         setShowNewer(false);
       } else if (await lockedOut(e, note?.scope === "personal")) {
+        // The personal area asks for the passphrase before the editor opens again.
+        if (!open.current) return keep({});
         setLocked(true);
-      } else {
+      } else if (open.current) {
         setError(errorMessage(e));
+      } else {
+        // Signed out: by the time the editor opens again they have signed in.
+        const signedOut = e instanceof ApiError && e.code === "UNAUTHENTICATED";
+        keep(signedOut ? {} : { error: errorMessage(e) });
       }
     } finally {
       setBusy(false);
@@ -113,7 +164,12 @@ function Editor(props: { scope: Scope } | { note: Note }) {
             submit="Unlock and save"
             wait="Opening your personal space. This takes a moment."
             onSubmit={async (form) => {
-              await unlock(String(form.get("passphrase")));
+              try {
+                await unlock(String(form.get("passphrase")));
+              } catch (e) {
+                if (!open.current) keep({});
+                throw e;
+              }
               setLocked(false);
               void save(lastBase.current);
             }}

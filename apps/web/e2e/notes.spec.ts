@@ -54,6 +54,9 @@ async function leaveWhileSaving(
   await page.goto(`/notes/${note.id}/edit`);
   await page.getByLabel("Body").fill(typed);
   await page.getByRole("button", { name: "Save" }).click();
+  // Typed while it saves: the save does not carry it.
+  await page.getByLabel("Body").press("ControlOrMeta+End");
+  await page.getByLabel("Body").pressSequentially(" And after.");
   await page.getByRole("link", { name: "Search", exact: true }).click();
   await expect(page.getByLabel("Search notes")).toBeVisible();
   return {
@@ -189,11 +192,16 @@ test("a save that fails after the person left the editor says so and gives the t
 
   await backToText(page).click();
   await expect(page).toHaveURL(new RegExp(`/notes/${note.id}/edit$`));
-  await expect(page.getByLabel("Body")).toHaveValue("Typed before a failure.");
+  const text = "Typed before a failure. And after.";
+  await expect(page.getByLabel("Body")).toHaveValue(text);
   await expect(page.getByRole("alert")).toHaveText("It broke.");
+  // Leaving again without saving keeps it.
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  await backToText(page).click();
+  await expect(page.getByLabel("Body")).toHaveValue(text);
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Typed before a failure.")).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/notes/${note.id}$`));
+  await expect(page.getByText(text)).toBeVisible();
   await expect(unsaved(page)).toHaveCount(0);
 });
 
@@ -224,7 +232,9 @@ test("a save that loses to another one after the person left the editor gives th
   await expect(page).toHaveURL(/\/search$/);
 
   await backToText(page).click();
-  await expect(page.getByLabel("Body")).toHaveValue("Typed before losing.");
+  await expect(page.getByLabel("Body")).toHaveValue(
+    "Typed before losing. And after.",
+  );
   await page.getByRole("button", { name: "View current" }).click();
   await expect(
     page.getByRole("region", { name: "Current version" }),
@@ -266,6 +276,24 @@ test("text a late save lost waits for its own author to sign in again, and nobod
   await signIn("bob");
   await expect(unsaved(page)).toHaveCount(0);
   await signIn("alice");
+  await expect(unsaved(page)).toHaveCount(0);
+});
+
+test("text a late save lost is gone once discarded", async ({
+  page,
+  baseURL,
+  signInAs,
+}) => {
+  await signInAs(page, "alice");
+  const { release } = await leaveWhileSaving(
+    page,
+    baseURL,
+    "discarded-late",
+    "Typed and not wanted.",
+  );
+  release("fail");
+  await expect(unsaved(page)).toBeVisible();
+  await page.getByRole("button", { name: "Discard your text" }).click();
   await expect(unsaved(page)).toHaveCount(0);
 });
 

@@ -1243,3 +1243,43 @@ test("a save refused as locked after the person left the editor gives the text b
   await expect(h1(page, "Late")).toBeVisible();
   await expect(said).toHaveCount(0);
 });
+
+test("text a late save lost survives the personal area finding itself locked as the editor opens again", async ({
+  page,
+  personalUser: _,
+  baseURL,
+}) => {
+  await setUp(page);
+  await page.getByRole("link", { name: "New note" }).click();
+  await page.getByLabel("Path").fill("late-edit.md");
+  await page.getByLabel("Title").fill("Late edit");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(h1(page, "Late edit")).toBeVisible();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await page.getByLabel("Body").fill("Typed before the lock.");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/notes/*", async (route) => {
+    if (route.request().method() === "PUT") await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  // Still inside the area, which has not heard of the lock.
+  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await expect(h1(page, "Personal")).toBeVisible();
+  const locked = await page.request.post("/api/personal/lock", {
+    data: {},
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(locked.ok()).toBe(true);
+  release();
+  await page.getByRole("link", { name: "Go back to your text" }).click();
+  await expect(h1(page, "Unlock your personal space")).toBeVisible();
+  await unlock(page);
+  await expect(page.getByLabel("Body")).toHaveValue("Typed before the lock.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(h1(page, "Late edit")).toBeVisible();
+  await expect(page.getByText("Typed before the lock.")).toBeVisible();
+});

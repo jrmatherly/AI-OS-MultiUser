@@ -12,6 +12,7 @@ import { useAssistant } from "../assistant/useAssistant";
 import { ASSISTANT, SKILLS, USAGE } from "../copy";
 import { isStandalone } from "../desktop";
 import { passkeysHere, usePasskeysOn } from "../passkey";
+import { forgetUnsaved, forgetUnsavedOfOthers, useUnsaved } from "../unsaved";
 
 /** `/api/me`. Membership and teams are read from the database on every call, never from the session. */
 export type Me = {
@@ -33,9 +34,10 @@ export const isAdmin = (me: Me) =>
 /** The navigation frame for a signed-in member. Pages inside it read `Me` with `useMe()`. */
 export function Shell() {
   const navigate = useNavigate();
-  const { key } = useLocation();
+  const { key, state } = useLocation();
   const passkeys = passkeysHere(usePasskeysOn());
   const assistant = useAssistant().info;
+  const unsaved = useUnsaved();
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,6 +55,11 @@ export function Shell() {
           : setError(errorMessage(e)),
     );
   }, [navigate, key]);
+
+  const userId = me?.user.id;
+  useEffect(() => {
+    if (userId !== undefined) forgetUnsavedOfOthers(userId);
+  }, [userId]);
 
   async function signOut() {
     try {
@@ -155,6 +162,27 @@ export function Shell() {
           {error}
         </p>
       )}
+      {unsaved
+        .filter((u) => u.userId === me.user.id && u.id !== state?.unsaved)
+        .map((u) => (
+          <div key={u.id} className="notice unseen">
+            <p role="alert">
+              Your note may not be saved. Your text is still here.{" "}
+              <Link to={u.at} state={{ unsaved: u.id }}>
+                Go back to your text
+              </Link>
+            </p>
+            <p>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => forgetUnsaved(u.id)}
+              >
+                Discard your text
+              </button>
+            </p>
+          </div>
+        ))}
       {me.passkeysRemoved && (
         <aside className="notice unseen" aria-label="Passkeys removed">
           <p>
