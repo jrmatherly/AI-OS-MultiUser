@@ -169,10 +169,44 @@ function fakeApi() {
     calls.push([method, ...args]);
     failNow(method);
   });
+  /** The sandboxes on the gateway, by name, with their labels. */
+  const held = new Map<string, Record<string, string>>();
+  /** The most sandboxes the gateway gives in one answer. */
+  const paging = { most: 1000 };
   const raw = {
     ...providers.raw,
-    deleteSandbox: record("deleteSandbox"),
-    createSandbox: record("createSandbox"),
+    listSandboxes: async (
+      req: { labelSelector: string; pageToken?: string },
+      opts: unknown,
+    ) => {
+      calls.push(["listSandboxes", req, opts]);
+      failNow("listSandboxes");
+      const [key = "", value] = req.labelSelector.split("=");
+      const names = [...held].flatMap(([name, labels]) =>
+        labels[key] === value ? [name] : [],
+      );
+      const from = Number(req.pageToken ?? 0);
+      const end = from + paging.most;
+      return {
+        sandboxes: names
+          .slice(from, end)
+          .map((name) => ({ metadata: { name } })),
+        nextPageToken: end < names.length ? String(end) : "",
+      };
+    },
+    deleteSandbox: async (req: { name: string }, opts: unknown) => {
+      calls.push(["deleteSandbox", req, opts]);
+      failNow("deleteSandbox");
+      held.delete(req.name);
+    },
+    createSandbox: async (
+      req: { name: string; labels: Record<string, string> },
+      opts: unknown,
+    ) => {
+      calls.push(["createSandbox", req, opts]);
+      failNow("createSandbox");
+      held.set(req.name, req.labels);
+    },
     attachSandboxProvider: record("attachSandboxProvider"),
     getSandboxProviderStatus: async (
       req: unknown,
@@ -190,6 +224,8 @@ function fakeApi() {
   return {
     api: { sandbox, raw } as unknown as OpenShellApi,
     calls,
+    held,
+    paging,
     sessions,
     providerStates,
     exec,
@@ -227,6 +263,13 @@ const deletion = [
 
 /** The deployment's profile and provider. */
 const PROVIDER = `aios-${deploymentId("https://a.example")}`;
+const ID = deploymentId("https://a.example");
+/** The sweep's one call when there is nothing to delete. */
+const listing = [
+  "listSandboxes",
+  { ...workspace, labelSelector: `aios-deployment=${ID}`, pageSize: 1000 },
+  { timeoutMs: 30_000 },
+];
 const FIRST_REGISTRATION = ["importProviderProfiles", "createProvider"];
 const isRegistration = (method: unknown) =>
   /Provider(Profiles?)?$/.test(String(method)) &&
@@ -309,9 +352,11 @@ describe("the OpenShell runtime", () => {
     const dead = await silent();
     await ends(runtimeOn(dead, o).prepare());
     await ends(runtimeOn(dead, o).start("user-1"));
-    // The gateway goes silent once it is registered with, then once the first delete is through too.
-    const { deleteSandbox } = api.raw;
-    const registered = { ...dead.raw, ...fakeProviders(() => {}).raw };
+    // The gateway goes silent after the sweep, then after the registration, then after the first delete too.
+    const { deleteSandbox, listSandboxes } = api.raw;
+    const swept = { ...dead.raw, listSandboxes };
+    await ends(runtimeOn({ ...api, raw: swept }, o).start("user-1"));
+    const registered = { ...swept, ...fakeProviders(() => {}).raw };
     await ends(runtimeOn({ ...api, raw: registered }, o).start("user-1"));
     const from = (raw: Partial<OpenShellApi["raw"]>) =>
       runtimeOn({ ...api, raw: { ...registered, deleteSandbox, ...raw } }, o);
@@ -332,6 +377,8 @@ describe("the OpenShell runtime", () => {
     await ends(sandbox.stop());
     expect(lines).toEqual([
       "assistant: the gateway is not ready: reach (gRPC 4); the next question tries again",
+      "assistant: sandbox start failed at sweep: reach (gRPC 4)",
+      "assistant: sandbox of a failed start not deleted",
       "assistant: sandbox start failed at register: reach (gRPC 4)",
       "assistant: sandbox of a failed start not deleted",
       "assistant: sandbox start failed at delete",
@@ -534,13 +581,19 @@ describe("the OpenShell runtime", () => {
         provider: PROVIDER,
       },
     ];
+    expect(fake.calls[0]).toEqual(listing);
     expect(registrations(fake.calls)).toEqual(FIRST_REGISTRATION);
-    expect(fake.calls.slice(FIRST_REGISTRATION.length)).toEqual([
+    expect(fake.calls.slice(1 + FIRST_REGISTRATION.length)).toEqual([
       deletion,
       ["waitDeleted", name, 60],
       [
         "createSandbox",
-        { ...workspace, name, spec: { template: { image: cfg.image } } },
+        {
+          ...workspace,
+          name,
+          labels: { "aios-deployment": ID },
+          spec: { template: { image: cfg.image } },
+        },
         { timeoutMs: 60_000 },
       ],
       [
@@ -684,7 +737,11 @@ describe("the OpenShell runtime", () => {
     });
 
     it("the key is in no log line and no error", async () => {
-      const first = ["importProviderProfiles", "createProvider"];
+      const first = [
+        "listSandboxes",
+        "importProviderProfiles",
+        "createProvider",
+      ];
       const again = [
         "getProviderProfile",
         "updateProviderProfiles",
@@ -718,6 +775,133 @@ describe("the OpenShell runtime", () => {
         expect(lines.length, method).toBeGreaterThan(0);
         expect(lines.join("\n")).not.toContain("meter-key");
       }
+    });
+  });
+
+  describe("the sweep of what a crashed server left", () => {
+    const ours = { "aios-deployment": ID };
+    const theirs = {
+      "aios-deployment": deploymentId("https://b.example"),
+    };
+    const setup = (left: string[]) => {
+      const fake = fakeApi();
+      for (const name of left) fake.held.set(name, ours);
+      const lines: string[] = [];
+      const runtime = runtimeOn(fake.api, { log: (l) => lines.push(l) });
+      const times = (method: string) =>
+        fake.calls.filter((c) => c[0] === method).length;
+      return { fake, lines, runtime, times };
+    };
+    const own = (user: string) => sandboxName("https://a.example", user);
+
+    it("leftovers with this deployment's label go, and another's stay", async () => {
+      const { fake, lines, runtime } = setup(["left-1", "left-2"]);
+      fake.held.set("other", theirs);
+      fake.held.set("unlabelled", {});
+      await runtime.prepare();
+      expect([...fake.held.keys()]).toEqual(["other", "unlabelled"]);
+      expect(fake.calls[0]).toEqual(listing);
+      expect(fake.calls.filter((c) => c[0] === "deleteSandbox")).toEqual(
+        ["left-1", "left-2"].map((name) => [
+          "deleteSandbox",
+          { ...workspace, name, allowMissing: true },
+          { timeoutMs: 30_000 },
+        ]),
+      );
+      expect(lines).toEqual([]);
+    });
+
+    it("a second page is read", async () => {
+      const { fake, runtime } = setup(["left-1", "left-2", "left-3"]);
+      fake.paging.most = 2;
+      await runtime.prepare();
+      expect([...fake.held.keys()]).toEqual([]);
+      expect(fake.calls.slice(0, 2)).toEqual([
+        listing,
+        [
+          "listSandboxes",
+          { ...(listing[1] as object), pageToken: "2" },
+          listing[2],
+        ],
+      ]);
+    });
+
+    it("the sweep runs once, before the first sandbox, and never after", async () => {
+      const { fake, runtime, times } = setup(["left-1"]);
+      const { deleteSandbox } = fake.api.raw;
+      // The leftover's delete is slow, so a start that did not wait would create first.
+      fake.api.raw.deleteSandbox = async (req, o) => {
+        if (req.name === "left-1") await flush();
+        return deleteSandbox(req, o);
+      };
+      await Promise.all([runtime.start("user-1"), runtime.start("user-2")]);
+      const order = fake.calls.map((c) => c[0]);
+      const leftover = fake.calls.findIndex(
+        (c) => (c[1] as { name?: string }).name === "left-1",
+      );
+      expect(leftover).toBeGreaterThan(0);
+      expect(order.indexOf("createSandbox")).toBeGreaterThan(leftover);
+      // It registers again after this failure, and does not sweep again.
+      fake.fail("attachSandboxProvider", new Error("no such provider"), 1);
+      await expect(runtime.start("user-3")).rejects.toBeInstanceOf(
+        SandboxError,
+      );
+      await runtime.start("user-3");
+      expect(times("listSandboxes")).toBe(1);
+      expect([...fake.held.keys()]).toEqual(
+        ["user-1", "user-2", "user-3"].map(own),
+      );
+    });
+
+    it("a sweep that failed fails the start, and the next start sweeps", async () => {
+      const { fake, lines, runtime, times } = setup(["left-1"]);
+      const refused = Object.assign(new Error("bad key: meter-key"), {
+        code: 7,
+      });
+      fake.fail("listSandboxes", refused, 2);
+      await expect(runtime.prepare()).rejects.toBeInstanceOf(SandboxError);
+      await expect(runtime.start("user-1")).rejects.toBeInstanceOf(
+        SandboxError,
+      );
+      expect(lines).toEqual([
+        "assistant: the gateway is not ready: list (gRPC 7); the next question tries again",
+        "assistant: sandbox start failed at sweep: list (gRPC 7)",
+      ]);
+      expect(times("createSandbox")).toBe(0);
+      await runtime.start("user-1");
+      expect([...fake.held.keys()]).toEqual([own("user-1")]);
+      expect(times("listSandboxes")).toBe(3);
+    });
+
+    it("a leftover that cannot be deleted is tried for 90 seconds, then logged, and stops nobody", async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      const { fake, lines, runtime, times } = setup(["stuck", "left-1"]);
+      const { deleteSandbox } = fake.api.raw;
+      let tries = 0;
+      fake.api.raw.deleteSandbox = async (req, o) => {
+        if (req.name !== "stuck") return deleteSandbox(req, o);
+        expect(o?.timeoutMs).toBeGreaterThan(0);
+        tries += 1;
+        throw new Error("bad key: meter-key");
+      };
+      let started = false;
+      const start = runtime.start("user-1").then(() => {
+        started = true;
+      });
+      await vi.advanceTimersByTimeAsync(88_000);
+      expect(started).toBe(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await start;
+      expect(tries).toBe(90);
+      expect(lines).toEqual([
+        "assistant: sandbox of an earlier server not deleted",
+      ]);
+      expect([...fake.held.keys()]).toEqual(["stuck", own("user-1")]);
+      // Not swept again: a sandbox of this process has started.
+      await runtime.start("user-2");
+      expect(times("listSandboxes")).toBe(1);
+      expect(tries).toBe(90);
     });
   });
 
@@ -816,6 +1000,7 @@ describe("the OpenShell runtime", () => {
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
     expect(fake.calls.map((c) => c[0])).toEqual([
+      "listSandboxes",
       ...FIRST_REGISTRATION,
       "deleteSandbox",
       "deleteSandbox",

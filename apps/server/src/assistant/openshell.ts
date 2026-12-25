@@ -21,6 +21,7 @@ export type OpenShellApi = {
   raw: Pick<
     OpenShellClient["raw"],
     | "createSandbox"
+    | "listSandboxes"
     | "deleteSandbox"
     | "attachSandboxProvider"
     | "getSandboxProviderStatus"
@@ -41,7 +42,7 @@ export type OpenShellOptions = {
 /**
  * Milliseconds: one short call, each of a registration's five, a create, a
  * placing of the skills, whose own limit in the sandbox is 30 seconds, and all
- * of a stop's tries. A gateway's restart takes about 50 seconds, and a server
+ * the tries to delete one sandbox. A gateway's restart takes about 50 seconds, and a server
  * that shuts down has 125.
  */
 const DEADLINES = {
@@ -85,6 +86,9 @@ async function waitProviderReady(
   }
 }
 
+/** The label that tells this deployment's sandboxes from another's. Its value is the deploymentId. */
+const LABEL = "aios-deployment";
+
 // OpenShell refuses a sandbox name over 19 characters, so `aios-` leaves 14.
 const NAME_HASH_CHARS = 14;
 
@@ -102,11 +106,12 @@ export function openShellRuntime(
   cfg: AssistantConfig,
   o: OpenShellOptions,
 ): SandboxRuntime & {
-  /** Makes the gateway ready for this deployment. Logs a failure and rejects with SandboxError. A start does it again when it failed. */
+  /** Makes the gateway ready for this deployment: deletes the sandboxes an earlier server left, and registers the provider. Logs a failure and rejects with SandboxError. A start does it again when it failed. */
   prepare(): Promise<void>;
 } {
   const { deployment, log = () => {} } = o;
-  const provider = `aios-${deploymentId(deployment)}`;
+  const id = deploymentId(deployment);
+  const provider = `aios-${id}`;
   const ms = { ...DEADLINES, ...o.deadlines };
   const readTls = () =>
     cfg.tls && {
@@ -150,6 +155,53 @@ export function openShellRuntime(
     }
   };
 
+  /**
+   * Deletes every sandbox with this deployment's label. All at once, so a long
+   * list takes no longer than its slowest delete, which `remove` ends. One that
+   * will not go is logged and left: it must not keep everyone from the assistant.
+   */
+  const sweep = async (api: OpenShellApi) => {
+    const names: string[] = [];
+    let pageToken: string | undefined;
+    do {
+      const page = await api.raw
+        .listSandboxes(
+          {
+            ...WORKSPACE,
+            labelSelector: `${LABEL}=${id}`,
+            pageSize: 1000,
+            pageToken,
+          },
+          { timeoutMs: ms.call },
+        )
+        .catch((e) => {
+          throw new StepError("list", e);
+        });
+      names.push(...page.sandboxes.flatMap((s) => s.metadata?.name ?? []));
+      pageToken = page.nextPageToken;
+    } while (pageToken);
+    await Promise.all(
+      names.map((name) =>
+        remove(name).catch(() =>
+          log("assistant: sandbox of an earlier server not deleted"),
+        ),
+      ),
+    );
+  };
+  let swept: Promise<void> | undefined;
+  /**
+   * The one sweep of this process. Every start waits for it before it creates
+   * anything, and once it is through it is never made again, so it cannot meet
+   * a sandbox of this process.
+   */
+  const sweepOnce = (api: OpenShellApi) => {
+    swept ??= sweep(api).catch((e) => {
+      swept = undefined;
+      throw e;
+    });
+    return swept;
+  };
+
   let registered: Promise<void> | undefined;
   /** The registration all starts share. It goes when it fails, so the next start makes a new one. */
   const register = (api: OpenShellApi) => {
@@ -172,7 +224,9 @@ export function openShellRuntime(
   return {
     async prepare() {
       try {
-        await register(await connect());
+        const api = await connect();
+        await sweepOnce(api);
+        await register(api);
       } catch (e) {
         // Anything else is a connect that failed.
         const message = e instanceof StepError ? e.message : "reach";
@@ -189,6 +243,8 @@ export function openShellRuntime(
       let step = "connect";
       try {
         api = await connect();
+        step = "sweep";
+        await sweepOnce(api);
         step = "register";
         registration = register(api);
         await registration;
@@ -197,7 +253,12 @@ export function openShellRuntime(
         await api.sandbox.waitDeleted(name, 60);
         step = "create";
         await api.raw.createSandbox(
-          { ...WORKSPACE, name, spec: { template: { image: cfg.image } } },
+          {
+            ...WORKSPACE,
+            name,
+            labels: { [LABEL]: id },
+            spec: { template: { image: cfg.image } },
+          },
           { timeoutMs: ms.create },
         );
         step = "attach";

@@ -27,7 +27,12 @@ import { BETAS, createMeter, type Meter, TURN_HEADER } from "./meter.js";
 import { parseNetLine } from "./network.js";
 import { openShellRuntime, sandboxName } from "./openshell.js";
 import { createPool } from "./pool.js";
-import { CLAUDE_PATH, deploymentId, WORKSPACE } from "./provider.js";
+import {
+  CLAUDE_PATH,
+  deploymentId,
+  registerProvider,
+  WORKSPACE,
+} from "./provider.js";
 import type { Sandbox, SandboxRuntime } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, offeredTools, runTurn } from "./turn.js";
@@ -59,6 +64,10 @@ const BIND = process.env.OPENSHELL_METER_BIND ?? "127.0.0.1";
 // Unique per run, so the sandbox names are too.
 const DEPLOYMENT = `https://sandbox-test-${randomUUID()}.example`;
 const PROVIDER = `aios-${deploymentId(DEPLOYMENT)}`;
+// A second one, as a new server on DEPLOYMENT would delete the suite's sandboxes.
+const CRASHED = `https://sandbox-test-${randomUUID()}.example`;
+// curl is on the profile too, for the probes below.
+const BINARIES = [CLAUDE_PATH, "/usr/bin/curl"];
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
 
@@ -155,35 +164,35 @@ beforeAll(async () => {
   };
   // An earlier server with another meter address, where nothing listens, and
   // another key. All that follows shows that the runtime's own took their place.
-  await newRuntime(
-    { ...cfg, meterUrl: `http://${HOST}:1` },
-    "earlier-meter-key".padEnd(32, "0"),
-  ).prepare();
+  await newRuntime({
+    config: { ...cfg, meterUrl: `http://${HOST}:1` },
+    meterKey: "earlier-meter-key".padEnd(32, "0"),
+  }).prepare();
   runtime = newRuntime();
   const t0 = performance.now();
   alice = await runtime.start(kit.users.alice.id);
   console.log(`cold start: ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 });
 
-/** As a server makes one, but curl is on the profile too, for the probes below. */
-const newRuntime = (config = cfg, meterKey = KEY) =>
+/** As a server makes one, but for BINARIES. */
+const newRuntime = ({
+  config = cfg,
+  meterKey = KEY,
+  deployment = DEPLOYMENT,
+} = {}) =>
   openShellRuntime(config, {
-    deployment: DEPLOYMENT,
+    deployment,
     meterKey,
-    binaries: [CLAUDE_PATH, "/usr/bin/curl"],
+    binaries: BINARIES,
     // Fixed lines with no key and no gateway text, so CI's public log may hold them.
     log: (line) => console.log(line),
   });
 
-async function removeProvider() {
-  await client.raw.deleteProvider({
-    ...WORKSPACE,
-    name: PROVIDER,
-    allowMissing: true,
-  });
+async function removeProvider(name: string) {
+  await client.raw.deleteProvider({ ...WORKSPACE, name, allowMissing: true });
   await client.raw.deleteProviderProfile({
     ...WORKSPACE,
-    id: PROVIDER,
+    id: name,
     allowMissing: true,
   });
 }
@@ -195,13 +204,18 @@ afterAll(async () => {
     () =>
       client &&
       Promise.all(
-        (["alice", "bob", "carol"] as const).map(async (user) => {
-          const name = sandboxName(DEPLOYMENT, kit.users[user].id);
+        [
+          sandboxName(DEPLOYMENT, kit.users.alice.id),
+          sandboxName(DEPLOYMENT, kit.users.bob.id),
+          sandboxName(DEPLOYMENT, kit.users.carol.id),
+          sandboxName(CRASHED, kit.users.bob.id),
+        ].map(async (name) => {
           await client.sandbox.delete(name, { allowMissing: true });
           await client.sandbox.waitDeleted(name, 120);
         }),
       ),
-    () => client && removeProvider(),
+    () => client && removeProvider(PROVIDER),
+    () => client && removeProvider(`aios-${deploymentId(CRASHED)}`),
     () => other?.close(),
     () => meter?.close(),
     () => model?.close(),
@@ -262,9 +276,18 @@ it("a second turn in the same sandbox resumes the first's conversation", async (
   expect(carried).toContain("The note says quokka.");
 });
 
-it("a server that starts again registers again, and a running sandbox still reaches the meter", async () => {
-  // As the gateway knows this deployment, both the profile and the provider are updated.
-  await newRuntime().prepare();
+it("a second registration leaves a running sandbox able to reach the meter", async () => {
+  // As a start does after one that failed at attach. A new runtime would delete the sandbox.
+  await registerProvider(
+    client.raw,
+    {
+      id: PROVIDER,
+      meterUrl: cfg.meterUrl,
+      meterKey: KEY,
+      binaries: BINARIES,
+    },
+    10_000,
+  );
   model.script([{ text: "still here" }]);
   expect(await turn("thirdprompt")).toEqual([
     { type: "text", text: "still here" },
@@ -606,6 +629,22 @@ it("a sandbox left by an earlier process is replaced", async () => {
       "test -e /sandbox/old && echo kept || echo new",
     ]),
   ).toEqual({ code: 0, out: "new" });
+});
+
+it("a crashed deployment's sandboxes go, and another deployment's stay", async () => {
+  // Never stopped, as by a server that crashed.
+  const left = await newRuntime({ deployment: CRASHED }).start(
+    kit.users.bob.id,
+  );
+  expect(await exec(left, ["echo", "up"])).toEqual({ code: 0, out: "up" });
+
+  const t0 = performance.now();
+  await newRuntime({ deployment: CRASHED }).prepare();
+  await client.sandbox.waitDeleted(sandboxName(CRASHED, kit.users.bob.id), 120);
+  console.log(
+    `leftover gone: ${((performance.now() - t0) / 1000).toFixed(1)} s`,
+  );
+  expect(await exec(alice, ["echo", "up"])).toEqual({ code: 0, out: "up" });
 });
 
 it("a start while the same sandbox is still being stopped gets a working sandbox", async () => {
