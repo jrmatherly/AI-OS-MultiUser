@@ -27,9 +27,12 @@ export const LOG_DRAIN_MS = 5_000;
 const MAX_HOST = 253;
 const MAX_PATH = 200;
 
-// The process is there only when the proxy knows it.
+/** Up to the destination. The process is there only when the proxy knows it. */
+const HEAD = /^\w+:\w+ \[\w+\] \w+ (?:\S+\(\d+\) -> )?/;
+/** Ends the process, `<path>(<pid>)`. */
+const PROCESS_END = /\(\d+\) -> /;
 const NET =
-  /^NET:(?:OPEN|REFUSE|FAIL) \[\w+\] (ALLOWED|DENIED) (?:\S+\(\d+\) -> )?(\S+?)(?::(\d+))?(?:\/\w+)?(?:\s|$)/;
+  /^NET:(?:OPEN|REFUSE|FAIL) \[\w+\] (ALLOWED|DENIED) (?:\S+\(\d+\) -> )?([^\s/]+?)(?::(\d+))?(?:\/\w+)?(?:\s|$)/;
 const HTTP =
   /^HTTP:\w+ \[\w+\] (ALLOWED|DENIED) (?:\S+\(\d+\) -> )?\w+ (\S+)(?:\s|$)/;
 
@@ -40,6 +43,9 @@ const hostOf = (s: string) => s.replace(/^\[(.*)\]$/, "$1").slice(0, MAX_HOST);
 export function parseNetLine(message: string): NetLine | undefined {
   if (!/^(NET|HTTP):/.test(message) || !/\b(ALLOWED|DENIED)\b/.test(message))
     return undefined;
+  // A program picks its own path, so one with a space, or with a process and a destination in it, could name a false host.
+  // Only the process's end counts, as a real reason may list ancestors: `(ancestors: [/bin/bash -> /bin/node])`.
+  if (PROCESS_END.test(message.replace(HEAD, ""))) return { kind: "unknown" };
   const [, verdict, host = "", port] = NET.exec(message) ?? [];
   if (port !== undefined)
     return {

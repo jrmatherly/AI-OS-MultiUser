@@ -1774,6 +1774,27 @@ describe("the OpenShell runtime", () => {
       },
     );
 
+    it("a watch goes on after the greatest cursor, and starts from none once that is refused", async () => {
+      const s = await reading(
+        {
+          events: [
+            logLine("NET:a", "5"),
+            logLine("NET:b", "3"),
+            logLine("NET:c", ""),
+          ],
+        },
+        { error: sdkError(11) },
+        { events: [logLine("NET:d", "1")] },
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(s.fake.calls.filter((c) => c[0] === "watchLogs")).toEqual([
+        watchFrom(),
+        watchFrom("5"),
+        watchFrom(),
+        watchFrom("1"),
+      ]);
+    });
+
     it("a watch cut before its first line says lines may be lost", async () => {
       const s = await reading({ error: sdkError(14) });
       expect(s.items).toEqual([{ lost: true }]);

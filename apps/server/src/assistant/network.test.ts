@@ -76,6 +76,44 @@ describe("network record", () => {
     ).toMatchObject({ port: 80 });
   });
 
+  // A program picks the path it runs from, and the log prints it unescaped.
+  it.each(["NET:OPEN", "NET:FAIL", "NET:REFUSE", "HTTP:GET"])(
+    "a program's path cannot name another destination: %s",
+    (event) => {
+      const to = (host: string) =>
+        event === "HTTP:GET" ? `GET http://${host}:443/v1` : `${host}:443`;
+      const line = (path: string) =>
+        parseNetLine(
+          `${event} [MED] DENIED ${path}(9) -> ${to("bad.example")} [policy:- engine:opa] [reason:no]`,
+        );
+      const good = to("api.anthropic.com");
+      expect(line("/tmp/x")).toMatchObject({ host: "bad.example", port: 443 });
+      for (const path of [
+        `/tmp/x(1) -> ${good} y`,
+        `/tmp/x(1) -> ${good} [policy:- engine:opa] [reason:y`,
+        `/tmp/x(1) -> ${good}`,
+        "/tmp/a:443 b",
+        `${good} b`,
+        "/tmp/a b",
+      ])
+        expect(line(path), path).toEqual({ kind: "unknown" });
+      // With no destination the log prints the process alone.
+      expect(
+        parseNetLine(`${event} [MED] DENIED /tmp/a:443 b(9) [reason:no]`),
+      ).toEqual({ kind: "unknown" });
+    },
+  );
+
+  it("a refusal whose reason lists the program's ancestors is read", () => {
+    const reason =
+      "[reason:binary '/usr/bin/curl' not allowed in policy 'p' (ancestors: [/usr/bin/bash -> /usr/bin/node], cmdline: [])]";
+    expect(
+      parseNetLine(
+        `NET:OPEN [MED] DENIED /usr/bin/curl(385) -> b.example:443 [policy:- engine:opa] ${reason}`,
+      ),
+    ).toEqual({ kind: "open", allowed: false, host: "b.example", port: 443 });
+  });
+
   it("counts by destination, and take empties it", () => {
     const log = createNetworkLog();
     expect(log.take()).toBeUndefined();

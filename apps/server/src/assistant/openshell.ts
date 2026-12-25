@@ -504,7 +504,8 @@ function openShellSandbox(
               yield { lost: true as const };
               continue;
             }
-            cursor = ev.cursor;
+            // The greater, as the SDK's contract for a cursor says. An empty one is never greater.
+            if (ev.cursor > (cursor ?? "")) cursor = ev.cursor;
             // OpenShell sets source and target, not the line's text, so a process cannot pass for the supervisor by printing.
             if (
               ev.kind === "log" &&
