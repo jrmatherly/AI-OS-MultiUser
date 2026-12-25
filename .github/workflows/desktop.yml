@@ -52,6 +52,7 @@ jobs:
       - id: e2e
         if: ${{ !cancelled() }}
         run: pnpm --filter @aios/desktop e2e
+      # Each failed test's steps, sources and error. Not the app's windows: Playwright traces only browsers by itself.
       # Anyone signed in to GitHub can download it. It holds no secret: this workflow has none, and the tokens, keys and
       # codes in a trace belong to the throwaway data folders and servers of the tests.
       - if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}

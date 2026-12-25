@@ -84,6 +84,9 @@ export function descendants(root) {
         .trim()
         .split("\n")
         .map((l) => l.trim().split(/\s+/).map(Number));
+  // Without one, every reused id would count again and nothing would say so.
+  if (win && !rows.some(([, , at]) => typeof at === "number"))
+    throw new Error("no process has a creation time");
   return processTree(root, rows);
 }
 
@@ -161,7 +164,9 @@ if (
       const pids = descendants(app.pid);
       sockets = listening(pids);
       console.log(`processes: ${pids.join(", ")}`);
-      if (sockets) failure = `listening on TCP:\n${sockets}`;
+      // The window needs processes of its own: the main one alone means the walk lost them, and their listeners.
+      if (pids.length < 2) failure = "found no child process of the app";
+      else if (sockets) failure = `listening on TCP:\n${sockets}`;
     }
   } finally {
     app.kill("SIGTERM");
