@@ -1228,8 +1228,9 @@ test("a save refused as locked after the person left the editor gives the text b
   });
   expect(locked.ok()).toBe(true);
   release();
+  // Its title, "Late", is not said: the page it shows on may be seen by others.
   const said = page.getByRole("alert").filter({
-    hasText: "Your note may not be saved. Your text is still here.",
+    hasText: /^Your personal note may not be saved\. Your text is still here\./,
   });
   await expect(said).toBeVisible();
   await expect(page).toHaveURL(/\/search$/);
@@ -1291,6 +1292,12 @@ test("text a late save lost survives the personal area finding itself locked as 
   });
   expect(locked.ok()).toBe(true);
   release();
+  await expect(
+    page.getByRole("alert").filter({
+      hasText:
+        /^Your personal note may not be saved\. Your text is still here\./,
+    }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Go back to your text" }).click();
   await expect(h1(page, "Unlock your personal space")).toBeVisible();
   await unlock(page);

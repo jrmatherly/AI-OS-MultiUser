@@ -3,7 +3,9 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { renderInto } from "../assistant/test-render";
 import { USAGE } from "../copy";
-import { type Me, Shell } from "./Shell";
+import type { Note } from "../notes";
+import type { Unsaved } from "../unsaved";
+import { type Me, NotSaved, Shell } from "./Shell";
 
 /** The shell for a person with `orgRole`, with the assistant on or off. */
 async function open(orgRole: Me["orgRole"], assistant: boolean) {
@@ -65,4 +67,26 @@ it("the Usage link shows only for an administrator with the assistant on", async
     ["member", true, false],
     ["member", false, false],
   ]);
+});
+
+it("a note that was not saved is named, unless it is personal or has no title", () => {
+  const said = (title: string, of: unknown) => {
+    const text = { title, of } as Unsaved;
+    return renderInto(<NotSaved text={text} />).container;
+  };
+  const org = { scope: { scope: "org" } };
+  // Set apart, so a character in it that turns text around ends with it.
+  expect(said(" Vacation policy ", org).innerHTML).toBe(
+    "Your note <bdi>Vacation policy</bdi> may not be saved. Your text is still here.",
+  );
+  expect(said(" ", org).textContent).toBe(
+    "Your note may not be saved. Your text is still here.",
+  );
+  for (const of of [
+    { scope: { scope: "personal" } },
+    { note: { scope: "personal" } as Note },
+  ])
+    expect(said("My salary", of).textContent).toBe(
+      "Your personal note may not be saved. Your text is still here.",
+    );
 });
