@@ -25,6 +25,7 @@ import {
   chooseStandalone,
   h1,
   launch,
+  openSettings,
   openVault,
   PASSPHRASE,
   unlock,
@@ -83,18 +84,6 @@ async function answerDialogs(a: ElectronApplication, path: string) {
 
 const dialogCalls = (a: ElectronApplication) =>
   a.evaluate(() => (globalThis as { dialogCalls?: string[] }).dialogCalls);
-
-async function openSettings(a: ElectronApplication) {
-  await a.evaluate(({ Menu }) =>
-    Menu.getApplicationMenu()
-      ?.items.flatMap((i) => i.submenu?.items ?? [])
-      .find((i) => i.label === "Settings…")
-      ?.click(),
-  );
-  const shell = await windowAt(a, "app://shell");
-  await expect(h1(shell, "Settings")).toBeVisible();
-  return shell;
-}
 
 async function backUpTo(a: ElectronApplication, file: string) {
   const shell = await openSettings(a);
@@ -689,7 +678,9 @@ test.describe("the vault", () => {
     test.setTimeout(240_000);
     const running = app as ElectronApplication;
     let v = await windowAt(running, "app://vault");
+    const closed = v.waitForEvent("close");
     await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await closed;
     v = await openVault(running);
     await expect(h1(v, "Unlock your vault")).toBeVisible({ timeout: 30_000 });
     await v

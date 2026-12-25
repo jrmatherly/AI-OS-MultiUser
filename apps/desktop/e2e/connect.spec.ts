@@ -24,7 +24,14 @@ import {
   test,
 } from "@playwright/test";
 import { type SeedInfo, seed } from "../../web/e2e/seed.js";
-import { h1, launch, setUpPersonal, unlock, windowAt } from "./app.js";
+import {
+  h1,
+  launch,
+  openSettings,
+  setUpPersonal,
+  unlock,
+  windowAt,
+} from "./app.js";
 import {
   emitLink,
   signedInContext as signedInAs,
@@ -79,18 +86,6 @@ async function start(): Promise<ElectronApplication> {
 async function quit() {
   await app?.close();
   app = undefined;
-}
-
-async function openSettings(a: ElectronApplication) {
-  await a.evaluate(({ Menu }) =>
-    Menu.getApplicationMenu()
-      ?.items.flatMap((i) => i.submenu?.items ?? [])
-      .find((i) => i.label === "Settings…")
-      ?.click(),
-  );
-  const shell = await windowAt(a, "app://shell");
-  await expect(h1(shell, "Settings")).toBeVisible();
-  return shell;
 }
 
 const signedInContext = (who: keyof SeedInfo["users"]) =>

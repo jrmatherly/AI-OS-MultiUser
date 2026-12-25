@@ -25,6 +25,31 @@ export const h1 = (page: Page, name: string) =>
 export const launch = (userData: string, ...flags: string[]) =>
   electron.launch({ args: [APP_DIR, `--user-data-dir=${userData}`, ...flags] });
 
+/** The shell window whose page has the heading `name`. Another shell window can still be closing beside it. */
+export async function shellShowing(
+  a: ElectronApplication,
+  name: string,
+): Promise<Page> {
+  let found: Page | undefined;
+  await expect
+    .poll(
+      async () => {
+        for (const w of a.windows())
+          if (
+            w.url().startsWith("app://shell/") &&
+            (await h1(w, name)
+              .isVisible()
+              .catch(() => false))
+          )
+            found = w;
+        return found !== undefined;
+      },
+      { message: `no shell window shows "${name}"`, timeout: 60_000 },
+    )
+    .toBe(true);
+  return found as Page;
+}
+
 export async function openSettings(a: ElectronApplication) {
   await a.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
@@ -32,13 +57,30 @@ export async function openSettings(a: ElectronApplication) {
       .find((i) => i.label === "Settings…")
       ?.click(),
   );
-  const shell = await windowAt(a, "app://shell");
-  await expect(h1(shell, "Settings")).toBeVisible();
-  return shell;
+  return shellShowing(a, "Settings");
 }
+
+/** Whether the app itself has a vault window. Playwright can still list one that closed. */
+export const vaultOpen = (a: ElectronApplication) =>
+  a.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().some(
+      (w) =>
+        !w.isDestroyed() &&
+        !w.webContents.isDestroyed() &&
+        w.webContents.getURL().startsWith("app://vault/"),
+    ),
+  );
 
 /** "Vault…" in the menu, as a person opens it. */
 export async function openVault(a: ElectronApplication) {
+  // Playwright hears of a close after the app does. Until then windowAt would return the closed page.
+  if (!(await vaultOpen(a)))
+    await expect
+      .poll(() => a.windows().some((w) => w.url().startsWith("app://vault/")), {
+        message: "Playwright still lists the closed vault window",
+        timeout: 60_000,
+      })
+      .toBe(false);
   await a.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
       ?.items.flatMap((i) => i.submenu?.items ?? [])
