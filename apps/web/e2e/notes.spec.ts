@@ -15,7 +15,7 @@ async function list(request: APIRequestContext, query: string) {
 }
 
 /** The Shell's word on a save that failed after the person left the editor. */
-const UNSAVED = "Your note may not be saved. Your text is still here.";
+const UNSAVED = "may not be saved. Your text is still here.";
 const unsaved = (page: Page) =>
   page.getByRole("alert").filter({ hasText: UNSAVED });
 const backToText = (page: Page) =>
@@ -430,6 +430,11 @@ test("two late saves that fail each say so, and each link opens its own text", a
     fail();
     await expect(unsaved(page)).toHaveCount(name === "twin-one" ? 1 : 2);
   }
+  // Each says which note it is about, so the right one can be discarded.
+  await expect(unsaved(page)).toContainText([
+    `Your note twin-one ${UNSAVED}`,
+    `Your note twin-two ${UNSAVED}`,
+  ]);
   await backToText(page).first().click();
   await expect(page.getByLabel("Body")).toHaveValue("Typed in twin-one.");
   // The notice left is the other's, and goes straight to it.

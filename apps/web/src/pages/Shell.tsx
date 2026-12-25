@@ -9,7 +9,7 @@ import {
 } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { useAssistant } from "../assistant/useAssistant";
-import { ASSISTANT, SKILLS, USAGE } from "../copy";
+import { ASSISTANT, noteNotSaved, SKILLS, USAGE } from "../copy";
 import { isStandalone } from "../desktop";
 import { passkeysHere, usePasskeysOn } from "../passkey";
 import { forgetUnsaved, forgetUnsavedOfOthers, useUnsaved } from "../unsaved";
@@ -167,7 +167,10 @@ export function Shell() {
         .map((u) => (
           <div key={u.id} className="notice unseen">
             <p role="alert">
-              Your note may not be saved. Your text is still here.{" "}
+              {noteNotSaved(
+                u.title,
+                ("note" in u.of ? u.of.note : u.of.scope).scope === "personal",
+              )}{" "}
               <Link to={u.at} state={{ unsaved: u.id }}>
                 Go back to your text
               </Link>

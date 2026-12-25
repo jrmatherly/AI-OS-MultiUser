@@ -454,3 +454,12 @@ export const USE_SHIPPED_PRICE = "Use the price that came with the server";
 export const BAD_PRICE = "A price is a number of dollars from 0 to 1,000,000.";
 export const priceField = (column: string, model: string) =>
   `${column}, ${model}`;
+
+/**
+ * The frame's word on a save that failed after the person left the note. It keeps a personal note's title off the
+ * screen, since the notice can show on any page.
+ */
+export const noteNotSaved = (title: string, personal: boolean) => {
+  const note = personal ? "personal note" : `note ${title.trim()}`.trim();
+  return `Your ${note} may not be saved. Your text is still here.`;
+};

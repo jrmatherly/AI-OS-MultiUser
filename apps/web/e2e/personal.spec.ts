@@ -1228,8 +1228,9 @@ test("a save refused as locked after the person left the editor gives the text b
   });
   expect(locked.ok()).toBe(true);
   release();
+  // Its title, "Late", is not said: the page it shows on may be seen by others.
   const said = page.getByRole("alert").filter({
-    hasText: "Your note may not be saved. Your text is still here.",
+    hasText: /^Your personal note may not be saved\. Your text is still here\./,
   });
   await expect(said).toBeVisible();
   await expect(page).toHaveURL(/\/search$/);
