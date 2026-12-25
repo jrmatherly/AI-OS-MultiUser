@@ -25,6 +25,7 @@ import {
   forgetting,
   LIMIT_REACHED,
   limitReached,
+  MAYBE_NOT_SENT,
   moreTimeGiven,
   NEW_CONVERSATION,
   NOTICE_READ_AGAIN,
@@ -265,14 +266,22 @@ export function Chat() {
   const forgot = useRef(false);
   const movedAt = useRef(0);
   const open = useOpen();
-  /** Whether the person is still in the chat a request began in. */
-  const stillIn = (began: string | undefined) =>
-    open.current && shown.current === began;
+  // Counts the chats opened, since every new conversation has the same address.
+  const visit = useRef(0);
+  /** For a request that begins now: whether the person is still in its chat, asked once it is answered. */
+  const staying = () => {
+    const began = visit.current;
+    return () =>
+      open.current &&
+      shown.current === chat &&
+      (chat !== undefined || visit.current === began);
+  };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `following` changing is what follows the chat again.
   useEffect(() => {
     if (shown.current !== chat) {
       shown.current = chat;
+      visit.current += 1;
       setItems([]);
       lastSeq.current = 0;
       caughtUp.current = sent.current;
@@ -343,16 +352,12 @@ export function Chat() {
   }, [chat, following, navigate, reload]);
 
   const relist = useCallback(
-    () =>
-      listChats().then(
-        (r) => setChats(r.chats),
-        (e) => setAlert(failure(e)),
-      ),
+    () => listChats().then((r) => setChats(r.chats)),
     [],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new chat or turn is what changes the list.
   useEffect(() => {
-    void relist();
+    relist().catch((e) => setAlert(failure(e)));
   }, [chat, following, relist]);
 
   const personalNotes = info?.personalNotes === true;
@@ -395,6 +400,7 @@ export function Chat() {
   async function onSend(e: FormEvent) {
     e.preventDefault();
     if (!canSend) return;
+    const stillHere = staying();
     setSending(true);
     setAlert(null);
     try {
@@ -405,7 +411,8 @@ export function Chat() {
       });
       // What was typed since is not what was sent.
       setDraft((now) => (now === draft ? "" : now));
-      if (!stillIn(chat)) return void relist();
+      // The person asked for no list here, so its failure is not told.
+      if (!stillHere()) return void relist().catch(none);
       running.current = true;
       caughtUp.current = true;
       if (r.chat === chat) setFollowing((n) => n + 1);
@@ -414,7 +421,7 @@ export function Chat() {
         navigate(`/assistant/${r.chat}`);
       }
     } catch (err) {
-      const here = stillIn(chat);
+      const here = stillHere();
       if (isGone(err) && here) {
         forgot.current = true;
         navigate("/assistant");
@@ -422,12 +429,13 @@ export function Chat() {
         setAlert(info ? limitReached(info.budget.resetsAt) : LIMIT_REACHED);
         reload();
       } else {
-        // The full chat is the one they left, not the one this shows in.
-        const said =
-          err instanceof ApiError && (here || err.code !== "CONVERSATION_FULL")
-            ? REFUSED[err.code]
-            : undefined;
-        setAlert(said ?? failure(err));
+        const code = err instanceof ApiError ? err.code : "";
+        // Elsewhere, the other sentences would be about the wrong conversation.
+        setAlert(
+          here || code === "UNAUTHENTICATED"
+            ? (REFUSED[code] ?? failure(err))
+            : MAYBE_NOT_SENT,
+        );
       }
     } finally {
       setSending(false);
@@ -465,17 +473,18 @@ export function Chat() {
 
   async function onEnd() {
     if (chat === undefined) return;
+    const stillHere = staying();
     try {
       await endChat(chat);
     } catch (e) {
       if (!isNotFound(e)) {
         // Elsewhere, "Try again" would point at the End of another chat.
-        if (stillIn(chat)) setAlert(failure(e));
+        if (stillHere()) setAlert(failure(e));
         return;
       }
     }
-    if (stillIn(chat)) navigate("/assistant");
-    else void relist();
+    if (stillHere()) navigate("/assistant");
+    else void relist().catch(none);
   }
 
   async function onAnswer(id: string, allow: boolean) {

@@ -22,6 +22,7 @@ import {
   FORGOTTEN,
   LIMIT_REACHED,
   limitReached,
+  MAYBE_NOT_SENT,
   MORE_TIME,
   moreTimeGiven,
   NEW_CONVERSATION,
@@ -67,8 +68,6 @@ import {
 } from "../src/copy";
 import { expect, test } from "./fixtures";
 import type { SeedInfo } from "./seed";
-
-const MAYBE_NOT_SENT = "Your last message may not have been sent.";
 
 /** The events of a finished turn: each block's `event:` name and parsed `data:`. */
 const events = (body: string) =>

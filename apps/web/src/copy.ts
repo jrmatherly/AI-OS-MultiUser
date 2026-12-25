@@ -240,6 +240,8 @@ export const usageLine = (b: {
 export const CONNECTION_LOST =
   "The connection to the assistant was lost. Try again.";
 export const OTHER_FAILURE = "That did not work. Try again.";
+/** In another conversation than the one the message was for. */
+export const MAYBE_NOT_SENT = "Your last message may not have been sent.";
 export const BUSY_ELSEWHERE =
   "The assistant is still answering in another window. Wait for it, or stop it.";
 export const FORGOTTEN =
