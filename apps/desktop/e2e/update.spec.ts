@@ -137,7 +137,7 @@ test("an update found during first run waits for the notes window, then shows it
 
 test("the open window follows the download: the button works once the update is ready", async () => {
   await say("update-downloaded", "9.9.9", NOTES);
-  const shell = await windowAt(running(), "app://shell");
+  const shell = await updateWindow();
   await expect(
     shell.getByText("Version 9.9.9 is ready. Restart to install."),
   ).toBeVisible();
@@ -225,7 +225,7 @@ const titles = () =>
 const badge = () => running().evaluate(({ app }) => app.dock?.getBadge());
 
 test("after Not now the indicator stays: a menu item, the Dock badge and the window title", async () => {
-  const shell = await windowAt(running(), "app://shell");
+  const shell = await updateWindow();
   await expect.poll(titles).toHaveLength(2);
   for (const title of await titles()) expect(title).toMatch(MARK);
   await shell.getByRole("button", { name: "Not now" }).click();
