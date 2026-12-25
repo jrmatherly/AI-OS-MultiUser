@@ -61,7 +61,7 @@ describe("prices", () => {
     );
     const fallback = shipped("");
     for (const name of [
-      "claude-sonnet-5-6",
+      "claude-sonnet-5-7",
       "claude-sonnet-5-5-fast",
       "claude-sonnet-5-5-2026100",
       "anthropic.claude-sonnet-5-5",
@@ -105,12 +105,20 @@ describe("prices", () => {
     expect(costOf(long, priceFor("claude-sonnet-5-5", own))).toBe(1_050_000);
   });
 
-  it("an own price above the shipped long rate charges a long prompt at the own rate", () => {
+  it("an own price moves the long rates in the shipped proportion, kind by kind", () => {
     const { long: _, ...base } = shipped("claude-haiku-5-5");
-    const own: Price[] = [{ ...base, input: 600_000 }];
+    // Input a tenth dearer, output at half the list price, the rest as shipped.
+    const own: Price[] = [{ ...base, input: 110_000, output: 250_000 }];
     const price = priceFor("claude-haiku-5-5", own);
-    expect(costOf(served({ input: 100_000 }), price)).toBe(60_000);
-    expect(costOf(served({ input: 150_000 }), price)).toBe(90_000);
+    expect(costOf(served({ input: 100_000 }), price)).toBe(11_000);
+    expect(costOf(served({ input: 200_000 }), price)).toBe(110_000);
+    expect(price.long?.rates).toEqual({
+      input: 550_000,
+      output: 1_250_000,
+      cacheRead: 50_000,
+      cacheWrite5m: 625_000,
+      cacheWrite1h: 1_000_000,
+    });
   });
 
   it("a row's name is compared as text", () => {
@@ -123,6 +131,23 @@ describe("prices", () => {
     );
     expect(priceFor("claude(-20261001", own)).toEqual(own[1]);
     expect(priceFor(".*", own)).toEqual(own[0]);
+  });
+
+  it("the 5.6 models have rows of their own, not the default's", () => {
+    const tokens = { input: 1_000_000, output: 1_000_000 };
+    for (const [name, cost] of [
+      ["claude-opus-5-6", 24_000_000],
+      ["claude-sonnet-5-6", 12_000_000],
+    ] as const) {
+      expect(costOf(served(tokens), priceFor(name, []))).toBe(cost);
+    }
+  });
+
+  it("every shipped long rate is a whole multiple of its short one", () => {
+    for (const row of SHIPPED_PRICES) {
+      if (row.long === undefined) continue;
+      for (const k of KINDS) expect(row.long.rates[k] % row[k]).toBe(0);
+    }
   });
 
   it("the shipped default is at least every shipped row, kind by kind", () => {

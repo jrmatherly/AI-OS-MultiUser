@@ -193,7 +193,7 @@ In dollars for a million tokens. The source is `https://platform.claude.com/docs
 | `""`, any other model | 10 | 12.50 | 20 | 1 | 50 |
 
 - Fast mode is charged at twice the row, United States inference at 1.1 times, and each web search adds 0.01 dollars (read in `packages/core/src/budget/prices.ts`).
-- An administrator's own row for Haiku 5.5 keeps the shipped rates above 100,000 prompt tokens. The plan had it lose them (the plan's call 28).
+- An administrator's own row for Haiku 5.5 keeps the shipped rates above 100,000 prompt tokens. The plan had it lose them (the plan's call 28). Changed on 2026-12-25: the own row now scales them, and Opus 5.6 and Sonnet 5.6 have rows this table lacks (`decisions/log.md`).
 - No real bill has been compared with these rows.
 
 ### What the plan's reviews changed

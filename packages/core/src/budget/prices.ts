@@ -27,7 +27,7 @@ export type Served = {
   webSearches: number;
 };
 
-export const PRICES_CHECKED = "2026-12-05";
+export const PRICES_CHECKED = "2026-12-25";
 export const WEB_SEARCH_MICROS = 10_000;
 
 /** In the pricing page's column order: input, 5 min cache write, 1 h cache write, cache read, output. */
@@ -53,10 +53,10 @@ export const SHIPPED_PRICES: readonly Price[] = [
     ...r(10_000_000, 12_500_000, 20_000_000, 250_000, 50_000_000),
   },
   { model: "claude-fable-5", ...FALLBACK },
-  {
-    model: "claude-opus-5-5",
+  ...["claude-opus-5-6", "claude-opus-5-5"].map((model) => ({
+    model,
     ...r(4_000_000, 5_000_000, 8_000_000, 200_000, 20_000_000),
-  },
+  })),
   ...[
     "claude-opus-5",
     "claude-opus-4-8",
@@ -64,10 +64,10 @@ export const SHIPPED_PRICES: readonly Price[] = [
     "claude-opus-4-6",
     "claude-opus-4-5",
   ].map((model) => ({ model, ...OPUS_5 })),
-  {
-    model: "claude-sonnet-5-5",
+  ...["claude-sonnet-5-6", "claude-sonnet-5-5"].map((model) => ({
+    model,
     ...r(2_000_000, 2_500_000, 4_000_000, 100_000, 10_000_000),
-  },
+  })),
   {
     model: "claude-sonnet-5",
     ...r(2_000_000, 2_500_000, 4_000_000, 200_000, 10_000_000),
@@ -114,26 +114,26 @@ export function priceFor(model: string | null, own: readonly Price[]): Price {
     for (const rows of [own, SHIPPED_PRICES]) {
       const hit = rows.find((p) => p.model !== "" && matches(model, p.model));
       if (hit === undefined) continue;
-      // An own row sets no long tier, so the shipped one stays: saving the shown rates changes nothing.
-      const long =
+      const list =
         rows === own
           ? SHIPPED_PRICES.find(
               (p) => p.model !== "" && matches(hit.model, p.model),
-            )?.long
+            )
           : undefined;
-      if (long === undefined) return hit;
-      // Each kind at the larger of the two, so a long prompt never costs less per token than a short one.
-      const top = (k: keyof Rates) => Math.max(hit[k], long.rates[k]);
+      if (list?.long === undefined) return hit;
+      // An own row sets no long tier, so the list's proportion holds: saving the shown rates changes nothing, and a discount or a markup reaches long prompts too.
+      const { above, rates } = list.long;
+      const scaled = (k: keyof Rates) => hit[k] * (rates[k] / list[k]);
       return {
         ...hit,
         long: {
-          above: long.above,
+          above,
           rates: r(
-            top("input"),
-            top("cacheWrite5m"),
-            top("cacheWrite1h"),
-            top("cacheRead"),
-            top("output"),
+            scaled("input"),
+            scaled("cacheWrite5m"),
+            scaled("cacheWrite1h"),
+            scaled("cacheRead"),
+            scaled("output"),
           ),
         },
       };
