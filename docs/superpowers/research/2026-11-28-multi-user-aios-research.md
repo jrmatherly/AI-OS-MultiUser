@@ -421,7 +421,7 @@ Not run: an update from a feed whose build another developer signed, or nobody, 
 
 ### Task 13 results: the acceptance run (2026-12-01)
 
-On the signed 0.1.2 in a clean macOS 27.2.1 virtual machine, by the owner. The spec's "From phase 3's acceptance run" has the whole list.
+On the signed 0.1.2 in a clean macOS 27.2.1 virtual machine, by the owner. The plan's Task 13 and `deploy/DESKTOP.md` have the rest. The suite counts are in the spec as of commit `e513142`.
 
 | Finding | Source | Status |
 |---|---|---|

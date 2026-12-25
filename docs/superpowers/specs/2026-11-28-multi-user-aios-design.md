@@ -809,7 +809,7 @@ Found while building, and open:
 - A stop or a new version can end a conversation that never loaded the skill: one whose run was cut short, whose call the server could not read, or whose question began with `/` (the plan's call 42). The owner has not decided it.
 - A refused-only destination that is later allowed frees its place under the cap of 50. No test of its own.
 - The browser test `a forgotten conversation says so and offers a new one` failed in two of three whole PostgreSQL runs during the build (from the lead's report), in none of four whole runs for the record, and once in CI on PostgreSQL (run 51741306294, first attempt, 2026-12-25). Its cause is not known.
-- The owner has not decided calls 38 to 55 of the plan, and has not read "Version 0 of {name}" or a list of names joined with "and".
+- The owner has not decided calls 38 to 61 of the plan, and has not read "Version 0 of {name}" or a list of names joined with "and".
 
 From phase 5's budgets build (2026-12-06):
 

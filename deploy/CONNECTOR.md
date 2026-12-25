@@ -138,10 +138,10 @@ A deployed `managed-mcp.json` file blocks every server that a plugin provides (f
 
 The server offers the kit's six skills in two ways:
 
-- **Over the connection**, through the MCP skills extension (from the tests). Claude Code calls this "MCP skills". It needs Claude Code 2.1.331 or later. For Team and Enterprise members who sign in with `/login`, it is off until an administrator sets `disableDirectMcpSkills` to `false` in managed settings. On 2027-01-21 it turns on by default for them too, unless that setting is `true` or the organization has a compliance setting such as HIPAA or zero data retention (from the vendor, https://code.claude.com/docs/en/mcp, read 2026-12-25).
+- **Over the connection**, through the MCP skills extension (from the tests). Claude Code calls this "MCP skills". It needs Claude Code 2.1.331 or later. For Team and Enterprise members who sign in with `/login`, it is off until an administrator sets `disableDirectMcpSkills` to `false` in managed settings. On 2027-01-21 it turns on by default for them too, in Claude Code 2.1.347 or later, unless that setting is `true` or the organization has a compliance setting such as HIPAA or zero data retention (from the vendor, https://code.claude.com/docs/en/mcp, read 2026-12-25).
 - **In the generated plugin.** Skills from the plugin are named with the plugin's name, so a person types `/aios:audit`, not `/audit` (from the tests).
 
-With the plugin installed, leave MCP skills off for this server, or each skill appears twice (inferred: both sources load). A `deny` rule of `Skill(mcp__aios__*)` blocks this server's MCP skills alone (from the vendor, https://code.claude.com/docs/en/mcp).
+With the plugin installed, turn MCP skills off for this server, or each skill appears twice (inferred: both sources load). A `deny` rule of `Skill(mcp__aios__*)` blocks this server's MCP skills alone (from the vendor, https://code.claude.com/docs/en/mcp).
 
 ### Generate the plugin
 
