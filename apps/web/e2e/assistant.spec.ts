@@ -474,6 +474,20 @@ test.describe("the chat page", () => {
     await expect(page).toHaveURL(/\/assistant$/);
   });
 
+  test("a new conversation that starts after the person asked for another new one leaves them there @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }]);
+    await page.goto("/assistant");
+    const release = await hold(page, "**/api/assistant/turns", "POST");
+    await ask(page, "First question");
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await release();
+    await expect(listed(page, "First question")).toBeVisible();
+    await expect(page).toHaveURL(/\/assistant$/);
+  });
+
   test("a list that cannot be read after a late answer is not told as a failure @assistant", async ({
     page,
     script,

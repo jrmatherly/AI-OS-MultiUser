@@ -9,7 +9,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router";
+import {
+  Link,
+  NavLink,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router";
 import { ApiError, api, errorMessage, SIGNED_OUT } from "../api/client";
 import {
   ANSWER_ENDED,
@@ -266,22 +272,20 @@ export function Chat() {
   const forgot = useRef(false);
   const movedAt = useRef(0);
   const open = useOpen();
-  // Counts the chats opened, since every new conversation has the same address.
-  const visit = useRef(0);
-  /** For a request that begins now: whether the person is still in its chat, asked once it is answered. */
-  const staying = () => {
-    const began = visit.current;
-    return () =>
-      open.current &&
-      shown.current === chat &&
-      (chat !== undefined || visit.current === began);
-  };
+  // Every new conversation has the same address, so a visit to one is told by its history entry.
+  const { key } = useLocation();
+  const visit = useRef(key);
+  visit.current = key;
+  /** Whether the person is still in the chat this render shows, for a request it began, asked once it is answered. */
+  const stillHere = () =>
+    open.current &&
+    shown.current === chat &&
+    (chat !== undefined || visit.current === key);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `following` changing is what follows the chat again.
   useEffect(() => {
     if (shown.current !== chat) {
       shown.current = chat;
-      visit.current += 1;
       setItems([]);
       lastSeq.current = 0;
       caughtUp.current = sent.current;
@@ -400,7 +404,6 @@ export function Chat() {
   async function onSend(e: FormEvent) {
     e.preventDefault();
     if (!canSend) return;
-    const stillHere = staying();
     setSending(true);
     setAlert(null);
     try {
@@ -473,7 +476,6 @@ export function Chat() {
 
   async function onEnd() {
     if (chat === undefined) return;
-    const stillHere = staying();
     try {
       await endChat(chat);
     } catch (e) {

@@ -534,6 +534,49 @@ test("a kept text does not open for someone who signed in from another tab", asy
   await expect(unsaved(page)).toHaveCount(0);
 });
 
+for (const told of ["not yet", "with an error"] as const)
+  test(`a kept text stays hidden while the page has heard ${told} who is signed in`, async ({
+    page,
+    baseURL,
+    seedInfo,
+    signInAs,
+  }) => {
+    await signInAs(page, "alice");
+    const { note, release } = await leaveWhileSaving(
+      page,
+      baseURL,
+      `unheard-${told.replaceAll(" ", "-")}`,
+      "Typed for her own eyes.",
+    );
+    release("fail");
+    await expect(unsaved(page)).toBeVisible();
+    const r = await page.request.post("/api/auth/sign-in/email", {
+      data: seedInfo.users.bob,
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(200);
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route("**/api/me", async (route) => {
+      if (told === "not yet") await held;
+      await route.fulfill({
+        status: 500,
+        json: { error: { code: "INTERNAL", message: "It broke." } },
+      });
+    });
+    const asked = page.waitForRequest("**/api/me");
+    await backToText(page).click();
+    await asked;
+    await expect(page).toHaveURL(new RegExp(`/notes/${note.id}/edit$`));
+    await expect(page.getByLabel("Search notes")).toHaveCount(0);
+    if (told === "with an error")
+      await expect(page.getByText("It broke.").first()).toBeVisible();
+    await expect(page.getByLabel("Body")).toHaveCount(0);
+    answer();
+  });
+
 test("a text whose late save was refused as signed out comes back with no word of that", async ({
   page,
   baseURL,

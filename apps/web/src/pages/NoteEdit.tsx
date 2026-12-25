@@ -22,7 +22,7 @@ import {
 import { NoteViewLoading, useNote } from "./NoteView";
 import { NotFound } from "./NotFound";
 import { focusOnMount, KeyForm, PassphraseField } from "./PersonalUnlock";
-import { useMe } from "./Shell";
+import { type Me, useMe } from "./Shell";
 
 /** The unsaved text this visit was opened with, while its author is signed in. A save forgets it, so it is held here for the visit. */
 function useReturned(): Unsaved | undefined {
@@ -38,20 +38,34 @@ function useReturned(): Unsaved | undefined {
   );
 }
 
-/** The editor with a text a late save lost. A personal one shows only once the status says its space is unlocked. */
+/**
+ * The editor with a text a late save lost. It shows once the server says its author is still the one signed in, since
+ * another tab may have changed that, and a personal one once its space is unlocked too.
+ */
 function Returned({ returned }: { returned: Unsaved }) {
   const relock = useContext(Relock);
   const { scope } =
     "note" in returned.of ? returned.of.note : returned.of.scope;
-  const [ready, setReady] = useState(scope !== "personal");
+  const { userId } = returned;
+  const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (ready) return;
-    api<Status>("/api/personal/status").then(
-      (s) => (s.unlocked ? setReady(true) : relock()),
-      (e) => setError(errorMessage(e)),
-    );
-  }, [ready, relock]);
+    void (async () => {
+      try {
+        // Someone else: the frame hears it too, and takes this away.
+        if ((await api<Me>("/api/me")).user.id !== userId) return;
+        if (
+          scope === "personal" &&
+          !(await api<Status>("/api/personal/status")).unlocked
+        )
+          return relock();
+        setReady(true);
+      } catch (e) {
+        setError(errorMessage(e));
+      }
+    })();
+  }, [ready, relock, scope, userId]);
   if (!ready) return <NoteViewLoading error={error} />;
   return <Editor {...returned.of} returned={returned} />;
 }
