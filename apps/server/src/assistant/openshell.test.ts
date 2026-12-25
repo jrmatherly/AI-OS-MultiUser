@@ -630,7 +630,7 @@ describe("the OpenShell runtime", () => {
           ...workspace,
           name,
           labels: { "aios-deployment": ID },
-          spec: { template: { image: cfg.image } },
+          spec: expect.anything(),
         },
         { timeoutMs: 60_000 },
       ],
@@ -639,10 +639,32 @@ describe("the OpenShell runtime", () => {
         { ...workspace, sandbox: name, provider: PROVIDER },
         { timeoutMs: 30_000 },
       ],
-      ["waitReady", name, 120],
+      ["waitReady", name, expect.any(Number)],
       // Pending once, then ready: start returns only after the second.
       status,
       status,
+    ]);
+  });
+
+  it("a sandbox asks for its share", async () => {
+    const fake = fakeApi();
+    await runtimeOn(fake.api).start("user-1");
+    const create = fake.calls.find(([method]) => method === "createSandbox");
+    expect(create?.[1]).toHaveProperty("spec", {
+      template: {
+        image: cfg.image,
+        resources: { requests: { cpu: "100m", memory: "192Mi" } },
+      },
+    });
+  });
+
+  it("a start waits ten minutes for a first pull", async () => {
+    const fake = fakeApi();
+    await runtimeOn(fake.api).start("user-1");
+    expect(fake.calls).toContainEqual([
+      "waitReady",
+      sandboxName("https://a.example", "user-1"),
+      600,
     ]);
   });
 

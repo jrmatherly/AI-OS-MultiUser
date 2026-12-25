@@ -86,6 +86,21 @@ jobs:
             done
           done
 
+  # The sandbox image on arm64, which job assistant builds and runs on amd64. No cluster.
+  assistant-image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t aios-assistant:ci deploy/assistant
+      - name: The image's Claude Code and its user
+        run: |
+          got="$(docker run --rm --user sandbox aios-assistant:ci sh -c 'claude --version && id -u')"
+          echo "$got"
+          [ "$got" = $'2.1.334 (Claude Code)\n1001' ] || { echo "FAILED: expected Claude Code 2.1.334 and uid 1001" >&2; exit 1; }
+
   # The real-sandbox tests, against OpenShell in the cluster. The tests, the meter and the fake model run on the runner.
   assistant:
     needs: render

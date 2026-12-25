@@ -296,7 +296,12 @@ export function openShellRuntime(
             ...WORKSPACE,
             name,
             labels: { [LABEL]: id },
-            spec: { template: { image: cfg.image } },
+            spec: {
+              template: {
+                image: cfg.image,
+                resources: { requests: { cpu: "100m", memory: "192Mi" } },
+              },
+            },
           },
           { timeoutMs: ms.create },
         );
@@ -306,7 +311,8 @@ export function openShellRuntime(
           { timeoutMs: ms.call },
         );
         step = "ready";
-        await api.sandbox.waitReady(name, 120);
+        // A node's first sandbox waits for the image's pull.
+        await api.sandbox.waitReady(name, 600);
         step = "provider";
         await waitProviderReady(api, name, provider);
       } catch (e) {
