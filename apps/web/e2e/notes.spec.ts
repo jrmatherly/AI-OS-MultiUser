@@ -13,6 +13,57 @@ async function list(request: APIRequestContext, query: string) {
   return ((await r.json()) as { notes: Summary[] }).notes;
 }
 
+/** The Shell's word on a save that failed after the person left the editor. */
+const UNSAVED = "Your note may not be saved. Your text is still here.";
+const unsaved = (page: Page) =>
+  page.getByRole("alert").filter({ hasText: UNSAVED });
+const backToText = (page: Page) =>
+  page.getByRole("link", { name: "Go back to your text" });
+
+/** Makes an org note, presses Save on `typed`, and leaves for Search while the save is held. Returns what lets it go. */
+async function leaveWhileSaving(
+  page: Page,
+  baseURL: string | undefined,
+  name: string,
+  typed: string,
+) {
+  const headers = { origin: baseURL ?? "" };
+  const made = await page.request.post("/api/notes", {
+    data: {
+      scope: "org",
+      path: `guides/${name}.md`,
+      title: name,
+      body: "Before.",
+    },
+    headers,
+  });
+  expect(made.status()).toBe(201);
+  const note = (await made.json()) as Summary;
+  let release = (_how: "send" | "fail") => {};
+  const held = new Promise<"send" | "fail">((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/api/notes/${note.id}`, async (route) => {
+    if (route.request().method() === "PUT" && (await held) === "fail")
+      return route.fulfill({
+        status: 500,
+        json: { error: { code: "INTERNAL", message: "It broke." } },
+      });
+    await route.continue();
+  });
+  await page.goto(`/notes/${note.id}/edit`);
+  await page.getByLabel("Body").fill(typed);
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  await expect(page.getByLabel("Search notes")).toBeVisible();
+  return {
+    note,
+    headers,
+    release,
+    letSave: () => page.unroute(`**/api/notes/${note.id}`),
+  };
+}
+
 const editLinks = (page: Page) => page.getByText("Edit", { exact: true });
 
 test("an editor creates, edits and finds an org note", async ({
@@ -116,6 +167,106 @@ test("a save that finishes after the person left the editor leaves them where th
     page.getByRole("list", { name: "Results" }).getByRole("listitem"),
   ).toHaveCount(1);
   await expect(page).toHaveURL(/\/search$/);
+  await expect(unsaved(page)).toHaveCount(0);
+});
+
+test("a save that fails after the person left the editor says so and gives the text back", async ({
+  page,
+  baseURL,
+  signInAs,
+}) => {
+  await signInAs(page, "alice");
+  const { note, release, letSave } = await leaveWhileSaving(
+    page,
+    baseURL,
+    "failed-late",
+    "Typed before a failure.",
+  );
+  release("fail");
+  await expect(unsaved(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/search$/);
+  await letSave();
+
+  await backToText(page).click();
+  await expect(page).toHaveURL(new RegExp(`/notes/${note.id}/edit$`));
+  await expect(page.getByLabel("Body")).toHaveValue("Typed before a failure.");
+  await expect(page.getByRole("alert")).toHaveText("It broke.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Typed before a failure.")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/notes/${note.id}$`));
+  await expect(unsaved(page)).toHaveCount(0);
+});
+
+test("a save that loses to another one after the person left the editor gives the text back with the newer version", async ({
+  page,
+  baseURL,
+  signInAs,
+}) => {
+  await signInAs(page, "alice");
+  const { note, headers, release } = await leaveWhileSaving(
+    page,
+    baseURL,
+    "stale-late",
+    "Typed before losing.",
+  );
+  const other = await page.request.put(`/api/notes/${note.id}`, {
+    data: {
+      baseRevision: 1,
+      path: note.path,
+      title: note.title,
+      body: "Another person's text.",
+    },
+    headers,
+  });
+  expect(other.status()).toBe(200);
+  release("send");
+  await expect(unsaved(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/search$/);
+
+  await backToText(page).click();
+  await expect(page.getByLabel("Body")).toHaveValue("Typed before losing.");
+  await page.getByRole("button", { name: "View current" }).click();
+  await expect(
+    page.getByRole("region", { name: "Current version" }),
+  ).toContainText("Another person's text.");
+  await page.getByRole("button", { name: "Overwrite" }).click();
+  await expect(page).toHaveURL(new RegExp(`/notes/${note.id}$`));
+  await expect(page.getByText("Typed before losing.")).toBeVisible();
+});
+
+test("text a late save lost waits for its own author to sign in again, and nobody else sees it", async ({
+  page,
+  baseURL,
+  seedInfo,
+  signInAs,
+}) => {
+  await signInAs(page, "alice");
+  const { release } = await leaveWhileSaving(
+    page,
+    baseURL,
+    "signed-out-late",
+    "Typed before signing out.",
+  );
+  release("fail");
+  await expect(unsaved(page)).toBeVisible();
+  // The page is never reloaded: a reload would drop the text whatever the code did.
+  const signIn = async (who: "alice" | "bob") => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByLabel("Email").fill(seedInfo.users[who].email);
+    await page
+      .getByLabel("Password", { exact: true })
+      .fill(seedInfo.users[who].password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(
+      "Welcome",
+    );
+  };
+  await signIn("alice");
+  await expect(unsaved(page)).toBeVisible();
+  await signIn("bob");
+  await expect(unsaved(page)).toHaveCount(0);
+  await signIn("alice");
+  await expect(unsaved(page)).toHaveCount(0);
 });
 
 test("a member sees no Edit button on an org note", async ({

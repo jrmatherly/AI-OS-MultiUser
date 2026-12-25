@@ -1200,3 +1200,46 @@ test("the personal pages have no accessibility violations", async ({
   await expect(page.getByRole("alert")).toBeVisible();
   await check("unlock, wrong passphrase");
 });
+
+test("a save refused as locked after the person left the editor gives the text back once unlocked", async ({
+  page,
+  personalUser: _,
+  baseURL,
+}) => {
+  await setUp(page);
+  await page.getByRole("link", { name: "New note" }).click();
+  await page.getByLabel("Path").fill("late.md");
+  await page.getByLabel("Title").fill("Late");
+  await page.getByLabel("Body").fill("Typed before the lock.");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/notes", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  await expect(page.getByLabel("Search notes")).toBeVisible();
+  const locked = await page.request.post("/api/personal/lock", {
+    data: {},
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(locked.ok()).toBe(true);
+  release();
+  const said = page.getByRole("alert").filter({
+    hasText: "Your note may not be saved. Your text is still here.",
+  });
+  await expect(said).toBeVisible();
+  await expect(page).toHaveURL(/\/search$/);
+
+  await page.getByRole("link", { name: "Go back to your text" }).click();
+  await expect(h1(page, "Unlock your personal space")).toBeVisible();
+  await expect(page.getByText("Typed before the lock.")).toHaveCount(0);
+  await unlock(page);
+  await expect(page.getByLabel("Body")).toHaveValue("Typed before the lock.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(h1(page, "Late")).toBeVisible();
+  await expect(said).toHaveCount(0);
+});

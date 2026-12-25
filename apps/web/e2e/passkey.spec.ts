@@ -58,6 +58,38 @@ test("a person adds a passkey, signs out and signs in with it", async ({
   expect(me.user.email).toBe(personalUser.email);
 });
 
+test("a passkey added after the person left the page leaves them where they went", async ({
+  page,
+  personalUser,
+}) => {
+  void personalUser;
+  await authenticator(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/auth/passkey/verify-registration", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/passkeys");
+  await page.getByLabel("Name", { exact: true }).fill("Late key");
+  const asked = page.waitForRequest("**/verify-registration");
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await asked;
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  await expect(page.getByLabel("Search notes")).toBeVisible();
+  // Read after the passkey is stored, so the page has had its answer.
+  const listed = page.waitForResponse("**/list-user-passkeys");
+  release();
+  await listed;
+  await expect(page).toHaveURL(/\/search$/);
+  await page.getByRole("link", { name: "Passkeys", exact: true }).click();
+  await expect(
+    page.getByRole("list", { name: "Your passkeys" }).getByText("Late key"),
+  ).toBeVisible();
+});
+
 test("a removed passkey no longer signs in", async ({ page, personalUser }) => {
   void personalUser;
   await authenticator(page);
