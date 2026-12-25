@@ -6,7 +6,7 @@ export type Rates = {
   cacheWrite5m: number;
   cacheWrite1h: number;
 };
-/** `model` "" is every model with no row of its own. `long` only on shipped rows: past `above` prompt tokens (input, cache read and both cache writes) the request is charged at `long.rates`. */
+/** `model` "" is every model with no row of its own. `long` is set only on shipped rows, and `priceFor` works one out for an own row that matches one: past `above` prompt tokens (input, cache read and both cache writes) the request is charged at `long.rates`. */
 export type Price = Rates & {
   model: string;
   long?: { above: number; rates: Rates };

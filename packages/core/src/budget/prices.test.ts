@@ -134,16 +134,38 @@ describe("prices", () => {
   });
 
   it("the 5.6 models have rows of their own, not the default's", () => {
-    const tokens = { input: 1_000_000, output: 1_000_000 };
-    for (const [name, cost] of [
-      ["claude-opus-5-6", 24_000_000],
-      ["claude-sonnet-5-6", 12_000_000],
+    // Input, 5 min cache write, 1 h cache write, cache read, output.
+    for (const [
+      model,
+      input,
+      cacheWrite5m,
+      cacheWrite1h,
+      cacheRead,
+      output,
+    ] of [
+      ["claude-opus-5-6", 4_000_000, 5_000_000, 8_000_000, 200_000, 20_000_000],
+      [
+        "claude-sonnet-5-6",
+        2_000_000,
+        2_500_000,
+        4_000_000,
+        100_000,
+        10_000_000,
+      ],
     ] as const) {
-      expect(costOf(served(tokens), priceFor(name, []))).toBe(cost);
+      expect(priceFor(model, [])).toEqual({
+        model,
+        input,
+        cacheWrite5m,
+        cacheWrite1h,
+        cacheRead,
+        output,
+      });
     }
   });
 
   it("every shipped long rate is a whole multiple of its short one", () => {
+    // An own price is scaled by this ratio, and costOf's BigInt throws on a fraction.
     for (const row of SHIPPED_PRICES) {
       if (row.long === undefined) continue;
       for (const k of KINDS) expect(row.long.rates[k] % row[k]).toBe(0);

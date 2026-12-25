@@ -276,4 +276,4 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Five more price fields for long prompts, which needs a migration, a wider form and new words. Keeping the larger-of rule with a sentence on the page, which explains the wrong charge and does not fix it.
 
-**Consequence:** An organization whose discount covers only one of the two tiers cannot enter that. The scaling needs a name that matches a shipped row, so an own price under a cloud provider's id gets no long-prompt price. Plan 6, which adds those providers, has to settle that. The Usage page still does not say that long prompts cost more, and a sentence there needs the owner's approval.
+**Consequence:** An organization whose discount covers only one of the two tiers cannot enter that. The scaling needs a name that matches a shipped row, so an own price under a Bedrock id, such as `anthropic.claude-haiku-5-5`, gets no long-prompt price. Plan 6, which adds the cloud providers, has to settle that. The Usage page still does not say that long prompts cost more, and a sentence there needs the owner's approval.
