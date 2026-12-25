@@ -5,7 +5,6 @@ import {
   approvalTime,
   dollars,
   forgetting,
-  noteNotSaved,
   skillsWaiting,
   vaultLine,
 } from "./copy";
@@ -61,16 +60,4 @@ it("dollars rounds what was used up and what is left down", () => {
   expect(dollars(4_195_001, "down")).toBe("$4.19");
   expect(dollars(5, "up")).toBe("$0.01");
   expect(dollars(0, "up")).toBe("$0.00");
-});
-
-it("a note that was not saved is named, unless it is personal or has no title", () => {
-  expect(noteNotSaved(" Vacation policy ", false)).toBe(
-    "Your note Vacation policy may not be saved. Your text is still here.",
-  );
-  expect(noteNotSaved("", false)).toBe(
-    "Your note may not be saved. Your text is still here.",
-  );
-  expect(noteNotSaved("My salary", true)).toBe(
-    "Your personal note may not be saved. Your text is still here.",
-  );
 });

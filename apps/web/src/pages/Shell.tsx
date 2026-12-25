@@ -9,10 +9,15 @@ import {
 } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { useAssistant } from "../assistant/useAssistant";
-import { ASSISTANT, noteNotSaved, SKILLS, USAGE } from "../copy";
+import { ASSISTANT, SKILLS, USAGE } from "../copy";
 import { isStandalone } from "../desktop";
 import { passkeysHere, usePasskeysOn } from "../passkey";
-import { forgetUnsaved, forgetUnsavedOfOthers, useUnsaved } from "../unsaved";
+import {
+  forgetUnsaved,
+  forgetUnsavedOfOthers,
+  type Unsaved,
+  useUnsaved,
+} from "../unsaved";
 
 /** `/api/me`. Membership and teams are read from the database on every call, never from the session. */
 export type Me = {
@@ -30,6 +35,27 @@ export type Me = {
 
 export const isAdmin = (me: Me) =>
   me.orgRole === "owner" || me.orgRole === "admin";
+
+/**
+ * The word on a save that failed after the person left the note. It keeps a personal note's title off the screen, since
+ * it can show on any page. A shared title may hold characters that turn text around, so it is set apart.
+ */
+export function NotSaved({ text: { title, of } }: { text: Unsaved }) {
+  const { scope } = "note" in of ? of.note : of.scope;
+  const name = title.trim();
+  return (
+    <>
+      Your {scope === "personal" ? "personal note" : "note"}
+      {scope !== "personal" && name !== "" && (
+        <>
+          {" "}
+          <bdi>{name}</bdi>
+        </>
+      )}{" "}
+      may not be saved. Your text is still here.
+    </>
+  );
+}
 
 /** The navigation frame for a signed-in member. Pages inside it read `Me` with `useMe()`. */
 export function Shell() {
@@ -167,10 +193,7 @@ export function Shell() {
         .map((u) => (
           <div key={u.id} className="notice unseen">
             <p role="alert">
-              {noteNotSaved(
-                u.title,
-                ("note" in u.of ? u.of.note : u.of.scope).scope === "personal",
-              )}{" "}
+              <NotSaved text={u} />{" "}
               <Link to={u.at} state={{ unsaved: u.id }}>
                 Go back to your text
               </Link>

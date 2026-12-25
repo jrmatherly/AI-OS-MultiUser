@@ -1292,6 +1292,12 @@ test("text a late save lost survives the personal area finding itself locked as 
   });
   expect(locked.ok()).toBe(true);
   release();
+  await expect(
+    page.getByRole("alert").filter({
+      hasText:
+        /^Your personal note may not be saved\. Your text is still here\./,
+    }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Go back to your text" }).click();
   await expect(h1(page, "Unlock your personal space")).toBeVisible();
   await unlock(page);
