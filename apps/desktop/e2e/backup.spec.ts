@@ -13,7 +13,6 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   type ElectronApplication,
-  _electron as electron,
   expect,
   type Page,
   test,
@@ -25,6 +24,7 @@ import {
   chooseStandalone,
   h1,
   launch,
+  launchTraced,
   openSettings,
   openVault,
   PASSPHRASE,
@@ -325,7 +325,7 @@ test("an interrupted restore rolls back", async () => {
   await quit();
   const a = install("a");
   const replacedBefore = replacedIn(a);
-  app = await electron.launch({
+  app = await launchTraced({
     args: [APP_DIR, `--user-data-dir=${a}`],
     env: { ...process.env, AIOS_TEST_STOP_AFTER_MOVE: "1" },
   });

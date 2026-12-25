@@ -8,16 +8,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  type ElectronApplication,
-  _electron as electron,
-  expect,
-  test,
-} from "@playwright/test";
+import { type ElectronApplication, expect, test } from "@playwright/test";
 import {
   APP_DIR,
   chooseStandalone,
   h1,
+  launchTraced,
   openSettings,
   shellShowing,
   windowAt,
@@ -48,7 +44,7 @@ type Found = {
 
 /** The unpackaged app with the test updater. The variable goes in this launch's environment only: one worker runs every spec file. */
 async function launchWith(found: Found) {
-  app = await electron.launch({
+  app = await launchTraced({
     args: [APP_DIR, `--user-data-dir=${userData}`],
     env: { ...process.env, AIOS_TEST_UPDATE: JSON.stringify(found) },
   });

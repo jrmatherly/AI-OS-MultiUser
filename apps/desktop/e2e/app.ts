@@ -1,10 +1,11 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync } from "node:fs";
+import { basename, join } from "node:path";
 import {
   type ElectronApplication,
   _electron as electron,
   expect,
   type Page,
+  test,
 } from "@playwright/test";
 import { descendants, listening } from "../scripts/check-packaged.mjs";
 
@@ -21,9 +22,34 @@ export const PASSPHRASE = "violet harbour lantern 42";
 export const h1 = (page: Page, name: string) =>
   page.getByRole("heading", { level: 1, name, exact: true });
 
+/** Starts the app and records its windows, which Playwright's own `trace` option leaves out. */
+export async function launchTraced(
+  options: Parameters<typeof electron.launch>[0],
+): Promise<ElectronApplication> {
+  // In the folder CI keeps from the start: an app that hangs on quit never says it closed.
+  const { outputDir } = test.info().project;
+  mkdirSync(outputDir, { recursive: true });
+  const tracesDir = mkdtempSync(join(outputDir, "aios-e2e-trace-"));
+  const app = await electron.launch({ ...options, tracesDir });
+  // The end of the app, not of a test: tests in a file share an app, and one that quits by itself is never closed by
+  // a test. After a failure afterAll closes the app while the failed test is still the current one.
+  app.once("close", () => {
+    try {
+      renameSync(tracesDir, test.info().outputPath(basename(tracesDir)));
+    } catch (e) {
+      console.warn("the trace of the app's windows was not moved:", e);
+    }
+  });
+  await app
+    .context()
+    .tracing.start({ screenshots: true, snapshots: true })
+    .catch((e) => console.warn("the app's windows are not recorded:", e));
+  return app;
+}
+
 /** The unpackaged app on `userData`, with the real secure storage. */
 export const launch = (userData: string, ...flags: string[]) =>
-  electron.launch({ args: [APP_DIR, `--user-data-dir=${userData}`, ...flags] });
+  launchTraced({ args: [APP_DIR, `--user-data-dir=${userData}`, ...flags] });
 
 /** The shell window whose page has the heading `name`. Another shell window can still be closing beside it. */
 export async function shellShowing(
