@@ -40,6 +40,14 @@ test("an editor creates, edits and finds an org note", async ({
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   await page.getByLabel("Body").fill("Second draft about the **teapot**.");
   await page.getByRole("button", { name: "Save" }).click();
+  // The editor's heading is "Edit Onboarding guide" and its preview already shows the teapot, so only the exact heading says it saved.
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "Onboarding guide",
+      exact: true,
+    }),
+  ).toBeVisible();
   await expect(page.locator("strong", { hasText: "teapot" })).toBeVisible();
 
   await page.getByRole("link", { name: "Search", exact: true }).click();
