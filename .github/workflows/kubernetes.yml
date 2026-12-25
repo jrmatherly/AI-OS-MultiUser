@@ -118,7 +118,7 @@ jobs:
       # The runner's own address on kind's network, which sandboxes then know as host.openshell.internal.
       - name: Install OpenShell
         run: |
-          bind="$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 -E '^[0-9.]+$')"
+          bind="$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -E '^[0-9.]+$')"
           echo "OPENSHELL_METER_BIND=$bind" >>"$GITHUB_ENV"
           echo "server: { hostGatewayIP: $bind }" >"$RUNNER_TEMP/openshell-ci.yaml"
           deploy/chart/ci/openshell.sh "$RUNNER_TEMP/openshell-ci.yaml"

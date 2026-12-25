@@ -789,8 +789,9 @@ it("a person at their limit is stopped in a real sandbox, and claude does not as
 });
 
 it("a request from the sandbox to the model's own port is refused", async () => {
+  const { port } = new URL(model.url);
   // It answers at that address, so the sandbox's failure is a refusal.
-  const answer = await fetch(`${model.url}/v1/messages`, {
+  const answer = await fetch(`http://${BIND}:${port}/v1/messages`, {
     method: "POST",
     body: "{}",
   });
@@ -805,7 +806,7 @@ it("a request from the sandbox to the model's own port is refused", async () => 
     "POST",
     "-d",
     "{}",
-    `http://${HOST}:${new URL(model.url).port}/v1/messages`,
+    `http://${HOST}:${port}/v1/messages`,
   ]);
   // Refused or timed out, not a missing curl (127).
   expect([7, 28]).toContain(r.code);
