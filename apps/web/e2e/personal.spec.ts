@@ -1239,6 +1239,22 @@ test("a save refused as locked after the person left the editor gives the text b
   await expect(page.getByText("Typed before the lock.")).toHaveCount(0);
   await unlock(page);
   await expect(page.getByLabel("Body")).toHaveValue("Typed before the lock.");
+  await expect(h1(page, "New note")).toBeFocused();
+
+  // It locks again with the person there, who leaves the unlock panel.
+  const again = await page.request.post("/api/personal/lock", {
+    data: {},
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(again.ok()).toBe(true);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Unlock to save" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  await page.getByRole("link", { name: "Go back to your text" }).click();
+  await unlock(page);
+  await expect(page.getByLabel("Body")).toHaveValue("Typed before the lock.");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(h1(page, "Late")).toBeVisible();
   await expect(said).toHaveCount(0);
@@ -1282,4 +1298,90 @@ test("text a late save lost survives the personal area finding itself locked as 
   await page.getByRole("button", { name: "Save" }).click();
   await expect(h1(page, "Late edit")).toBeVisible();
   await expect(page.getByText("Typed before the lock.")).toBeVisible();
+});
+
+test("a kept personal text is not shown while its space is locked, though the area has not heard", async ({
+  page,
+  personalUser: _,
+  baseURL,
+}) => {
+  await setUp(page);
+  await page.getByRole("link", { name: "New note" }).click();
+  await page.getByLabel("Path").fill("late-new.md");
+  await page.getByLabel("Title").fill("Late new");
+  await page.getByLabel("Body").fill("Typed before the lock.");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/notes", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await expect(h1(page, "Personal")).toBeVisible();
+  const locked = await page.request.post("/api/personal/lock", {
+    data: {},
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(locked.ok()).toBe(true);
+  release();
+
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/personal/status", async (route) => {
+    await asked;
+    await route.continue();
+  });
+  await page.getByRole("link", { name: "Go back to your text" }).click();
+  await expect(page).toHaveURL(/\/personal\/new$/);
+  await expect(h1(page, "Personal")).toHaveCount(0);
+  // Not even until the status answers.
+  await expect(page.getByLabel("Body")).toHaveCount(0);
+  answer();
+  await expect(h1(page, "Unlock your personal space")).toBeVisible();
+  await expect(page.getByLabel("Body")).toHaveCount(0);
+  await unlock(page);
+  await expect(page.getByLabel("Body")).toHaveValue("Typed before the lock.");
+});
+
+test("an unlock that fails after the person left the editor keeps the text", async ({
+  page,
+  personalUser: _,
+  baseURL,
+}) => {
+  await setUp(page);
+  await page.getByRole("link", { name: "New note" }).click();
+  await page.getByLabel("Path").fill("late-unlock.md");
+  await page.getByLabel("Title").fill("Late unlock");
+  await page.getByLabel("Body").fill("Typed before the lock.");
+  const locked = await page.request.post("/api/personal/lock", {
+    data: {},
+    headers: { origin: baseURL ?? "" },
+  });
+  expect(locked.ok()).toBe(true);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Unlock to save" }),
+  ).toBeVisible();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/personal/key-material", async (route) => {
+    await held;
+    await route.abort();
+  });
+  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Unlock and save" }).click();
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  await expect(page.getByLabel("Search notes")).toBeVisible();
+  release();
+  await page.getByRole("link", { name: "Go back to your text" }).click();
+  await page.unroute("**/api/personal/key-material");
+  await unlock(page);
+  await expect(page.getByLabel("Body")).toHaveValue("Typed before the lock.");
 });
