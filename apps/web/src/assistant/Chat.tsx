@@ -3,12 +3,19 @@ import {
   Fragment,
   memo,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useRef,
   useState,
 } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router";
+import {
+  Link,
+  NavLink,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router";
 import { ApiError, api, errorMessage, SIGNED_OUT } from "../api/client";
 import {
   ANSWER_ENDED,
@@ -24,6 +31,7 @@ import {
   forgetting,
   LIMIT_REACHED,
   limitReached,
+  MAYBE_NOT_SENT,
   moreTimeGiven,
   NEW_CONVERSATION,
   NOTICE_READ_AGAIN,
@@ -44,6 +52,7 @@ import {
   WAITING,
   WAITING_LONG,
 } from "../copy";
+import { useOpen } from "../open";
 import { NotFound } from "../pages/NotFound";
 import { focusOnMount } from "../pages/PersonalUnlock";
 import type { Status } from "../personal";
@@ -262,6 +271,16 @@ export function Chat() {
   const running = useRef(true);
   const forgot = useRef(false);
   const movedAt = useRef(0);
+  const open = useOpen();
+  // Every new conversation has the same address, so a visit to one is told by its history entry.
+  const { key } = useLocation();
+  const visit = useRef(key);
+  visit.current = key;
+  /** Whether the person is still in the chat this render shows, for a request it began, asked once it is answered. */
+  const stillHere = () =>
+    open.current &&
+    shown.current === chat &&
+    (chat !== undefined || visit.current === key);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `following` changing is what follows the chat again.
   useEffect(() => {
@@ -336,13 +355,14 @@ export function Chat() {
     return () => stop.abort();
   }, [chat, following, navigate, reload]);
 
+  const relist = useCallback(
+    () => listChats().then((r) => setChats(r.chats)),
+    [],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new chat or turn is what changes the list.
   useEffect(() => {
-    listChats().then(
-      (r) => setChats(r.chats),
-      (e) => setAlert(failure(e)),
-    );
-  }, [chat, following]);
+    relist().catch((e) => setAlert(failure(e)));
+  }, [chat, following, relist]);
 
   const personalNotes = info?.personalNotes === true;
   useEffect(() => {
@@ -392,7 +412,10 @@ export function Chat() {
         chat,
         personal: personal && !locked,
       });
-      setDraft("");
+      // What was typed since is not what was sent.
+      setDraft((now) => (now === draft ? "" : now));
+      // The person asked for no list here, so its failure is not told.
+      if (!stillHere()) return void relist().catch(none);
       running.current = true;
       caughtUp.current = true;
       if (r.chat === chat) setFollowing((n) => n + 1);
@@ -401,15 +424,20 @@ export function Chat() {
         navigate(`/assistant/${r.chat}`);
       }
     } catch (err) {
-      if (isGone(err)) {
+      const here = stillHere();
+      if (isGone(err) && here) {
         forgot.current = true;
         navigate("/assistant");
       } else if (err instanceof ApiError && err.code === "ASSISTANT_LIMIT") {
         setAlert(info ? limitReached(info.budget.resetsAt) : LIMIT_REACHED);
         reload();
       } else {
+        const code = err instanceof ApiError ? err.code : "";
+        // Elsewhere, the other sentences would be about the wrong conversation.
         setAlert(
-          (err instanceof ApiError && REFUSED[err.code]) || failure(err),
+          here || code === "UNAUTHENTICATED"
+            ? (REFUSED[code] ?? failure(err))
+            : MAYBE_NOT_SENT,
         );
       }
     } finally {
@@ -451,9 +479,14 @@ export function Chat() {
     try {
       await endChat(chat);
     } catch (e) {
-      if (!isNotFound(e)) return setAlert(failure(e));
+      if (!isNotFound(e)) {
+        // Elsewhere, "Try again" would point at the End of another chat.
+        if (stillHere()) setAlert(failure(e));
+        return;
+      }
     }
-    navigate("/assistant");
+    if (stillHere()) navigate("/assistant");
+    else void relist().catch(none);
   }
 
   async function onAnswer(id: string, allow: boolean) {

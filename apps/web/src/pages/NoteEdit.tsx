@@ -1,18 +1,81 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import {
+  type FormEvent,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useLocation, useNavigate } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { Markdown } from "../markdown/Markdown";
 import { canWrite, type Note, notePath, type Scope, useScope } from "../notes";
-import { lockedOut, unlock } from "../personal";
+import { useOpen } from "../open";
+import { lockedOut, Relock, type Status, unlock } from "../personal";
+import {
+  findUnsaved,
+  forgetUnsaved,
+  keepUnsaved,
+  retypeUnsaved,
+  type Unsaved,
+} from "../unsaved";
 import { NoteViewLoading, useNote } from "./NoteView";
 import { NotFound } from "./NotFound";
 import { focusOnMount, KeyForm, PassphraseField } from "./PersonalUnlock";
-import { useMe } from "./Shell";
+import { type Me, useMe } from "./Shell";
+
+/** The unsaved text this visit was opened with, while its author is signed in. A save forgets it, so it is held here for the visit. */
+function useReturned(): Unsaved | undefined {
+  const me = useMe();
+  const { key, state } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a visit is its key, and its state does not change.
+  return useMemo(
+    () =>
+      typeof state?.unsaved === "string"
+        ? findUnsaved(state.unsaved, me.user.id)
+        : undefined,
+    [key, me.user.id],
+  );
+}
+
+/**
+ * The editor with a text a late save lost. It shows once the server says its author is still the one signed in, since
+ * another tab may have changed that, and a personal one once its space is unlocked too.
+ */
+function Returned({ returned }: { returned: Unsaved }) {
+  const relock = useContext(Relock);
+  const { scope } =
+    "note" in returned.of ? returned.of.note : returned.of.scope;
+  const { userId } = returned;
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (ready) return;
+    void (async () => {
+      try {
+        // Someone else: the frame hears it too, and takes this away.
+        if ((await api<Me>("/api/me")).user.id !== userId) return;
+        if (
+          scope === "personal" &&
+          !(await api<Status>("/api/personal/status")).unlocked
+        )
+          return relock();
+        setReady(true);
+      } catch (e) {
+        setError(errorMessage(e));
+      }
+    })();
+  }, [ready, relock, scope, userId]);
+  if (!ready) return <NoteViewLoading error={error} />;
+  return <Editor {...returned.of} returned={returned} />;
+}
 
 /** `/org/new` and `/teams/:teamId/new`. */
 export function NoteNew() {
   const me = useMe();
   const scope = useScope();
+  const returned = useReturned();
+  if (returned) return <Returned key={returned.id} returned={returned} />;
   if (!canWrite(me, scope)) return <NotFound />;
   return <Editor scope={scope} />;
 }
@@ -21,6 +84,9 @@ export function NoteNew() {
 export function NoteEdit() {
   const me = useMe();
   const [note, error] = useNote();
+  const returned = useReturned();
+  // Before the note is looked at: it may be gone, and the text is not.
+  if (returned) return <Returned key={returned.id} returned={returned} />;
   if (note === "missing") return <NotFound />;
   if (note === null) return <NoteViewLoading error={error} />;
   if (!canWrite(me, note)) return <NotFound />;
@@ -31,30 +97,61 @@ export function NoteEdit() {
  * A text area with a preview. A save that loses to another one keeps the
  * text here and offers the newer version and an overwrite on top of it. A
  * personal save refused as locked keeps it too, asks for the passphrase, and
- * then sends the same save once more.
+ * then sends the same save once more. A save that fails after the person left
+ * keeps the text for them to return to, and `returned` is that text. It is
+ * kept until a save of it succeeds.
  */
-function Editor(props: { scope: Scope } | { note: Note }) {
+function Editor(
+  props: ({ scope: Scope } | { note: Note }) & { returned?: Unsaved },
+) {
+  const { returned } = props;
   const note = "note" in props ? props.note : undefined;
+  const me = useMe();
   const navigate = useNavigate();
-  const [path, setPath] = useState(note?.path ?? "");
-  const [title, setTitle] = useState(note?.title ?? "");
-  const [body, setBody] = useState(note?.body ?? "");
-  const [newer, setNewer] = useState<Note | null>(null);
+  const { pathname } = useLocation();
+  const [path, setPath] = useState(returned?.path ?? note?.path ?? "");
+  const [title, setTitle] = useState(returned?.title ?? note?.title ?? "");
+  const [body, setBody] = useState(returned?.body ?? note?.body ?? "");
+  const [newer, setNewer] = useState<Note | null>(returned?.newer ?? null);
   const [showNewer, setShowNewer] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(returned?.error ?? null);
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(false);
   const lastBase = useRef<number | undefined>(undefined);
-  const open = useRef(false);
+  const open = useOpen();
+  // What was typed last, after Save too.
+  const typed = useRef({ path, title, body });
+  typed.current = { path, title, body };
+
+  const returnedId = returned?.id;
   useEffect(() => {
-    open.current = true;
-    return () => {
-      open.current = false;
-    };
-  }, []);
+    if (returnedId !== undefined)
+      return () => retypeUnsaved(returnedId, typed.current);
+  }, [returnedId]);
+
+  /** Keeps the text when nobody is here to see it, and a returned one always, since its author may leave again. */
+  const keep = (why: { newer?: Note; error?: string }) => {
+    if (open.current && !returned) return;
+    if (returned) forgetUnsaved(returned.id);
+    keepUnsaved(
+      {
+        userId: me.user.id,
+        // A personal note opens under the area that unlocks it.
+        at: note === undefined ? pathname : `${notePath(note)}/edit`,
+        of: "note" in props ? { note: props.note } : { scope: props.scope },
+        ...typed.current,
+        newer: why.newer ?? null,
+        error: why.error ?? null,
+      },
+      // A new id once they left: the notice stays hidden on the page whose history entry names the old one.
+      open.current ? returned?.id : undefined,
+    );
+  };
 
   async function save(baseRevision?: number) {
     lastBase.current = baseRevision;
+    // Kept again if this save fails.
+    if (returned) forgetUnsaved(returned.id);
     setBusy(true);
     setError(null);
     try {
@@ -74,11 +171,18 @@ function Editor(props: { scope: Scope } | { note: Note }) {
       if (open.current) navigate(notePath(saved));
     } catch (e) {
       if (e instanceof ApiError && e.code === "STALE_REVISION") {
-        setNewer((e.body as { current: Note }).current);
+        const { current } = e.body as { current: Note };
+        keep({ newer: current });
+        setNewer(current);
         setShowNewer(false);
       } else if (await lockedOut(e, note?.scope === "personal")) {
+        // The personal area asks for the passphrase before the editor opens again.
+        keep({});
         setLocked(true);
       } else {
+        // Signed out: by the time the editor opens again they have signed in.
+        const signedOut = e instanceof ApiError && e.code === "UNAUTHENTICATED";
+        keep(signedOut ? {} : { error: errorMessage(e) });
         setError(errorMessage(e));
       }
     } finally {
@@ -93,7 +197,12 @@ function Editor(props: { scope: Scope } | { note: Note }) {
 
   return (
     <main className="wide">
-      <h1>{note === undefined ? "New note" : `Edit ${note.title}`}</h1>
+      <h1
+        tabIndex={returned && -1}
+        ref={returned === undefined ? undefined : focusOnMount}
+      >
+        {note === undefined ? "New note" : `Edit ${note.title}`}
+      </h1>
       {error !== null && (
         <p role="alert" className="error">
           {error}
@@ -113,7 +222,12 @@ function Editor(props: { scope: Scope } | { note: Note }) {
             submit="Unlock and save"
             wait="Opening your personal space. This takes a moment."
             onSubmit={async (form) => {
-              await unlock(String(form.get("passphrase")));
+              try {
+                await unlock(String(form.get("passphrase")));
+              } catch (e) {
+                keep({});
+                throw e;
+              }
               setLocked(false);
               void save(lastBase.current);
             }}

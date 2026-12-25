@@ -22,6 +22,7 @@ import {
   FORGOTTEN,
   LIMIT_REACHED,
   limitReached,
+  MAYBE_NOT_SENT,
   MORE_TIME,
   moreTimeGiven,
   NEW_CONVERSATION,
@@ -348,6 +349,235 @@ test.describe("the chat page", () => {
     ).toBeVisible();
     await expect(page).toHaveURL(/\/assistant$/);
   });
+
+  /** Holds the page's requests that match, until the returned call lets them go, or answers them with `status` and `code`. */
+  const hold = async (page: Page, url: string, method: string) => {
+    let release = (_refusal?: { status: number; code: string }) => {};
+    const held = new Promise<{ status: number; code: string } | undefined>(
+      (resolve) => {
+        release = resolve;
+      },
+    );
+    await page.route(url, async (route) => {
+      if (route.request().method() !== method) return route.continue();
+      const refusal = await held;
+      if (refusal === undefined) return route.continue();
+      await route.fulfill({
+        status: refusal.status,
+        json: { error: { code: refusal.code, message: "Refused." } },
+      });
+    });
+    return async (refusal?: { status: number; code: string }) => {
+      const answered = page.waitForResponse(
+        (r) => r.request().method() === method,
+      );
+      release(refusal);
+      await (await answered).finished();
+    };
+  };
+
+  /** Has one answered conversation, "First question". */
+  const answered = async (page: Page) => {
+    await open(page);
+    await ask(page, "First question");
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    await expect(transcript(page)).toHaveAttribute("aria-busy", "false");
+    return page.url();
+  };
+  /** The page has drawn whatever its last answer led to. */
+  const settled = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
+  const listed = (page: Page, name: string) =>
+    page
+      .getByRole("navigation", { name: CONVERSATIONS })
+      .getByRole("link", { name });
+
+  test("a new conversation that starts after the person opened another leaves them and their typing there @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }, { text: "Second answer." }]);
+    const first = await answered(page);
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    const release = await hold(page, "**/api/assistant/turns", "POST");
+    await ask(page, "Second question");
+    await listed(page, "First question").click();
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    await page.getByLabel(ASK_LABEL).fill("Something else");
+    await release();
+    await expect(listed(page, "Second question")).toBeVisible();
+    await expect(page).toHaveURL(first);
+    await expect(page.getByLabel(ASK_LABEL)).toHaveValue("Something else");
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+  });
+
+  test("a new conversation that starts after the person left the assistant leaves them where they went @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }]);
+    await open(page);
+    const release = await hold(page, "**/api/assistant/turns", "POST");
+    await ask(page, "First question");
+    await page.getByRole("link", { name: "Search", exact: true }).click();
+    await expect(page.getByLabel("Search notes")).toBeVisible();
+    // The page left reads its list once it has dealt with the answer, move or no move.
+    const relisted = page.waitForResponse("**/api/assistant/chats");
+    await release();
+    await relisted;
+    await expect(page).toHaveURL(/\/search$/);
+  });
+
+  test("a conversation that ends after the person opened another leaves them there @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }, { text: "Second answer." }]);
+    const first = await answered(page);
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    await ask(page, "Second question");
+    await expect(transcript(page).getByText("Second answer.")).toBeVisible();
+    await expect(transcript(page)).toHaveAttribute("aria-busy", "false");
+    const release = await hold(page, "**/api/assistant/chats/*", "DELETE");
+    await page.getByRole("button", { name: END_CONVERSATION }).click();
+    await listed(page, "First question").click();
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    await release();
+    await expect(listed(page, "Second question")).toHaveCount(0);
+    await expect(page).toHaveURL(first);
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+  });
+
+  test("a new conversation that starts after the person opened another and then a new one leaves them there @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }, { text: "Second answer." }]);
+    await answered(page);
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    const release = await hold(page, "**/api/assistant/turns", "POST");
+    await ask(page, "Second question");
+    await listed(page, "First question").click();
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await expect(transcript(page).getByText("First answer.")).toHaveCount(0);
+    await release();
+    await expect(listed(page, "Second question")).toBeVisible();
+    await expect(page).toHaveURL(/\/assistant$/);
+  });
+
+  test("a new conversation that starts after the person asked for another new one leaves them there @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }]);
+    await page.goto("/assistant");
+    const release = await hold(page, "**/api/assistant/turns", "POST");
+    await ask(page, "First question");
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await release();
+    await expect(listed(page, "First question")).toBeVisible();
+    await expect(page).toHaveURL(/\/assistant$/);
+  });
+
+  test("a list that cannot be read after a late answer is not told as a failure @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }, { text: "Second answer." }]);
+    await answered(page);
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    const release = await hold(page, "**/api/assistant/turns", "POST");
+    await ask(page, "Second question");
+    await listed(page, "First question").click();
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    await page.route("**/api/assistant/chats", (route) =>
+      route.fulfill({ status: 500, json: {} }),
+    );
+    const relisted = page.waitForResponse("**/api/assistant/chats");
+    await release();
+    await (await relisted).finished();
+    await settled(page);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("an End that fails after the person opened another conversation says nothing there @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }, { text: "Second answer." }]);
+    await answered(page);
+    await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    await ask(page, "Second question");
+    await expect(transcript(page).getByText("Second answer.")).toBeVisible();
+    await expect(transcript(page)).toHaveAttribute("aria-busy", "false");
+    const release = await hold(page, "**/api/assistant/chats/*", "DELETE");
+    await page.getByRole("button", { name: END_CONVERSATION }).click();
+    await listed(page, "First question").click();
+    await expect(transcript(page).getByText("First answer.")).toBeVisible();
+    await release({ status: 500, code: "INTERNAL" });
+    await settled(page);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(listed(page, "Second question")).toBeVisible();
+  });
+
+  test("the box empties once a message is sent, and keeps what was typed since @assistant", async ({
+    page,
+    script,
+  }) => {
+    await script([{ text: "First answer." }, { text: "Second answer." }]);
+    await answered(page);
+    await expect(page.getByLabel(ASK_LABEL)).toHaveValue("");
+    const release = await hold(page, "**/api/assistant/turns", "POST");
+    await ask(page, "Second question");
+    await page.getByLabel(ASK_LABEL).fill("Typed since");
+    await release();
+    await expect(transcript(page).getByText("Second answer.")).toBeVisible();
+    await expect(page.getByLabel(ASK_LABEL)).toHaveValue("Typed since");
+  });
+
+  for (const { status, code, wrong } of [
+    { status: 410, code: "CONVERSATION_GONE", wrong: FORGOTTEN },
+    { status: 409, code: "CONVERSATION_FULL", wrong: TOO_LONG },
+    { status: 409, code: "ASSISTANT_BUSY", wrong: BUSY_ELSEWHERE },
+    { status: 500, code: "INTERNAL", wrong: OTHER_FAILURE },
+  ]) {
+    test(`a ${code} that arrives after the person opened another conversation says nothing false of that one @assistant`, async ({
+      page,
+      script,
+    }) => {
+      await script([{ text: "First answer." }, { text: "Second answer." }]);
+      const first = await answered(page);
+      await page.getByRole("link", { name: NEW_CONVERSATION }).click();
+      await expect(page).toHaveURL(/\/assistant$/);
+      await ask(page, "Second question");
+      await expect(transcript(page).getByText("Second answer.")).toBeVisible();
+      await expect(transcript(page)).toHaveAttribute("aria-busy", "false");
+      const release = await hold(page, "**/api/assistant/turns", "POST");
+      await ask(page, "Third question");
+      await listed(page, "First question").click();
+      await expect(transcript(page).getByText("First answer.")).toBeVisible();
+      await release({ status, code });
+      await expect(
+        page.getByRole("alert").filter({ hasText: MAYBE_NOT_SENT }),
+      ).toBeVisible();
+      await expect(page.getByText(OTHER_FAILURE)).toHaveCount(0);
+      await expect(page).toHaveURL(first);
+      await expect(page.getByText(wrong)).toHaveCount(0);
+      // What did not send is still in the box.
+      await expect(page.getByLabel(ASK_LABEL)).toHaveValue("Third question");
+    });
+  }
 
   test("a refusal shows its sentence @assistant", async ({ page, script }) => {
     await script([{ hang: true }]);

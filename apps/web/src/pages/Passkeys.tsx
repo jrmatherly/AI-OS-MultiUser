@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
+import { useOpen } from "../open";
 import { addPasskey, cancelled, passkeysHere } from "../passkey";
 import { Alerts, useScreens } from "./Members";
 import { NotFound } from "./NotFound";
@@ -18,6 +19,7 @@ const nameOf = (p: Passkey) => p.name || "Unnamed passkey";
 /** The signed-in person's passkeys: add one on this device, or remove one. */
 export function Passkeys() {
   const navigate = useNavigate();
+  const open = useOpen();
   const [passkeys, setPasskeys] = useState<Passkey[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -63,7 +65,8 @@ export function Passkeys() {
         throw err;
       }
       // A new location, so the frame reads /api/me again and drops the removal notice.
-      navigate("/passkeys", { replace: true });
+      // A person who left while it was added stays where they went.
+      if (open.current) navigate("/passkeys", { replace: true });
       return { kind: "list", notice: `Added ${name}.` };
     }, reload);
   }
