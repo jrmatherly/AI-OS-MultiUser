@@ -44,7 +44,7 @@ const everySecret = [
 ];
 
 // Vendored, so no download can fail this check: only the kinds the chart renders, unchanged from
-// github.com/yannh/kubernetes-json-schema at 7464e8eb55dab7063a4e6cb6cd6e2ed19f399580. A new kind, or a
+// github.com/yannh/kubernetes-json-schema at 7464e8eb55dab7063a4e6cb6cd6e2ed19f399580 (Apache-2.0). A new kind, or a
 // new Kubernetes version, needs its files added under schemas/ and fails until they are.
 const kubeconform = (manifests) =>
   run(
