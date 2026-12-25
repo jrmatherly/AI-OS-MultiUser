@@ -1,3 +1,4 @@
-# The chart's own checks and the CI fixture are not part of the package.
+# The chart's own checks, their schemas and the CI fixture are not part of the package.
 check.mjs
 ci/
+schemas/

@@ -12,7 +12,8 @@
       "apps/web/**",
       "apps/desktop/**",
       "deploy/**",
-      "!deploy/chart/templates"
+      "!deploy/chart/templates",
+      "!deploy/chart/schemas"
     ]
   },
   "formatter": {
