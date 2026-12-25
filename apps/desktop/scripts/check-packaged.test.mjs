@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { jsonRows, windowsListeners } from "./check-packaged.mjs";
+import { jsonRows, processTree, windowsListeners } from "./check-packaged.mjs";
 
 const row = (pid, port) => ({
   LocalAddress: "127.0.0.1",
@@ -27,4 +27,30 @@ test("only the app's own listeners are reported, in lsof's shape", () => {
   expect(
     windowsListeners(JSON.stringify(row(7, 80)), [7]).split("\n"),
   ).toHaveLength(2);
+});
+
+test("a process older than its supposed parent is not the app's, nor is anything under it", () => {
+  const rows = [
+    // wininit, whose parent exited at boot, and a service under it.
+    [856, 700, 10],
+    [948, 856, 11],
+    // The app, and its child that was given the exited parent's id.
+    [5000, 4000, 90],
+    [700, 5000, 95],
+    [5100, 700, 96],
+    // Made in the same tick as its parent.
+    [5200, 5000, 90],
+  ];
+  expect(processTree(5000, rows).sort()).toEqual([5000, 5100, 5200, 700]);
+});
+
+test("a process with no creation time still counts as its parent's child", () => {
+  expect(
+    processTree(1, [
+      [1, 0, 5],
+      [2, 1, null],
+      [3, 2, 1],
+      [4, 1, undefined],
+    ]),
+  ).toEqual([1, 2, 3, 4]);
 });

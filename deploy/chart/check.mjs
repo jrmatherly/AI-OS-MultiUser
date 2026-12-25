@@ -43,6 +43,27 @@ const everySecret = [
   "env.SMTP_FROM=aios@aios.example.com",
 ];
 
+// Vendored, so no download can fail this check: only the kinds the chart renders, unchanged from
+// github.com/yannh/kubernetes-json-schema at 7464e8eb55dab7063a4e6cb6cd6e2ed19f399580 (Apache-2.0). A new kind, or a
+// new Kubernetes version, needs its files added under schemas/ and fails until they are.
+const kubeconform = (manifests) =>
+  run(
+    "kubeconform",
+    [
+      "-strict",
+      "-summary",
+      "-kubernetes-version",
+      "1.35.0",
+      "-schema-location",
+      join(
+        chart,
+        "schemas/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json",
+      ),
+      "-",
+    ],
+    manifests,
+  );
+
 function render(sets) {
   return run("helm", [
     "template",
@@ -171,13 +192,17 @@ const checks = {
 
   "kubeconform -strict passes"() {
     for (const sets of succeeding) {
-      const r = run(
-        "kubeconform",
-        ["-strict", "-summary", "-kubernetes-version", "1.35.0", "-"],
-        rendered(sets),
-      );
+      const r = kubeconform(rendered(sets));
       assert.equal(r.status, 0, r.out + r.err);
     }
+  },
+
+  "a kind with no vendored schema fails kubeconform"() {
+    const r = kubeconform(
+      "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n",
+    );
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.out, /could not find schema for ConfigMap/);
   },
 
   "the SAML Secret reaches both containers"() {
@@ -311,7 +336,7 @@ const checks = {
       assert.equal(listing.status, 0, listing.err);
       const files = listing.out.split("\n");
       assert.deepEqual(
-        files.filter((f) => f.endsWith("/check.mjs") || f.includes("/ci/")),
+        files.filter((f) => /\/(check\.mjs$|ci\/|schemas\/)/.test(f)),
         [],
       );
     } finally {
