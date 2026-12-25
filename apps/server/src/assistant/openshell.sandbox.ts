@@ -153,6 +153,12 @@ beforeAll(async () => {
     meterHost: BIND,
     meterPort,
   };
+  // An earlier server with another meter address, where nothing listens, and
+  // another key. All that follows shows that the runtime's own took their place.
+  await newRuntime(
+    { ...cfg, meterUrl: `http://${HOST}:1` },
+    "earlier-meter-key".padEnd(32, "0"),
+  ).prepare();
   runtime = newRuntime();
   const t0 = performance.now();
   alice = await runtime.start(kit.users.alice.id);
@@ -160,10 +166,10 @@ beforeAll(async () => {
 });
 
 /** As a server makes one, but curl is on the profile too, for the probes below. */
-const newRuntime = () =>
-  openShellRuntime(cfg, {
+const newRuntime = (config = cfg, meterKey = KEY) =>
+  openShellRuntime(config, {
     deployment: DEPLOYMENT,
-    meterKey: KEY,
+    meterKey,
     binaries: [CLAUDE_PATH, "/usr/bin/curl"],
     // Fixed lines with no key and no gateway text, so CI's public log may hold them.
     log: (line) => console.log(line),

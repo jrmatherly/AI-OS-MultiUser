@@ -91,13 +91,7 @@ export function buildDeps(
         log,
       });
       // Not awaited: the rest of the server does not need the gateway.
-      openShell
-        .prepare()
-        .catch(() =>
-          log(
-            "assistant: the gateway is not ready; the next question tries again",
-          ),
-        );
+      openShell.prepare().catch(() => {}); // it logs its own failure
       runtime = openShell;
     }
     deps.assistant = createPool(deps, cfg, runtime, meter);

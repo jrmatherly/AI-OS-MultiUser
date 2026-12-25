@@ -31,6 +31,26 @@ export const CLAUDE_PATH =
 /** gRPC's AlreadyExists, as the raw client's error carries it. */
 const ALREADY_EXISTS = 6;
 
+/** Canceled, DeadlineExceeded and Unavailable: what the client gives for a refused certificate, a silent gateway and one that is away. */
+const NOT_REACHED = [1, 4, 14];
+
+/**
+ * A failed call to the gateway. Its message is `step`, or `reach` when no
+ * answer came, and the gRPC code. It holds nothing the gateway wrote, which
+ * may quote a key, so a log may have it.
+ */
+export class StepError extends Error {
+  constructor(step: string, e: unknown) {
+    const { code, cause } = e as { code?: unknown; cause?: unknown };
+    // The client's own failures have a cause. An answer of the gateway has none.
+    const word =
+      cause !== undefined || NOT_REACHED.includes(code as number)
+        ? "reach"
+        : step;
+    super(typeof code === "number" ? `${word} (gRPC ${code})` : word);
+  }
+}
+
 /** 14 hex characters of the SHA-256 of the deployment's public URL. Names its profile, provider and label. */
 export function deploymentId(publicUrl: string): string {
   return createHash("sha256").update(publicUrl).digest("hex").slice(0, 14);
@@ -82,8 +102,8 @@ export function meterProfile(
 /**
  * Makes the profile and the provider `p.id`, or writes over the ones there. It
  * always writes: the gateway never shows the key it holds, so a changed one
- * cannot be seen. Rejects with the gateway's own error, for no log and no
- * member. `timeoutMs` bounds each call and must be over 0, which means no limit.
+ * cannot be seen. Rejects with a StepError, for the log and no member.
+ * `timeoutMs` bounds each call and must be over 0, which means no limit.
  */
 export async function registerProvider(
   raw: ProviderApi,
@@ -95,38 +115,44 @@ export async function registerProvider(
     source: "aios",
     profile: meterProfile(p.id, p.meterUrl, p.binaries),
   };
-  // Not linted first: lint calls a profile that is already there an error.
-  const { imported } = await raw.importProviderProfiles(
-    { ...WORKSPACE, profiles: [item] },
-    o,
-  );
-  if (!imported) {
-    // It is there already, or it is invalid, and then this throws NotFound.
-    const { profile } = await raw.getProviderProfile(
-      { ...WORKSPACE, id: p.id },
-      o,
-    );
-    const { updated } = await raw.updateProviderProfiles(
-      {
-        ...WORKSPACE,
-        id: p.id,
-        profile: item,
-        expectedResourceVersion: profile?.resourceVersion,
-      },
-      o,
-    );
-    if (!updated) throw new Error("profile not updated");
-  }
   const provider = {
     metadata: { name: p.id },
     type: p.id,
     profileWorkspace: "default",
     credentials: { ANTHROPIC_API_KEY: p.meterKey },
   };
+  let step = "profile";
   try {
-    await raw.createProvider({ ...WORKSPACE, provider }, o);
+    // Not linted first: lint calls a profile that is already there an error.
+    const { imported } = await raw.importProviderProfiles(
+      { ...WORKSPACE, profiles: [item] },
+      o,
+    );
+    if (!imported) {
+      // It is there already, or it is invalid, and then this throws NotFound.
+      const { profile } = await raw.getProviderProfile(
+        { ...WORKSPACE, id: p.id },
+        o,
+      );
+      const { updated } = await raw.updateProviderProfiles(
+        {
+          ...WORKSPACE,
+          id: p.id,
+          profile: item,
+          expectedResourceVersion: profile?.resourceVersion,
+        },
+        o,
+      );
+      if (!updated) throw new Error("profile not updated");
+    }
+    step = "provider";
+    try {
+      await raw.createProvider({ ...WORKSPACE, provider }, o);
+    } catch (e) {
+      if ((e as { code?: unknown }).code !== ALREADY_EXISTS) throw e;
+      await raw.updateProvider({ ...WORKSPACE, provider }, o);
+    }
   } catch (e) {
-    if ((e as { code?: unknown }).code !== ALREADY_EXISTS) throw e;
-    await raw.updateProvider({ ...WORKSPACE, provider }, o);
+    throw new StepError(step, e);
   }
 }

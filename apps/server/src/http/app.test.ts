@@ -981,7 +981,7 @@ forEachServerEngine("http app", (get) => {
     }
   });
 
-  it("a gateway that is away leaves the server up, and one fixed line in the log", async () => {
+  it("a gateway that is away leaves the server up, and one line in the log", async () => {
     const kit = get();
     const lines: string[] = [];
     const deps = buildDeps(
@@ -997,7 +997,7 @@ forEachServerEngine("http app", (get) => {
       expect((await createApp(deps).request("/healthz")).status).toBe(200);
       await vi.waitFor(() =>
         expect(lines.filter((l) => l.startsWith("assistant:"))).toEqual([
-          "assistant: the gateway is not ready; the next question tries again",
+          "assistant: the gateway is not ready: reach (gRPC 14); the next question tries again",
         ]),
       );
     } finally {

@@ -8,6 +8,7 @@ import {
   deploymentId,
   type ProviderApi,
   registerProvider,
+  StepError,
   WORKSPACE,
 } from "./provider.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
@@ -95,13 +96,13 @@ export function sandboxName(deployment: string, userId: string): string {
 
 /**
  * Throws when a certificate file cannot be read. `log` gets the step a failed
- * start or stop ended at, and how a placing of the skills failed.
+ * prepare, start or stop ended at, and how a placing of the skills failed.
  */
 export function openShellRuntime(
   cfg: AssistantConfig,
   o: OpenShellOptions,
 ): SandboxRuntime & {
-  /** Makes the gateway ready for this deployment. Rejects with SandboxError. A start does it again when it failed. */
+  /** Makes the gateway ready for this deployment. Logs a failure and rejects with SandboxError. A start does it again when it failed. */
   prepare(): Promise<void>;
 } {
   const { deployment, log = () => {} } = o;
@@ -172,7 +173,12 @@ export function openShellRuntime(
     async prepare() {
       try {
         await register(await connect());
-      } catch {
+      } catch (e) {
+        // Anything else is a connect that failed.
+        const message = e instanceof StepError ? e.message : "reach";
+        log(
+          `assistant: the gateway is not ready: ${message}; the next question tries again`,
+        );
         throw new SandboxError("The gateway is not ready");
       }
     },
@@ -203,9 +209,10 @@ export function openShellRuntime(
         await api.sandbox.waitReady(name, 120);
         step = "provider";
         await waitProviderReady(api, name, provider);
-      } catch {
+      } catch (e) {
         // The step only: the answer is a 503, which nothing else logs.
-        log(`assistant: sandbox start failed at ${step}`);
+        const detail = e instanceof StepError ? `: ${e.message}` : "";
+        log(`assistant: sandbox start failed at ${step}${detail}`);
         // The gateway may have lost the provider. Not at any other step: registering
         // again writes over it under other people's turns. Not when another start already has.
         if (

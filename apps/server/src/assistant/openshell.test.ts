@@ -331,7 +331,8 @@ describe("the OpenShell runtime", () => {
     await ends(sandbox.place("abc", {}));
     await ends(sandbox.stop());
     expect(lines).toEqual([
-      "assistant: sandbox start failed at register",
+      "assistant: the gateway is not ready: reach (gRPC 4); the next question tries again",
+      "assistant: sandbox start failed at register: reach (gRPC 4)",
       "assistant: sandbox of a failed start not deleted",
       "assistant: sandbox start failed at delete",
       "assistant: sandbox of a failed start not deleted",
@@ -602,6 +603,32 @@ describe("the OpenShell runtime", () => {
       expect(fake.calls.map((c) => c[0]).slice(0, 3)).toEqual([
         ...FIRST_REGISTRATION,
         "deleteSandbox",
+      ]);
+    });
+
+    it("a failed registration logs its step and code, at the server's start and at a question", async () => {
+      const { fake, lines, runtime, failedStart } = setup();
+      const refused = Object.assign(new Error("bad key: meter-key"), {
+        code: 7,
+      });
+      fake.fail("createProvider", refused, 2);
+      await expect(runtime.prepare()).rejects.toBeInstanceOf(SandboxError);
+      await failedStart();
+      expect(lines).toEqual([
+        "assistant: the gateway is not ready: provider (gRPC 7); the next question tries again",
+        "assistant: sandbox start failed at register: provider (gRPC 7)",
+      ]);
+    });
+
+    it("a prepare that cannot connect logs a failure to reach the gateway", async () => {
+      const lines: string[] = [];
+      const runtime = runtimeOn(fakeApi().api, {
+        connect: () => Promise.reject(new Error("no file at /tls/meter-key")),
+        log: (l) => lines.push(l),
+      });
+      await expect(runtime.prepare()).rejects.toBeInstanceOf(SandboxError);
+      expect(lines).toEqual([
+        "assistant: the gateway is not ready: reach; the next question tries again",
       ]);
     });
 

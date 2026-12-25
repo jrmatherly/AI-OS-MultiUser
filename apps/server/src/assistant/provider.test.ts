@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import {
   NetworkAccessPreset,
   NetworkEnforcementMode,
@@ -100,8 +101,56 @@ describe("registering the provider", () => {
   it("a create that fails for another reason is not followed by an update", async () => {
     const g = gateway();
     g.fail("createProvider", 7); // PermissionDenied
-    await expect(registerProvider(g.raw, p, 500)).rejects.toThrow("refused");
+    await expect(registerProvider(g.raw, p, 500)).rejects.toThrow();
     expect(g.methods().at(-1)).toBe("createProvider");
+  });
+});
+
+describe("a failed registration's error", () => {
+  const failure = (g: ReturnType<typeof gateway>) =>
+    registerProvider(g.raw, p, 500).then(
+      () => "none",
+      (e: Error) => e.message,
+    );
+  /** As the raw client throws it: `cause` is set when the error is its own, not the gateway's answer. */
+  const thrown = (code: number, cause?: Error) =>
+    Object.assign(new Error("bad key: meter-key", { cause }), { code });
+
+  it.each([
+    ["a refused profile", "importProviderProfiles", 7, "profile (gRPC 7)"],
+    ["a refused provider", "createProvider", 7, "provider (gRPC 7)"],
+    ["a gateway that is away", "importProviderProfiles", 14, "reach (gRPC 14)"],
+    ["a silent gateway", "createProvider", 4, "reach (gRPC 4)"],
+    ["a refused certificate", "importProviderProfiles", 1, "reach (gRPC 1)"],
+  ])("names the step and the code: %s", async (_, method, code, message) => {
+    const g = gateway();
+    g.fail(method, code);
+    expect(await failure(g)).toBe(message);
+  });
+
+  it("an error of the client's own is a failure to reach the gateway, whatever its code", async () => {
+    const g = gateway();
+    const raw = {
+      ...g.raw,
+      importProviderProfiles: () =>
+        Promise.reject(thrown(13, new Error("self-signed certificate"))),
+    };
+    await expect(registerProvider(raw, p, 500)).rejects.toThrow(
+      /^reach \(gRPC 13\)$/,
+    );
+  });
+
+  it("holds the step alone when there is no code, and never the gateway's text", async () => {
+    const g = gateway();
+    await registerProvider(g.raw, p, 500);
+    g.invalid.on = true;
+    expect(await failure(g)).toBe("profile");
+    const raw = {
+      ...g.raw,
+      importProviderProfiles: () => Promise.reject(thrown(7)),
+    };
+    const e = await registerProvider(raw, p, 500).catch((e: unknown) => e);
+    expect(inspect(e, { depth: null })).not.toContain("meter-key");
   });
 });
 
