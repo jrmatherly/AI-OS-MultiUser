@@ -225,7 +225,7 @@ beforeAll(async () => {
     meterHost: BIND,
     meterPort,
   };
-  runtime = openShellRuntime(cfg, DEPLOYMENT);
+  runtime = openShellRuntime(cfg, { deployment: DEPLOYMENT, meterKey: KEY });
   const t0 = performance.now();
   alice = await runtime.start(kit.users.alice.id);
   console.log(`cold start: ${((performance.now() - t0) / 1000).toFixed(1)} s`);

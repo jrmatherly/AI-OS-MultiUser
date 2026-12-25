@@ -86,7 +86,12 @@ export function buildDeps(
     deps.assistant = createPool(
       deps,
       cfg,
-      test?.runtime ?? openShellRuntime(cfg, config.publicUrl, undefined, log),
+      test?.runtime ??
+        openShellRuntime(cfg, {
+          deployment: config.publicUrl,
+          meterKey: keys.meter,
+          log,
+        }),
       meter,
     );
   }

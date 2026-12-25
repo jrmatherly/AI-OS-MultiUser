@@ -1,21 +1,34 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
 } from "node:fs";
+import {
+  type AddressInfo,
+  createServer,
+  type Server,
+  type Socket,
+} from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExecStreamEvent, WatchEvent } from "@ai-openshell/sdk";
+import { createServer as createTlsServer, type TLSSocket } from "node:tls";
+import {
+  type ExecStreamEvent,
+  OpenShellClient,
+  type WatchEvent,
+} from "@ai-openshell/sdk";
 import { ProviderReadinessState as State } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { collect } from "../testing/assistant.js";
 import {
   type OpenShellApi,
+  type OpenShellOptions,
   openShellRuntime,
   sandboxName,
 } from "./openshell.js";
@@ -100,7 +113,11 @@ type FakeSession = ReturnType<typeof fakeSession>;
 
 function fakeApi() {
   const calls: unknown[][] = [];
-  const failing = new Map<string, Error>();
+  const failing = new Map<string, { e: Error; times: number }>();
+  const failNow = (method: string) => {
+    const f = failing.get(method);
+    if (f && f.times-- > 0) throw f.e;
+  };
   const sessions: FakeSession[] = [];
   let execResult: (s: FakeSession) => Promise<FakeSession> = (s) =>
     Promise.resolve(s);
@@ -108,8 +125,7 @@ function fakeApi() {
     (method: string) =>
     async (...args: unknown[]) => {
       calls.push([method, ...args]);
-      const e = failing.get(method);
-      if (e) throw e;
+      failNow(method);
     };
   const exec = { exitCode: 0, stderr: "" };
   // What the watch gives, then it ends, or throws `error` if set.
@@ -120,10 +136,7 @@ function fakeApi() {
   // What the gateway answers, in order; the last one repeats.
   const providerStates = [State.READY];
   const sandbox = {
-    delete: record("delete"),
     waitDeleted: record("waitDeleted"),
-    create: record("create"),
-    attachProvider: record("attachProvider"),
     waitReady: record("waitReady"),
     execInteractive: (
       name: string,
@@ -137,8 +150,7 @@ function fakeApi() {
     },
     exec: async (name: string, command: string[], opts: unknown) => {
       calls.push(["exec", name, command, opts]);
-      const e = failing.get("exec");
-      if (e) throw e;
+      failNow("exec");
       return {
         exitCode: exec.exitCode,
         stdout: Buffer.from(""),
@@ -152,6 +164,9 @@ function fakeApi() {
     },
   };
   const raw = {
+    deleteSandbox: record("deleteSandbox"),
+    createSandbox: record("createSandbox"),
+    attachSandboxProvider: record("attachSandboxProvider"),
     getSandboxProviderStatus: async (
       req: unknown,
       opts: { signal: AbortSignal },
@@ -159,8 +174,7 @@ function fakeApi() {
       calls.push(["getSandboxProviderStatus", req]);
       // Every call is bounded: a gateway that never answers cannot hold the start.
       expect(opts.signal).toBeInstanceOf(AbortSignal);
-      const e = failing.get("getSandboxProviderStatus");
-      if (e) throw e;
+      failNow("getSandboxProviderStatus");
       const state =
         providerStates.length > 1 ? providerStates.shift() : providerStates[0];
       return { status: { state } };
@@ -173,8 +187,8 @@ function fakeApi() {
     providerStates,
     exec,
     watch,
-    fail(method: string, e: Error) {
-      failing.set(method, e);
+    fail(method: string, e: Error, times = Number.POSITIVE_INFINITY) {
+      failing.set(method, { e, times });
     },
     execWith(f: typeof execResult) {
       execResult = f;
@@ -182,27 +196,255 @@ function fakeApi() {
   };
 }
 
+const runtimeOn = (api: OpenShellApi, o: Partial<OpenShellOptions> = {}) =>
+  openShellRuntime(cfg, {
+    deployment: "https://a.example",
+    meterKey: "meter-key",
+    connect: async () => api,
+    ...o,
+  });
+
+const workspace = {
+  workspaceScope: { selection: { case: "workspace", value: "default" } },
+};
+/** The delete of user-1's sandbox, as the fake records it. */
+const deletion = [
+  "deleteSandbox",
+  {
+    ...workspace,
+    name: sandboxName("https://a.example", "user-1"),
+    allowMissing: true,
+  },
+  { timeoutMs: 30_000 },
+];
+
 const flush = () => new Promise((r) => setImmediate(r));
 
+/** Listens until the test ends, then cuts what is still connected. */
+async function listen(server: Server): Promise<number> {
+  const open = new Set<Socket>();
+  server.on("connection", (s: Socket) => {
+    open.add(s);
+    s.on("error", () => {});
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => {
+    for (const s of open) s.destroy();
+    server.close();
+  });
+  return (server.address() as AddressInfo).port;
+}
+
+/** A self-signed certificate for localhost and its key, under `dir`. */
+function certificate(dir: string, name: string) {
+  const files = {
+    cert: join(dir, `${name}.crt`),
+    key: join(dir, `${name}.key`),
+  };
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      `/CN=${name}`,
+      "-addext",
+      "subjectAltName=DNS:localhost",
+      "-keyout",
+      files.key,
+      "-out",
+      files.cert,
+    ],
+    { stdio: "ignore" },
+  );
+  return files;
+}
+
 describe("the OpenShell runtime", () => {
+  it("a gateway that accepts and never answers ends start, stop and place", async () => {
+    const port = await listen(createServer());
+    const silent = () =>
+      OpenShellClient.connect({ gateway: `http://127.0.0.1:${port}` });
+    const lines: string[] = [];
+    const o = {
+      log: (l: string) => lines.push(l),
+      deadlines: { call: 200, create: 200, place: 200 },
+    };
+    const ends = async (p: Promise<unknown>) => {
+      const t0 = performance.now();
+      await expect(p).rejects.toBeInstanceOf(SandboxError);
+      expect(performance.now() - t0).toBeLessThan(2_000);
+    };
+
+    const { api } = fakeApi();
+    const dead = await silent();
+    await ends(runtimeOn(dead, o).start("user-1"));
+    // The gateway goes silent once the first delete is through.
+    const { deleteSandbox } = api.raw;
+    const from = (raw: Partial<OpenShellApi["raw"]>) =>
+      runtimeOn({ ...api, raw: { ...dead.raw, deleteSandbox, ...raw } }, o);
+    await ends(from({}).start("user-1"));
+    await ends(from({ createSandbox: api.raw.createSandbox }).start("user-1"));
+
+    const connections = [
+      {
+        ...api,
+        sandbox: { ...api.sandbox, exec: dead.sandbox.exec.bind(dead.sandbox) },
+      },
+    ];
+    const sandbox = await runtimeOn(api, {
+      ...o,
+      connect: async () => connections.shift() ?? silent(),
+    }).start("user-1");
+    await ends(sandbox.place("abc", {}));
+    await ends(sandbox.stop());
+    expect(lines).toEqual([
+      "assistant: sandbox start failed at delete",
+      "assistant: sandbox start failed at create",
+      "assistant: sandbox start failed at attach",
+      "assistant: skills place exec failed: SdkError",
+      "assistant: sandbox stop failed at delete",
+    ]);
+  });
+
+  it("each start connects again with the files as they are now", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "openshell-tls-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const gateway = certificate(dir, "gateway");
+    const clients = [certificate(dir, "one"), certificate(dir, "two")];
+    let seen: string[] = [];
+    const port = await listen(
+      createTlsServer(
+        {
+          cert: readFileSync(gateway.cert),
+          key: readFileSync(gateway.key),
+          ALPNProtocols: ["h2"],
+          requestCert: true,
+          rejectUnauthorized: false,
+        },
+        (s: TLSSocket) => {
+          s.on("error", () => {});
+          seen.push(String(s.getPeerCertificate().subject?.CN));
+          s.destroy();
+        },
+      ),
+    );
+    const tls = {
+      ca: gateway.cert,
+      cert: join(dir, "tls.crt"),
+      key: join(dir, "tls.key"),
+    };
+    const use = (c = clients.shift()) => {
+      if (c === undefined) throw new Error("no certificate left");
+      copyFileSync(c.cert, tls.cert);
+      copyFileSync(c.key, tls.key);
+    };
+    use();
+    const runtime = openShellRuntime(
+      { ...cfg, gatewayUrl: `https://localhost:${port}`, tls },
+      { deployment: "https://a.example", meterKey: "meter-key" },
+    );
+    await expect(runtime.start("user-1")).rejects.toBeInstanceOf(SandboxError);
+    expect(new Set(seen)).toEqual(new Set(["one"]));
+    seen = [];
+    use();
+    await expect(runtime.start("user-1")).rejects.toBeInstanceOf(SandboxError);
+    // Not one connection of the second start is made with the old files.
+    expect(new Set(seen)).toEqual(new Set(["two"]));
+  });
+
+  it("a missing certificate file still stops the server", () => {
+    const missing = join(tmpdir(), "openshell-no-such-file");
+    expect(() =>
+      openShellRuntime(
+        { ...cfg, tls: { ca: missing, cert: missing, key: missing } },
+        { deployment: "https://a.example", meterKey: "meter-key" },
+      ),
+    ).toThrow("ENOENT");
+  });
+
+  it("a stop whose first delete fails still deletes", async () => {
+    const { fake, sandbox, lines } = await started();
+    fake.fail("deleteSandbox", new Error("gateway text"), 1);
+    await sandbox.stop();
+    expect(fake.calls).toEqual([deletion, deletion]);
+    expect(lines).toEqual([]);
+  });
+
+  it("a stop that fails twice rejects with SandboxError and none of the gateway's text", async () => {
+    const { fake, sandbox, lines } = await started();
+    fake.fail("deleteSandbox", new Error("gateway text"));
+    const err = await sandbox.stop().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandboxError);
+    expect((err as Error).message).not.toContain("gateway text");
+    expect((err as Error).cause).toBeUndefined();
+    expect(fake.calls).toEqual([deletion, deletion]);
+    expect(lines).toEqual(["assistant: sandbox stop failed at delete"]);
+  });
+
+  /** The first connection made is `first`'s, the next `second`'s, and there is no third. */
+  const twoConnections = () => {
+    const first = fakeApi();
+    const second = fakeApi();
+    const connections = [first.api, second.api];
+    const connect = async () => {
+      const next = connections.shift();
+      if (next === undefined) throw new Error("no connection left");
+      return next;
+    };
+    return { first, second, runtime: runtimeOn(first.api, { connect }) };
+  };
+
+  it("a failed start removes its sandbox on a new connection", async () => {
+    const { first, second, runtime } = twoConnections();
+    first.fail("waitReady", new Error("silent"));
+    await expect(runtime.start("user-1")).rejects.toBeInstanceOf(SandboxError);
+    expect(second.calls).toEqual([deletion]);
+  });
+
+  it("a stop connects again", async () => {
+    const { first, second, runtime } = twoConnections();
+    const sandbox = await runtime.start("user-1");
+    first.calls.length = 0;
+    // The connection it started on is silent: a call on it never settles.
+    first.api.raw.deleteSandbox = () => new Promise(() => {});
+    await sandbox.stop();
+    expect(first.calls).toEqual([]);
+    expect(second.calls).toEqual([deletion]);
+  });
+
   it("start removes a leftover, creates, attaches the provider and waits for both, in that order", async () => {
     const fake = fakeApi();
     fake.providerStates.unshift(State.PENDING);
-    await openShellRuntime(cfg, "https://a.example", fake.api).start("user-1");
+    await runtimeOn(fake.api).start("user-1");
     const name = sandboxName("https://a.example", "user-1");
     const status = [
       "getSandboxProviderStatus",
       {
-        workspaceScope: { selection: { case: "workspace", value: "default" } },
+        ...workspace,
         sandbox: name,
         provider: cfg.provider,
       },
     ];
     expect(fake.calls).toEqual([
-      ["delete", name, { allowMissing: true }],
+      deletion,
       ["waitDeleted", name, 60],
-      ["create", { name, image: cfg.image }],
-      ["attachProvider", name, cfg.provider],
+      [
+        "createSandbox",
+        { ...workspace, name, spec: { template: { image: cfg.image } } },
+        { timeoutMs: 60_000 },
+      ],
+      [
+        "attachSandboxProvider",
+        { ...workspace, sandbox: name, provider: cfg.provider },
+        { timeoutMs: 30_000 },
+      ],
       ["waitReady", name, 120],
       // Pending once, then ready: start returns only after the second.
       status,
@@ -214,24 +456,18 @@ describe("the OpenShell runtime", () => {
     const fake = fakeApi();
     const lines: string[] = [];
     fake.fail("getSandboxProviderStatus", new Error("upstream text"));
-    const err = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-      (l) => lines.push(l),
-    )
+    const err = await runtimeOn(fake.api, { log: (l) => lines.push(l) })
       .start("user-1")
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
-    const name = sandboxName("https://a.example", "user-1");
-    expect(fake.calls.at(-1)).toEqual(["delete", name, { allowMissing: true }]);
+    expect(fake.calls.at(-1)).toEqual(deletion);
     expect(lines).toEqual(["assistant: sandbox start failed at provider"]);
   });
 
   it("a revoked provider fails the start at once", async () => {
     const fake = fakeApi();
     fake.providerStates[0] = State.REVOKED;
-    const err = await openShellRuntime(cfg, "https://a.example", fake.api)
+    const err = await runtimeOn(fake.api)
       .start("user-1")
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
@@ -242,7 +478,7 @@ describe("the OpenShell runtime", () => {
   it("a provider that fails and then recovers is waited for", async () => {
     const fake = fakeApi();
     fake.providerStates.unshift(State.FAILED);
-    await openShellRuntime(cfg, "https://a.example", fake.api).start("user-1");
+    await runtimeOn(fake.api).start("user-1");
     const asked = fake.calls.filter((c) => c[0] === "getSandboxProviderStatus");
     expect(asked).toHaveLength(2);
   });
@@ -253,7 +489,7 @@ describe("the OpenShell runtime", () => {
       const fake = fakeApi();
       fake.providerStates[0] = State.PENDING;
       let err: unknown;
-      const started = openShellRuntime(cfg, "https://a.example", fake.api)
+      const started = runtimeOn(fake.api)
         .start("user-1")
         .catch((e: unknown) => {
           err = e;
@@ -291,40 +527,33 @@ describe("the OpenShell runtime", () => {
     const fake = fakeApi();
     fake.fail("waitReady", new Error("upstream text"));
     const lines: string[] = [];
-    const err = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-      (l) => lines.push(l),
-    )
+    const err = await runtimeOn(fake.api, { log: (l) => lines.push(l) })
       .start("user-1")
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
     expect(lines).toEqual(["assistant: sandbox start failed at ready"]);
     expect(String((err as Error).message)).not.toContain("upstream text");
     expect((err as Error).cause).toBeUndefined();
-    const name = sandboxName("https://a.example", "user-1");
-    expect(fake.calls.at(-1)).toEqual(["delete", name, { allowMissing: true }]);
+    expect(fake.calls.at(-1)).toEqual(deletion);
   });
 
   it("a failed create also deletes, and a failed cleanup still rejects with SandboxError", async () => {
     const fake = fakeApi();
-    fake.fail("create", new Error("create refused"));
-    fake.fail("delete", new Error("delete refused"));
-    const err = await openShellRuntime(cfg, "https://a.example", fake.api)
+    fake.fail("createSandbox", new Error("create refused"));
+    fake.fail("deleteSandbox", new Error("delete refused"));
+    const err = await runtimeOn(fake.api)
       .start("user-1")
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
-    expect(fake.calls.map((c) => c[0])).toEqual(["delete", "delete"]);
+    expect(fake.calls.map((c) => c[0])).toEqual([
+      "deleteSandbox",
+      "deleteSandbox",
+    ]);
   });
 
   it("spawn passes the command, the env and no tty, and pipes both ways", async () => {
     const fake = fakeApi();
-    const sandbox = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-    ).start("user-1");
+    const sandbox = await runtimeOn(fake.api).start("user-1");
     fake.calls.length = 0;
     const p = sandbox.spawn(["claude", "-p"], { env: { A: "1" } });
     await flush();
@@ -366,11 +595,7 @@ describe("the OpenShell runtime", () => {
 
   it("the process's exit code comes through", async () => {
     const fake = fakeApi();
-    const sandbox = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-    ).start("user-1");
+    const sandbox = await runtimeOn(fake.api).start("user-1");
     const p = sandbox.spawn(["false"], { env: {} });
     await flush();
     fake.sessions[0]?.exit(3);
@@ -383,11 +608,7 @@ describe("the OpenShell runtime", () => {
     fake.execWith(
       (s) => new Promise((resolve) => (release = () => resolve(s))),
     );
-    const sandbox = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-    ).start("user-1");
+    const sandbox = await runtimeOn(fake.api).start("user-1");
     const p = sandbox.spawn(["claude"], { env: {} });
     p.stdin.write("early");
     await flush();
@@ -403,11 +624,7 @@ describe("the OpenShell runtime", () => {
 
   it("kill cancels the exec, and exit resolves", async () => {
     const fake = fakeApi();
-    const sandbox = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-    ).start("user-1");
+    const sandbox = await runtimeOn(fake.api).start("user-1");
     const p = sandbox.spawn(["claude"], { env: {} });
     await flush();
     p.kill();
@@ -421,11 +638,7 @@ describe("the OpenShell runtime", () => {
 
   it("the caller's signal also cancels the exec", async () => {
     const fake = fakeApi();
-    const sandbox = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-    ).start("user-1");
+    const sandbox = await runtimeOn(fake.api).start("user-1");
     const ac = new AbortController();
     const p = sandbox.spawn(["claude"], { env: {}, signal: ac.signal });
     await flush();
@@ -436,11 +649,7 @@ describe("the OpenShell runtime", () => {
   it("an exec that fails to start resolves exit with a non-zero code", async () => {
     const fake = fakeApi();
     fake.execWith(() => Promise.reject(new Error("no such sandbox")));
-    const sandbox = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-    ).start("user-1");
+    const sandbox = await runtimeOn(fake.api).start("user-1");
     const p = sandbox.spawn(["claude"], { env: {} });
     const ended = once(p.stdout, "end");
     p.stdout.resume();
@@ -450,27 +659,19 @@ describe("the OpenShell runtime", () => {
 
   it("stop twice deletes once and does not throw", async () => {
     const fake = fakeApi();
-    const sandbox = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-    ).start("user-1");
+    const sandbox = await runtimeOn(fake.api).start("user-1");
     fake.calls.length = 0;
     await sandbox.stop();
     await sandbox.stop();
-    const name = sandboxName("https://a.example", "user-1");
-    expect(fake.calls).toEqual([["delete", name, { allowMissing: true }]]);
+    expect(fake.calls).toEqual([deletion]);
   });
 
   const started = async () => {
     const fake = fakeApi();
     const lines: string[] = [];
-    const sandbox = await openShellRuntime(
-      cfg,
-      "https://a.example",
-      fake.api,
-      (l) => lines.push(l),
-    ).start("user-1");
+    const sandbox = await runtimeOn(fake.api, {
+      log: (l) => lines.push(l),
+    }).start("user-1");
     fake.calls.length = 0;
     return { fake, sandbox, lines };
   };
