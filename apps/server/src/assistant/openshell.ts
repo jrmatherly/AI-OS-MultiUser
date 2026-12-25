@@ -129,7 +129,8 @@ export function openShellRuntime(
     const deadline = Date.now() + ms.stop;
     for (;;) {
       try {
-        const left = deadline - Date.now();
+        // At least 1: a pause can end late, and the SDK reads a limit of 0 or less as none.
+        const left = Math.max(1, deadline - Date.now());
         await deleteSandbox(await connect(), name, Math.min(ms.call, left));
         return;
       } catch (e) {

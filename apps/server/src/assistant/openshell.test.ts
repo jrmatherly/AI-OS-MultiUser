@@ -446,6 +446,21 @@ describe("the OpenShell runtime", () => {
     expect(limits).toEqual([30_000, 30_000, 28_000]);
   });
 
+  it("a pause that ends after the 90 seconds sends no call without a limit", async () => {
+    const { fake, sandbox, lines } = await stopping();
+    fake.fail("deleteSandbox", new Error("refused"));
+    const stopped = expect(sandbox.stop()).rejects.toBeInstanceOf(SandboxError);
+    await vi.advanceTimersByTimeAsync(500);
+    // The machine was suspended during the pause.
+    vi.setSystemTime(Date.now() + 120_000);
+    await vi.advanceTimersByTimeAsync(500);
+    await stopped;
+    // The SDK reads a limit of zero or less as none.
+    for (const [, , o] of fake.calls)
+      expect((o as { timeoutMs: number }).timeoutMs).toBeGreaterThan(0);
+    expect(lines).toEqual(["assistant: sandbox stop failed at delete"]);
+  });
+
   /** The first connection made is `first`'s, the next `second`'s, and there is no third. */
   const twoConnections = () => {
     const first = fakeApi();
