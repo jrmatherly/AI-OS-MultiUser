@@ -8,6 +8,8 @@ Each line says how it is known. "Lead" means the lead session opened the source 
 
 Four read-only agents, one for each track. Their full reports are in `deployment-reports/`: `deployment-gateway.md`, `deployment-kubernetes.md`, `deployment-standalone-mac.md` and `deployment-model-sources.md`. The lead session rechecked the claims the plan rests on and ran three small probes. Where a report and this record disagree, this record is right. "Corrections to the reports" lists each case.
 
+A second round ran the same day, after the trial, on decisions 3 to 9. Its three reports are `decisions-openshell.md`, `decisions-provider.md` and `decisions-image-and-clouds.md` in the same folder. The lead session rechecked the claims marked "lead" in "Decisions for the owner" and "What the second round changed". Where this record and those three differ on anything else, the three are newer.
+
 ## The findings that change the plan
 
 1. **The Kubernetes half can be built now. The Mac half has no maintained driver.** OpenShell v0.1.12 is the last release with a macOS VM driver. v0.1.13 and v0.1.14 have none (lead: asset lists and release notes). The driver is moving to `ai-openshell/desktop`, which has a tag and no release, and whose README says its macOS build leaves the VM driver out (lead). The pull request that would package it, `ai-openshell/packages#36`, is open and was last updated on 2026-12-17 (lead).
@@ -76,7 +78,7 @@ Each is for plan 6 to fix, whatever the owner decides.
 
 - OpenShell v0.1.14 for the gateway, the SDK and CI. An operator installs Agent Sandbox v1.0.3 and OpenShell's chart in a namespace of their own, beside our chart. As a dependency it would share our namespace, where its gateway may create and delete Secrets (lead: `templates/role.yaml`).
 - One gateway for each deployment, with mutual TLS and the chart's own client certificate. That certificate administers the gateway, so nothing else should share the gateway.
-- The server lints, imports and creates the `aios-meter` profile and provider at start. An operator then copies no key or address by hand.
+- The server imports, or updates, its own profile and provider at start. It does not lint: see "What the second round changed". An operator then copies no key or address by hand.
 - Our chart gains the client certificate's Secret, and a way to trust a private authority for the model's address. The second is needed by an organization's own gateway and by CI's fake model, because `ASSISTANT_MODEL_BASE_URL` must be `https`.
 - `workspace_volume: empty_dir`, since a conversation ends with its sandbox.
 - Memory requests start from the trial's figures, about 160 MiB for the workload and 20 for the supervisor, and need a long conversation measured first. By default OpenShell sets none, so sandbox pods are the first to be evicted (reported).
@@ -99,9 +101,9 @@ Each is for plan 6 to fix, whatever the owner decides.
 
 ## Questions for Anthropic
 
-These are readings of `code.claude.com/docs/en/legal-and-compliance` and the Agent SDK overview by an agent, not legal advice. Ask before the image is published or the feature is released.
+These are readings of `code.claude.com/docs/en/legal-and-compliance` and the Agent SDK overview by an agent, not legal advice. Ask 2 and 3 before the feature is released: they reach an organization that builds its own image too.
 
-1. May a public container image include Claude Code? Neither page says.
+1. May a public registry image that anyone can pull, without agreeing to any terms, include Claude Code? The legal page allows preinstalling it in a product under conditions, and says nothing about anonymous public redistribution (reported). Decision 4 no longer waits on this.
 2. An organization's key serves its own members. The terms allow a customer to manage keys for its own authorized users, and forbid paying for or reselling its end users' usage. Which is this?
 3. The terms say a product may not remove or restrict Claude Code's own sign-in methods. Our sandbox reaches only the meter. Is that a restriction?
 
@@ -111,19 +113,44 @@ These are readings of `code.claude.com/docs/en/legal-and-compliance` and the Age
 |---|---|---|
 | 1 | One plan 6, or two | **Decided by the owner, 2026-12-25:** two. Kubernetes first, on v0.1.14. The Mac after it |
 | 2 | Which OpenShell the Mac runs | Decide when the Mac plan starts. Build and prove on v0.1.12 if upstream has still released nothing. Do not release widely on it, because it gets no fixes, and finding 2's two critical advisories are open in it |
-| 3 | On or off by default in a deployment | Off, as now: it is on only when `ASSISTANT_OPENSHELL_URL` is set |
-| 4 | Where the sandbox image is published | `ghcr.io/jrmatherly/ai-os-multiuser/assistant`, public, amd64 and arm64, version tags only, after Anthropic answers question 1. Until then an organization builds it from our Dockerfile |
-| 5 | How an organization installs OpenShell | Beside our chart, from our guide, at exact versions |
-| 6 | Who registers the model provider in OpenShell | The server, at start |
-| 7 | Which clouds plan 6 claims | Foundry and Bedrock, by static key, labelled "not run" until someone runs them. The guide repeats AWS's warning that long-lived keys are for exploration. Google later |
-| 8 | How often OpenShell is bumped | Monthly, and at once for an advisory on a path we use |
-| 9 | When to leave OpenShell | When the kind job needs privileged pods, when an escape or key leak on our path has no fix in 14 days, or when two bumps in a row break the real-sandbox tests. The fallback is our own pods under gVisor or Kata. Build nothing now |
+| 3 | On or off by default in a deployment | **Decided, 2026-12-25:** off. The chart gets one switch, `assistant.enabled`, in place of two that do not know about each other, and refuses to render half a configuration |
+| 4 | Where the sandbox image is published | **Decided, 2026-12-25:** nowhere in 6a. We ship the Dockerfile, build it in CI for amd64 and arm64, and test that its Claude Code is the Agent SDK's. An organization builds it and pushes it to its own registry. This replaces the first recommendation, a public image after Anthropic's answer. A written yes from Anthropic reopens it |
+| 5 | How an organization installs OpenShell | **Decided, 2026-12-25:** beside our chart, in a namespace of its own, from our guide: Agent Sandbox v1.0.3 by hash and OpenShell 0.1.14 by digest. The kind job installs from the same values file and manifests the guide names. Built-in certificates. Only the Kubernetes versions the job ran are claimed |
+| 6 | Who registers the model provider in OpenShell | **Decided, 2026-12-25:** the server, at start, and again before a sandbox if that failed. It never refuses to start over it. The profile and provider are named after the deployment. `ASSISTANT_PROVIDER` and `deploy/assistant/profile.yaml` go, and nothing is left for an operator to do by hand |
+| 7 | Which clouds plan 6 claims | **Decided, 2026-12-25:** Foundry and Bedrock, by static key, labelled "not run" until someone runs them. For Bedrock the guide names `bedrock-runtime` with `global.` ids first and `bedrock-mantle` second. It repeats AWS's warning that long-lived keys are for exploration. Google later |
+| 8 | How often OpenShell is bumped | **Decided, 2026-12-25:** monthly, to the newest patch, and within two working days of learning of an advisory on a path we use. A daily scheduled workflow looks for advisories, because nothing else would show one |
+| 9 | When to leave OpenShell | **Decided, 2026-12-25:** for an unfixed escape or key leak on our path, tell operators to turn the assistant off the same day. Start building the fallback when the kind job cannot pass with the `restricted` standard enforced, when such a flaw is still unfixed 14 days after we learn of it, when OpenShell has blocked every bump for 60 days, or when the Kubernetes driver leaves OpenShell's core release. The fallback is our own pods under gVisor, or Kata where the nodes have it. Build nothing now |
 | 10 | How e2fsprogs ships | In the app, with its source on the same release |
 | 11 | Two local ports in standalone | Yes, behind a switch that is off at first and names both ports |
 | 12 | A spending limit for a person alone | Ask for one when they enter their key, with "no limit" as a choice |
 | 13 | Usage and Skills in standalone | Show both when the assistant is on. The local account is already the owner, so it approves its own skills |
 
 Decisions 2 and 10 to 13 wait for the Mac plan.
+
+**Who decided 3 to 9.** The owner asked on 2026-12-25 for more research on them, and for its confirmed findings and recommendations to be recorded "as our decisions". The rows above are those. They are settled, and open to his correction like any other.
+
+### Why, and what would change each
+
+| # | Why | What would change it |
+|---|---|---|
+| 3 | A gateway address with the meter off renders today, and the server then refuses to start (run on a render and on the configuration check). With one replica and `Recreate`, that is the whole site down (inferred) | Nothing found |
+| 4 | The npm package is "all rights reserved" and grants no redistribution (reported). A public GitHub package cannot be made private again (reported). A public base image without Claude Code would save an organization no step | Anthropic's written yes |
+| 5 | As a dependency, OpenShell would share the namespace that holds our pepper. OpenShell's own setup page installs the newest Agent Sandbox, which OpenShell does not test (reported) | OpenShell shipping a chart that installs the controller |
+| 6 | A hand-copied key and address are the easiest thing to get wrong, and the server's certificate already administers the gateway (lead) | One gateway shared by several teams through OpenID Connect |
+| 7 | One small change opens both clouds and an organization's own gateway under a path. `bedrock-mantle` does not offer Opus 5.6 or Sonnet 5.6 (reported) | A run in which a cloud refuses the route or `?beta=true` |
+| 8 | OpenShell's five advisories are not in GitHub's reviewed database (lead, for two of them), so Dependabot's alerts stay silent. Three of the five were published 14 to 24 days after their fix was released (reported) | Advisories that reach the reviewed database, or a maintained older line |
+| 9 | Every advisory so far was published with its fix already out, so a clock that starts at the advisory never runs (reported) | The assistant gaining a shell, which makes a second kernel boundary worth having first |
+
+### What the second round changed
+
+- **A gateway restart shows as three errors, not one** (lead, in `grpc/sandbox.rs`). The gateway answers `failed_precondition` until the sandbox is Ready, `unavailable` when no supervisor session comes within 15 seconds, and `deadline_exceeded` when the relay does not open. An owner record counts as live for 45 seconds. So waiting for Ready is not enough, and a fix for the first error alone still loses conversations.
+- **The server must not lint its profile at start.** Lint reports a conflict once the profile exists (lead). Import, then update.
+- **`node(1234)` is written by no OpenShell code** at v0.1.11 or v0.1.14. It is only in the formatter's own test (lead). Three other line forms do count as `unparsed` today: a refused `NET:OPEN` with no process, `NET:FAIL`, and an IPv6 destination (run by the agent on our parser).
+- **New faults in our code** (reported, the first one run against a local fake): after a connection goes silent, every later call on the one kept client times out. The network record stops for good after a gateway restart. A `stop` that failed is remembered and never tried again.
+- **The gateway's port accepts a client with no certificate** and refuses it later, per call (lead, in `cli.rs`). So the port needs a network policy of its own.
+- **The supervisor pod's memory request has no setting.** A namespace `LimitRange` is the likely way (reported, not run).
+- **OpenShell's chart has no schema,** so a misspelled value renders without a word (lead for the missing file, reported for the render).
+- **A new gateway leaves running sandboxes on their old images** (reported). A security bump is finished only when they are gone.
 
 ## Runs that need the owner's word
 
@@ -149,6 +176,6 @@ A comes first. The Kubernetes plan rests on it. The owner approved A on 2026-12-
 
 - Anything that needs a run: see the table above.
 - Managed clusters, OpenShift and service meshes.
-- Whether a namespace `LimitRange` upsets OpenShell's check of its own pods.
+- Whether a namespace `LimitRange` upsets OpenShell's check of its own pods. Its source reads no resources there (reported). Plan 6a runs it.
 - The attestations and signatures on OpenShell's files.
 - Every line marked "reported". The plan should recheck the ones it builds on.

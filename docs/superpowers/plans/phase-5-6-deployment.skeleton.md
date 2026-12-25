@@ -1,6 +1,6 @@
 # Phase 5, plans 6a and 6b: Deploying the assistant (skeleton)
 
-**Status:** Skeleton. It records what the two halves build, what is decided and what is still open: **6a, Kubernetes, comes first, and 6b, the Mac, after it** (owner, 2026-12-25). It is not an implementation plan. Each half gets its own when its turn comes. Which half an item belongs to follows the research record's decisions table, except the guide, which 6a starts and 6b adds to.
+**Status:** Skeleton. It records what the two halves build, what is decided and what is still open: **6a, Kubernetes, comes first, and 6b, the Mac, after it** (owner, 2026-12-25). It is not an implementation plan. **6a has its own now: `2026-12-25-phase-5-kubernetes-assistant.md`, which replaces this skeleton for the Kubernetes half.** 6b gets one when its turn comes. Which half an item belongs to follows the research record's decisions table, except the guide, which 6a starts and 6b adds to.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant" (the sandbox table and "Model key"), "Deployment", "Platform support".
 **Umbrella:** `phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`. **Research:** `docs/superpowers/research/phase-5/deployment.md` (2026-12-25).
@@ -14,7 +14,7 @@ An organization turns the assistant on in its Kubernetes deployment, and a perso
 
 - **6a, Kubernetes:** OpenShell beside the server through its Helm chart, the settings that join the two, and a CI job on a throwaway kind cluster that starts a sandbox and runs one session with the fake model.
 - **6b, macOS Apple Silicon, standalone:** the desktop app downloads OpenShell's release files, verifies their checksums, and starts the gateway with the VM driver. No container runtime. OpenShell v0.1.12 is the last release with that driver, and no maintained one exists today.
-- **6a, the sandbox image:** built, pinned and published.
+- **6a, the sandbox image:** built and pinned, and not published (decision 4, 2026-12-25).
 - **6b, standalone model access:** the person's own key, kept in the operating system's secure storage, or connecting the app to an organization's server.
 - **6a, model sources beyond the first:** Bedrock and Foundry by static key. Google Cloud needs expiring tokens and is recommended for later.
 - **6a, then 6b, the guide:** `deploy/ASSISTANT.md`.
@@ -75,7 +75,7 @@ Done on 2026-12-25 from source and docs, then run A, the kind trial, which passe
 
 ## Decisions the owner still has to make
 
-The thirteen decisions, each with a recommendation, are in the research record under "Decisions for the owner". The runs that need the owner's word are under "Runs that need the owner's word". The first is decided: on 2026-12-25 the owner split this plan, with Kubernetes first and the Mac after it, and approved the kind trial (run A).
+The thirteen decisions are in the research record under "Decisions for the owner". 1 and 3 to 9 are decided. 2 and 10 to 13 wait for 6b. The runs that need the owner's word are under "Runs that need the owner's word". The owner approved the first of them, the kind trial (run A), on 2026-12-25.
 
 ## Done when
 

@@ -136,6 +136,7 @@ Each is verified at the source named, unless marked.
 | Shell commands in skills (phase 5, 2026-12-05) | None in plan 4. When a shell arrives it runs in a second sandbox with no network, because a command `claude` starts inherits its network rule and its credential (`../research/phase-5/skills.md`) |
 | Personal skills (phase 5, 2026-12-05) | Not in plan 4. Only skills the server put in place, approved and pinned, load, and nothing the sandbox writes loads as a skill |
 | Plan 6 in two (phase 5, 2026-12-25) | Kubernetes first, then the Mac. A trial on a throwaway kind cluster in CI comes before the Kubernetes plan is written |
+| The assistant on Kubernetes (phase 5, plan 6a, 2026-12-25) | Off by default. No sandbox image is published: an organization builds it from our Dockerfile. OpenShell is installed beside our chart, from our guide. The server registers its own provider. Foundry and Bedrock by static key, labelled "not run". Decided by the research the owner asked for, on his word. The rows, the reasons and what would change each are decisions 3 to 9 in `../research/phase-5/deployment.md` |
 
 ## Calls made in this design
 
@@ -488,7 +489,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.3 Chat | Built 2026-12-05 | `../plans/completed/2026-12-04-phase-5-chat.md` |
 | 5.4 Skills | Built 2026-12-05 | `../plans/completed/2026-12-05-phase-5-skills.md` |
 | 5.5 Budgets | Built 2026-12-06 | `../plans/completed/2026-12-05-phase-5-budgets.md` |
-| 5.6a Deployment of the assistant, Kubernetes | Researched, not planned yet | `../plans/phase-5-6-deployment.skeleton.md` |
+| 5.6a Deployment of the assistant, Kubernetes | Planned 2026-12-25, not built | `../plans/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
 | 6 Cadence | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 

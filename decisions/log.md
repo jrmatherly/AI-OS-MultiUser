@@ -287,3 +287,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** One plan for both halves, which would hold Kubernetes back until a Mac driver is released.
 
 **Consequence:** The assistant in standalone mode waits. The other decisions that belong to the Mac half are listed in the research record.
+
+## 2026-12-25 - Plan 6a: how the assistant is deployed on Kubernetes
+
+**Decision:** The assistant stays off by default, and the chart gets one switch for it. We publish no sandbox image: an organization builds ours from the Dockerfile. OpenShell 0.1.14 and Agent Sandbox v1.0.3 go beside our chart, in a namespace of their own, from our guide. The server registers its own model provider in OpenShell. The guide claims Microsoft Foundry and Amazon Bedrock by static key, labelled "not run". OpenShell is bumped monthly, and within two working days of an advisory on a path we use, which a daily workflow looks for. For an unfixed escape or key leak, the assistant is turned off the same day, and four conditions say when to start building a replacement. The full text is decisions 3 to 9 in `docs/superpowers/research/phase-5/deployment.md`.
+
+**Why:** The owner asked for the research and for its confirmed recommendations to stand as decisions. Two differ from the first recommendations. A public image would redistribute Claude Code to anyone, which Anthropic's terms do not cover, and a public GitHub package cannot be taken back. The old trigger for leaving OpenShell counted 14 days from an advisory, and every advisory so far came after its fix.
+
+**Alternatives considered:** A public image once Anthropic answers. OpenShell as a dependency of our chart. An operator registering the provider by hand. Weekly bumps.
+
+**Consequence:** An organization needs a registry of its own and a cluster administrator once. `ASSISTANT_PROVIDER` and `deploy/assistant/profile.yaml` go away. The questions to Anthropic about who the key serves and about sign-in methods still need an answer before the assistant is released.
