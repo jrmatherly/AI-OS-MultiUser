@@ -53,7 +53,6 @@ const SHOWN_VS16 = "⟦U+FE0F⟧";
 
 const cfg: AssistantConfig = {
   gatewayUrl: "http://127.0.0.1:1",
-  provider: "model",
   image: "sandbox:1",
   model: "claude-test",
   idleSeconds: 600,

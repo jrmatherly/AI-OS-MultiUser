@@ -35,7 +35,6 @@ vi.setConfig({ testTimeout: 120_000 });
 
 const cfg: AssistantConfig = {
   gatewayUrl: "http://127.0.0.1:1",
-  provider: "model",
   image: "sandbox:1",
   model: "claude-test",
   idleSeconds: 600,

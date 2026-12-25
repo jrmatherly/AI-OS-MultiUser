@@ -30,14 +30,14 @@ secrets:
   # Key smtp_url. Set env.SMTP_FROM with it.
   smtp: ""
   # Keys assistant_model_key (the organization's model key) and assistant_meter_key
-  # (the key OpenShell's provider holds). Required with assistant.meter.enabled.
+  # (the key the server gives OpenShell to hold). Required with assistant.meter.enabled.
   # Only the server mounts it.
   assistant: ""
 
 # Plain settings: AUTH_PASSWORD_LOGIN, AUTH_DESKTOP_SIGN_IN, AUTH_OAUTH_CLIENT_HOSTS,
 # AUTH_OAUTH_CLIENTS, AUTH_SCIM_PROVIDER, AUTH_PASSKEYS, VAULT, RECOVERY_MODE,
 # RECOVERY_THRESHOLD, RECOVERY_CUSTODIANS, PERSONAL_IDLE_SECONDS, SMTP_FROM,
-# ASSISTANT_OPENSHELL_URL, ASSISTANT_PROVIDER, ASSISTANT_IMAGE, ASSISTANT_MODEL,
+# ASSISTANT_OPENSHELL_URL, ASSISTANT_IMAGE, ASSISTANT_MODEL,
 # ASSISTANT_MODEL_BASE_URL, ASSISTANT_MODEL_OPERATOR, ASSISTANT_IDLE_SECONDS,
 # ASSISTANT_MAX_SANDBOXES, ASSISTANT_TURN_SECONDS, ASSISTANT_PERSONAL_NOTES,
 # ASSISTANT_APPROVAL_SECONDS, ASSISTANT_METER_URL. No key: keys come from secrets.assistant.

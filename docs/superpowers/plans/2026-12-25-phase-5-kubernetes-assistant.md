@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-25 and corrected the same day after a review against our code and OpenShell's source. Not reviewed by the owner and not built.
+**Status:** Written 2026-12-25 and corrected the same day after a review against our code and OpenShell's source. The owner said to build it the same day. Tasks 1 to 5 are built and land in pull request 63. The rest is not built.
 
 **Goal:** An organization turns the assistant on in its Kubernetes deployment by following one guide, and a CI job on a throwaway kind cluster installs it the same way and gets an answer.
 
@@ -125,23 +125,25 @@ export type OpenShellOptions = {
   binaries?: string[]; // the real-sandbox suite adds curl; used from Task 3
   log?: (line: string) => void;
   /** Tests shorten these. */
-  deadlines?: Partial<{ call: number; create: number; place: number }>;
+  deadlines?: Partial<{ call: number; create: number; place: number; stop: number }>;
 };
 export function openShellRuntime(cfg: AssistantConfig, o: OpenShellOptions): SandboxRuntime;
 ```
 
-- Defaults in milliseconds: `call` 30,000, `create` 60,000, `place` 35,000.
+- Defaults in milliseconds: `call` 30,000, `create` 60,000, `place` 35,000, `stop` 90,000.
+- **Changed in review, 2026-12-25:** `stop` tries the delete again each second for up to 90 seconds in all, not twice. A gateway that refuses connections fails two tries within a millisecond, and its restart takes about 50 seconds. The pool asks once and Task 4 sweeps once per process, so the sandbox would have stayed. A question that is waiting for a stop when the server shuts down no longer starts a sandbox.
 
 Read `decisions-provider.md`, 2.2 and 2.3, for the raw request shapes.
 
 - [ ] **Step 1:** Write the failing tests.
   - `a gateway that accepts and never answers ends start, stop and place`: a `net.createServer` that never writes, deadlines of 200 ms. Each rejects with `SandboxError` within 2 seconds, and `log` names the step.
   - `each start connects again with the files as they are now`: two starts with the certificate file replaced between them. A local TLS listener sees two different client certificates.
-  - `a stop whose first delete fails still deletes`: one `stop()`, the first delete throws, the second succeeds, and it resolves. The pool calls `stop` once and forgets the person, so the second try is inside `stop`.
+  - `a stop keeps trying until the gateway is back, each time on a new connection`: one `stop()`, the delete is refused for 50 seconds, then succeeds, and it resolves. Fake timers. The pool calls `stop` once and forgets the person, so the tries are inside `stop`.
+  - `a stop gives up after 90 seconds, with SandboxError and none of the gateway's text`, and `a stop's 90 seconds hold the calls that never answer`.
   - `a stop connects again`: the connection the sandbox started on is silent, and the delete goes out on a new one.
   - `a missing certificate file still stops the server`: `openShellRuntime` throws when made.
 - [ ] **Step 2:** Run `npx vitest run src/assistant/openshell.test.ts` in `apps/server`. Expected: the four fail.
-- [ ] **Step 3:** Move `delete`, `create` and `attachProvider` to `client.raw` with `{ timeoutMs }`. Give `place` an `AbortSignal.timeout`. Connect inside `start`, reading the files each time, and read them once when the runtime is made. A sandbox keeps the client that started it for `spawn`, `place` and `log`. `stop` connects afresh and tries the delete twice.
+- [ ] **Step 3:** Move `delete`, `create` and `attachProvider` to `client.raw` with `{ timeoutMs }`. Give `place` an `AbortSignal.timeout`. Connect inside `start`, reading the files each time, and read them once when the runtime is made. A sandbox keeps the client that started it for `spawn`, `place` and `log`. `stop` connects afresh for each try of the delete, one second apart, for up to 90 seconds.
 - [ ] **Step 4:** Change the fake in `openshell.test.ts` with the calls. Run the file, then the kind job. Expected: PASS.
 - [ ] **Step 5:** Commit: `fix(assistant): end every gateway call, and connect afresh for each sandbox`.
 
@@ -187,7 +189,7 @@ Read `decisions-provider.md`, section 1. The sequence is import, or get and upda
   - `a start that fails at ready does not`: a slow first pull must not rewrite the provider under other people's running turns.
   - `the key is in no log line and no error`: fail each call with a message that quotes the key.
 - [ ] **Step 3:** Run both files. Expected: FAIL.
-- [ ] **Step 4:** Write `provider.ts`. In `openShellRuntime` keep one promise, `registered`. Clear it when it rejects, and when a start fails at the step `attach` or `provider`. In `buildDeps`, when no test runtime is given, call `prepare()` without awaiting it, and on failure log `assistant: the gateway is not ready; the next question tries again`.
+- [ ] **Step 4:** Write `provider.ts`. In `openShellRuntime` keep one promise, `registered`. Clear it when it rejects, and when a start fails at the step `attach` or `provider`. In `buildDeps`, when no test runtime is given, call `prepare()` without awaiting it. On failure it logs `assistant: the gateway is not ready: <why>; the next question tries again`, and a start that fails here logs `assistant: sandbox start failed at register: <why>`. `<why>` is `reach`, `profile` or `provider`, then ` (gRPC <code>)` when there is a code. An operator needs to tell an unreachable gateway from a refusal, and a fixed word with a number shows that without the gateway's own text, which may quote the key.
 - [ ] **Step 5:** Make the real-sandbox suite pass `binaries` with `/usr/bin/curl` added, and let the runtime register. Remove its own import and create: a second registration by the runtime would drop curl.
 - [ ] **Step 6:** Remove the setting, the YAML file and every live reference: `grep -rn 'ASSISTANT_PROVIDER\|profile\.yaml' apps packages deploy .github .claude/rules`. Expected: no result. Completed plans and research keep theirs.
 - [ ] **Step 7:** Run `pnpm --filter @aios/core build`, both suites, and the kind job. Expected: PASS.
@@ -207,7 +209,7 @@ Read `decisions-provider.md`, 2.4.
   - `the sweep runs once, before the first sandbox, and never after`: two starts at once, then a third after a failed one. One sweep, and it ends before the first create.
   - `a sweep that failed fails the start, and the next start sweeps`.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Keep a second promise, `swept`, apart from `registered`, which repeats. Clear it only when it rejects. `prepare` and `start` await it before anything is created.
+- [ ] **Step 3:** Keep a second promise, `swept`, apart from `registered`, which repeats. Clear it only when it rejects. `prepare` and `start` await it before anything is created. It rejects when the list fails, and the log then gives `list` as `<why>` when the gateway refused it, and `reach` when no answer came. The deletes run together, each with a stop's 90 seconds of tries. One that still fails is logged and left, because OpenShell refuses to delete a sandbox whose driver operation never settled, and one such must not keep everyone from the assistant.
 - [ ] **Step 4:** In the real suite add `a crashed deployment's sandboxes go, and another deployment's stay`. It uses a second deployment URL of its own: make a labelled leftover, start a new runtime for that URL, and check that the leftover is gone and the suite's shared `alice` still answers. On the suite's own URL the sweep would delete `alice`.
 - [ ] **Step 5:** Run, then commit: `fix(assistant): remove the sandboxes a crashed server left`.
 
@@ -241,7 +243,7 @@ Read `decisions-provider.md`, 2.1. Codes: `failed_precondition` is 9, `unavailab
   - `a sandbox that is gone still ends the turn as SANDBOX and drops the person`.
   - `a stop while waiting for the gateway ends as STOPPED, and keeps the sandbox`.
 - [ ] **Step 3:** Run both. Expected: FAIL.
-- [ ] **Step 4:** Implement `ready`. The first round runs `["true"]` on the kept connection with 5 seconds to answer. Each later round pauses one second, connects afresh, waits with `waitReady`, then runs `["true"]`, both within the time left of the 90 seconds. It goes round again only on 9, 14, 4 and its own 5-second limit. The SDK's client has no close, so a new connection for every turn would pile up. In `events`, await it before `run.reading = true`. Do not retry in `turn.ts` or `spawn`: code 14 can come after `claude` has read its input.
+- [ ] **Step 4:** Implement `ready`. The first round runs `["true"]` on the kept connection with 5 seconds to answer. Each later round pauses one second, connects afresh, waits with `waitReady`, then runs `["true"]`, both within the time left of the 90 seconds and at most 30 seconds, as a new connection can go silent too. It goes round again only on 9, on its own limits, and when no answer came: 14, 4, and what the SDK gives for a gateway that dies during the call, 1 or 10. The SDK's client has no close, so a new connection for every turn would pile up. In `events`, await it before `run.reading = true`. Do not retry in `turn.ts` or `spawn`: code 14 can come after `claude` has read its input.
 - [ ] **Step 5:** Run both, then `pnpm --filter @aios/server test`. Commit: `fix(assistant): wait for the sandbox after a gateway restart`.
 
 ### Task 6: The network record reads every line, and goes on after a restart

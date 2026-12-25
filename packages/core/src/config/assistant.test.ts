@@ -24,7 +24,6 @@ test("the defaults apply when only the required variables are set", () => {
   expect(parseAssistant(on)).toEqual({
     gatewayUrl: "https://openshell.example.com:8080",
     tls: undefined,
-    provider: "model",
     image: "ghcr.io/example/sandbox:1.2.3",
     model: "claude-sonnet-4-5",
     modelBaseUrl: undefined,
@@ -66,12 +65,6 @@ test("two of the three TLS paths is refused", () => {
   expect(() => parseAssistant({ ...on, ...two })).toThrow(
     /ASSISTANT_OPENSHELL_KEY/,
   );
-});
-
-test("ASSISTANT_PROVIDER names the provider", () => {
-  expect(
-    parseAssistant({ ...on, ASSISTANT_PROVIDER: "anthropic" })?.provider,
-  ).toBe("anthropic");
 });
 
 test("ASSISTANT_IMAGE is required", () => {

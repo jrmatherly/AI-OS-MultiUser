@@ -10,10 +10,15 @@ export type SandboxProcess = {
 
 export type Sandbox = {
   /**
+   * Resolves when the sandbox can run a command again, or at once when `signal` aborts.
+   * Rejects with SandboxError when it is gone, or not back within 90 seconds.
+   */
+  ready(signal: AbortSignal): Promise<void>;
+  /**
    * Starts a command inside the sandbox. `env` is everything the process gets beyond the sandbox's own. Returns at once.
    * `signal` and `kill` should end the process with no grace: claude given a grace calls the model once more.
-   * The test kit's local sandbox kills at once (SIGKILL). OpenShell only cancels the exec stream and sends no kill;
-   * whether its gateway then ends the remote process is not known.
+   * The test kit's local sandbox kills at once (SIGKILL). OpenShell only cancels the exec stream and sends no kill:
+   * the remote process was gone within 10 seconds (`a stopped turn's process is gone` in openshell.sandbox.ts).
    */
   spawn(
     command: string[],
@@ -30,7 +35,7 @@ export type Sandbox = {
    * It may throw after its last `lost`; only the error's class is logged.
    */
   log(signal: AbortSignal): AsyncIterable<{ line: string } | { lost: true }>;
-  /** Tears the sandbox down. Safe to call twice. */
+  /** Tears the sandbox down. Safe to call twice. May try for 90 seconds, then rejects with SandboxError. */
   stop(): Promise<void>;
 };
 

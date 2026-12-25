@@ -2,14 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { OpenShellClient } from "@ai-openshell/sdk";
-import {
-  NetworkAccessPreset,
-  NetworkEnforcementMode,
-  ProviderProfileCategory,
-} from "@ai-openshell/sdk/raw";
 import {
   type AssistantConfig,
   createNote,
@@ -33,12 +27,18 @@ import { BETAS, createMeter, type Meter, TURN_HEADER } from "./meter.js";
 import { parseNetLine } from "./network.js";
 import { openShellRuntime, sandboxName } from "./openshell.js";
 import { createPool } from "./pool.js";
-import type { Sandbox, SandboxRuntime } from "./sandbox.js";
+import {
+  CLAUDE_PATH,
+  deploymentId,
+  registerProvider,
+  WORKSPACE,
+} from "./provider.js";
+import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, offeredTools, runTurn } from "./turn.js";
 
-// Needs a real OpenShell gateway: `pnpm --filter @aios/server test:sandbox`. Job assistant-sandbox
-// in .github/workflows/ci.yml shows how to start one and build the image.
+// Needs a real OpenShell gateway: `pnpm --filter @aios/server test:sandbox`. Job assistant
+// in .github/workflows/kubernetes.yml shows how to start one and build the image.
 const gatewayUrl = process.env.OPENSHELL_URL;
 if (!gatewayUrl) throw new Error("OPENSHELL_URL is not set");
 const {
@@ -53,30 +53,23 @@ if (!tls && (ca || cert || key))
   );
 
 const IMAGE = "aios-assistant:sandbox-test";
-const PROFILE = "aios-sandbox-test";
 // loadConfig refuses a meter key under 32 characters.
 const KEY = "sandbox-test-key".padEnd(32, "0");
 const MODEL_KEY = "sandbox-model-key";
 const PLACEHOLDER = /^openshell:resolve:env:/;
 const HOST = "host.openshell.internal";
+// The address HOST means in a sandbox. Every listener here binds it: on another
+// address, a refused port would be one nothing listens on.
+const BIND = process.env.OPENSHELL_METER_BIND ?? "127.0.0.1";
 // Unique per run, so the sandbox names are too.
 const DEPLOYMENT = `https://sandbox-test-${randomUUID()}.example`;
-const workspace = {
-  workspaceScope: { selection: { case: "workspace", value: "default" } },
-} as const;
+const PROVIDER = `aios-${deploymentId(DEPLOYMENT)}`;
+// A second one, as a new server on DEPLOYMENT would delete the suite's sandboxes.
+const CRASHED = `https://sandbox-test-${randomUUID()}.example`;
+// curl is on the profile too, for the probes below.
+const BINARIES = [CLAUDE_PATH, "/usr/bin/curl"];
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
-
-/** The product profile's binaries, so a wrong path to `claude` in it fails the turn here. */
-function profileBinaries(): string[] {
-  const yaml = readFileSync(
-    join(import.meta.dirname, "../../../../deploy/assistant/profile.yaml"),
-    "utf8",
-  );
-  const list = /^binaries: \[(.+)\]$/m.exec(yaml)?.[1];
-  if (list === undefined) throw new Error("profile.yaml: no binaries line");
-  return list.split(",").map((b) => b.trim());
-}
 
 /** Runs `command` in `sandbox` the way a turn runs `claude`, with no input. */
 async function exec(sandbox: Sandbox, command: string[]) {
@@ -121,25 +114,26 @@ beforeAll(async () => {
   teamNote = (await note(kit.users.alice, kit.teams.t1, "aliceteamword")).id;
   await note(kit.users.bob, kit.teams.t2, "bobteamword");
 
-  model = await startFakeModel([
-    { tool: "mcp__notes__read_note", input: { id: teamNote } },
-    { text: "The note says quokka." },
-    { text: "second answer" },
-  ]);
+  model = await startFakeModel(
+    [
+      { tool: "mcp__notes__read_note", input: { id: teamNote } },
+      { text: "The note says quokka." },
+      { text: "second answer" },
+    ],
+    BIND,
+  );
   meter = createMeter(kit.deps, {
     upstream: model.url,
     modelKey: MODEL_KEY,
     meterKey: KEY,
     betas: BETAS,
   });
-  meterPort = await meter.listen(0, "127.0.0.1");
+  meterPort = await meter.listen(0, BIND);
   const otherServer = createServer((_, res) => {
     other.hits += 1;
     res.end("other");
   });
-  await new Promise<void>((resolve) =>
-    otherServer.listen(0, "127.0.0.1", resolve),
-  );
+  await new Promise<void>((resolve) => otherServer.listen(0, BIND, resolve));
   other = {
     port: (otherServer.address() as AddressInfo).port,
     hits: 0,
@@ -154,62 +148,9 @@ beforeAll(async () => {
       clientKey: readFileSync(tls.key),
     }),
   });
-  await removeProvider();
-  // A credential is bound to its profile's host, so the meter gets its own profile.
-  const imported = await client.raw.importProviderProfiles({
-    ...workspace,
-    profiles: [
-      {
-        source: "openshell.sandbox.ts",
-        profile: {
-          id: PROFILE,
-          displayName: "Test meter",
-          description: "The meter in front of the fake model on the test host",
-          category: ProviderProfileCategory.INFERENCE,
-          inferenceCapable: true,
-          credentials: [
-            {
-              name: "api_key",
-              envVars: ["ANTHROPIC_API_KEY"],
-              required: true,
-              authStyle: "header",
-              headerName: "x-api-key",
-            },
-          ],
-          discovery: { credentials: ["api_key"] },
-          endpoints: [
-            {
-              host: HOST,
-              port: meterPort,
-              protocol: "rest",
-              access: NetworkAccessPreset.READ_WRITE,
-              enforcement: NetworkEnforcementMode.ENFORCE,
-            },
-          ],
-          // curl only for the probes below; the product profile names claude alone.
-          binaries: [...profileBinaries(), "/usr/bin/curl"].map((path) => ({
-            path,
-          })),
-        },
-      },
-    ],
-  });
-  if (!imported.imported)
-    throw new Error(`profile: ${JSON.stringify(imported.diagnostics)}`);
-  await client.raw.createProvider({
-    ...workspace,
-    provider: {
-      metadata: { name: PROFILE },
-      type: PROFILE,
-      profileWorkspace: "default",
-      credentials: { ANTHROPIC_API_KEY: KEY },
-    },
-  });
-
   cfg = {
     gatewayUrl,
     tls,
-    provider: PROFILE,
     image: IMAGE,
     model: "claude-test",
     idleSeconds: 600,
@@ -218,24 +159,40 @@ beforeAll(async () => {
     personalNotes: false,
     approvalSeconds: 300,
     meterUrl: `http://${HOST}:${meterPort}`,
-    meterHost: "127.0.0.1",
+    meterHost: BIND,
     meterPort,
   };
-  runtime = openShellRuntime(cfg, DEPLOYMENT);
+  // An earlier server with another meter address, where nothing listens, and
+  // another key. All that follows shows that the runtime's own took their place.
+  await newRuntime({
+    config: { ...cfg, meterUrl: `http://${HOST}:1` },
+    meterKey: "earlier-meter-key".padEnd(32, "0"),
+  }).prepare();
+  runtime = newRuntime();
   const t0 = performance.now();
   alice = await runtime.start(kit.users.alice.id);
   console.log(`cold start: ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 });
 
-async function removeProvider() {
-  await client.raw.deleteProvider({
-    ...workspace,
-    name: PROFILE,
-    allowMissing: true,
+/** As a server makes one, but for BINARIES. */
+const newRuntime = ({
+  config = cfg,
+  meterKey = KEY,
+  deployment = DEPLOYMENT,
+} = {}) =>
+  openShellRuntime(config, {
+    deployment,
+    meterKey,
+    binaries: BINARIES,
+    // Fixed lines with no key and no gateway text, so CI's public log may hold them.
+    log: (line) => console.log(line),
   });
+
+async function removeProvider(name: string) {
+  await client.raw.deleteProvider({ ...WORKSPACE, name, allowMissing: true });
   await client.raw.deleteProviderProfile({
-    ...workspace,
-    id: PROFILE,
+    ...WORKSPACE,
+    id: name,
     allowMissing: true,
   });
 }
@@ -247,13 +204,18 @@ afterAll(async () => {
     () =>
       client &&
       Promise.all(
-        (["alice", "bob", "carol"] as const).map(async (user) => {
-          const name = sandboxName(DEPLOYMENT, kit.users[user].id);
+        [
+          sandboxName(DEPLOYMENT, kit.users.alice.id),
+          sandboxName(DEPLOYMENT, kit.users.bob.id),
+          sandboxName(DEPLOYMENT, kit.users.carol.id),
+          sandboxName(CRASHED, kit.users.bob.id),
+        ].map(async (name) => {
           await client.sandbox.delete(name, { allowMissing: true });
           await client.sandbox.waitDeleted(name, 120);
         }),
       ),
-    () => client && removeProvider(),
+    () => client && removeProvider(PROVIDER),
+    () => client && removeProvider(`aios-${deploymentId(CRASHED)}`),
     () => other?.close(),
     () => meter?.close(),
     () => model?.close(),
@@ -312,6 +274,25 @@ it("a second turn in the same sandbox resumes the first's conversation", async (
   const carried = JSON.stringify(model.requests[2]?.body.messages);
   expect(carried).toContain("firstprompt");
   expect(carried).toContain("The note says quokka.");
+});
+
+it("a second registration leaves a running sandbox able to reach the meter", async () => {
+  // As a start does after one that failed at attach. A new runtime would delete the sandbox.
+  await registerProvider(
+    client.raw,
+    {
+      id: PROVIDER,
+      meterUrl: cfg.meterUrl,
+      meterKey: KEY,
+      binaries: BINARIES,
+    },
+    10_000,
+  );
+  model.script([{ text: "still here" }]);
+  expect(await turn("thirdprompt")).toEqual([
+    { type: "text", text: "still here" },
+    { type: "done", conversation: expect.any(String), turns: 1 },
+  ]);
 });
 
 /** What `sandbox.log` yields from the sandbox's start, read for `ms`. */
@@ -605,6 +586,10 @@ it("the sandbox reaches the model's host and no other", async () => {
     code: 0,
     out: expect.stringContaining("message_start"),
   });
+  // It answers at that address, so the sandbox's failure is a refusal.
+  const answer = await fetch(`http://${BIND}:${other.port}/`);
+  expect(await answer.text()).toBe("other");
+  expect(other.hits).toBe(1);
   const refused = await exec(alice, [
     "curl",
     "-fsS",
@@ -613,7 +598,7 @@ it("the sandbox reaches the model's host and no other", async () => {
     `http://${HOST}:${other.port}/`,
   ]);
   expect(refused.code).not.toBe(0);
-  expect(other.hits).toBe(0);
+  expect(other.hits).toBe(1);
 });
 
 it("the credential is a placeholder in the sandbox", async () => {
@@ -644,6 +629,33 @@ it("a sandbox left by an earlier process is replaced", async () => {
       "test -e /sandbox/old && echo kept || echo new",
     ]),
   ).toEqual({ code: 0, out: "new" });
+});
+
+it("a crashed deployment's sandboxes go, and another deployment's stay", async () => {
+  // Never stopped, as by a server that crashed.
+  const left = await newRuntime({ deployment: CRASHED }).start(
+    kit.users.bob.id,
+  );
+  expect(await exec(left, ["echo", "up"])).toEqual({ code: 0, out: "up" });
+
+  const t0 = performance.now();
+  await newRuntime({ deployment: CRASHED }).prepare();
+  await client.sandbox.waitDeleted(sandboxName(CRASHED, kit.users.bob.id), 120);
+  console.log(
+    `leftover gone: ${((performance.now() - t0) / 1000).toFixed(1)} s`,
+  );
+  expect(await exec(alice, ["echo", "up"])).toEqual({ code: 0, out: "up" });
+
+  // The pool's check before a turn, on a sandbox that is gone and on one that is not.
+  const { signal } = new AbortController();
+  const t1 = performance.now();
+  await expect(left.ready(signal)).rejects.toBeInstanceOf(SandboxError);
+  const t2 = performance.now();
+  await alice.ready(signal);
+  const t3 = performance.now();
+  console.log(
+    `ready: gone in ${Math.round(t2 - t1)} ms, healthy in ${Math.round(t3 - t2)} ms`,
+  );
 });
 
 it("a start while the same sandbox is still being stopped gets a working sandbox", async () => {
@@ -781,6 +793,13 @@ it("a person at their limit is stopped in a real sandbox, and claude does not as
 });
 
 it("a request from the sandbox to the model's own port is refused", async () => {
+  const { port } = new URL(model.url);
+  // It answers at that address, so the sandbox's failure is a refusal.
+  const answer = await fetch(`http://${BIND}:${port}/v1/messages`, {
+    method: "POST",
+    body: "{}",
+  });
+  expect(answer.status).toBe(200);
   const before = model.seen.length;
   const r = await exec(alice, [
     "curl",
@@ -791,7 +810,7 @@ it("a request from the sandbox to the model's own port is refused", async () => 
     "POST",
     "-d",
     "{}",
-    `http://${HOST}:${new URL(model.url).port}/v1/messages`,
+    `http://${HOST}:${port}/v1/messages`,
   ]);
   // Refused or timed out, not a missing curl (127).
   expect([7, 28]).toContain(r.code);

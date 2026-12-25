@@ -4,23 +4,64 @@ import { PassThrough } from "node:stream";
 import { OpenShellClient } from "@ai-openshell/sdk";
 import { ProviderReadinessState } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
+import {
+  deploymentId,
+  type ProviderApi,
+  registerProvider,
+  StepError,
+  unanswered,
+  WORKSPACE,
+} from "./provider.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 
 export type OpenShellApi = {
   sandbox: Pick<
     OpenShellClient["sandbox"],
-    | "create"
-    | "waitReady"
-    | "attachProvider"
-    | "execInteractive"
-    | "exec"
-    | "watchLogs"
-    | "delete"
-    | "waitDeleted"
+    "waitReady" | "execInteractive" | "exec" | "watchLogs" | "waitDeleted"
   >;
-  raw: Pick<OpenShellClient["raw"], "getSandboxProviderStatus">;
+  raw: Pick<
+    OpenShellClient["raw"],
+    | "createSandbox"
+    | "listSandboxes"
+    | "deleteSandbox"
+    | "attachSandboxProvider"
+    | "getSandboxProviderStatus"
+  > &
+    ProviderApi;
 };
-type SandboxApi = OpenShellApi["sandbox"];
+
+export type OpenShellOptions = {
+  deployment: string; // the server's public URL
+  meterKey: string;
+  connect?: () => Promise<OpenShellApi>; // tests only
+  binaries?: string[]; // the real-sandbox suite adds curl
+  log?: (line: string) => void;
+  /** Tests shorten these. */
+  deadlines?: Partial<typeof DEADLINES>;
+};
+
+/**
+ * Milliseconds: one short call, each of a registration's five, a create, a
+ * placing of the skills, whose own limit in the sandbox is 30 seconds, all the
+ * tries to delete one sandbox, the first check that a sandbox still answers, and
+ * all the checks before a turn. A gateway's restart takes about 50 seconds, and a
+ * server that shuts down has 125.
+ */
+const DEADLINES = {
+  call: 30_000,
+  register: 10_000,
+  create: 60_000,
+  place: 35_000,
+  stop: 90_000,
+  answer: 5_000,
+  ready: 90_000,
+};
+/** Between two tries of a stop or of a check. */
+const PAUSE_MS = 1_000;
+const pause = () => new Promise((r) => setTimeout(r, PAUSE_MS));
+
+/** gRPC's FailedPrecondition: the gateway is back, and the sandbox is not yet. */
+const NOT_READY = 9;
 
 const PROVIDER_READY_MS = 60_000;
 const PROVIDER_POLL_MS = 250;
@@ -38,11 +79,10 @@ async function waitProviderReady(
   for (;;) {
     const { status } = await api.raw.getSandboxProviderStatus(
       {
-        workspaceScope: { selection: { case: "workspace", value: "default" } },
+        ...WORKSPACE,
         sandbox: name,
         provider,
       },
-      // No call has a deadline of its own, so a gateway that never answers would hold the start.
       { signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) },
     );
     const state = status?.state;
@@ -55,6 +95,9 @@ async function waitProviderReady(
   }
 }
 
+/** The label that tells this deployment's sandboxes from another's. Its value is the deploymentId. */
+const LABEL = "aios-deployment";
+
 // OpenShell refuses a sandbox name over 19 characters, so `aios-` leaves 14.
 const NAME_HASH_CHARS = 14;
 
@@ -65,53 +108,208 @@ export function sandboxName(deployment: string, userId: string): string {
 }
 
 /**
- * `deployment` is the server's public URL. `client` is for tests; without it the
- * runtime connects from `cfg`. `log` gets the step a failed start stopped at,
- * and how a placing of the skills failed.
+ * Throws when a certificate file cannot be read. `log` gets the step a failed
+ * prepare, start or stop ended at, and how a placing of the skills failed.
  */
 export function openShellRuntime(
   cfg: AssistantConfig,
-  deployment: string,
-  client?: OpenShellApi,
-  log: (line: string) => void = () => {},
-): SandboxRuntime {
-  const tls = cfg.tls && {
-    caCert: readFileSync(cfg.tls.ca),
-    clientCert: readFileSync(cfg.tls.cert),
-    clientKey: readFileSync(cfg.tls.key),
+  o: OpenShellOptions,
+): SandboxRuntime & {
+  /** Makes the gateway ready for this deployment: deletes the sandboxes an earlier server left, and registers the provider. Logs a failure and rejects with SandboxError. A start does it again when it failed. */
+  prepare(): Promise<void>;
+} {
+  const { deployment, log = () => {} } = o;
+  const id = deploymentId(deployment);
+  const provider = `aios-${id}`;
+  const ms = { ...DEADLINES, ...o.deadlines };
+  const readTls = () =>
+    cfg.tls && {
+      caCert: readFileSync(cfg.tls.ca),
+      clientCert: readFileSync(cfg.tls.cert),
+      clientKey: readFileSync(cfg.tls.key),
+    };
+  readTls(); // a wrong path stops the server, not the first question
+  /**
+   * A new connection, with the certificate files as they are now. Calls on a
+   * connection that went silent keep timing out. The SDK has no close: an
+   * unused one ends after 15 minutes, but one whose TLS handshake never
+   * finished may stay open for as long as the other side holds it.
+   */
+  const connect: () => Promise<OpenShellApi> =
+    o.connect ??
+    (async () =>
+      OpenShellClient.connect({ gateway: cfg.gatewayUrl, ...readTls() }));
+  const deleteSandbox = (
+    api: OpenShellApi,
+    name: string,
+    timeoutMs = ms.call,
+  ) =>
+    api.raw.deleteSandbox(
+      { ...WORKSPACE, name, allowMissing: true },
+      { timeoutMs },
+    );
+  /**
+   * Tries until the sandbox is deleted or `ms.stop` is over: the pool asks once
+   * and forgets the person. The SDK cannot close a connection, so one the
+   * gateway answers on is kept: `api`, when given, then each new one.
+   */
+  const remove = async (name: string, api?: OpenShellApi) => {
+    let conn = api;
+    const deadline = Date.now() + ms.stop;
+    for (;;) {
+      try {
+        // At least 1: a pause can end late, and the SDK reads a limit of 0 or less as none.
+        const left = Math.max(1, deadline - Date.now());
+        conn ??= await connect();
+        await deleteSandbox(conn, name, Math.min(ms.call, left));
+        return;
+      } catch (e) {
+        if (Date.now() + PAUSE_MS >= deadline) throw e;
+        if (unanswered(e)) conn = undefined;
+        await pause();
+      }
+    }
   };
-  let api: Promise<OpenShellApi> | undefined =
-    client && Promise.resolve(client);
-  const connect = () =>
-    (api ??= OpenShellClient.connect({ gateway: cfg.gatewayUrl, ...tls }));
+
+  /**
+   * Deletes every sandbox with this deployment's label. All at once, so a long
+   * list takes no longer than its slowest delete, which `remove` ends. One that
+   * will not go is logged and left: it must not keep everyone from the assistant.
+   */
+  const sweep = async (api: OpenShellApi) => {
+    const names: string[] = [];
+    let pageToken: string | undefined;
+    do {
+      const page = await api.raw
+        .listSandboxes(
+          {
+            ...WORKSPACE,
+            labelSelector: `${LABEL}=${id}`,
+            pageSize: 1000,
+            pageToken,
+          },
+          { timeoutMs: ms.call },
+        )
+        .catch((e) => {
+          throw new StepError("list", e);
+        });
+      names.push(...page.sandboxes.flatMap((s) => s.metadata?.name ?? []));
+      pageToken = page.nextPageToken;
+    } while (pageToken);
+    await Promise.all(
+      names.map((name) =>
+        remove(name, api).catch(() =>
+          log("assistant: sandbox of an earlier server not deleted"),
+        ),
+      ),
+    );
+  };
+  let swept: Promise<void> | undefined;
+  /**
+   * The one sweep of this process. Every start waits for it before it creates
+   * anything, and once it is through it is never made again, so it cannot meet
+   * a sandbox of this process.
+   */
+  const sweepOnce = (api: OpenShellApi) => {
+    swept ??= sweep(api).catch((e) => {
+      swept = undefined;
+      throw e;
+    });
+    return swept;
+  };
+
+  let registered: Promise<void> | undefined;
+  /** The registration all starts share. It goes when it fails, so the next start makes a new one. */
+  const register = (api: OpenShellApi) => {
+    registered ??= registerProvider(
+      api.raw,
+      {
+        id: provider,
+        meterUrl: cfg.meterUrl,
+        meterKey: o.meterKey,
+        binaries: o.binaries,
+      },
+      ms.register,
+    ).catch((e) => {
+      registered = undefined;
+      throw e;
+    });
+    return registered;
+  };
 
   return {
-    async start(userId) {
-      const name = sandboxName(deployment, userId);
-      let sb: SandboxApi | undefined;
-      let step = "connect";
+    async prepare() {
       try {
         const api = await connect();
-        sb = api.sandbox;
+        await sweepOnce(api);
+        await register(api);
+      } catch (e) {
+        // Anything else is a connect that failed.
+        const message = e instanceof StepError ? e.message : "reach";
+        log(
+          `assistant: the gateway is not ready: ${message}; the next question tries again`,
+        );
+        throw new SandboxError("The gateway is not ready");
+      }
+    },
+    async start(userId) {
+      const name = sandboxName(deployment, userId);
+      let api: OpenShellApi;
+      let registration: Promise<void> | undefined;
+      let step = "connect";
+      try {
+        api = await connect();
+        step = "sweep";
+        await sweepOnce(api);
+        step = "register";
+        registration = register(api);
+        await registration;
         step = "delete";
-        await sb.delete(name, { allowMissing: true });
-        await sb.waitDeleted(name, 60);
+        await deleteSandbox(api, name);
+        await api.sandbox.waitDeleted(name, 60);
         step = "create";
-        await sb.create({ name, image: cfg.image });
+        await api.raw.createSandbox(
+          {
+            ...WORKSPACE,
+            name,
+            labels: { [LABEL]: id },
+            spec: { template: { image: cfg.image } },
+          },
+          { timeoutMs: ms.create },
+        );
         step = "attach";
-        await sb.attachProvider(name, cfg.provider);
+        await api.raw.attachSandboxProvider(
+          { ...WORKSPACE, sandbox: name, provider },
+          { timeoutMs: ms.call },
+        );
         step = "ready";
-        await sb.waitReady(name, 120);
+        await api.sandbox.waitReady(name, 120);
         step = "provider";
-        await waitProviderReady(api, name, cfg.provider);
-      } catch {
-        // The step only: the answer is a 503, which nothing else logs.
-        log(`assistant: sandbox start failed at ${step}`);
-        await sb?.delete(name, { allowMissing: true }).catch(() => {});
+        await waitProviderReady(api, name, provider);
+      } catch (e) {
+        // Nothing else logs why: the person sees only that the assistant could not start.
+        const detail = e instanceof StepError ? `: ${e.message}` : "";
+        log(`assistant: sandbox start failed at ${step}${detail}`);
+        // The gateway may have lost the provider. Not at any other step: registering
+        // again writes over it under other people's turns. Not when another start already has.
+        if (
+          (step === "attach" || step === "provider") &&
+          registered === registration
+        )
+          registered = undefined;
+        // One try, as the person waits for the answer. Their next start deletes it too.
+        await connect()
+          .then((fresh) => deleteSandbox(fresh, name))
+          .catch(() => log("assistant: sandbox of a failed start not deleted"));
         // The gateway's text may name its hosts or policy, and this reaches the member.
         throw new SandboxError("The sandbox did not start");
       }
-      return openShellSandbox(sb, name, log);
+      return openShellSandbox(api.sandbox, name, {
+        log,
+        ms,
+        connect,
+        remove: () => remove(name),
+      });
     },
   };
 }
@@ -137,12 +335,67 @@ const placeable = (name: string, files: Record<string, string>) =>
   );
 
 function openShellSandbox(
-  sb: SandboxApi,
+  first: OpenShellApi["sandbox"],
   name: string,
-  log: (line: string) => void,
+  {
+    log,
+    ms,
+    connect,
+    remove,
+  }: {
+    log: (line: string) => void;
+    ms: typeof DEADLINES;
+    connect: () => Promise<OpenShellApi>;
+    remove: () => Promise<void>;
+  },
 ): Sandbox {
+  /** The connection the next command uses. */
+  let sb = first;
   let stopped: Promise<void> | undefined;
+  /** Runs `true` in the sandbox until it answers, `ms.ready` is over or `signal` aborts. */
+  const check = async (signal: AbortSignal) => {
+    const deadline = Date.now() + ms.ready;
+    for (let round = 1; !signal.aborted; round++) {
+      // At least 1, as in `remove`.
+      const left = Math.max(1, deadline - Date.now());
+      // A connection that went silent must not take all the time that is left.
+      const limit = AbortSignal.timeout(
+        round === 1 ? ms.answer : Math.min(ms.call, left),
+      );
+      const o = { signal: AbortSignal.any([signal, limit]) };
+      try {
+        if (round > 1) {
+          sb = (await connect()).sandbox;
+          await sb.waitReady(name, left / 1000, o);
+        }
+        // Not `waitReady` alone: a restarted gateway calls a sandbox Ready that it cannot reach yet.
+        await sb.exec(name, ["true"], { noLoginShell: true, ...o });
+        return;
+      } catch (e) {
+        if (signal.aborted) return;
+        const again =
+          limit.aborted ||
+          unanswered(e) ||
+          (e as { connectCode?: unknown }).connectCode === NOT_READY;
+        if (!again || Date.now() + PAUSE_MS >= deadline) {
+          const why = limit.aborted
+            ? "reach"
+            : new StepError("refused", e).message;
+          log(`assistant: sandbox not ready: ${why}`);
+          throw new SandboxError("The sandbox is not ready");
+        }
+      }
+      await pause();
+    }
+  };
   return {
+    async ready(signal) {
+      if (signal.aborted) return;
+      const aborted = new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      await Promise.race([check(signal), aborted]);
+    },
     spawn(command, { env, signal }) {
       const stdin = new PassThrough();
       const stdout = new PassThrough();
@@ -184,6 +437,8 @@ function openShellSandbox(
           workdir: "/sandbox",
           noLoginShell: true,
           timeoutSecs: 30,
+          // The gateway keeps the limit above. A silent one needs one of ours.
+          signal: AbortSignal.timeout(ms.place),
         })
         .catch((e: unknown) => {
           log(
@@ -224,7 +479,10 @@ function openShellSandbox(
       if (error !== undefined) throw error;
     },
     stop() {
-      stopped ??= sb.delete(name, { allowMissing: true }).then(() => {});
+      stopped ??= remove().catch(() => {
+        log("assistant: sandbox stop failed at delete");
+        throw new SandboxError("The sandbox did not stop");
+      });
       return stopped;
     },
   };
