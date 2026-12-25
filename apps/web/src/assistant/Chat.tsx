@@ -3,6 +3,7 @@ import {
   Fragment,
   memo,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -44,6 +45,7 @@ import {
   WAITING,
   WAITING_LONG,
 } from "../copy";
+import { useOpen } from "../open";
 import { NotFound } from "../pages/NotFound";
 import { focusOnMount } from "../pages/PersonalUnlock";
 import type { Status } from "../personal";
@@ -262,6 +264,10 @@ export function Chat() {
   const running = useRef(true);
   const forgot = useRef(false);
   const movedAt = useRef(0);
+  const open = useOpen();
+  /** Whether the person is still in the chat a request began in. */
+  const stillIn = (began: string | undefined) =>
+    open.current && shown.current === began;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `following` changing is what follows the chat again.
   useEffect(() => {
@@ -336,13 +342,18 @@ export function Chat() {
     return () => stop.abort();
   }, [chat, following, navigate, reload]);
 
+  const relist = useCallback(
+    () =>
+      listChats().then(
+        (r) => setChats(r.chats),
+        (e) => setAlert(failure(e)),
+      ),
+    [],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new chat or turn is what changes the list.
   useEffect(() => {
-    listChats().then(
-      (r) => setChats(r.chats),
-      (e) => setAlert(failure(e)),
-    );
-  }, [chat, following]);
+    void relist();
+  }, [chat, following, relist]);
 
   const personalNotes = info?.personalNotes === true;
   useEffect(() => {
@@ -392,7 +403,9 @@ export function Chat() {
         chat,
         personal: personal && !locked,
       });
-      setDraft("");
+      // What was typed since is not what was sent.
+      setDraft((now) => (now === draft ? "" : now));
+      if (!stillIn(chat)) return void relist();
       running.current = true;
       caughtUp.current = true;
       if (r.chat === chat) setFollowing((n) => n + 1);
@@ -401,16 +414,20 @@ export function Chat() {
         navigate(`/assistant/${r.chat}`);
       }
     } catch (err) {
-      if (isGone(err)) {
+      const here = stillIn(chat);
+      if (isGone(err) && here) {
         forgot.current = true;
         navigate("/assistant");
       } else if (err instanceof ApiError && err.code === "ASSISTANT_LIMIT") {
         setAlert(info ? limitReached(info.budget.resetsAt) : LIMIT_REACHED);
         reload();
       } else {
-        setAlert(
-          (err instanceof ApiError && REFUSED[err.code]) || failure(err),
-        );
+        // The full chat is the one they left, not the one this shows in.
+        const said =
+          err instanceof ApiError && (here || err.code !== "CONVERSATION_FULL")
+            ? REFUSED[err.code]
+            : undefined;
+        setAlert(said ?? failure(err));
       }
     } finally {
       setSending(false);
@@ -451,9 +468,14 @@ export function Chat() {
     try {
       await endChat(chat);
     } catch (e) {
-      if (!isNotFound(e)) return setAlert(failure(e));
+      if (!isNotFound(e)) {
+        // Elsewhere, "Try again" would point at the End of another chat.
+        if (stillIn(chat)) setAlert(failure(e));
+        return;
+      }
     }
-    navigate("/assistant");
+    if (stillIn(chat)) navigate("/assistant");
+    else void relist();
   }
 
   async function onAnswer(id: string, allow: boolean) {
