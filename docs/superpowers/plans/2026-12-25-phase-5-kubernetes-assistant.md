@@ -125,23 +125,25 @@ export type OpenShellOptions = {
   binaries?: string[]; // the real-sandbox suite adds curl; used from Task 3
   log?: (line: string) => void;
   /** Tests shorten these. */
-  deadlines?: Partial<{ call: number; create: number; place: number }>;
+  deadlines?: Partial<{ call: number; create: number; place: number; stop: number }>;
 };
 export function openShellRuntime(cfg: AssistantConfig, o: OpenShellOptions): SandboxRuntime;
 ```
 
-- Defaults in milliseconds: `call` 30,000, `create` 60,000, `place` 35,000.
+- Defaults in milliseconds: `call` 30,000, `create` 60,000, `place` 35,000, `stop` 90,000.
+- **Changed in review, 2026-12-25:** `stop` tries the delete again each second for up to 90 seconds in all, not twice. A gateway that refuses connections fails two tries within a millisecond, and its restart takes about 50 seconds. The pool asks once and Task 4 sweeps once per process, so the sandbox would have stayed. A question that is waiting for a stop when the server shuts down no longer starts a sandbox.
 
 Read `decisions-provider.md`, 2.2 and 2.3, for the raw request shapes.
 
 - [ ] **Step 1:** Write the failing tests.
   - `a gateway that accepts and never answers ends start, stop and place`: a `net.createServer` that never writes, deadlines of 200 ms. Each rejects with `SandboxError` within 2 seconds, and `log` names the step.
   - `each start connects again with the files as they are now`: two starts with the certificate file replaced between them. A local TLS listener sees two different client certificates.
-  - `a stop whose first delete fails still deletes`: one `stop()`, the first delete throws, the second succeeds, and it resolves. The pool calls `stop` once and forgets the person, so the second try is inside `stop`.
+  - `a stop keeps trying until the gateway is back, each time on a new connection`: one `stop()`, the delete is refused for 50 seconds, then succeeds, and it resolves. Fake timers. The pool calls `stop` once and forgets the person, so the tries are inside `stop`.
+  - `a stop gives up after 90 seconds, with SandboxError and none of the gateway's text`, and `a stop's 90 seconds hold the calls that never answer`.
   - `a stop connects again`: the connection the sandbox started on is silent, and the delete goes out on a new one.
   - `a missing certificate file still stops the server`: `openShellRuntime` throws when made.
 - [ ] **Step 2:** Run `npx vitest run src/assistant/openshell.test.ts` in `apps/server`. Expected: the four fail.
-- [ ] **Step 3:** Move `delete`, `create` and `attachProvider` to `client.raw` with `{ timeoutMs }`. Give `place` an `AbortSignal.timeout`. Connect inside `start`, reading the files each time, and read them once when the runtime is made. A sandbox keeps the client that started it for `spawn`, `place` and `log`. `stop` connects afresh and tries the delete twice.
+- [ ] **Step 3:** Move `delete`, `create` and `attachProvider` to `client.raw` with `{ timeoutMs }`. Give `place` an `AbortSignal.timeout`. Connect inside `start`, reading the files each time, and read them once when the runtime is made. A sandbox keeps the client that started it for `spawn`, `place` and `log`. `stop` connects afresh for each try of the delete, one second apart, for up to 90 seconds.
 - [ ] **Step 4:** Change the fake in `openshell.test.ts` with the calls. Run the file, then the kind job. Expected: PASS.
 - [ ] **Step 5:** Commit: `fix(assistant): end every gateway call, and connect afresh for each sandbox`.
 

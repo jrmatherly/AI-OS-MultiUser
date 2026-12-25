@@ -663,6 +663,27 @@ forEachServerEngine(
       await all;
     });
 
+    it("a start still waiting for a stop when the pool shuts down never starts", async () => {
+      const h = heldRuntime();
+      const pool = createPool(
+        get().deps,
+        testAssistantConfig,
+        h.runtime,
+        kitMeter(),
+      );
+      const { alice } = get().users;
+      const first = pool.turn(alice.actor, { prompt: "a", signal });
+      void pool.stopUser(alice.id);
+      const second = pool.turn(alice.actor, { prompt: "b", signal });
+      await h.release("start 1");
+      await expect(first).rejects.toBeInstanceOf(SandboxError);
+      const all = pool.stopAll();
+      const refused = expect(second).rejects.toBeInstanceOf(SandboxError);
+      await h.release("stop 1");
+      await Promise.all([refused, all]);
+      expect(h.log).toEqual(inOrder.slice(0, 4));
+    });
+
     it("a start after an idle sweep waits for the sweep's stop", async () => {
       const h = heldRuntime();
       const pool = createPool(

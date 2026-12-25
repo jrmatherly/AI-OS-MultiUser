@@ -30,7 +30,7 @@ export type Sandbox = {
    * It may throw after its last `lost`; only the error's class is logged.
    */
   log(signal: AbortSignal): AsyncIterable<{ line: string } | { lost: true }>;
-  /** Tears the sandbox down. Safe to call twice. */
+  /** Tears the sandbox down. Safe to call twice. May try for 90 seconds, then rejects with SandboxError. */
   stop(): Promise<void>;
 };
 

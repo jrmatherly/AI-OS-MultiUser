@@ -400,7 +400,11 @@ export function createPool(
         room = drop(...victim);
       }
       const wait = Promise.all([room, stopping.get(userId)]);
-      const sandbox = wait.then(() => runtime.start(userId));
+      const sandbox = wait.then(() => {
+        // The wait may be a minute and a half, and the server may have begun to stop.
+        if (closed) throw new SandboxError("The assistant is stopped");
+        return runtime.start(userId);
+      });
       const net = createNetworkLog();
       const netStop = new AbortController();
       p = {

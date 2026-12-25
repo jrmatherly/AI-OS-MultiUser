@@ -274,7 +274,7 @@ describe("the OpenShell runtime", () => {
     const lines: string[] = [];
     const o = {
       log: (l: string) => lines.push(l),
-      deadlines: { call: 200, create: 200, place: 200 },
+      deadlines: { call: 200, create: 200, place: 200, stop: 600 },
     };
     const ends = async (p: Promise<unknown>) => {
       const t0 = performance.now();
@@ -306,6 +306,7 @@ describe("the OpenShell runtime", () => {
     await ends(sandbox.stop());
     expect(lines).toEqual([
       "assistant: sandbox start failed at delete",
+      "assistant: sandbox of a failed start not deleted",
       "assistant: sandbox start failed at create",
       "assistant: sandbox start failed at attach",
       "assistant: skills place exec failed: SdkError",
@@ -369,23 +370,80 @@ describe("the OpenShell runtime", () => {
     ).toThrow("ENOENT");
   });
 
-  it("a stop whose first delete fails still deletes", async () => {
-    const { fake, sandbox, lines } = await started();
-    fake.fail("deleteSandbox", new Error("gateway text"), 1);
-    await sandbox.stop();
-    expect(fake.calls).toEqual([deletion, deletion]);
+  /** A started sandbox under fake timers, and the times its stop connected at, in seconds from the stop. */
+  const stopping = async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const fake = fakeApi();
+    const lines: string[] = [];
+    const at: number[] = [];
+    let from = 0;
+    const sandbox = await runtimeOn(fake.api, {
+      log: (l) => lines.push(l),
+      connect: async () => {
+        at.push((Date.now() - from) / 1000);
+        return fake.api;
+      },
+    }).start("user-1");
+    fake.calls.length = 0;
+    at.length = 0;
+    from = Date.now();
+    return { fake, sandbox, lines, at };
+  };
+
+  it("a stop keeps trying until the gateway is back, each time on a new connection", async () => {
+    const { fake, sandbox, lines, at } = await stopping();
+    fake.fail("deleteSandbox", new Error("refused"), 50);
+    let stopped = false;
+    const done = sandbox.stop().then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(49_000);
+    expect(stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+    expect(at).toEqual(Array.from({ length: 51 }, (_, i) => i));
+    expect(fake.calls).toEqual(at.map(() => deletion));
     expect(lines).toEqual([]);
   });
 
-  it("a stop that fails twice rejects with SandboxError and none of the gateway's text", async () => {
-    const { fake, sandbox, lines } = await started();
+  it("a stop gives up after 90 seconds, with SandboxError and none of the gateway's text", async () => {
+    const { fake, sandbox, lines } = await stopping();
     fake.fail("deleteSandbox", new Error("gateway text"));
-    const err = await sandbox.stop().catch((e: unknown) => e);
+    let err: unknown;
+    const done = sandbox.stop().catch((e: unknown) => {
+      err = e;
+    });
+    await vi.advanceTimersByTimeAsync(88_000);
+    expect(err).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await done;
     expect(err).toBeInstanceOf(SandboxError);
     expect((err as Error).message).not.toContain("gateway text");
     expect((err as Error).cause).toBeUndefined();
-    expect(fake.calls).toEqual([deletion, deletion]);
     expect(lines).toEqual(["assistant: sandbox stop failed at delete"]);
+  });
+
+  it("a stop's 90 seconds hold the calls that never answer", async () => {
+    const { fake, sandbox } = await stopping();
+    const limits: number[] = [];
+    // As the SDK does against a silent gateway: the call ends at its own limit.
+    fake.api.raw.deleteSandbox = (_, o) =>
+      new Promise((_resolve, reject) => {
+        const limit = o?.timeoutMs ?? Number.NaN;
+        limits.push(limit);
+        setTimeout(() => reject(new Error("timed out")), limit);
+      });
+    let err: unknown;
+    const done = sandbox.stop().catch((e: unknown) => {
+      err = e;
+    });
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(err).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(err).toBeInstanceOf(SandboxError);
+    expect(limits).toEqual([30_000, 30_000, 28_000]);
   });
 
   /** The first connection made is `first`'s, the next `second`'s, and there is no third. */
@@ -540,14 +598,19 @@ describe("the OpenShell runtime", () => {
   it("a failed create also deletes, and a failed cleanup still rejects with SandboxError", async () => {
     const fake = fakeApi();
     fake.fail("createSandbox", new Error("create refused"));
-    fake.fail("deleteSandbox", new Error("delete refused"));
-    const err = await runtimeOn(fake.api)
+    fake.fail("deleteSandbox", new Error("gateway text"));
+    const lines: string[] = [];
+    const err = await runtimeOn(fake.api, { log: (l) => lines.push(l) })
       .start("user-1")
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SandboxError);
     expect(fake.calls.map((c) => c[0])).toEqual([
       "deleteSandbox",
       "deleteSandbox",
+    ]);
+    expect(lines).toEqual([
+      "assistant: sandbox start failed at delete",
+      "assistant: sandbox of a failed start not deleted",
     ]);
   });
 
@@ -681,16 +744,20 @@ describe("the OpenShell runtime", () => {
   it("place sends the files to one exec's standard input, and resolves with the folder", async () => {
     const { fake, sandbox } = await started();
     const files = { "skills/a/SKILL.md": "text", "x.json": "{}" };
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    onTestFinished(() => timeout.mockRestore());
     expect(await sandbox.place("abc123", files)).toBe(
       "/sandbox/.aios/skills/abc123",
     );
+    expect(timeout.mock.calls).toEqual([[35_000]]);
     expect(execs(fake)).toHaveLength(1);
     const [, name, command, opts] = execs(fake)[0] as [
       string,
       string,
       string[],
-      { stdin: Buffer },
+      { stdin: Buffer; signal: AbortSignal },
     ];
+    expect(opts.signal).toBe(timeout.mock.results[0]?.value);
     expect(name).toBe(sandboxName("https://a.example", "user-1"));
     expect(command.slice(0, 2)).toEqual(["node", "-e"]);
     expect(command.at(-1)).toBe("/sandbox/.aios/skills/abc123");

@@ -27,11 +27,21 @@ export type OpenShellOptions = {
   binaries?: string[]; // the real-sandbox suite adds curl; used from Task 3
   log?: (line: string) => void;
   /** Tests shorten these. */
-  deadlines?: Partial<{ call: number; create: number; place: number }>;
+  deadlines?: Partial<typeof DEADLINES>;
 };
 
-/** Milliseconds: one short call, a create, and a placing of the skills, whose own limit in the sandbox is 30 seconds. */
-const DEADLINES = { call: 30_000, create: 60_000, place: 35_000 };
+/**
+ * Milliseconds: one short call, a create, a placing of the skills, whose own
+ * limit in the sandbox is 30 seconds, and all of a stop's tries. A gateway's
+ * restart takes about 50 seconds, and a server that shuts down has 125.
+ */
+const DEADLINES = {
+  call: 30_000,
+  create: 60_000,
+  place: 35_000,
+  stop: 90_000,
+};
+const STOP_PAUSE_MS = 1_000;
 
 const WORKSPACE = {
   workspaceScope: { selection: { case: "workspace", value: "default" } },
@@ -98,19 +108,35 @@ export function openShellRuntime(
   /**
    * A new connection, with the certificate files as they are now. Calls on a
    * connection that went silent keep timing out. The SDK has no close: an
-   * unused one ends after 15 minutes.
+   * unused one ends after 15 minutes, but one whose TLS handshake never
+   * finished may stay open for as long as the other side holds it.
    */
   const connect: () => Promise<OpenShellApi> =
     o.connect ??
     (async () =>
       OpenShellClient.connect({ gateway: cfg.gatewayUrl, ...readTls() }));
-  const deleteSandbox = (api: OpenShellApi, name: string) =>
+  const deleteSandbox = (
+    api: OpenShellApi,
+    name: string,
+    timeoutMs = ms.call,
+  ) =>
     api.raw.deleteSandbox(
       { ...WORKSPACE, name, allowMissing: true },
-      { timeoutMs: ms.call },
+      { timeoutMs },
     );
+  /** Tries until the sandbox is deleted or `ms.stop` is over: the pool asks once and forgets the person. */
   const remove = async (name: string) => {
-    await deleteSandbox(await connect(), name);
+    const deadline = Date.now() + ms.stop;
+    for (;;) {
+      try {
+        const left = deadline - Date.now();
+        await deleteSandbox(await connect(), name, Math.min(ms.call, left));
+        return;
+      } catch (e) {
+        if (Date.now() + STOP_PAUSE_MS >= deadline) throw e;
+        await new Promise((r) => setTimeout(r, STOP_PAUSE_MS));
+      }
+    }
   };
 
   return {
@@ -140,7 +166,10 @@ export function openShellRuntime(
       } catch {
         // The step only: the answer is a 503, which nothing else logs.
         log(`assistant: sandbox start failed at ${step}`);
-        await remove(name).catch(() => {});
+        // One try, as the person waits for the answer. Their next start deletes it too.
+        await connect()
+          .then((fresh) => deleteSandbox(fresh, name))
+          .catch(() => log("assistant: sandbox of a failed start not deleted"));
         // The gateway's text may name its hosts or policy, and this reaches the member.
         throw new SandboxError("The sandbox did not start");
       }
@@ -271,13 +300,10 @@ function openShellSandbox(
       if (error !== undefined) throw error;
     },
     stop() {
-      // Twice here: the pool asks once and forgets the person.
-      stopped ??= remove()
-        .catch(remove)
-        .catch(() => {
-          log("assistant: sandbox stop failed at delete");
-          throw new SandboxError("The sandbox did not stop");
-        });
+      stopped ??= remove().catch(() => {
+        log("assistant: sandbox stop failed at delete");
+        throw new SandboxError("The sandbox did not stop");
+      });
       return stopped;
     },
   };
