@@ -71,13 +71,15 @@ networkPolicy:
   from: []
 
 assistant:
-  # The model meter: the server's second listener, which the sandboxes call with the
-  # meter's access key and which forwards to the model with the organization's key.
+  # The model meter: the server's second listener, which OpenShell's supervisors call
+  # with the meter's access key and which forwards to the model with the organization's key.
   meter:
     enabled: false
     port: 8788
-    # Required when enabled. NetworkPolicy peers that reach the meter's port: the
-    # sandboxes, or the hosts their traffic leaves from. Never the ingress controller.
+    # Required when enabled. NetworkPolicy peers that reach the meter's port: OpenShell's
+    # supervisor pods, not the pods that run claude, and never the ingress controller. Name
+    # their namespace and the label openshell.ai/boundary-role: supervisor in one entry, as
+    # deploy/KUBERNETES.md shows: the label alone matches pods in this release's namespace.
     from: []
     # Required when enabled. An existing kubernetes.io/tls Secret the meter serves with.
     tlsSecretName: ""

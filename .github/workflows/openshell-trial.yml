@@ -1,0 +1,58 @@
+name: openshell-trial
+
+# Run A of docs/superpowers/research/phase-5/deployment.md, on its own branch only: it settles what the Kubernetes
+# half of plan 6 rests on, and that plan replaces it with a job in kubernetes.yml. No secret, no real model.
+on:
+  push:
+    branches: [phase-5-deployment-research]
+    paths:
+      - .github/workflows/openshell-trial.yml
+      - docs/superpowers/research/phase-5/scripts/deployment/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openshell-trial
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f deploy/Containerfile -t aios:ci .
+      - run: docker build -t aios-assistant:ci deploy/assistant
+      # openshell-values.yaml runs the sandbox as this uid.
+      - run: test "$(docker run --rm --entrypoint id aios-assistant:ci -u sandbox)" = 1001
+      # The newest node OpenShell has shown to work on kind is 1.35. The action's default is 1.37.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: aios-ci
+          node_image: kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+      - run: kind load docker-image aios:ci aios-assistant:ci --name aios-ci
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - run: docs/superpowers/research/phase-5/scripts/deployment/trial.sh
+      # The log is public: the end of each container's log, never a Secret.
+      - name: Print the cluster's state
+        if: failure() || cancelled()
+        run: |
+          k() { kubectl --context kind-aios-ci "$@"; }
+          df -h / | tail -1
+          k get pods -A -o wide || true
+          for ns in agent-sandbox-system openshell model aios; do
+            echo "=== $ns"
+            k -n "$ns" get events --sort-by=.lastTimestamp | tail -60 || true
+            for pod in $(k -n "$ns" get pods -o name); do
+              echo "--- $ns $pod"
+              k -n "$ns" logs "$pod" --all-containers --tail=120 || true
+            done
+          done
+          echo "=== sandbox pods as they ran"
+          uniq "$RUNNER_TEMP/trial/logs/pods.txt" | tail -60 || true
+          tail -n 60 "$RUNNER_TEMP"/trial/logs/*.log || true

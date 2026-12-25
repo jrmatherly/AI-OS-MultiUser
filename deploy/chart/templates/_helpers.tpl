@@ -101,7 +101,7 @@ so a setting given to one container alone would fail the other.
 {{- if $m.enabled -}}
 {{- $when := "is required when assistant.meter.enabled is true" -}}
 {{- if not $m.from -}}
-{{- fail (printf "assistant.meter.from %s: the NetworkPolicy peers of the sandboxes that reach the meter" $when) -}}
+{{- fail (printf "assistant.meter.from %s: the NetworkPolicy peers that reach the meter, which are OpenShell's supervisor pods" $when) -}}
 {{- end -}}
 {{- if not .Values.secrets.assistant -}}
 {{- fail (printf "secrets.assistant %s: the name of a Secret you created, with keys assistant_model_key and assistant_meter_key" $when) -}}

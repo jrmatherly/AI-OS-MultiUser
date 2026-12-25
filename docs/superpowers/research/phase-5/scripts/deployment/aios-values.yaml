@@ -1,0 +1,25 @@
+# On top of deploy/chart/ci/values.yaml.
+image:
+  repository: aios
+  tag: ci
+secrets:
+  bootstrap: aios-bootstrap
+  assistant: aios-assistant
+env:
+  ASSISTANT_OPENSHELL_URL: https://openshell.openshell.svc.cluster.local:8080
+  ASSISTANT_METER_URL: https://aios.aios.svc.cluster.local:8788
+  ASSISTANT_MODEL_BASE_URL: https://model.model.svc.cluster.local
+  ASSISTANT_IMAGE: aios-assistant:ci
+  ASSISTANT_MODEL: claude-test
+assistant:
+  meter:
+    enabled: true
+    tlsSecretName: meter-tls
+    # The supervisor pod calls the meter, never the pod that runs claude.
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: openshell
+        podSelector:
+          matchLabels:
+            openshell.ai/boundary-role: supervisor

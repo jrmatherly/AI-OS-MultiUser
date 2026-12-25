@@ -238,18 +238,32 @@ Then, in this order:
 - `auth_scim_tokens` without `env.AUTH_SCIM_PROVIDER`, or the reverse, stops both containers at start (checked by `packages/core/src/config/config.test.ts`: `a SCIM token needs its provider`; not run on a cluster).
 - `smtp_url` without `env.SMTP_FROM`, or the reverse, stops both containers at start: the two are set together or not at all (read in `packages/core/src/config/config.ts`; not run on a cluster).
 - `env.AUTH_PASSWORD_LOGIN=false` needs `secrets.oidc` or `secrets.saml`: with no sign-in method both containers stop at start (read in `packages/core/src/config/config.ts`; not run on a cluster).
-- None of the five was installed on a cluster. The render with all five was checked here.
+- Of the five, only `secrets.bootstrap` was installed on a cluster, in the kind trial of 2026-12-25 (`docs/superpowers/research/phase-5/deployment.md`). The render with all five was checked here.
 
 ### The assistant's meter
 
 The assistant's model requests go through the meter, a second listener in the server. See [`README.md`, "The assistant (not finished)"](README.md#the-assistant-not-finished). The chart adds it behind `assistant.meter.enabled`, which is `false` by default. With it off, nothing about the meter is rendered.
 
-| Value                                              | Does                                                                                                                                                                                                                                                            |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `assistant.meter.port` (8788)                      | A second container port and a second Service port, both named `meter`. The app container gets `ASSISTANT_METER_PORT` and `ASSISTANT_METER_HOST: 0.0.0.0`. The Service's first port stays 80 to `http`.                                                          |
-| `assistant.meter.from` (required when on)          | With `networkPolicy.enabled=true`, the NetworkPolicy peers admitted to the meter's port and no other. The ingress controller's peers are not admitted to it. Name the sandboxes, or the hosts their traffic leaves from. With the policy off it limits nothing. |
-| `assistant.meter.tlsSecretName` (required when on) | A `kubernetes.io/tls` Secret, mounted in the app container only. `ASSISTANT_METER_TLS_CERT` and `ASSISTANT_METER_TLS_KEY` name its two files.                                                                                                                   |
-| `secrets.assistant` (required when on)             | A Secret with the keys `assistant_model_key` (the organization's model key) and `assistant_meter_key` (the meter's access key, at least 32 characters), mounted in the app container only. `ASSISTANT_MODEL_KEY_FILE` and `ASSISTANT_METER_KEY_FILE` name them. |
+| Value                                              | Does                                                                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assistant.meter.port` (8788)                      | A second container port and a second Service port, both named `meter`. The app container gets `ASSISTANT_METER_PORT` and `ASSISTANT_METER_HOST: 0.0.0.0`. The Service's first port stays 80 to `http`.                                                                                                                                                         |
+| `assistant.meter.from` (required when on)          | With `networkPolicy.enabled=true`, the NetworkPolicy peers admitted to the meter's port and no other. The ingress controller's peers are not admitted to it. Name OpenShell's supervisor pods, which call the meter, as shown below. The pods that run `claude` do not call it, and naming those blocks every question. With the policy off it limits nothing. |
+| `assistant.meter.tlsSecretName` (required when on) | A `kubernetes.io/tls` Secret, mounted in the app container only. `ASSISTANT_METER_TLS_CERT` and `ASSISTANT_METER_TLS_KEY` name its two files.                                                                                                                                                                                                                  |
+| `secrets.assistant` (required when on)             | A Secret with the keys `assistant_model_key` (the organization's model key) and `assistant_meter_key` (the meter's access key, at least 32 characters), mounted in the app container only. `ASSISTANT_MODEL_KEY_FILE` and `ASSISTANT_METER_KEY_FILE` name them.                                                                                                |
+
+The peer for OpenShell in a namespace `openshell`. Keep both selectors in one list entry: a label alone matches pods in the server's own namespace, and two entries would admit every pod in OpenShell's.
+
+```yaml
+assistant:
+  meter:
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: openshell
+        podSelector:
+          matchLabels:
+            openshell.ai/boundary-role: supervisor
+```
 
 - The plain settings go under `env`: `ASSISTANT_OPENSHELL_URL`, `ASSISTANT_PROVIDER`, `ASSISTANT_IMAGE`, `ASSISTANT_MODEL`, `ASSISTANT_MODEL_BASE_URL`, `ASSISTANT_MODEL_OPERATOR`, `ASSISTANT_IDLE_SECONDS`, `ASSISTANT_MAX_SANDBOXES`, `ASSISTANT_TURN_SECONDS`, `ASSISTANT_PERSONAL_NOTES`, `ASSISTANT_APPROVAL_SECONDS` and `ASSISTANT_METER_URL`. The schema refuses either key's name there, so a key reaches the pod only from the Secret (checked by `deploy/chart/check.mjs`: `env takes the assistant's plain settings and refuses a key's name`).
 - The gateway's three certificate paths (`ASSISTANT_OPENSHELL_CA`, `_CERT`, `_KEY`) are not values of the chart. Mounting them is a later plan's.
@@ -257,8 +271,8 @@ The assistant's model requests go through the meter, a second listener in the se
 - The meter's NetworkPolicy rule lists `assistant.meter.from` and not the ingress namespace, and the rule for 8787 is unchanged (checked by `check.mjs`: `the meter's rule admits only its own peers, on its own port`). The meter is not routed through the Ingress, which would put the organization's key on the internet.
 - The meter on without its peers, its Secret or its certificate fails the render with a sentence that names what is missing (checked by `check.mjs`).
 - `env.ASSISTANT_OPENSHELL_URL` with the meter off still turns the assistant on, and the server then stops at start without the two keys (read in `parseAssistantKeys`, `packages/core/src/config/assistant.ts`; not run). Turn both on together.
-- `ASSISTANT_METER_URL` must be `https` in a cluster, with a certificate OpenShell's supervisor trusts. How it is told to trust one is not known. See [`README.md`, "TLS for the meter"](README.md#the-assistant-not-finished).
-- All four values were rendered and checked by `check.mjs` and `kubeconform`. None was run on a cluster.
+- `ASSISTANT_METER_URL` must be `https` in a cluster, with a certificate OpenShell's supervisor trusts. Its host is the Service's full name, such as `https://aios.aios.svc.cluster.local:8788`: `host.openshell.internal` does not resolve there unless OpenShell's `server.hostGatewayIP` is set. OpenShell 0.1.14's chart takes a private authority through `supervisor.network.additionalCaConfigMapName`, a ConfigMap in the gateway's namespace whose key `ca.crt` holds it (run on kind in CI, 2026-12-25: `docs/superpowers/research/phase-5/deployment.md`). The gateway reads it once, at start, so after changing it restart the gateway, then stop and start every sandbox (from OpenShell's docs, not run). See [`README.md`, "TLS for the meter"](README.md#the-assistant-not-finished).
+- All four values were rendered and checked by `check.mjs` and `kubeconform`. They were run together on a kind cluster with OpenShell 0.1.14 in a trial on 2026-12-25, with two things the chart cannot do yet patched in by hand: the gateway's client certificate and its three paths, and a private authority for the model's address, through `NODE_EXTRA_CA_CERTS` (`docs/superpowers/research/phase-5/deployment.md`). No kept CI job runs them.
 
 ## 4. Install
 

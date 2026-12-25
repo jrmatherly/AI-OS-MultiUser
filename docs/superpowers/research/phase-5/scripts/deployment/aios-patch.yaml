@@ -1,0 +1,29 @@
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          env:
+            - name: ASSISTANT_OPENSHELL_CA
+              value: /run/secrets/openshell/ca.crt
+            - name: ASSISTANT_OPENSHELL_CERT
+              value: /run/secrets/openshell/tls.crt
+            - name: ASSISTANT_OPENSHELL_KEY
+              value: /run/secrets/openshell/tls.key
+            - name: NODE_EXTRA_CA_CERTS
+              value: /run/model-ca/ca.crt
+          volumeMounts:
+            - name: openshell
+              mountPath: /run/secrets/openshell
+              readOnly: true
+            - name: model-ca
+              mountPath: /run/model-ca
+              readOnly: true
+      volumes:
+        - name: openshell
+          secret:
+            secretName: openshell-client-tls
+            defaultMode: 288
+        - name: model-ca
+          configMap:
+            name: model-ca

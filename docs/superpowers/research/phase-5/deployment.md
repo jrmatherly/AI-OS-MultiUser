@@ -1,0 +1,154 @@
+# Phase 5, plan 6 (deployment): research record
+
+Written 2026-12-25 for plan 6, before the plan was written. The brief is `docs/superpowers/plans/phase-5-6-deployment.skeleton.md`. Code was read at `54665b7`. OpenShell was read at v0.1.14 unless a line names another version.
+
+Each line says how it is known. "Lead" means the lead session opened the source or ran the command. "Reported" means a research agent read it and the lead session did not. "Inferred" means nobody has seen it happen. The research itself ran no cluster, gateway, virtual machine or model provider. **The kind trial (run A) ran afterwards, on the same day. Its results are in "What the kind trial showed", and where they differ from a line elsewhere, they are right.**
+
+## How this was gathered
+
+Four read-only agents, one for each track. Their full reports are in `deployment-reports/`: `deployment-gateway.md`, `deployment-kubernetes.md`, `deployment-standalone-mac.md` and `deployment-model-sources.md`. The lead session rechecked the claims the plan rests on and ran three small probes. Where a report and this record disagree, this record is right. "Corrections to the reports" lists each case.
+
+## The findings that change the plan
+
+1. **The Kubernetes half can be built now. The Mac half has no maintained driver.** OpenShell v0.1.12 is the last release with a macOS VM driver. v0.1.13 and v0.1.14 have none (lead: asset lists and release notes). The driver is moving to `ai-openshell/desktop`, which has a tag and no release, and whose README says its macOS build leaves the VM driver out (lead). The pull request that would package it, `ai-openshell/packages#36`, is open and was last updated on 2026-12-17 (lead).
+2. **Our pin has two critical advisories against it.** GHSA-g344-x5pr-jph6 and GHSA-3wpq-8cfx-pc7f affect v0.1.12 and earlier and are fixed in v0.1.13 (lead). Both are in the policy for MCP and GraphQL traffic. Our profile's one endpoint is `protocol: rest`, so neither path is used (inferred).
+3. **Our chart cannot connect to an OpenShell gateway.** The gateway wants a client certificate, and the chart neither mounts one nor accepts the three settings that name it (lead: `values.schema.json`, `deployment.yaml`, and `deploy/KUBERNETES.md`, which already says so).
+4. **Standalone cannot answer a question, driver or no driver.** `apps/server/src/standalone.ts` never opens the meter and never stops the sandboxes. Only `main.ts` does (lead).
+5. **CI's Docker-driver job has no future release to move to.** The Docker driver left the release with the VM driver (lead). The kind job replaces it.
+
+## Settled questions from the skeleton
+
+| Question | Answer | Known by |
+|---|---|---|
+| Does OpenShell run on kind? | Yes, on plain kind with its own network plugin. OpenShell's job 150392328094 of 2026-12-11 passed 99 of 99 tests on node v1.35.0 with Agent Sandbox v1.0.3, on a branch between v0.1.12 and v0.1.13 | Lead, in its log |
+| Does OpenShell still test kind? | No. v0.1.14 tests k3s only, so nobody upstream would catch a break | Reported |
+| What must exist first? | Kubernetes 1.33 or newer, the Agent Sandbox controller, a network plugin that enforces ingress and egress policy, and Landlock ABI 3 on the nodes. OpenShell's chart does not install the controller | Lead for the first two (`docs/kubernetes/setup.mdx`), reported for the rest |
+| Does `host.openshell.internal` resolve on Kubernetes? | Not unless `server.hostGatewayIP` is set. Use the Service's full name, such as `https://aios.aios.svc.cluster.local:8788` | Reported. The setting is empty by default (lead) |
+| May a sandbox reach a private address? | Yes, when the profile names the exact host. OpenShell's test `address_filter_exact_host_allows_private_but_not_always_blocked` covers it. That a provider profile's endpoint counts as exact is inferred | Lead, in source |
+| How does the supervisor trust a private authority? | Chart value `supervisor.network.additionalCaConfigMapName`, a ConfigMap with the key `ca.crt`. Read once, at gateway start | Lead for the value, reported for the rest |
+| Which pod calls the meter? | The supervisor pod, labelled `openshell.ai/boundary-role: supervisor`. Not the pod that runs `claude` | Lead for the labels, reported for the path |
+| How does the server sign in? | Mutual TLS. A client has no static gateway token. With no OpenID Connect set, any certificate from the gateway's authority is a platform administrator | Lead for the last part (`workspace_authz.rs`), reported for the rest |
+| Do the log lines differ by driver? | No. All drivers share one formatter, and the network part is the same in v0.1.11 and v0.1.14. Our parser misses two of its forms on every driver. See "Faults found in our code" | Reported, and lead for the two forms |
+| Can a Mac skip e2fsprogs? | No. The driver runs `debugfs` on every sandbox start | Reported |
+| Can a Mac fetch the image with no container runtime? | Yes, from a public registry, pinned by digest. A rootfs tar does not help, because the driver resolves a bootstrap image first | Reported |
+| How long may the Mac's state folder path be? | 80 bytes. `<userData>/vm` fits a user name of up to 37 bytes, with `~/.aios-vm` as the fallback | Reported |
+| Can standalone keep to no TCP port? | Not with the assistant on. The gateway listens on TCP only, and the meter needs a second port. Both can bind `127.0.0.1` | Reported |
+| Bedrock, Vertex and Foundry through OpenShell's profiles? | The question is gone. OpenShell's provider holds only the meter's key, so the provider is chosen after the request has left the sandbox | Lead |
+
+## What the kind trial showed
+
+Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network plugin: OpenShell 0.1.14, Agent Sandbox v1.0.3, our chart and server image, the SDK at 0.1.11, and a fake model. The scripts are in `scripts/deployment/`, run by `.github/workflows/openshell-trial.yml` on the branch `phase-5-deployment-research` only. **The figures are from run 51812019334, which passed every check.** Two runs before it, 51810654157 and 51809274811, each failed on faults in the trial's own checks, and their figures were close. The cold time in 51809274811, 8.8 s, included downloading one of OpenShell's images.
+
+| Question | Answer |
+|---|---|
+| Does 0.1.14 start a sandbox on kind? | Yes, as uid 1001, with no privilege and no AppArmor setting |
+| Does it reach our meter over TLS with a private authority? | Yes, with `additionalCaConfigMapName` set and a profile whose endpoint is the Service's full name. It was not tried without the authority, so the trial does not show that an untrusted certificate is refused |
+| Does the SDK at 0.1.11 work with a 0.1.14 gateway? | Yes, for the profile, the provider, the sandbox, exec and the log |
+| Time to the first answer | 5 s for a new sandbox with every image on the node, 0.5 s in one that is running. The fake model answers at once, so this is our own share |
+| Memory for one session | About 160 MiB during a turn (139 for the workload, 20 for the supervisor). The highest seen was 161 and 20. Idle, the two held 20 MiB of memory that cannot be reclaimed. A long conversation was not measured |
+| Quality of service | `BestEffort` for both pods, so they are evicted first |
+| Pod security | Every pod in OpenShell's namespace passes the `restricted` standard (a server-side dry run) |
+| Who reaches the meter? | A pod in OpenShell's namespace with the supervisor's label. Not the workload pod by itself, and not a pod in another namespace |
+| Do the log lines match our parser? | Yes, for the two lines of one turn: `unparsed: 0`, `lost: false`. The second turn's lines had not been written when the check read the record |
+| A gateway restart with nobody asking | The supervisor was Ready again 17 s after the restart finished, about 50 s after it began, and the same conversation then went on. Two runs agree, but it is when the supervisor next tried, not a fixed wait. A question asked before that fails: see the faults. From the restart on, that sandbox's network record says lines were lost |
+| A gateway restart in the middle of a turn | The turn ends with `MODEL` about 30 s after the restart begins. The script's 45 s counts from the question, asked 15 s earlier |
+| A server that is killed | Both sandbox pods were still there 30 s after it came back |
+
+**Still open:** sessions for each node. The trial ran one sandbox at a time, so four at once was not tried.
+
+## Faults found in our code
+
+Each is for plan 6 to fix, whatever the owner decides.
+
+- **A question asked soon after a gateway restart loses the conversation.** The gateway refuses the exec with `failed_precondition` until the sandbox's supervisor has a session again, 17 s in the trial. Our pool reads any failed placing of the skills as a lost sandbox, so the person gets `SANDBOX`, and the sandbox and every conversation in it are dropped (the trial, and lead, in `pool.ts`). A person with no skills takes the same loss another way: `claude` itself never starts, and `turn.ts` ends the turn as `SANDBOX` (lead, read and not run). Fix both.
+- **A gateway that accepts a connection and never answers leaves `start` pending.** The built `openShellRuntime` was pointed at a silent listener. It had not settled after 90 seconds, and it logged nothing (lead, run). `delete`, `create` and `attachProvider` take no deadline in the SDK at 0.1.11 (lead). The same calls through `client.raw` take `timeoutMs` (reported).
+- **The network record can name a process as a host.** OpenShell writes a refused bypass as `NET:REFUSE [MED] DENIED node(1234) -> 93.184.216.34:443/tcp`. `parseNetLine` returns the host `node(1234)` for it (lead, run. The line is from OpenShell's own test).
+- **The network record misses plain HTTP sent through the explicit proxy.** `HTTP:POST [MED] DENIED claude.exe(413) -> POST http://...` counts as `unparsed` (lead, run).
+- **Sandboxes outlive a server crash.** A person who does not come back leaves two pods running. The agent found no idle expiry in OpenShell (reported). The server should label its sandboxes and delete leftovers at start. The SDK has the `labels` field (lead).
+- **A renewed client certificate is not picked up.** The three files are read once, and one client is kept for the life of the process (lead).
+- **The image's user is not fixed.** On Kubernetes OpenShell runs the workload as uid 10001 unless told otherwise (lead: `DEFAULT_SANDBOX_UID`). Our Dockerfile lets `useradd` pick. Fix it at 1001 there and set `server.sandboxUid: 1001`.
+- **The first question on a node can time out.** Our ready wait is 120 seconds, and the first start pulls a 1.47 GB image (inferred).
+- **Haiku 5.5 on Bedrock may be priced 100 times too high.** `anthropic.claude-haiku-5-5` matches no shipped row and falls to $10 in and $50 out, against $0.10 and $0.50 (lead, in `prices.ts`). Which name Bedrock reports is not known.
+
+## The shape this points to
+
+### Kubernetes
+
+- OpenShell v0.1.14 for the gateway, the SDK and CI. An operator installs Agent Sandbox v1.0.3 and OpenShell's chart in a namespace of their own, beside our chart. As a dependency it would share our namespace, where its gateway may create and delete Secrets (lead: `templates/role.yaml`).
+- One gateway for each deployment, with mutual TLS and the chart's own client certificate. That certificate administers the gateway, so nothing else should share the gateway.
+- The server lints, imports and creates the `aios-meter` profile and provider at start. An operator then copies no key or address by hand.
+- Our chart gains the client certificate's Secret, and a way to trust a private authority for the model's address. The second is needed by an organization's own gateway and by CI's fake model, because `ASSISTANT_MODEL_BASE_URL` must be `https`.
+- `workspace_volume: empty_dir`, since a conversation ends with its sandbox.
+- Memory requests start from the trial's figures, about 160 MiB for the workload and 20 for the supervisor, and need a long conversation measured first. By default OpenShell sets none, so sandbox pods are the first to be evicted (reported).
+- The CI job is outlined step by step in `deployment-reports/deployment-kubernetes.md`, section 1.7. It pins the kind node to v1.35.8, because our kind action's default, v1.37.0, is one OpenShell has never tested (reported).
+
+### Standalone on a Mac
+
+- Off until the person turns it on. The rule "standalone opens no TCP port by default" then still holds. With it on there are two ports, both on `127.0.0.1`: the gateway behind a client certificate, and the meter behind its key and a live turn's token.
+- e2fsprogs is built in our CI and ships in the app. Its source, our build script and the licence texts go on the same release (a reading of GPL-2.0 section 3, not legal advice).
+- The app owns the gateway's whole life: download, checksum, certificates, start, stop, a stale process after a crash, and old image disks, which the driver never removes.
+- v0.1.12's driver must not run under a v0.1.14 gateway. The launch protocol is the same, but `proto/compute_driver.proto` changed between them (lead, by diff), and nobody has tested the pair.
+- GitHub's macOS runners are reported unable to start a virtual machine, so the proof is a run on a real Mac.
+
+### Model sources
+
+- Bedrock and Foundry both offer Anthropic's Messages protocol over `https` and take a static key in `x-api-key`, which is what the meter sends (lead, in their docs). One check of ours blocks both: `isOrigin` refuses a base URL with a path, and both live under `/anthropic` (lead).
+- So the change is small: allow a path, add it in the meter, and read Bedrock's ids in the price table.
+- Google Cloud takes only bearer tokens that expire (lead, in its docs). It should wait until someone asks.
+- The likeliest first failure on Bedrock is the `per-turn-control-2026-07-01` beta, which `claude` itself withholds from Bedrock (inferred from the binary's strings).
+
+## Questions for Anthropic
+
+These are readings of `code.claude.com/docs/en/legal-and-compliance` and the Agent SDK overview by an agent, not legal advice. Ask before the image is published or the feature is released.
+
+1. May a public container image include Claude Code? Neither page says.
+2. An organization's key serves its own members. The terms allow a customer to manage keys for its own authorized users, and forbid paying for or reselling its end users' usage. Which is this?
+3. The terms say a product may not remove or restrict Claude Code's own sign-in methods. Our sandbox reaches only the meter. Is that a restriction?
+
+## Decisions for the owner
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | One plan 6, or two | **Decided by the owner, 2026-12-25:** two. Kubernetes first, on v0.1.14. The Mac after it |
+| 2 | Which OpenShell the Mac runs | Decide when the Mac plan starts. Build and prove on v0.1.12 if upstream has still released nothing. Do not release widely on it, because it gets no fixes, and finding 2's two critical advisories are open in it |
+| 3 | On or off by default in a deployment | Off, as now: it is on only when `ASSISTANT_OPENSHELL_URL` is set |
+| 4 | Where the sandbox image is published | `ghcr.io/jrmatherly/ai-os-multiuser/assistant`, public, amd64 and arm64, version tags only, after Anthropic answers question 1. Until then an organization builds it from our Dockerfile |
+| 5 | How an organization installs OpenShell | Beside our chart, from our guide, at exact versions |
+| 6 | Who registers the model provider in OpenShell | The server, at start |
+| 7 | Which clouds plan 6 claims | Foundry and Bedrock, by static key, labelled "not run" until someone runs them. The guide repeats AWS's warning that long-lived keys are for exploration. Google later |
+| 8 | How often OpenShell is bumped | Monthly, and at once for an advisory on a path we use |
+| 9 | When to leave OpenShell | When the kind job needs privileged pods, when an escape or key leak on our path has no fix in 14 days, or when two bumps in a row break the real-sandbox tests. The fallback is our own pods under gVisor or Kata. Build nothing now |
+| 10 | How e2fsprogs ships | In the app, with its source on the same release |
+| 11 | Two local ports in standalone | Yes, behind a switch that is off at first and names both ports |
+| 12 | A spending limit for a person alone | Ask for one when they enter their key, with "no limit" as a choice |
+| 13 | Usage and Skills in standalone | Show both when the assistant is on. The local account is already the owner, so it approves its own skills |
+
+Decisions 2 and 10 to 13 wait for the Mac plan.
+
+## Runs that need the owner's word
+
+| Run | What it does outside this machine | What it settles |
+|---|---|---|
+| A. A kind trial in CI (**done**, see "What the kind trial showed") | Pushes a branch. The job pulls OpenShell's chart and images and Agent Sandbox's manifest onto GitHub's runner | Whether v0.1.14 starts a sandbox on kind, reaches our meter over TLS, and answers from the fake model. Memory and start time for each session |
+| B. One real answer | Calls Anthropic's API with a Console key that has a $1 limit, which the owner makes and saves in a file. Estimated under $0.25, not measured | Whether the forwarded headers, the beta list and the token counts are right |
+| C. The Mac driver | Downloads two files from OpenShell's v0.1.12 release, 77 MB together | Whether v0.1.12 works with our image and tests |
+| D. Bedrock and Foundry | Needs an account with each | Which model name each reports, and which betas it refuses |
+
+A comes first. The Kubernetes plan rests on it. The owner approved A on 2026-12-25, and it ran that day.
+
+## Corrections to the reports
+
+- `deployment-gateway.md`, Q6, says Kubernetes always runs the workload as uid 1000, from OpenShell's docs. The code's default is 10001. Use 1001, not 1000.
+- `deployment-gateway.md`, Q1, says it is not known whether a v0.1.12 driver works under a v0.1.14 gateway. Still true, and the compute protocol did change, so do not try it.
+- `deployment-kubernetes.md`, 1.4, lists one line form our parser misses. There are two, and the second gives a wrong host.
+- `deployment-kubernetes.md`, section 6, leaves open whether SDK 0.1.11 fits a v0.1.14 gateway. `deployment-gateway.md` found the client code the same at both versions. The plan moves the SDK to 0.1.14 anyway.
+- `deployment-kubernetes.md`, 1.6, says the next turn in the same sandbox works after a gateway restart. It does once the supervisor is Ready, and fails before that.
+- `deployment-kubernetes.md`, section 4, says one run settles every row. It left "four at once" open.
+
+## Not checked
+
+- Anything that needs a run: see the table above.
+- Managed clusters, OpenShift and service meshes.
+- Whether a namespace `LimitRange` upsets OpenShell's check of its own pods.
+- The attestations and signatures on OpenShell's files.
+- Every line marked "reported". The plan should recheck the ones it builds on.
