@@ -738,6 +738,37 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(get().log.text()).toContain("assistant turn failed: SANDBOX");
   });
 
+  it("a result's name that is none of the SDK's is not logged", async () => {
+    const line = {
+      type: "result",
+      subtype: "promptcanary what changed?",
+      is_error: true,
+      errors: [],
+    };
+    // It stays up until the turn ends it, as claude does.
+    const out = new PassThrough();
+    out.write(`${JSON.stringify(line)}\n`);
+    const exit = new Promise<number>((r) => out.on("close", () => r(0)));
+    const odd: Sandbox = {
+      ...inert,
+      spawn: () => ({
+        stdin: new PassThrough(),
+        stdout: out,
+        exit,
+        kill: () => out.end(),
+      }),
+      stop: async () => {},
+    };
+    const meter = await testMeter(get().deps, { url: "http://127.0.0.1:1" });
+    onTestFinished(() => meter.close());
+    meters.set(odd, meter);
+    const from = get().log.lines.length;
+    await run(odd);
+    const lines = get().log.lines.slice(from);
+    expect(lines).toContain("assistant: a turn's result was unknown");
+    expect(lines.join("\n")).not.toContain("promptcanary");
+  });
+
   it("a turn that reaches the turn limit ends with MODEL", async () => {
     const { events, model } = await turn(Array.from({ length: 21 }, readT1));
     expect(events.at(-1)).toEqual({ type: "error", code: "MODEL" });
