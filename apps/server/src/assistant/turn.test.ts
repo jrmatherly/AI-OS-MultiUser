@@ -379,6 +379,8 @@ forEachServerEngine("one assistant turn", (get) => {
       expect(events).toEqual([{ type: "error", code: "MODEL" }]);
       const log = get().log.text();
       expect(log).toContain("assistant turn failed: MODEL");
+      // claude's own name for it: the turn went well, and its answer is an error.
+      expect(log).toContain("assistant: a turn's result was success");
       expect(log).not.toContain("promptcanary");
       expect(log).not.toContain(TEST_METER_KEY);
       expect(log).not.toContain(TEST_MODEL_KEY);
@@ -386,6 +388,21 @@ forEachServerEngine("one assistant turn", (get) => {
       expect(JSON.stringify(events)).not.toContain(UPSTREAM_CANARY);
     },
   );
+
+  it("a turn that needs too many steps ends with MODEL, and the log says so", async () => {
+    const from = get().log.lines.length;
+    const { events } = await turn(
+      Array.from({ length: 21 }, () => ({
+        tool: "mcp__notes__list_notes",
+        input: { scope: "org" },
+      })),
+    );
+    expect(events.at(-1)).toEqual({ type: "error", code: "MODEL" });
+    expect(get().log.lines.slice(from)).toEqual([
+      "assistant: a turn's result was error_max_turns",
+      "assistant turn failed: MODEL",
+    ]);
+  });
 
   it("a turn past its deadline ends with TIMEOUT and the process", async () => {
     const { events, runtime } = await turn([{ hang: true }], {

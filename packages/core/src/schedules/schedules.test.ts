@@ -450,6 +450,10 @@ forEachEngine(
         ["Pacific/Enderbury", "Pacific/Kanton"],
         ["Pacific/Ponape", "Pacific/Pohnpei"],
         ["Pacific/Truk", "Pacific/Chuuk"],
+        ["CET", "Europe/Brussels"],
+        ["EET", "Europe/Athens"],
+        ["MET", "Europe/Brussels"],
+        ["WET", "Europe/Lisbon"],
       ] as const;
       for (const [was, is] of old) {
         expect(await as(ann, (trx) => zoneOf(trx, was))).toBe(is);
@@ -472,6 +476,19 @@ forEachEngine(
         );
       }
       expect((await get(ann, s.id)).zone).toBe("Asia/Kolkata");
+    });
+
+    it("a schedule in CET, EET, MET or WET keeps its local time in summer", async () => {
+      const ann = await person();
+      for (const [zone, name, next] of [
+        ["CET", "Europe/Brussels", "2027-07-02T05:00:00Z"],
+        ["EET", "Europe/Athens", "2027-07-02T04:00:00Z"],
+        ["MET", "Europe/Brussels", "2027-07-02T05:00:00Z"],
+        ["WET", "Europe/Lisbon", "2027-07-02T06:00:00Z"],
+      ] as const) {
+        const s = await make(ann, { zone }, Date.parse("2027-07-01T12:00:00Z"));
+        expect(s).toMatchObject({ zone: name, nextDueAt: new Date(next) });
+      }
     });
 
     it("the sixth active schedule is refused, also when two are made at once, and a paused one does not count", async () => {
@@ -582,13 +599,30 @@ forEachEngine(
       const ann = await person();
       const s = await make(ann);
       const lost = () => pausedAs(s.id, "zone", "Mars/Base");
+      const counts = () =>
+        rows(
+          sql`select failures, last_opened_at from app.schedules where id = ${s.id}`,
+        );
       await lost();
       await expect(resume(ann, s.id)).rejects.toEqual(field("zone"));
-      expect(await change(ann, s.id, { zone: "Europe/Kiev" })).toMatchObject({
+      const later = NOW + HOUR;
+      expect(
+        await change(ann, s.id, { zone: "Europe/Kiev" }, later),
+      ).toMatchObject({
         zone: "Europe/Kyiv",
         paused: null,
         nextDueAt: new Date("2027-01-16T05:00:00Z"),
       });
+      // As a resume does, or an old failure or unopened answer would pause it again.
+      const fresh = { failures: 0, last_opened_at: new Date(later) };
+      expect(await counts()).toEqual([fresh]);
+      // A new timing alone starts no count again.
+      await asOwner(
+        ctx.db,
+        sql`update app.schedules set failures = 2 where id = ${s.id}`,
+      );
+      await change(ann, s.id, { zone: "UTC" }, later + HOUR);
+      expect(await counts()).toEqual([{ ...fresh, failures: 2 }]);
       await pause(ann, s.id);
       expect(await change(ann, s.id, { zone: "UTC" })).toMatchObject({
         paused: "person",

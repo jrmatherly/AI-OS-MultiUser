@@ -245,6 +245,8 @@ export async function changeSchedule(
         paused: null,
         next_due_at: await nextDue(trx, next, now),
       }),
+      // As a resume does.
+      ...(lifted && { failures: 0, last_opened_at: new Date(now) }),
     })
     .where("id", "=", id)
     .execute();

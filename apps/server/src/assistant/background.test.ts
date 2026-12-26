@@ -607,6 +607,36 @@ forEachServerEngine(
       expect(await ended(m.id)).toMatchObject({ reason: "access" });
     });
 
+    it("a standing that cannot be read before the answer is stored is logged, and a run that was stopped keeps its cause", async () => {
+      let broken = false;
+      const auth = authThat(() => {
+        if (broken) throw new Error("standing-canary");
+      });
+      const { runner, model } = await setup(
+        [{ text: "Never stored.", delayMs: 1_500 }, HANG],
+        { deps: { auth } },
+      );
+      const { log } = get();
+      for (const [i, reason] of (["access", "stopped"] as const).entries()) {
+        const m = await person();
+        await due(m);
+        broken = false;
+        await runner.tick();
+        await until(() => expect(model.requests).toHaveLength(i + 1));
+        broken = true;
+        const from = log.lines.length;
+        if (reason === "stopped") runner.stopRunning();
+        expect(await ended(m.id)).toMatchObject({
+          outcome: "interrupted",
+          reason,
+          answered: false,
+        });
+        expect(
+          log.lines.slice(from).filter((l) => l.startsWith("assistant")),
+        ).toEqual(["assistant: a standing was not read: Error"]);
+      }
+    });
+
     it("signing out, a password change and a new personal key do not end the run", async () => {
       const { runner, model } = await setup([
         { text: "Still here.", delayMs: 6_000 },
@@ -1243,11 +1273,11 @@ forEachServerEngine(
       // One that started and never answered is stopped all the same.
       await until(() => expect(rt.stopped).toHaveLength(1));
       const lines = log.lines.slice(from);
-      expect(
-        lines.filter(
-          (l) => l === "assistant: a scheduled run did not start: Error",
+      expect(lines.filter((l) => l.includes("did not start"))).toEqual(
+        (await runsOf(m.id)).map(
+          (r) => `assistant: scheduled run ${r.id} did not start: Error`,
         ),
-      ).toHaveLength(4);
+      );
       expect(lines.join("\n")).not.toContain("gateway-canary");
     });
 
@@ -1442,10 +1472,11 @@ forEachServerEngine(
 
       // One that cannot be sent changes nothing, and its message stays out of the log.
       mail.failNext();
-      expect((await go(m, id, { text: "ok" })).outcome).toBe("done");
+      const unsent = await go(m, id, { text: "ok" });
+      expect(unsent.outcome).toBe("done");
       await until(() =>
         expect(log.lines).toContain(
-          "assistant: a schedule's mail was not sent: Error",
+          `assistant: the mail of scheduled run ${unsent.id} was not sent: Error`,
         ),
       );
       expect(sent()).toHaveLength(4);

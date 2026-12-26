@@ -241,8 +241,10 @@ forEachServerEngine("member removal and administrator reset", (get) => {
       auditRows(kit, "member.removed").filter((r) => r.subjectId === m.id),
     ).toHaveLength(1);
     expect(await scheduleRows(kit, m.id)).toEqual([1, 1, 1]);
-    expect(kit.log.lines).toContain(
-      "schedules: the schedules of a person who left were not deleted",
+    expect(kit.log.lines).toContainEqual(
+      expect.stringMatching(
+        /^schedules: the schedules of a person who left were not deleted: \w+$/,
+      ),
     );
     await withSystem(kit.deps.db, (trx) =>
       sweepSchedules(trx, kit.clock.now()),

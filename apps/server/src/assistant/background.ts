@@ -143,6 +143,13 @@ export function createBackground(
       if (userId === undefined || run.userId === userId) stop(run, why);
   };
 
+  /** Null when the person has none, and undefined, with a log line, when it cannot be read. */
+  const standingNow = (userId: string) =>
+    clean(standingOf, deps, userId).catch((e: unknown) => {
+      deps.log(`assistant: a standing was not read: ${kind(e)}`);
+      return undefined;
+    });
+
   /** Everything up to the run's end, which an abort replaces. Rejects when the assistant could not start. */
   const answer = async (run: Run): Promise<End> => {
     const { runId, scheduleId, userId } = run;
@@ -243,7 +250,9 @@ export function createBackground(
         text: message.text(`${deps.config.publicUrl}/scheduled`),
       });
     } catch (e) {
-      deps.log(`assistant: a schedule's mail was not sent: ${kind(e)}`);
+      deps.log(
+        `assistant: the mail of scheduled run ${run.runId} was not sent: ${kind(e)}`,
+      );
     }
   };
 
@@ -262,12 +271,18 @@ export function createBackground(
     try {
       let end = await answer(run).catch((e: unknown): End => {
         if (!run.abort.signal.aborted)
-          deps.log(`assistant: a scheduled run did not start: ${kind(e)}`);
+          deps.log(
+            `assistant: scheduled run ${runId} did not start: ${kind(e)}`,
+          );
         return failed("SANDBOX");
       });
       // Again: nothing is stored for someone whose access changed meanwhile.
-      const now = await standingOf(deps, userId).catch(() => null);
-      if (now === null || run.teamIds.some((t) => !now.teamIds.includes(t)))
+      const now = await standingNow(userId);
+      if (now === undefined) end = interrupted(run.why ?? "access");
+      else if (
+        now === null ||
+        run.teamIds.some((t) => !now.teamIds.includes(t))
+      )
         end = interrupted("access");
       else if (run.why) end = interrupted(run.why);
       const stored = await withUser(deps.db, userId, (trx) =>
@@ -342,13 +357,7 @@ export function createBackground(
 
     async keysDropped(userId) {
       if (![...runs.values()].some((r) => r.userId === userId)) return;
-      const standing = await clean(standingOf, deps, userId).catch(
-        (e: unknown) => {
-          deps.log(`assistant: a standing was not read: ${kind(e)}`);
-          return null;
-        },
-      );
-      if (standing === null) stopEach("access", userId);
+      if (!(await standingNow(userId))) stopEach("access", userId);
     },
 
     stopRunning: () => stopEach("stopped"),

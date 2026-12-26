@@ -532,6 +532,8 @@ export async function* runTurn(
         } else if (m.type === "result") {
           const ok = m.subtype === "success" && !m.is_error;
           if (ok) input.background?.onAnswer(answer);
+          // One of the SDK's fixed names, never its text.
+          else deps.log(`assistant: a turn's result was ${m.subtype}`);
           end(
             ok
               ? { type: "done", conversation: m.session_id, turns: m.num_turns }

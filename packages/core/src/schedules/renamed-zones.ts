@@ -1,6 +1,8 @@
 // This file imports nothing, so the browser can use it as `@aios/core/renamed-zones`.
 
-// Names that Node and browsers still list and PostgreSQL's image does not have.
+// Names that Node and browsers still list and PostgreSQL's image does not have,
+// and four that it has but whose `at time zone` reads as an abbreviation, always
+// at winter time.
 const RENAMED = new Map([
   ["Africa/Asmera", "Africa/Asmara"],
   ["America/Buenos_Aires", "America/Argentina/Buenos_Aires"],
@@ -16,10 +18,14 @@ const RENAMED = new Map([
   ["Asia/Rangoon", "Asia/Yangon"],
   ["Asia/Saigon", "Asia/Ho_Chi_Minh"],
   ["Atlantic/Faeroe", "Atlantic/Faroe"],
+  ["CET", "Europe/Brussels"],
+  ["EET", "Europe/Athens"],
   ["Europe/Kiev", "Europe/Kyiv"],
+  ["MET", "Europe/Brussels"],
   ["Pacific/Enderbury", "Pacific/Kanton"],
   ["Pacific/Ponape", "Pacific/Pohnpei"],
   ["Pacific/Truk", "Pacific/Chuuk"],
+  ["WET", "Europe/Lisbon"],
 ]);
 
 /** The name the server stores for `zone`: the modern one for an old one, else as given. */

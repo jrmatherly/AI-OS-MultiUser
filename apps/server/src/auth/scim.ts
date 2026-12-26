@@ -9,6 +9,7 @@ import {
 import { scim } from "@better-auth/scim";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
+import { kind } from "../assistant/meter.js";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
 import { endAccess } from "./end-access.js";
@@ -267,8 +268,10 @@ export async function clearLeaver(
   }
   try {
     await withSystem(deps.db, (trx) => clearSchedules(trx, userId));
-  } catch {
-    deps.log("schedules: the schedules of a person who left were not deleted");
+  } catch (e) {
+    deps.log(
+      `schedules: the schedules of a person who left were not deleted: ${kind(e)}`,
+    );
   }
 }
 
