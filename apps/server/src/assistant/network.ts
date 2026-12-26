@@ -2,7 +2,7 @@ export type NetLine =
   | { kind: "open"; allowed: boolean; host: string; port: number }
   | { kind: "refuse"; host: string }
   | { kind: "http"; allowed: boolean; host: string; port: number; path: string }
-  | { kind: "unknown" }; // begins NET: or HTTP:, holds ALLOWED or DENIED, and fits no form above
+  | { kind: "unknown" }; // begins NET: or HTTP:, holds ALLOWED or DENIED, and fits no form above or could name a false host
 
 export type NetworkRecord = {
   requests: {
@@ -14,7 +14,7 @@ export type NetworkRecord = {
   }[];
   /** A destination that was only refused was left out. */
   more: boolean;
-  /** The gateway dropped lines, or the watch ended early. */
+  /** Lines are missing, or may be. */
   lost: boolean;
   /** Lines of kind "unknown". */
   unparsed: number;

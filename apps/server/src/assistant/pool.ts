@@ -37,13 +37,13 @@ export type AssistantPool = {
   turn(actor: Actor, input: TurnInput): Promise<AsyncIterable<AssistantEvent>>;
   /** Settles a waiting approval of that person's run. False when there is none with that id. */
   answer(userId: string, id: string, allow: boolean): boolean;
-  /** Aborts that person's run and leaves their sandbox. */
+  /** Aborts that person's run. Their sandbox stays, unless it is still starting: then the start ends. */
   stopRun(userId: string): void;
   /** Drops that person's sandbox, and its run, if it is marked and one of its keys is gone. */
   checkKey(userId: string): void;
   /** Aborts the person's run and stops their sandbox. Resolves when it is stopped. */
   stopUser(userId: string): Promise<void>;
-  /** Aborts a run that this session started, and ends every follower it started. The sandbox stays. */
+  /** Aborts a run that this session started, and ends every follower it started. The sandbox stays, unless it is still starting. */
   stopSession(sessionId: string): void;
   /**
    * Starts a turn in the chat, or in a new one, and returns at once: the turn
@@ -69,7 +69,7 @@ export type AssistantPool = {
   ): { head: number; entries: AsyncIterable<Entry> };
   /** Stops the chat's run if it is running and removes the chat. False when there is none to read. */
   end(actor: Actor, chat: string, secure: boolean): boolean;
-  /** For a change of access: stops the run and removes the person's chats. The sandbox stays. */
+  /** For a change of access: stops the run and removes the person's chats. The sandbox stays, unless it is still starting. */
   revoke(userId: string): void;
   /** Gives a waiting approval of that person's run its time again, once. */
   extend(userId: string, id: string): boolean;
@@ -108,8 +108,9 @@ type Run = {
 
 /**
  * One per person, from the moment their sandbox starts starting until it is
- * stopped. Starting and running both hold `run`, so both count as busy and
- * neither can be stopped to make room. Idle holds no `run`.
+ * dropped. Starting and running both hold `run`, so both count as busy and
+ * neither can be stopped to make room. Idle holds no `run`. An `unstarted` one
+ * has no sandbox and takes no place.
  */
 type Person = {
   /** The orgRole and sorted teamIds of the actor that started the sandbox. */
