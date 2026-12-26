@@ -43,8 +43,7 @@ async function checked(trx: Tx, input: ScheduleInput): Promise<ScheduleInput> {
     throw new ScheduleInputError("name");
   }
   const { prompt, mail, at } = input;
-  const bytes = Buffer.byteLength(prompt);
-  if (bytes === 0 || bytes > MAX_PROMPT_BYTES) {
+  if (prompt.trim() === "" || Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) {
     throw new ScheduleInputError("prompt");
   }
   if (!AT.test(at)) throw new ScheduleInputError("at");

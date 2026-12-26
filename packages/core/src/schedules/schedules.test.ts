@@ -185,6 +185,7 @@ forEachEngine(
         ["name", { name: "🌅".repeat(101) }],
         ["name", { name: "a\nb" }],
         ["prompt", { prompt: "" }],
+        ["prompt", { prompt: " \n " }],
         ["prompt", { prompt: `${"é".repeat(16_384)}a` }],
         ["at", { at: "7:00" }],
         ["at", { at: "24:00" }],
