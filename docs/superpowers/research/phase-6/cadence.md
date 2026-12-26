@@ -40,6 +40,8 @@ The scripts are in `scripts/`. Each uses the repo's own migrations, on PGlite 0.
 
 `node claim-one-each.mjs` (23 s) runs the claim as plan 1 uses it: one run at a time for each person, also when "run now" races the clock, the latest missed time only, and a skip when the next run is near. All of it held on both engines.
 
+`node lock-order.mjs` (21 s, PostgreSQL only) shows two deadlocks and their cure. A run started by hand against the claim, and a finish against a delete, each deadlock unless both lock the schedule's row first. It also shows that a row policy with the membership test in `using` lets a late write change nothing without an error, where `with check` refuses it.
+
 A run row holds the schedule, the person, when it was due, claimed, started and ended, the outcome, and an id of the server process. A run cut off by a crash is then shown to the person and not lost in silence.
 
 **The next due time** (`node --harmony-temporal next-due.mjs`, 7 s). PostgreSQL's `at time zone` gives the right time across both 2027 clock changes, with no new dependency. 07:00 on weekdays in New York stays 07:00. A time that does not exist runs once, an hour later. A time that comes twice runs once. Node 24 has no `Temporal` without a flag.

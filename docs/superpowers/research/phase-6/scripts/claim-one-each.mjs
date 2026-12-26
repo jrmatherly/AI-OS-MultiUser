@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, createPg, dropPg, openDatabase, pgConfig, setUp, sql, withOwnerTx, withSystem } from "./lib.mjs";
 
-const NEAR = `create function app.near(p_at time, p_days int[], p_zone text, p_now timestamptz)
+export const NEAR = `create function app.near(p_at time, p_days int[], p_zone text, p_now timestamptz)
   returns table (prev timestamptz, next timestamptz) language plpgsql stable set search_path = '' as $$ begin
     return query select max(t.i) filter (where t.i <= p_now), min(t.i) filter (where t.i > p_now)
       from (select (d + p_at) at time zone p_zone as i
@@ -13,7 +13,7 @@ const NEAR = `create function app.near(p_at time, p_days int[], p_zone text, p_n
         where extract(isodow from d)::int = any (p_days)) t;
   exception when invalid_parameter_value then return query select null::timestamptz, null::timestamptz; end $$`;
 // The insert comes first: a person who got a run meanwhile keeps their schedule due.
-const CLAIM = `create function app.claim_each(p_now timestamptz, p_boot uuid, p_slots int)
+export const CLAIM = `create function app.claim_each(p_now timestamptz, p_boot uuid, p_slots int)
   returns table (run_id uuid, schedule_id uuid, user_id text) language sql volatile security definer set search_path = '' as $$
   with locked as (
     select s.* from app.schedules s where s.next_due_at <= p_now
@@ -95,7 +95,9 @@ async function suite(config) {
   check("an unknown zone: runs, and next due", [(await each(db, NOW, 9)).length, (await owner(sql`select next_due_at from app.schedules`))[0].next_due_at], [0, null]);
   await db.close();
 }
+if (process.argv[1] === new URL(import.meta.url).pathname) {
 const dir = mkdtempSync(join(tmpdir(), "aios-p6-pglite-"));
 try { await suite({ engine: "pglite", pgliteDir: dir }); } finally { rmSync(dir, { recursive: true, force: true }); }
 await createPg();
 try { await suite(pgConfig); } finally { await dropPg(); console.log("dropped aios_p6_proto"); }
+}
