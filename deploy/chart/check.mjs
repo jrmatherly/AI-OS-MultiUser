@@ -1335,6 +1335,7 @@ const checks = {
       /charts\/openshell:([^@\s]+)@/.exec(
         readFileSync(join(chart, "ci/openshell.sh"), "utf8"),
       ) ?? [];
+    assert.ok(version, "no OpenShell chart version in openshell.sh");
     assert.equal(version, dependencies["@ai-openshell/sdk"]);
   },
 

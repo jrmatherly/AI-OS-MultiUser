@@ -262,6 +262,12 @@ Check the image. This must print your server's image, twice (checked here):
 helm template aios "$checkout/deploy/chart" -n aios -f values.yaml -f assistant.yaml | grep 'image:'
 ```
 
+Check that the three Secrets are there. A missing one stops the pod, which is the whole site (inferred; the command was not run):
+
+```sh
+kubectl -n aios get secret aios-assistant aios-meter-tls aios-openshell-client
+```
+
 Then upgrade:
 
 ```sh
@@ -300,7 +306,7 @@ What only your run can show, because no run here had a real model: that the mode
 
 In `assistant.yaml` set `enabled: false`, leave every other value, and run section 5's `helm upgrade` again. Do not use `--set` for this: the next upgrade would turn the assistant on again (checked here: the render).
 
-Then check that no sandbox is left. It prints nothing when none is:
+**Assistant** must be gone from the page. Then check that no sandbox is left. It prints nothing when none is:
 
 <!-- kind-job -->
 ```sh
@@ -378,6 +384,8 @@ The way out of a broken gateway, and the way to a new client certificate. The ga
    kubectl -n openshell get configmap meter-ca -o jsonpath='{.data.ca\.crt}' > ca.crt
    ```
 
+   **If it says `NotFound`, the namespace is already gone, as after section 7's removal, and `ca.crt` is now an empty file.** Copy the `ca.crt` you kept over it. If you kept none, make a new authority: run all three `openssl` commands of section 3, then `kubectl -n aios delete secret aios-meter-tls` and its `create`. Then skip step 3.
+
 3. Remove OpenShell, its namespace and `aios-openshell-client` with section 7's three commands.
 4. Do section 3, "OpenShell's namespace, its key and the authority", with the registry's Secret if you have one. Then section 4 from "OpenShell 0.1.14, by its digest".
 5. Turn the assistant on (section 5).
@@ -385,6 +393,8 @@ The way out of a broken gateway, and the way to a new client certificate. The ga
 ### Rotate a key
 
 Work in a new folder as in section 3, and remove it afterwards. To replace a Secret, delete it and create it again without a pause: a pod that restarts between the two does not start. Then check the keys (section 3) before you restart the server. None of these was run on a cluster unless it says so.
+
+**To move to another model source, do not use this table:** section 9, "To move to another source".
 
 | What                             | How                                                                                                                                                                                                                                                         | Then restart                                                                                                                                             |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -428,6 +438,13 @@ From the vendors' pages, read on 2026-12-26: Anthropic's ["Claude in Microsoft F
 - Claude Opus 5.6 and the Fable and Mythos models need 30 days of retention at the provider, unless your organization qualifies for zero retention (["Model-specific data retention requirements"](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements)).
 - **On Bedrock, turn data retention on first.** While it is off, Bedrock rejects requests to Claude Opus 5.6 unless your account is confirmed for zero retention (the `bedrock-runtime` page above, "Data retention").
 - **On Foundry, Claude Opus 5.6 runs on Anthropic's infrastructure only**, with that 30-day retention. Claude Sonnet 5.6 and Claude Haiku 5.5 can be hosted on Azure, where retained content is stored on Azure (the Foundry page above, "Hosting options" and "Models that require data retention").
+
+**To move to another source, change the key and the address in one restart.** The server reads both at its start (read in `env.ts` and `meter.ts`), so a restart between the two sends one company's key to the other. Not run:
+
+1. Turn the assistant off (section 7).
+2. Replace the Secret `aios-assistant` with the new key (section 8, "The model's key").
+3. In `assistant.yaml` set the new model, and the new address, or no address for Anthropic's own API. Set `ASSISTANT_MODEL_OPERATOR` too if you use it.
+4. Set `enabled: true` and upgrade as in section 5.
 
 **The notice follows the address.** With personal notes on, each person agrees to a notice that names the host of the model's address. A change of the host, of the address's path or of `ASSISTANT_MODEL_OPERATOR` asks each person again (checked by `a changed model base URL asks again` in `apps/server/src/http/routes/assistant.test.ts`). The notice does not show the path. So when you move to another source, or to a path on the same host that someone else runs, change `ASSISTANT_MODEL_OPERATOR` to say who now receives the text.
 
