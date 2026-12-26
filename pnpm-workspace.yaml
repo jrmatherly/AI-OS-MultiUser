@@ -15,5 +15,7 @@ overrides:
   # electron-builder 26.18.0 reaches minimatch 9 and 10 through @electron/universal and app-builder-lib, and the fixes for GHSA-c859-jr93-m5j4 and GHSA-g3hv-75wg-m249 are in 11. Remove when electron-builder asks for 11.
   "minimatch@9": 11.0.10
   "minimatch@10": 11.0.10
+  # electron-updater 6.8.11 and app-builder-lib 26.18.0 ask for ~7.7.3, and the fix for GHSA-rfgr-cjwv-66j6 is in 7.8.6. Remove when both accept 7.8.6.
+  "semver@~7.7.3": 7.8.6
   # The copy @better-auth/sso resolves is the copy the SAML tests sign with. Move with the plugin.
   samlify: 2.15.1
