@@ -2,7 +2,10 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { DecryptError } from "../crypto/aead.js";
 import { type Tx, withSystem, withUser } from "../db/tx.js";
+import { claimNow, finishRun } from "../schedules/runs.js";
+import { createSchedule } from "../schedules/schedules.js";
 import {
+  asAuthOwner,
   asOwner,
   forEachEngine,
   sql,
@@ -13,6 +16,7 @@ import {
   loadKeyMaterial,
   lockPersonalSpace,
   NoUserKeyError,
+  purgePersonalSpace,
   RecoveryProofError,
   RecoveryUsedError,
   remainingRecoveryCodes,
@@ -525,6 +529,68 @@ forEachEngine(
         /violates check constraint/,
       );
       await expect(revision(1, randomBytes(12))).resolves.toBeDefined();
+    });
+
+    it("a purge deletes schedules, answers and key, and no one else's", async () => {
+      const now = Date.parse("2027-01-15T12:00:00Z");
+      const member = (userId: string, role: string) =>
+        asAuthOwner(
+          ctx.db,
+          sql`insert into auth.member (id, "organizationId", "userId", role)
+            values (${userId}, 'o1', ${userId}, ${role})`,
+        );
+      await member("own", "owner");
+      for (const userId of ["sam", "tess"]) {
+        await member(userId, "member");
+        await as(userId, async (trx) => {
+          const s = await createSchedule(
+            trx,
+            pepper,
+            userId,
+            {
+              name: "Brief",
+              prompt: "What changed?",
+              mail: false,
+              at: "07:00",
+              days: [1],
+              zone: "UTC",
+            },
+            now,
+          );
+          const { runId } = await claimNow(
+            trx,
+            userId,
+            s.id,
+            now,
+            randomUUID(),
+          );
+          const end = { outcome: "done", answer: "Nothing." } as const;
+          await finishRun(trx, pepper, userId, runId, end, now);
+        });
+      }
+      const left = async () =>
+        (
+          await asOwner(
+            ctx.db,
+            sql<{ user_id: string }>`select user_id from app.schedule_keys
+              union all select user_id from app.schedules
+              union all select user_id from app.schedule_runs order by 1`,
+          )
+        ).rows.map((r) => r.user_id);
+      expect(await left()).toEqual([
+        "sam",
+        "sam",
+        "sam",
+        "tess",
+        "tess",
+        "tess",
+      ]);
+      await asAuthOwner(
+        ctx.db,
+        sql`delete from auth.member where "userId" = 'sam'`,
+      );
+      await as("own", (trx) => purgePersonalSpace(trx, "sam"));
+      expect(await left()).toEqual(["tess", "tess", "tess"]);
     });
   },
   { authMigrations: stubAuthTables },

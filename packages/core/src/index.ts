@@ -210,6 +210,23 @@ export {
   type Target,
 } from "./policy/policy.js";
 export {
+  type Claimed,
+  claimDue,
+  claimNow,
+  clearSchedules,
+  finishRun,
+  interruptRuns,
+  listRuns,
+  type Outcome,
+  openAnswer,
+  type Reason,
+  type RunView,
+  ScheduleBusyError,
+  startRun,
+  sweepSchedules,
+  unreadAnswers,
+} from "./schedules/runs.js";
+export {
   changeSchedule,
   createSchedule,
   deleteSchedule,
