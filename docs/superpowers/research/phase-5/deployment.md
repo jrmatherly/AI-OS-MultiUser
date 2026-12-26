@@ -39,7 +39,7 @@ A second round ran the same day, after the trial, on decisions 3 to 9. Its three
 
 ## What the kind trial showed
 
-Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network plugin: OpenShell 0.1.14, Agent Sandbox v1.0.3, our chart and server image, the SDK at 0.1.11, and a fake model. The scripts are in `scripts/deployment/`, run by `.github/workflows/openshell-trial.yml` on the branch `phase-5-deployment-research` only. **The figures are from run 51812019334, which passed every check.** Two runs before it, 51810654157 and 51809274811, each failed on faults in the trial's own checks, and their figures were close. The cold time in 51809274811, 8.8 s, included downloading one of OpenShell's images.
+Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network plugin: OpenShell 0.1.14, Agent Sandbox v1.0.3, our chart and server image, the SDK at 0.1.11, and a fake model. The scripts are in `scripts/deployment/`, run by `.github/workflows/openshell-trial.yml` on the branch `phase-5-deployment-research` only. Three of them, `ask.mjs`, `front.mjs` and `model.yaml`, have since moved to `deploy/chart/ci/fake-model/` and changed there. Commit `9dfcaef` holds all of them as they ran. **The figures are from run 51812019334, which passed every check.** Two runs before it, 51810654157 and 51809274811, each failed on faults in the trial's own checks, and their figures were close. The cold time in 51809274811, 8.8 s, included downloading one of OpenShell's images.
 
 | Question | Answer |
 |---|---|
@@ -56,7 +56,32 @@ Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network p
 | A gateway restart in the middle of a turn | The turn ends with `MODEL` about 30 s after the restart begins. The script's 45 s counts from the question, asked 15 s earlier |
 | A server that is killed | Both sandbox pods were still there 30 s after it came back |
 
-**Still open:** sessions for each node. The trial ran one sandbox at a time, so four at once was not tried.
+**Still open:** sessions for each node. The trial ran one sandbox at a time, so four at once was not tried. Plan 6a ran four: see "What plan 6a measured".
+
+## What plan 6a measured
+
+By `deploy/chart/ci/assistant-test.sh`, in job `assistant` of `.github/workflows/kubernetes.yml`, on kind with OpenShell 0.1.14, Agent Sandbox v1.0.3, SDK 0.1.14, our chart with nothing patched, and a fake model. **The figures are from run 51897361110 of 2026-12-26 (UTC), which passed every check on Kubernetes 1.35.8 and 1.37.0,** unless a line names another run. Every figure is from one of GitHub's runners, with everything on one node.
+
+| Question | Answer, 1.35.8 and 1.37.0 | What limits it |
+|---|---|---|
+| Memory of one person's sandbox over 30 turns of 20 KB, 10 of question and 10 of answer | The pod that runs `claude` held at most 168 and 170 MiB that the kernel could not simply drop, and 172 and 173 MiB with every file page. Its supervisor held 24 MiB | `claude`'s own process, which starts anew for each turn. A sandbox in its second turn held 153 MiB, so the 600 KB of conversation adds under 20. The fake model reports one token for each answer, so `claude` never shortened the conversation, and it ran no tool. A real one was not measured |
+| Four people's turns at once | 696 and 695 MiB for the eight pods at one moment | The same. The four sandboxes do not share |
+| Time to the first answer | 5.9 s in a new sandbox, 0.5 s in a running one | OpenShell's start of two pods, then `claude`'s start. Every image was on the node and the model answered at once, so neither a pull nor a model is in it |
+| What the wait before each turn adds | Medians of ten warm turns, with it and without it: 480 and 472 ms, and 460 and 444 ms. In run 51896168650, 455 and 439. One `true` in a sandbox took 10.4 ms, the median of 50 (same run) | A round trip through the gateway and the supervisor. The two sets of ten ran one after the other, on two servers, and their spread, up to 66 ms, is wider than the difference. Read it as about 10 ms, not as the difference |
+| A question asked as the gateway's restart finishes | Its first text came 19 s later, about 53 s after the restart began | When OpenShell's supervisor tries again, not our server, which asks each second |
+
+**The sandbox's request stays 100m and 192Mi** (call 6 of the plan): 173 MiB rounded up to 64Mi is 192Mi. The LimitRange's 64Mi for the supervisor covers its 24.
+
+What the same runs settled:
+
+- **A conversation survives a real gateway restart,** with a skill and with none, asked just after it and after a turn it cut. In a build without the wait before each turn both conversations are lost (run 51897302226).
+- **The network record goes on after a restart.** Lines read before it are written, the first row after it says `lost`, and later rows do not. No request was counted twice.
+- **A killed server's sandboxes go** when it starts again. In a build without the sweep four stay, and two are still there after the assistant is turned off (run 51897319950).
+- **Only the server and the supervisors reach the gateway.** Before `policies.yaml` was applied a pod in another namespace did too, and it does when the NetworkPolicy is left out (run 51897339209). So kind's network enforces the policy, and nothing else kept that pod out.
+- **The LimitRange upsets nothing.** Every pod in OpenShell's namespace is `Burstable`, under the enforced `restricted` standard.
+- **How a gateway's end looks to our server.** Eight loops ran commands in one sandbox through a restart (run 51894557003, both versions) and through a `kill -9` of the gateway (run 51896168650). Every failure was one the wait goes on from: gRPC 14, 1 and, on 1.35.8, 9. None was a stream that closed cleanly with no exit code. That one would end the wait at once, and so would a certificate file that cannot be read (both run against our built code, with no gateway). 17 million reads of the three files while their Secret changed four times failed not once. Some read files of two versions, which the wait goes on from too (run the same way).
+- **A gateway that goes in the moment between the wait and the start of `claude` still costs the conversation.** Run 51894557003 sent a question and a restart together, and on 1.37.0 it ended with `SANDBOX` after 0.13 s.
+- **Helm 4.3.3 refuses OpenShell's chart by its address and digest.** It compares the digest of the manifest with that of the file inside it. 4.3.2 accepts it, and `helm pull` works in both, so `openshell.sh` pulls first (run on a Mac with `helm template`, no cluster).
 
 ## Faults found in our code
 
@@ -176,6 +201,6 @@ A comes first. The Kubernetes plan rests on it. The owner approved A on 2026-12-
 
 - Anything that needs a run: see the table above.
 - Managed clusters, OpenShift and service meshes.
-- Whether a namespace `LimitRange` upsets OpenShell's check of its own pods. Its source reads no resources there (reported). Plan 6a runs it.
+- Whether a namespace `LimitRange` upsets OpenShell's check of its own pods. Its source reads no resources there (reported). Plan 6a ran it, and it does not: see "What plan 6a measured".
 - The attestations and signatures on OpenShell's files.
 - Every line marked "reported". The plan should recheck the ones it builds on.

@@ -1,0 +1,40 @@
+# Two objects for OpenShell's namespace, applied after its chart is installed: kubectl apply -f policies.yaml
+# A sandbox's supervisor pod asks for nothing and OpenShell has no value for it, so it would be the first evicted.
+# No default limit: that would also cap the pod that runs claude.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: openshell-defaults
+  namespace: openshell
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 50m, memory: 64Mi }
+---
+# The gateway refuses a client without a certificate only after it has parsed the call, so only its two callers reach the
+# port: the server in namespace aios, and the sandboxes' supervisors.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openshell-gateway
+  namespace: openshell
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openshell
+      app.kubernetes.io/instance: openshell
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aios
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: aios
+        - podSelector:
+            matchLabels:
+              openshell.ai/boundary-role: supervisor
+      ports:
+        - protocol: TCP
+          port: 8080

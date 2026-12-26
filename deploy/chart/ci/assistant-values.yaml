@@ -1,0 +1,34 @@
+# Values for assistant-test.sh, on top of values.yaml. First what an operator sets to turn the assistant on.
+secrets:
+  bootstrap: aios-bootstrap
+  assistant: aios-assistant
+
+assistant:
+  enabled: true
+  image: aios-assistant:sandbox-test
+  model: claude-test
+  openshell:
+    url: https://openshell.openshell.svc.cluster.local:8080
+    tlsSecretName: aios-openshell-client
+  meter:
+    tlsSecretName: aios-meter-tls
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: openshell
+        podSelector:
+          matchLabels:
+            openshell.ai/boundary-role: supervisor
+  # From here on, only what the test needs: the fake model, its authority, and its pod in the ingress controller's place.
+  modelCa:
+    configMapName: model-ca
+
+env:
+  ASSISTANT_MODEL_BASE_URL: https://model.test.svc.cluster.local
+
+networkPolicy:
+  ingressNamespace: test
+
+image:
+  repository: aios
+  tag: ci

@@ -33,7 +33,9 @@ if [ -z "$(k get namespace openshell --ignore-not-found -o name)" ]; then
 fi
 k -n openshell get secret/openshell-kek configmap/meter-ca -o name
 
-h -n openshell install openshell \
-  oci://quay.io/ai-openshell/charts/openshell:0.1.14@sha256:a3d29262c9dc3bd4ebb642657ad67ceac1604463645437bbb40ad30c16692b8a \
+# Pulled first: Helm 4.3.3 checks the wrong digest when it is given this address itself, and refuses the chart.
+h pull oci://quay.io/ai-openshell/charts/openshell:0.1.14@sha256:a3d29262c9dc3bd4ebb642657ad67ceac1604463645437bbb40ad30c16692b8a \
+  --destination "$tmp"
+h -n openshell install openshell "$tmp"/openshell*.tgz \
   -f "$root/deploy/assistant/openshell/values.yaml" ${1:+-f "$1"} --wait --timeout 5m
 echo "ok: OpenShell is ready"
