@@ -23,6 +23,8 @@ export type AssistantConfig = {
   modelOperator?: string;
   idleSeconds: number;
   maxSandboxes: number;
+  /** How many scheduled runs may go at once, beside maxSandboxes. Absent: there are none. */
+  backgroundRuns?: number;
   turnSeconds: number;
   personalNotes: boolean;
   approvalSeconds: number;
@@ -85,6 +87,7 @@ const schema = z.object({
     .optional(),
   ASSISTANT_IDLE_SECONDS: seconds(60, 86_400, 600),
   ASSISTANT_MAX_SANDBOXES: seconds(1, 64, 4),
+  ASSISTANT_BACKGROUND_RUNS: seconds(0, 16, 0),
   ASSISTANT_TURN_SECONDS: seconds(30, 3_600, 300),
   ASSISTANT_PERSONAL_NOTES: z
     .enum(["true", "false"])
@@ -162,6 +165,7 @@ export function parseAssistant(
     modelOperator: v.ASSISTANT_MODEL_OPERATOR,
     idleSeconds: v.ASSISTANT_IDLE_SECONDS,
     maxSandboxes: v.ASSISTANT_MAX_SANDBOXES,
+    backgroundRuns: v.ASSISTANT_BACKGROUND_RUNS || undefined,
     turnSeconds: v.ASSISTANT_TURN_SECONDS,
     personalNotes: v.ASSISTANT_PERSONAL_NOTES,
     approvalSeconds: v.ASSISTANT_APPROVAL_SECONDS,

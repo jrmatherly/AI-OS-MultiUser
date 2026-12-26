@@ -9,9 +9,10 @@ import * as http from "node:http";
 import * as https from "node:https";
 import type { AddressInfo } from "node:net";
 import {
+  type BackgroundLimit,
+  backgroundStanding,
   recordUsage,
   type Served,
-  type Standing,
   standing,
   withUser,
 } from "@aios/core";
@@ -44,7 +45,7 @@ export const BETAS: readonly string[] = [
 export type MeterTurn = {
   /** The header's value: 32 random bytes in base64url. */
   token: string;
-  /** Made by `open` with randomUUID(). */
+  /** The background run's, or made by `open` with randomUUID(). */
   runId: string;
   /** How many requests have named this turn. */
   seen(): number;
@@ -53,8 +54,15 @@ export type MeterTurn = {
 };
 
 export type Meter = {
-  /** A new token for one turn of `userId`. `onLimit` is called once, before the first refusal for the limit is answered. */
-  open(userId: string, onLimit: () => void): MeterTurn;
+  /**
+   * A new token for one turn of `userId`. `onLimit` is called once, before the first refusal for a limit is answered.
+   * With `background` the turn is a scheduled run: its rows say so, and the limits for those hold it as well.
+   */
+  open(
+    userId: string,
+    onLimit: (which: BackgroundLimit) => void,
+    background?: { runId: string },
+  ): MeterTurn;
   /** Resolves with the port it listens on. `tls` holds paths to PEM files, as cfg.meterTls does. */
   listen(
     port: number,
@@ -89,7 +97,8 @@ const NO_RETRY = { "x-should-retry": "false" };
 type Live = {
   turn: MeterTurn;
   userId: string;
-  onLimit: () => void;
+  onLimit: (which: BackgroundLimit) => void;
+  background: boolean;
   told: boolean;
   betaLogged: boolean;
   inFlight: number;
@@ -101,7 +110,8 @@ type Live = {
 };
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest();
-const kind = (e: unknown) =>
+/** An error's class, which is all the log may hold of it. */
+export const kind = (e: unknown) =>
   e instanceof Error ? e.constructor.name : typeof e;
 const tokensOf = (bytes: number) => Math.ceil(bytes / CHARS_PER_TOKEN);
 const errorBody = (type: string, message: string) =>
@@ -180,7 +190,13 @@ export function createMeter(
         withUser(deps.db, userId, (trx) =>
           recordUsage(
             trx,
-            { userId, runId: live.turn.runId, served, estimated },
+            {
+              userId,
+              runId: live.turn.runId,
+              served,
+              estimated,
+              background: live.background,
+            },
             now,
             (line) => lines.push(line),
           ),
@@ -496,11 +512,15 @@ export function createMeter(
       notLive();
       return;
     }
-    let s: Standing;
+    let reached: BackgroundLimit | null;
     try {
-      s = await withUser(deps.db, live.userId, (trx) =>
-        standing(trx, live.userId, deps.now()),
-      );
+      reached = await withUser(deps.db, live.userId, async (trx) => {
+        const now = deps.now();
+        if (live.background)
+          return backgroundStanding(trx, live.userId, live.turn.runId, now);
+        const s = await standing(trx, live.userId, now);
+        return s.limit !== null && s.spent >= s.limit ? "month" : null;
+      });
     } catch (e) {
       release();
       deps.log(`assistant: budget not read: ${kind(e)}`);
@@ -518,18 +538,20 @@ export function createMeter(
       notLive();
       return;
     }
-    if (s.limit !== null && s.spent >= s.limit) {
+    if (reached !== null) {
       release();
       if (!live.told) {
         live.told = true;
-        live.onLimit();
+        live.onLimit(reached);
       }
       refuse(
         req,
         res,
         429,
         "billing_error",
-        "This person has reached their spending limit for this month.",
+        reached === "month"
+          ? "This person has reached their spending limit for this month."
+          : "This scheduled run has reached a limit.",
       );
       return;
     }
@@ -544,12 +566,13 @@ export function createMeter(
   };
 
   return {
-    open(userId, onLimit) {
+    open(userId, onLimit, background) {
       const token = randomBytes(32).toString("base64url");
       const hash = sha256(token).toString("hex");
       const live: Live = {
         userId,
         onLimit,
+        background: background !== undefined,
         told: false,
         betaLogged: false,
         inFlight: 0,
@@ -559,7 +582,7 @@ export function createMeter(
         cuts: new Set(),
         turn: {
           token,
-          runId: randomUUID(),
+          runId: background?.runId ?? randomUUID(),
           seen: () => live.seen,
           close: () => {
             if (live.closed) return;

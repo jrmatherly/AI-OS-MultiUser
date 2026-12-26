@@ -41,6 +41,17 @@ test("the defaults apply when only the required variables are set", () => {
   });
 });
 
+test("background runs are off unless set, and 17 is refused", () => {
+  const runs = (n: string) =>
+    parseAssistant({ ...on, ASSISTANT_BACKGROUND_RUNS: n })?.backgroundRuns;
+  expect(parseAssistant(on)?.backgroundRuns).toBeUndefined();
+  expect(runs("0")).toBeUndefined();
+  expect(runs("1")).toBe(1);
+  expect(runs("16")).toBe(16);
+  for (const n of ["17", "-1", "1.5", "on"])
+    expect(() => runs(n)).toThrow(/ASSISTANT_BACKGROUND_RUNS/);
+});
+
 test("an http gateway is refused unless its host is 127.0.0.1, [::1] or localhost", () => {
   expect(() =>
     parseAssistant({ ...on, ASSISTANT_OPENSHELL_URL: "http://gw.example.com" }),

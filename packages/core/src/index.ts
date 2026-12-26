@@ -14,7 +14,9 @@ export {
   verifyAuditChain,
 } from "./audit/audit.js";
 export {
+  type BackgroundLimit,
   BudgetInputError,
+  backgroundStanding,
   DEFAULT_LIMIT,
   listLimits,
   listPrices,
