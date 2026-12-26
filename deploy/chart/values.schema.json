@@ -129,7 +129,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535,
+              "not": { "enum": [80, 8787] }
+            },
             "url": {
               "$ref": "#/$defs/httpsAddress",
               "pattern": "^(https://[^/]*/?)?$"

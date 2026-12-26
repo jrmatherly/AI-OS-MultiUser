@@ -944,6 +944,64 @@ forEachServerEngine("meter", (get) => {
     expect(t.lines.filter((l) => l.includes("not reached"))).toEqual([]);
   });
 
+  it("an answer the model's side breaks off is logged once, by how it ended", async () => {
+    for (const [end, line] of [
+      [
+        (res: ServerResponse) => res.socket?.resetAndDestroy(),
+        "assistant: model not reached: ECONNRESET",
+      ],
+      [
+        (res: ServerResponse) => res.socket?.end(),
+        "assistant: model closed before its answer ended",
+      ],
+    ] as const) {
+      const kit = get();
+      const t = await begin(kit);
+      t.up.answer = (_g, res) => startAndHold(res, 10);
+      const { req, response } = t.open();
+      req.end(BODY);
+      const res = await response;
+      const broken = text(res);
+      broken.catch(() => {});
+      await readUntil(res, "message_start");
+      end((t.up.got[0] as Got).res);
+      await expect(broken).rejects.toThrow();
+      await rowsAfter(kit, t.user.id, 1);
+      expect(t.lines).toEqual([line]);
+    }
+  });
+
+  it("an answer that is over, or that the sender or a closed turn cuts, is not logged as the model's close", async () => {
+    const kit = get();
+    const t = await begin(kit);
+    t.up.answer = (_g, res) => startAndHold(res, 10);
+    await abandon(t, "message_start");
+    await rowsAfter(kit, t.user.id, 1);
+    const cut = t.open();
+    cut.req.end(BODY);
+    await readUntil(await cut.response, "message_start");
+    t.turn.close();
+    await rowsAfter(kit, t.user.id, 2);
+    // Every event has arrived, and only the end of the body is missing.
+    const next = t.meter.open(t.user.id, () => {});
+    t.up.answer = (_g, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(ANSWER);
+    };
+    const over = t.open({ headers: headersFor(next) });
+    over.req.end(BODY);
+    const res = await over.response;
+    const closed = new Promise((resolve) => res.once("close", resolve));
+    res.on("error", () => {});
+    await readUntil(res, "message_stop");
+    (t.up.got[2] as Got).res.socket?.end();
+    await closed;
+    await vi.waitFor(() =>
+      expect(t.up.got.map((g) => g.closed)).toEqual([true, true, true]),
+    );
+    expect(t.lines).toEqual([]);
+  });
+
   it("an answer with no readable usage is charged by its size", async () => {
     const kit = get();
     const t = await begin(kit);
@@ -1005,7 +1063,9 @@ forEachServerEngine("meter", (get) => {
     // The next request waits for any row still being written.
     expect((await t.send()).status).toBe(500);
     expect(await rows(kit, t.user.id)).toEqual([]);
-    expect(t.lines.join("\n")).not.toContain(CANARY);
+    // The whole lines, so nothing of the answer is in them.
+    const line = "assistant: model answered 500";
+    expect(t.lines).toEqual([line, line]);
   });
 
   it("a model that cannot be reached is a 502 the sender may retry", async () => {

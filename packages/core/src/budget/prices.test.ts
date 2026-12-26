@@ -82,6 +82,8 @@ describe("prices", () => {
       ["anthropic.claude-haiku-5-5", "claude-haiku-5-5"],
       ["us.anthropic.claude-haiku-5-5", "claude-haiku-5-5"],
       ["global.anthropic.claude-haiku-5-5", "claude-haiku-5-5"],
+      ["eu.anthropic.claude-haiku-5-5", "claude-haiku-5-5"],
+      ["us-gov.anthropic.claude-haiku-5-5", "claude-haiku-5-5"],
       ["anthropic.claude-haiku-4-5-20251001-v1:0", "claude-haiku-4-5"],
       ["global.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"],
     ] as const) {

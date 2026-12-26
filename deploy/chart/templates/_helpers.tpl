@@ -121,13 +121,18 @@ so a setting given to one container alone would fail the other.
 {{- end -}}
 {{- if $a.enabled -}}
 {{- $env := .Values.env -}}
-{{- if and (eq (toString $env.ASSISTANT_PERSONAL_NOTES) "true") (not (trim (toString ($env.ASSISTANT_MODEL_OPERATOR | default "")))) -}}
+{{- $operator := toString (get $env "ASSISTANT_MODEL_OPERATOR") -}}
+{{- if and (eq (toString $env.ASSISTANT_PERSONAL_NOTES) "true") (not (trim $operator)) -}}
 {{- fail "env.ASSISTANT_MODEL_OPERATOR is required when env.ASSISTANT_PERSONAL_NOTES is true: one line that names who runs the model" -}}
 {{- end -}}
-{{- with $env.ASSISTANT_MODEL_BASE_URL -}}
-{{- $url := trim (toString .) -}}
-{{- if not (regexMatch "^(?i:https)://[^/]" $url) -}}
-{{- fail "env.ASSISTANT_MODEL_BASE_URL must be https: the address of the model's provider or gateway" -}}
+{{- if and $operator (not (and (trim $operator) (regexMatch "^\\P{Cc}{1,200}$" $operator))) -}}
+{{- fail "env.ASSISTANT_MODEL_OPERATOR must be one line of 1 to 200 characters. In YAML, put it in quotes, or fold it with >- and not >" -}}
+{{- end -}}
+{{- with toString (get $env "ASSISTANT_MODEL_BASE_URL") -}}
+{{- $url := trim . -}}
+{{- /* The value is never printed: it may hold a password. */ -}}
+{{- if not (regexMatch "^(?i:https)://[^/?#@\\s]+(/[^?#\\s]*)?$" $url) -}}
+{{- fail "env.ASSISTANT_MODEL_BASE_URL must be an https address with no user name, query, fragment or space: the address of the model's provider or gateway" -}}
 {{- end -}}
 {{- if regexMatch "^[^/]+//[^/]+/(.*/)?v1(/messages(/count_tokens)?)?/*$" $url -}}
 {{- fail "env.ASSISTANT_MODEL_BASE_URL must stop before /v1: the server adds /v1/messages" -}}
@@ -142,10 +147,14 @@ so a setting given to one container alone would fail the other.
 {{- $set = append $set (list (printf "env.%s" $name) true) -}}
 {{- end -}}
 {{- end -}}
+{{- $names := list -}}
 {{- range $set -}}
 {{- if index . 1 -}}
-{{- fail (printf "%s is set and assistant.enabled is false: set assistant.enabled to true, or remove the value" (index . 0)) -}}
+{{- $names = append $names (index . 0) -}}
 {{- end -}}
+{{- end -}}
+{{- if $names -}}
+{{- fail (printf "assistant.enabled is false and these are set: %s. Set assistant.enabled to true, or remove them" (join ", " (uniq $names))) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

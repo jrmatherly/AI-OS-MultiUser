@@ -4,7 +4,7 @@ import { globalAgent } from "node:https";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rootCertificates } from "node:tls";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import {
   ConfigError,
   type Db,
@@ -16,7 +16,15 @@ import {
   withSystem,
 } from "@aios/core";
 import { asBareApp, withOwnerTx } from "@aios/core/testing";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { TURN_HEADER } from "../assistant/meter.js";
 import { buildDeps } from "../main.js";
 import { TEST_METER_KEY, TEST_MODEL_KEY } from "../testing/assistant.js";
@@ -989,6 +997,14 @@ forEachServerEngine("http app", (get) => {
     const kit = get();
     const dir = await mkdtemp(join(tmpdir(), "model-ca-"));
     const { cert } = certificate(dir, "model");
+    // Two in one file, as a company's bundle has.
+    const second = await readFile(certificate(dir, "second").cert, "utf8");
+    await writeFile(cert, (await readFile(cert, "utf8")) + second);
+    // As NODE_EXTRA_CA_CERTS would add one.
+    const defaults = getCACertificates("default");
+    const extra = await readFile(certificate(dir, "extra").cert, "utf8");
+    setDefaultCACertificates([...defaults, extra]);
+    onTestFinished(() => setDefaultCACertificates(defaults));
     const build = (modelCa: string) =>
       buildDeps(
         {
@@ -1033,7 +1049,7 @@ forEachServerEngine("http app", (get) => {
       expect(r.status).toBe(502);
       expect(connected.mock.calls[0]?.[0]).toMatchObject({
         host: "models.invalid",
-        ca: [...rootCertificates, pem],
+        ca: [...getCACertificates("default"), pem],
       });
     } finally {
       connected.mockRestore();

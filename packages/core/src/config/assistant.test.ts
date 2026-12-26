@@ -119,6 +119,7 @@ test.each([
   "https://llm.example.com/",
   "https://llm.example.com/anthropic",
   "https://llm.example.com/anthropic/",
+  "https://llm.example.com/xv1",
   // Cloudflare's gateway has a /v1 of its own before the provider's name.
   "https://gateway.ai.cloudflare.com/v1/account/gateway/anthropic",
 ])("the model base URL %s is accepted", (url) => {

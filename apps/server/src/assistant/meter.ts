@@ -348,7 +348,11 @@ export function createMeter(
 
     up.on("response", (ur) => {
       const status = ur.statusCode ?? 502;
-      if (status < 200 || status > 299) free = true;
+      if (status < 200 || status > 299) {
+        free = true;
+        // The number alone: the body can quote what was sent.
+        deps.log(`assistant: model answered ${status}`);
+      }
       if (!free) {
         const type = ur.headers["content-type"];
         reader = usageReader(type);
@@ -377,7 +381,12 @@ export function createMeter(
         res.end();
       });
       ur.once("close", () => {
-        if (!ur.complete) res.destroy();
+        if (ur.complete) return;
+        // A reset has its own line, and has destroyed `res`, whose close may still be to come.
+        if (!settled && !res.destroyed) {
+          deps.log("assistant: model closed before its answer ended");
+        }
+        res.destroy();
       });
     });
 

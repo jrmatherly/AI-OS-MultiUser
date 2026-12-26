@@ -1,7 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
-import { rootCertificates } from "node:tls";
+import { getCACertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 import {
   type Config,
@@ -42,7 +42,7 @@ function modelAuthorities(path: string): string[] {
     const pem = readFileSync(path, "utf8");
     // Node ignores a `ca` that holds no certificate. This throws.
     new X509Certificate(pem);
-    return [...rootCertificates, pem];
+    return [...getCACertificates("default"), pem];
   } catch {
     throw new ConfigError(
       "ASSISTANT_MODEL_CA cannot be read or holds no certificate",

@@ -70,7 +70,8 @@ networkPolicy:
   from: []
 
 # The sandboxed assistant. The switch alone turns a working install off: its values may stay.
-# Off with only some of the required values, or with an ASSISTANT_* setting alone, the render fails.
+# Off with only some of the required values, or with an optional value or an ASSISTANT_* setting
+# without them, the render fails. meter.port alone is ignored.
 assistant:
   enabled: false
   # Required when enabled. The sandbox image you built from deploy/assistant, with a tag
@@ -87,6 +88,7 @@ assistant:
   # The model meter: the server's second listener, which OpenShell's supervisors call
   # with the meter's access key and which forwards to the model with the organization's key.
   meter:
+    # Not 80, the Service's own port, and not 8787, the server's.
     port: 8788
     # The address OpenShell's supervisors call: an https origin with no path. Default:
     # https://<service>.<namespace>.svc.cluster.local:<port>.

@@ -799,6 +799,40 @@ const checks = {
     );
   },
 
+  "each file the assistant's settings name is mounted there"() {
+    const { app, volumes } = containers(modelCa);
+    const files = app.volumeMounts.flatMap((m) => {
+      const v = volumes.find((x) => x.name === m.name);
+      const items = (v.secret ?? v.configMap)?.items ?? [];
+      return items.map((i) => `${m.mountPath}/${i.path}`);
+    });
+    const named = app.env.filter(
+      (e) => e.name.startsWith("ASSISTANT_") && e.value.startsWith("/run/"),
+    );
+    assert.equal(named.length, 8);
+    for (const e of named) assert.ok(files.includes(e.value), e.name);
+  },
+
+  "a changed meter port reaches the listener, the container, the Service and the policy"() {
+    const sets = [...assistant, "assistant.meter.port=9443"];
+    const { app } = containers(sets);
+    assert.equal(envValue(app, "ASSISTANT_METER_PORT"), "9443");
+    const meter = (ports) => ports.find((p) => p.name === "meter");
+    assert.equal(meter(app.ports).containerPort, 9443);
+    assert.equal(meter(only(sets, "Service").spec.ports).port, 9443);
+    const { ingress } = only(sets, "NetworkPolicy").spec;
+    assert.equal(ingress[1].ports[0].port, 9443);
+  },
+
+  "the meter's port is not the server's or the Service's own"() {
+    for (const port of [80, 8787]) {
+      failed(
+        [...assistant, `assistant.meter.port=${port}`],
+        "/assistant/meter/port",
+      );
+    }
+  },
+
   "the meter's rule admits only its own peers, on its own port"() {
     const { spec } = only(assistant, "NetworkPolicy");
     assert.deepEqual(spec.ingress, [
@@ -855,9 +889,28 @@ const checks = {
       const [name] = set.split(/[=[]/);
       failed(
         [...minimal, set],
-        `${name} is set and assistant.enabled is false`,
+        `assistant.enabled is false and these are set: ${name}\\. Set`,
       );
     }
+    // With no policy the peers are not required, and are named all the same.
+    failed(
+      [
+        ...minimal,
+        "networkPolicy.enabled=false",
+        "assistant.meter.from[0].ipBlock.cidr=198.51.100.0/24",
+      ],
+      "these are set: assistant.meter.from\\. Set",
+    );
+    // All of them at once, each named once.
+    failed(
+      [
+        ...without(modelCa, "assistant.enabled").filter(
+          (s) => !s.startsWith("assistant.model="),
+        ),
+        "env.ASSISTANT_IDLE_SECONDS=600",
+      ],
+      "these are set: secrets.assistant, assistant.image, assistant.openshell.url, assistant.openshell.tlsSecretName, assistant.meter.tlsSecretName, assistant.meter.from, assistant.modelCa.configMapName, env.ASSISTANT_IDLE_SECONDS\\. Set",
+    );
   },
 
   "the switch alone turns a working install off"() {
@@ -881,7 +934,7 @@ const checks = {
     for (const set of assistant.filter((s) => !minimal.includes(s))) {
       const [key] = set.split("=");
       if (key === "assistant.enabled") continue;
-      failed(without(off, key), "is set and assistant.enabled is false");
+      failed(without(off, key), "assistant.enabled is false and these are set");
     }
     const notes = (sets) => {
       const r = run("helm", [
@@ -907,14 +960,44 @@ const checks = {
       "env.ASSISTANT_MODEL_OPERATOR is required when env.ASSISTANT_PERSONAL_NOTES is true";
     failed(personal, message);
     failed([...personal, "env.ASSISTANT_MODEL_OPERATOR=  "], message);
-    rendered([...personal, "env.ASSISTANT_MODEL_OPERATOR=Example"]);
+    // Helm reads 0 and false as a number and a boolean. The server gets text.
+    for (const name of ["Example", "0", "false"]) {
+      rendered([...personal, `env.ASSISTANT_MODEL_OPERATOR=${name}`]);
+    }
     rendered([...assistant, "env.ASSISTANT_PERSONAL_NOTES=false"]);
   },
 
-  "a model address that is not https or goes on to /v1 fails the render"() {
+  "an operator line the server would refuse fails the render"() {
+    const name = "env.ASSISTANT_MODEL_OPERATOR";
+    const personal = [...assistant, "env.ASSISTANT_PERSONAL_NOTES=true"];
+    for (const sets of [assistant, personal]) {
+      // The first is what YAML's folded block, >, gives.
+      for (const line of ["Example runs it.\n", "a\tb", "é".repeat(201)]) {
+        failed([...sets, `${name}=${line}`], `${name} must be one line`);
+      }
+      rendered([...sets, `${name}=${"é".repeat(200)}`]);
+    }
+    failed([...assistant, `${name}=  `], `${name} must be one line`);
+    rendered([...assistant, `${name}=`]);
+  },
+
+  "a model address the server would refuse fails the render"() {
     const name = "env.ASSISTANT_MODEL_BASE_URL";
-    for (const url of ["http://llm.example.com", "llm.example.com"]) {
-      failed([...assistant, `${name}=${url}`], `${name} must be https`);
+    for (const url of [
+      "http://llm.example.com",
+      "llm.example.com",
+      "false",
+      "https://canary@llm.example.com",
+      "https://canary:canary@llm.example.com/anthropic",
+      "https://llm.example.com?canary=1",
+      "https://llm.example.com/anthropic/v1/messages?canary=1",
+      "https://llm.example.com/anthropic#canary",
+      "https://llm canary",
+    ]) {
+      const sets = [...assistant, `${name}=${url}`];
+      failed(sets, `${name} must be an https address with no user name`);
+      // It may hold a password.
+      assert.doesNotMatch(render(sets).err, /canary/);
     }
     for (const path of [
       "/v1",
@@ -932,6 +1015,7 @@ const checks = {
       "https://v1",
       "https://llm.example.com/anthropic",
       "https://llm.example.com/xv1",
+      "https://llm.example.com:8443/a@b",
       "https://gateway.ai.cloudflare.com/v1/account/gateway/anthropic",
     ]) {
       rendered([...assistant, `${name}=${url}`]);
