@@ -142,6 +142,7 @@ Inputs the spec implies and a person will meet. Each has its test in the task na
 | At the limit of schedules | You can have five active schedules. Pause or delete one first. |
 | A schedule | {time}, every day · {time} on {days} · {zone} · Next: {when} |
 | Paused | You paused this. · Paused after three failures in a row. · Paused because no answer was opened for 30 days. · Paused because the time zone is not known. |
+| Paused, on the administrators' page | This person paused it. |
 | Deleting | Delete this schedule and its answers? This cannot be undone. |
 | A run | New · Done · Running · Failed · Skipped · Stopped |
 | Why | The assistant could not start. · The model did not answer. · It took too long. · It gave no answer. · The answer was too long to keep. · It was too late to run, and the next run was near. · You have reached your spending limit for this month. · You have reached this month's limit for scheduled runs. · This run cost more than one run is allowed. · The server restarted. · Your access changed. · An administrator stopped it. |
