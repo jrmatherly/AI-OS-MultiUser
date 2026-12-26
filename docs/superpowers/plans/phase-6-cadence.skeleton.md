@@ -3,7 +3,7 @@
 **Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, section "Scheduled and background runs".
-**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Encrypting the personal space", and `docs/superpowers/research/phase-6/cadence.md`, which answers "To research before planning" from the code, two prototypes and other products' pages, and lists what the owner still has to choose.
+**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Encrypting the personal space", and `docs/superpowers/research/phase-6/cadence.md`, which answers "To research before planning" from the code, two prototypes and other products' pages, and lists what the owner chose on 2026-12-26. Plan 1 of three is written: `2026-12-26-phase-6-schedules.md`.
 **Depends on:** Phase 5.
 
 ## Goal
