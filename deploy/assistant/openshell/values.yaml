@@ -18,5 +18,7 @@ server:
   credentialStorage: { existingSecret: openshell-kek }
 gatewayConfig:
   openshell.drivers.kubernetes:
+    # The driver deletes a sandbox not ready by then, 300 by default. Above the 600 seconds our server waits for a pull.
+    runtime_bootstrap_grace_seconds: 900
     workspace_volume: empty_dir
     workspace_default_storage_size: 1Gi

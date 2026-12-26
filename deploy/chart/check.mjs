@@ -849,6 +849,29 @@ const checks = {
     assert.equal(c.appVersion, server.version);
   },
 
+  "OpenShell gives a sandbox longer to start than the server waits"() {
+    const values = parse(
+      readFileSync(
+        join(root, "deploy/assistant/openshell/values.yaml"),
+        "utf8",
+      ),
+    );
+    const grace =
+      values.gatewayConfig["openshell.drivers.kubernetes"]
+        .runtime_bootstrap_grace_seconds;
+    const [, wait] =
+      /api\.sandbox\.waitReady\(name, (\d+)/.exec(
+        readFileSync(
+          join(root, "apps/server/src/assistant/openshell.ts"),
+          "utf8",
+        ),
+      ) ?? [];
+    assert.ok(
+      grace > Number(wait),
+      `runtime_bootstrap_grace_seconds is ${grace}, and the server waits ${wait}`,
+    );
+  },
+
   "the example pins PostgreSQL 18"() {
     const example = readFileSync(
       join(root, "deploy/examples/cloudnative-pg.yaml"),
