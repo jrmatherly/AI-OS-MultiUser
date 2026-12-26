@@ -211,6 +211,7 @@ const statements = [
       failures int not null default 0 check (failures >= 0),
       last_opened_at timestamptz not null default now(),
       created_at timestamptz not null default now(),
+      unique (id, user_id), -- for the runs' foreign key
       check ((next_due_at is null) = (paused is not null)),
       -- As many days as there are different ones, so none comes twice.
       check (cardinality(days) > 0 and days <@ array[1, 2, 3, 4, 5, 6, 7]
@@ -224,7 +225,7 @@ const statements = [
   sql`
     create table app.schedule_runs (
       id uuid primary key default gen_random_uuid(),
-      schedule_id uuid not null references app.schedules (id) on delete cascade,
+      schedule_id uuid not null,
       user_id text not null,
       kind text not null check (kind in ('due', 'now')),
       due_at timestamptz not null,
@@ -239,6 +240,9 @@ const statements = [
       nonce bytea check (octet_length(nonce) = 12),
       opened_at timestamptz,
       unique (schedule_id, due_at),
+      -- With the person, since a foreign key's check goes round row-level security.
+      foreign key (schedule_id, user_id) references app.schedules (id, user_id)
+        on delete cascade,
       check ((ended_at is null) = (outcome is null)),
       check ((sealed is null) = (nonce is null))
     )`,

@@ -39,7 +39,7 @@ const AT = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** The input as it is stored, or ScheduleInputError with the field. */
 async function checked(trx: Tx, input: ScheduleInput): Promise<ScheduleInput> {
   const name = input.name.trim();
-  if (name === "" || name.length > MAX_NAME || CONTROL.test(name)) {
+  if (name === "" || [...name].length > MAX_NAME || CONTROL.test(name)) {
     throw new ScheduleInputError("name");
   }
   const { prompt, mail, at } = input;

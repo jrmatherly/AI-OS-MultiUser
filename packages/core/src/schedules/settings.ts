@@ -68,6 +68,8 @@ export async function setScheduleSettings(
     throw new ScheduleInputError("settings");
   }
   if (!decideBudget(actor)) throw new ForbiddenError();
+  // Two saves take turns, so `before` is what this one replaces.
+  await sql`select 1 from app.schedule_settings for update`.execute(trx);
   const before = await scheduleSettings(trx);
   const r = await trx
     .updateTable("app.schedule_settings")

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { beforeEach, expect, it } from "vitest";
 import { MAX_MICROS, recordUsage, setPrice } from "../budget/budget.js";
 import { type Tx, withUser } from "../db/tx.js";
@@ -304,6 +305,36 @@ forEachEngine(
       expect(await due()).toBe("2027-01-16T12:00:00.000Z");
       await set(adm, { monthLimit: 6 }, later);
       expect(await due()).toBe("2027-01-21T12:00:00.000Z");
+    });
+
+    it("a save that meets another waits for it, so a limit set as one is cleared still starts nothing missed", async () => {
+      await set(own, { monthLimit: 5 });
+      const s = await make("Missed", NOW - 24 * HOUR);
+      expect(s.nextDueAt).toEqual(new Date(NOW));
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let cleared = () => {};
+      const firstIn = new Promise<void>((r) => {
+        cleared = r;
+      });
+      const first = as(own, async (trx) => {
+        await setScheduleSettings(trx, own, SHIPPED, NOW);
+        cleared();
+        await gate;
+      });
+      await firstIn;
+      const second = set(adm, { monthLimit: 6 });
+      await delay(200);
+      release();
+      await first;
+      // Only PostgreSQL runs the two at once.
+      expect((await second).before.monthLimit).toBeNull();
+      const after = await as(alice, (trx) =>
+        getSchedule(trx, pepper, "alice", s.id),
+      );
+      expect(after.nextDueAt).toEqual(new Date("2027-01-16T12:00:00Z"));
     });
   },
   { authMigrations: seedMembers },

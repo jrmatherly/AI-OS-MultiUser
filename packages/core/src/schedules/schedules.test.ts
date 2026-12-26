@@ -182,6 +182,7 @@ forEachEngine(
       for (const [f, over] of [
         ["name", { name: "   " }],
         ["name", { name: "n".repeat(101) }],
+        ["name", { name: "🌅".repeat(101) }],
         ["name", { name: "a\nb" }],
         ["prompt", { prompt: "" }],
         ["prompt", { prompt: `${"é".repeat(16_384)}a` }],
@@ -200,6 +201,9 @@ forEachEngine(
       }
       const most = { name: "n".repeat(100), prompt: "é".repeat(16_384) };
       expect(await make(ann, most)).toMatchObject(most);
+      // Characters, not UTF-16 units.
+      const emoji = { name: "🌅".repeat(100) };
+      expect(await make(ann, emoji)).toMatchObject(emoji);
     });
 
     it("the text of a schedule is in no column and no dump", async () => {
@@ -272,6 +276,22 @@ forEachEngine(
         }
       }
       expect(await get(ann, s.id)).toEqual(s);
+
+      // Nor may a run of bob's own hang on ann's schedule.
+      const own = await run(bob, mine.id);
+      const tied = [
+        sql`insert into app.schedule_runs
+            (schedule_id, user_id, kind, due_at, claimed_at, boot, ended_at, outcome)
+          values (${s.id}, ${bob}, 'due', ${s.nextDueAt}, now(), ${randomUUID()}, now(), 'done')`,
+        sql`update app.schedule_runs set schedule_id = ${s.id}, due_at = now()
+          where id = ${own}`,
+      ].map((q) =>
+        as(bob, (trx) => q.execute(trx)).then(
+          () => "allowed",
+          (e: { code?: string }) => e.code,
+        ),
+      );
+      expect(await Promise.all(tied)).toEqual(["23503", "23503"]);
 
       // Someone who has left: a write is refused, not silently nothing.
       await leave(ann);
