@@ -4,7 +4,7 @@ Written 2026-12-26, before any plan, and revised the same day after a second rou
 
 How each line is known: "read" means the file was opened, "run" means a script here ran it, "reported" means a research agent read the page and the lead session did not, and "inferred" means nobody ran it. No scheduled run has been built, and no sandbox was started for this record.
 
-**The owner approved the five choices and the defaults at the end on 2026-12-26.** The first plan is `docs/superpowers/plans/2026-12-26-phase-6-schedules.md`.
+**The owner approved the five choices and the defaults at the end on 2026-12-26.** The first plan is `docs/superpowers/plans/completed/2026-12-26-phase-6-schedules.md`.
 
 ## Findings that shape the plan
 

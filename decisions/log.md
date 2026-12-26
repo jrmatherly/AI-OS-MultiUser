@@ -320,7 +320,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 ## 2026-12-26 - Phase 6, plan 1: what the build decided
 
-**Decision:** Schedules and their answers are built as planned (`docs/superpowers/plans/2026-12-26-phase-6-schedules.md`), with these rulings on the way.
+**Decision:** Schedules and their answers are built as planned (`docs/superpowers/plans/completed/2026-12-26-phase-6-schedules.md`), with these rulings on the way.
 
 - A schedule that is due and waiting keeps its time when only its name, prompt or mail box changes.
 - A run started by hand never takes the place of a due one, so a run is unique by schedule, kind and due time.
@@ -338,3 +338,15 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Letting a deleted schedule's run finish, which costs money and stores nothing. Mail for skipped runs, for which no sentence is approved.
 
 **Consequence:** Turning scheduled runs off by the variable and on again starts one missed run for each schedule, while lifting the administrator's stop starts none. The guide says so. On a cluster, the kind job has shown a run started by hand, by a signed-in owner, with a fake model (run 52006020287). Not shown there: the timer, a due schedule or a signed-out owner, which the server's own tests cover. Not shown anywhere: what a run costs with a real model. The $1 for one run stays a guess.
+
+## 2026-12-26 - Phase 6, plan 1: the sentences the build lacked
+
+**Decision:** The owner asked for these after the merge.
+
+- A run that needs more than 20 steps says "It needed more than the 20 steps a run may take." It counts toward the pause, as before.
+- All schedules says "Settings saved." after a save.
+- A save that shortens the kept days asks first: "Saving deletes answers older than {n} days. This cannot be undone."
+- Each time in the Answers list, and on an answer's page, is followed by its time zone.
+- "Answers" as the list's heading, and "after 1 day" for one kept day, stay.
+
+**Why:** "The model did not answer." was untrue for a prompt that asked for too much, and told nobody what to change. The rest told a person or an administrator less than they needed.
