@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { DecryptError } from "../crypto/aead.js";
 import { openDatabase } from "../db/connect.js";
 import { type RawBuilder, type Tx, withSystem, withUser } from "../db/tx.js";
@@ -203,7 +202,7 @@ forEachEngine(
       await Promise.race([ready, over]);
       return { release, over };
     };
-    /** Until `n` transactions wait for a lock. PGlite runs what is asked for in turn, so there nothing waits. */
+    /** Until `n` transactions wait for a lock, or it fails. PGlite runs what is asked for in turn, so there nothing waits. */
     const waiting = async (n: number) => {
       if (ctx.db.engine === "pglite") return;
       const seen = async () =>
@@ -212,7 +211,10 @@ forEachEngine(
             join pg_stat_activity a on a.pid = l.pid
             where not l.granted and a.datname = current_database()`)
         ).length;
-      for (let i = 0; i < 200 && (await seen()) < n; i++) await delay(10);
+      await vi.waitFor(
+        async () => expect(await seen()).toBeGreaterThanOrEqual(n),
+        { timeout: 10_000, interval: 10 },
+      );
     };
 
     beforeEach(async () => {
@@ -406,6 +408,41 @@ forEachEngine(
       await done(ann, first?.runId ?? "");
       const both = (await claim(NOW, 2)).map((r) => r.userId);
       expect(both.sort()).toEqual([ann, bob].sort());
+    });
+
+    it("a schedule whose zone PostgreSQL no longer knows is paused by the claim, which runs the others", async () => {
+      const [ann, bob] = [await person(), await person()];
+      const { id } = await make(ann);
+      await make(bob);
+      await asOwner(
+        ctx.db,
+        sql`update app.schedules set zone = 'Mars/Base' where id = ${id}`,
+      );
+      expect((await claim()).map((r) => r.userId)).toEqual([bob]);
+      expect(await get(ann, id)).toMatchObject({
+        paused: "zone",
+        nextDueAt: null,
+      });
+      expect(await list(ann)).toEqual([]);
+    });
+
+    it("a schedule for one day a week runs, a missed one until halfway to the next, and is due again a week later", async () => {
+      const friday = { days: [5] };
+      const [ann, bob, eve] = [await person(), await person(), await person()];
+      const hers = await make(ann, friday);
+      expect((await claim()).map((r) => r.userId)).toEqual([ann]);
+      const next = new Date(NOW + 7 * DAY);
+      expect((await get(ann, hers.id)).nextDueAt).toEqual(next);
+
+      await make(bob, friday);
+      expect((await claim(NOW + 3 * DAY)).map((r) => r.userId)).toEqual([bob]);
+
+      const late = await make(eve, friday);
+      expect(await claim(NOW + 4 * DAY)).toEqual([]);
+      expect(await list(eve, [], NOW + 4 * DAY)).toMatchObject([
+        { outcome: "skipped", reason: "late", dueAt: new Date(NOW) },
+      ]);
+      expect((await get(eve, late.id)).nextDueAt).toEqual(next);
     });
 
     it("a run by hand is for the person's own schedule, and is refused while another of theirs goes", async () => {

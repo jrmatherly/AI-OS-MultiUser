@@ -831,15 +831,15 @@ forEachServerEngine(
         }),
       });
       const from = kit.log.lines.length;
-      for (const [step, reason] of [
+      for (const [step, reason, line] of [
         ["standing 1", "SANDBOX"],
         ["start", "SANDBOX"],
         ["ready", "SANDBOX"],
         ["spawn", "SANDBOX"],
         // Nobody can say that the access still stands.
         ["standing 2", "access"],
-        ["stop", "SANDBOX"],
-        ["audit", "SANDBOX"],
+        ["stop", "SANDBOX", "assistant: a sandbox did not stop"],
+        ["audit", "SANDBOX", "assistant: audit row not written"],
         ["nothing", "SANDBOX"],
       ]) {
         const m = await person();
@@ -853,6 +853,9 @@ forEachServerEngine(
         await until(async () =>
           expect((await runsOf(m.id))[0]?.reason).toBe(reason),
         );
+        // These two come after the reason, and the next round clears the fault.
+        if (line)
+          await until(() => expect(kit.log.lines.slice(from)).toContain(line));
       }
       expect(kit.log.lines.slice(from).join("\n")).not.toContain(
         "fault-canary",
@@ -861,6 +864,7 @@ forEachServerEngine(
 
     it("a run's network requests are recorded for its person before its sandbox is stopped", async () => {
       const order: string[] = [];
+      const m = await person();
       const { runner } = await setup([{ text: "ok" }], {
         runtime: (local) => ({
           async start(id, s) {
@@ -868,11 +872,16 @@ forEachServerEngine(
             return {
               ...sandbox,
               async *log() {
+                // The last lines come after the turn, however long that took.
+                await until(async () =>
+                  expect(await runsOf(m.id)).toMatchObject([
+                    { outcome: "done" },
+                  ]),
+                );
+                await new Promise((r) => setTimeout(r, 1_000));
                 yield {
                   line: "NET:OPEN [MED] DENIED /usr/bin/node(7) -> late.example:443 [policy:- engine:opa]",
                 };
-                // The last lines come after the turn.
-                await new Promise((r) => setTimeout(r, 3_000));
                 order.push("log ended");
               },
               stop: async () => {
@@ -883,7 +892,6 @@ forEachServerEngine(
           },
         }),
       });
-      const m = await person();
       await due(m);
       await runner.tick();
       await until(() => expect(order).toEqual(["log ended", "stopped"]));
