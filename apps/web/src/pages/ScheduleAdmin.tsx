@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { ApiError, api, errorMessage, send } from "../api/client";
 import {
   ALL_SCHEDULES,
@@ -13,7 +14,9 @@ import {
   ALL_SCHEDULES_INTRO,
   BAD_KEEP_DAYS,
   BAD_LIMIT,
+  CANCEL,
   dollars,
+  fewerKeepDays,
   PERSON_PAUSED,
   RUN_OUTCOME,
   RUN_REASON,
@@ -24,6 +27,7 @@ import {
   SCHEDULE_RUN_LIMIT,
   SCHEDULES_NO_LIMIT_ADMIN,
   SCHEDULES_STOPPED,
+  SETTINGS_SAVED,
   STOP_ALL_SCHEDULES,
   UNKNOWN_USER,
 } from "../copy";
@@ -69,6 +73,9 @@ export function ScheduleAdmin() {
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refused, setRefused] = useState<Field | null>(null);
+  // Settings that wait for a yes, since they delete answers.
+  const [asked, setAsked] = useState<ScheduleSettings | null>(null);
+  const [saved, setSaved] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   // Not `disabled`, which would take the focus from Save.
   const busy = useRef(false);
@@ -89,9 +96,13 @@ export function ScheduleAdmin() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new overview is the trigger, not an input
   useEffect(() => form.current?.reset(), [overview]);
 
-  async function save(e: FormEvent<HTMLFormElement>) {
+  const focusOn = (field: string) =>
+    form.current?.querySelector<HTMLElement>(field)?.focus();
+
+  function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy.current) return;
+    setSaved(false);
     const data = new FormData(e.currentTarget);
     const typed = (field: Field) => String(data.get(field)).trim();
     const monthLimit = microsOf(typed("monthLimit"));
@@ -108,26 +119,42 @@ export function ScheduleAdmin() {
             : null;
     setRefused(bad);
     setError(null);
-    if (bad !== null) {
-      form.current?.querySelector<HTMLElement>(`[name="${bad}"]`)?.focus();
+    if (bad !== null || runLimit === null) {
+      focusOn(`[name="${bad}"]`);
       return;
     }
+    const next = {
+      stopped: data.has("stopped"),
+      monthLimit,
+      runLimit,
+      keepDays,
+    };
+    if (overview !== null && keepDays < overview.settings.keepDays)
+      setAsked(next);
+    else void store(next);
+  }
+
+  async function store(next: ScheduleSettings) {
+    if (busy.current) return;
     busy.current = true;
     try {
       await send("/api/admin/schedules/settings", {
         method: "PUT",
-        body: JSON.stringify({
-          stopped: data.has("stopped"),
-          monthLimit,
-          runLimit,
-          keepDays,
-        }),
+        body: JSON.stringify(next),
       });
+      setSaved(true);
       await load();
     } catch (err) {
       setError(errorMessage(err));
     }
     busy.current = false;
+  }
+
+  function answer(yes: boolean) {
+    // The form is back before the focus goes to it.
+    flushSync(() => setAsked(null));
+    focusOn(yes ? '[type="submit"]' : '[name="keepDays"]');
+    if (yes && asked !== null) void store(asked);
   }
 
   if (missing || gone) return <NotFound />;
@@ -151,7 +178,27 @@ export function ScheduleAdmin() {
             {settings.stopped && <p>{SCHEDULES_STOPPED}</p>}
             {settings.monthLimit === null && <p>{SCHEDULES_NO_LIMIT_ADMIN}</p>}
           </div>
-          <form ref={form} onSubmit={save}>
+          {asked !== null && (
+            <section aria-labelledby="fewer-days">
+              <h2 id="fewer-days" tabIndex={-1} ref={focusOnMount}>
+                {fewerKeepDays(asked.keepDays)}
+              </h2>
+              <p className="actions">
+                <button type="button" onClick={() => answer(true)}>
+                  {SAVE}
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => answer(false)}
+                >
+                  {CANCEL}
+                </button>
+              </p>
+            </section>
+          )}
+          {/* Hidden and not taken away, so what was typed stays. */}
+          <form ref={form} onSubmit={save} hidden={asked !== null}>
             <label className="check">
               <input
                 type="checkbox"
@@ -185,6 +232,7 @@ export function ScheduleAdmin() {
             <p>
               <button type="submit">{SAVE}</button>
             </p>
+            <p role="status">{saved && SETTINGS_SAVED}</p>
           </form>
         </>
       )}

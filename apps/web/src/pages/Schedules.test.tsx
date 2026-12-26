@@ -61,6 +61,7 @@ it("each state, outcome and reason has its sentence", async () => {
     SANDBOX: "The assistant could not start.",
     MODEL: "The model did not answer.",
     TIMEOUT: "It took too long.",
+    TURNS: "It needed more than the 20 steps a run may take.",
     EMPTY: "It gave no answer.",
     TOO_LONG: "The answer was too long to keep.",
     late: "It was too late to run, and the next run was near.",
@@ -267,6 +268,23 @@ it("while a run goes the page reads the list again, and stops when it ends", asy
   const reads = asked().length;
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(asked()).toHaveLength(reads);
+});
+
+it("each answer's time names its zone, in the list and on its page", async () => {
+  const answers = {
+    "GET /api/schedules": listing({
+      schedules: [schedule({ zone: "Asia/Kolkata" })],
+      runs: [run()],
+    }),
+    "GET /api/schedules/runs/r1": { answer: "Two." },
+  };
+  const { container } = await open("/scheduled", answers);
+  expect(lines(container)[0]).toMatch(/12:30.* · Asia\/Kolkata$/);
+  document.body.replaceChildren();
+  const page = await open("/scheduled/answers/r1", answers);
+  expect(page.container.querySelector(".meta")?.textContent).toMatch(
+    /12:30.* · Asia\/Kolkata$/,
+  );
 });
 
 it("a background read that fails is quiet and is tried again, and a 404 ends it", async () => {

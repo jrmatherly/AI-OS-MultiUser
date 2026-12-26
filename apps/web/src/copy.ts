@@ -542,6 +542,7 @@ export const RUN_REASON = {
   SANDBOX: "The assistant could not start.",
   MODEL: "The model did not answer.",
   TIMEOUT: "It took too long.",
+  TURNS: "It needed more than the 20 steps a run may take.",
   EMPTY: "It gave no answer.",
   TOO_LONG: "The answer was too long to keep.",
   late: "It was too late to run, and the next run was near.",
@@ -565,6 +566,9 @@ export const SCHEDULE_MONTH_LIMIT =
 export const SCHEDULE_RUN_LIMIT = "Limit for one run, in dollars";
 export const SCHEDULE_KEEP_DAYS = "Keep answers for this many days";
 export const BAD_KEEP_DAYS = "Choose from 1 to 30 days.";
+export const fewerKeepDays = (days: number) =>
+  `Saving deletes answers older than ${units(days, "day")}. This cannot be undone.`;
+export const SETTINGS_SAVED = "Settings saved.";
 export const ALL_SCHEDULES_COLUMNS = [
   "Person",
   "When",

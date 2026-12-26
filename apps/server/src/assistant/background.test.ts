@@ -1044,6 +1044,10 @@ forEachServerEngine(
       // A code added to the turn fails the typecheck here.
       const cases: Record<Code, Case> = {
         MODEL: { turns: [{ status: 500 }], end: ["failed", "MODEL"] },
+        TURNS: {
+          turns: Array.from({ length: 21 }, () => LIST),
+          end: ["failed", "TURNS"],
+        },
         TIMEOUT: {
           turns: [HANG],
           o: { cfg: { turnSeconds: 3 } },
@@ -1083,7 +1087,7 @@ forEachServerEngine(
           ...c.end,
           false,
         ]);
-        const counts = reason === "MODEL" || reason === "TIMEOUT";
+        const counts = ["MODEL", "TIMEOUT", "TURNS"].includes(reason ?? "");
         expect((await scheduleOf(id))?.failures).toBe(counts ? 1 : 0);
         await t.runner.stopAll();
       }

@@ -85,7 +85,8 @@ export type AssistantEvent =
   | { type: "done"; conversation: string; turns: number }
   | {
       type: "error";
-      code: "LIMIT" | "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT";
+      /** TURNS: it needed more than `maxTurns` steps. */
+      code: "LIMIT" | "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" | "TURNS";
     };
 
 export type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
@@ -540,7 +541,10 @@ export async function* runTurn(
           end(
             ok
               ? { type: "done", conversation: m.session_id, turns: m.num_turns }
-              : { type: "error", code: "MODEL" },
+              : {
+                  type: "error",
+                  code: m.subtype === "error_max_turns" ? "TURNS" : "MODEL",
+                },
           );
         }
       }

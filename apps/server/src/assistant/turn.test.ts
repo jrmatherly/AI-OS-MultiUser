@@ -389,7 +389,7 @@ forEachServerEngine("one assistant turn", (get) => {
     },
   );
 
-  it("a turn that needs too many steps ends with MODEL, and the log says so", async () => {
+  it("a turn that needs too many steps ends with TURNS, and the log says so", async () => {
     const from = get().log.lines.length;
     const { events } = await turn(
       Array.from({ length: 21 }, () => ({
@@ -397,10 +397,10 @@ forEachServerEngine("one assistant turn", (get) => {
         input: { scope: "org" },
       })),
     );
-    expect(events.at(-1)).toEqual({ type: "error", code: "MODEL" });
+    expect(events.at(-1)).toEqual({ type: "error", code: "TURNS" });
     expect(get().log.lines.slice(from)).toEqual([
       "assistant: a turn's result was error_max_turns",
-      "assistant turn failed: MODEL",
+      "assistant turn failed: TURNS",
     ]);
   });
 
@@ -769,9 +769,9 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(lines.join("\n")).not.toContain("promptcanary");
   });
 
-  it("a turn that reaches the turn limit ends with MODEL", async () => {
+  it("a turn that reaches the turn limit ends with TURNS", async () => {
     const { events, model } = await turn(Array.from({ length: 21 }, readT1));
-    expect(events.at(-1)).toEqual({ type: "error", code: "MODEL" });
+    expect(events.at(-1)).toEqual({ type: "error", code: "TURNS" });
     expect(model.requests).toHaveLength(20);
   });
 

@@ -55,7 +55,7 @@ export type ChatEvent =
   | { type: "done"; conversation: string; turns: number }
   | {
       type: "error";
-      code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" | "LIMIT";
+      code: "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" | "TURNS" | "LIMIT";
     };
 
 export type ChatSummary = {
