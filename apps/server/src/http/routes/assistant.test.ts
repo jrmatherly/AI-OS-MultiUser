@@ -382,7 +382,8 @@ forEachServerEngine(
     });
 
     it("a HEAD request leaves no reader on the chat", async () => {
-      const { pool } = await setup([createT1("head.md"), { text: "ok" }]);
+      // The answer never ends, so only the request's own end can release the reader.
+      const { pool } = await setup([{ hang: true }]);
       const follow = vi.spyOn(pool, "follow");
       const chat = await post(alice, { prompt: "a" });
       const res = await get().request(
@@ -393,8 +394,6 @@ forEachServerEngine(
       expect(res.status).toBe(200);
       const signal = follow.mock.calls[0]?.[3];
       await vi.waitFor(() => expect(signal?.aborted).toBe(true));
-      // The turn still waits for its approval, so its end is not what released the reader.
-      await sseUntil(await read(alice, chat), "approval");
     });
 
     it("two readers of one chat get the same events", async () => {
