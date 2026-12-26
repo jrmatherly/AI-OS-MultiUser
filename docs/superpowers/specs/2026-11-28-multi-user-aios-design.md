@@ -681,9 +681,8 @@ From phase 5's session-core build (2026-12-04):
 Not run:
 
 - A real model. No test calls one, because there is no credential to run one with, and the fake reads only the fields it needs. So nothing shows: that a Claude Code release has not changed what it sends; that a real model picks a skill from its description or is led well by the three texts; how often its output holds inner runs of spaces; whether it links notes as `/notes/<id>`; a provider's `usage` frames; that the forwarded headers and `BETAS` are enough for a real provider; or that a month's rows equal the provider's invoice. Settled by a person running each skill once against a real credential with the log read after, then a scheduled test.
-- Mutual TLS sign-in to the gateway in a kept test. Plan 1's six tests on the Mac and the kind trial of 2026-12-25 used it. Job `assistant-sandbox` and every other run had TLS and sign-in off.
 - The line of `main.ts` that builds `openShellRuntime`. The browser-test entry point runs the rest of `main.ts` with a local runtime. Settled by one start of the server against a gateway, one removal and one stop.
-- OpenShell's VM driver in CI, and Kubernetes in a kept job. The chart's meter values and a private certificate authority through OpenShell's `supervisor.network.additionalCaConfigMapName` ran once, in the kind trial of 2026-12-25 (`../research/phase-5/deployment.md`). Plan 6a adds the job.
+- OpenShell's VM driver in CI, and our chart with the assistant on in a kept job. Job `assistant` runs OpenShell on kind, on Kubernetes 1.35.8 and 1.37.0, and signs in with the gateway's client certificate, but the tests, the meter and the fake model run on the runner and not from the chart. The chart's meter values as they then were, and a private certificate authority through OpenShell's `supervisor.network.additionalCaConfigMapName`, ran once, in the kind trial of 2026-12-25 (`../research/phase-5/deployment.md`). Task 10 of plan 6a adds the chart.
 - The compose stack with the assistant or its skills on. The chart ran with both once, in the kind trial.
 - More than a handful of sandboxes at once, and memory under load.
 - Long conversations: compaction, and what Claude Code writes in `/sandbox` over many turns.
@@ -699,7 +698,6 @@ Found while building, and open:
 - With the assistant off, a signed-out request to an assistant route gets 401 and a signed-in person who is not a member 403, where a missing route gives 404. So the answer shows the route exists in this build (read in `apps/server/src/http/routes/assistant.ts`).
 - A turn whose audit write fails leaves no row. The server's log line is the only record (read in `pool.ts`).
 - Two people whose sandbox names collide would stop each other's sandboxes. The name keeps 56 bits of the hash, which puts the chance below one in a billion at 10,000 people (calculated, not run).
-- A sandbox start has no overall deadline. OpenShell's `delete`, `create` and `attachProvider` calls have no timeout, so a gateway that accepts a call and never answers leaves that person busy until the server restarts. Left for plan 6 (run on 2026-12-25: against a listener that never answers, `start` had not settled after 90 seconds). The provider status calls added on 2026-12-04 do carry one.
 - A member removed while their request body is still arriving can get one last turn. It reads no note, because the row policies refuse it, and it costs up to the turn deadline of model time (from review, not run).
 
 From phase 5's leak-rules build (2026-12-04):
@@ -817,7 +815,6 @@ From phase 5's budgets build (2026-12-06):
 
 Not run:
 
-- The `aios-meter` provider profile was not linted or imported with OpenShell's own tool, and the command that makes a provider from it was not run.
 - The Usage page with thousands of people. It lists every member on one page.
 
 Carried from the plan's "What is not closed". None of these is closed:
