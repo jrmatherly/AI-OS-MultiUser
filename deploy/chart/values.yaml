@@ -71,7 +71,7 @@ networkPolicy:
 
 # The sandboxed assistant. The switch alone turns a working install off: its values may stay.
 # Off with only some of the required values, or with an optional value or an ASSISTANT_* setting
-# without them, the render fails. meter.port alone is ignored.
+# without them, the render fails. meter.port alone is ignored, unless it is 80 or 8787.
 assistant:
   enabled: false
   # Required when enabled. The sandbox image you built from deploy/assistant, with a tag
