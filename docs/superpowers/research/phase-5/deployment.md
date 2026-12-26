@@ -4,6 +4,8 @@ Written 2026-12-25 for plan 6, before the plan was written. The brief is `docs/s
 
 Each line says how it is known. "Lead" means the lead session opened the source or ran the command. "Reported" means a research agent read it and the lead session did not. "Inferred" means nobody has seen it happen. The research itself ran no cluster, gateway, virtual machine or model provider. **The kind trial (run A) ran afterwards, on the same day. Its results are in "What the kind trial showed", and where they differ from a line elsewhere, they are right.**
 
+**Plan 6a is built (2026-12-26):** `docs/superpowers/plans/completed/2026-12-25-phase-5-kubernetes-assistant.md`. The operator's guide is `deploy/ASSISTANT.md`. What its kind job measured is in "What plan 6a measured". The skeleton named above now holds the Mac half alone.
+
 ## How this was gathered
 
 Four read-only agents, one for each track. Their full reports are in `deployment-reports/`: `deployment-gateway.md`, `deployment-kubernetes.md`, `deployment-standalone-mac.md` and `deployment-model-sources.md`. The lead session rechecked the claims the plan rests on and ran three small probes. Where a report and this record disagree, this record is right. "Corrections to the reports" lists each case.
@@ -39,7 +41,7 @@ A second round ran the same day, after the trial, on decisions 3 to 9. Its three
 
 ## What the kind trial showed
 
-Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network plugin: OpenShell 0.1.14, Agent Sandbox v1.0.3, our chart and server image, the SDK at 0.1.11, and a fake model. The scripts are in `scripts/deployment/`, run by `.github/workflows/openshell-trial.yml` on the branch `phase-5-deployment-research` only. **The figures are from run 51812019334, which passed every check.** Two runs before it, 51810654157 and 51809274811, each failed on faults in the trial's own checks, and their figures were close. The cold time in 51809274811, 8.8 s, included downloading one of OpenShell's images.
+Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network plugin: OpenShell 0.1.14, Agent Sandbox v1.0.3, our chart and server image, the SDK at 0.1.11, and a fake model. The scripts are in `scripts/deployment/`, run by `.github/workflows/openshell-trial.yml` on the branch `phase-5-deployment-research` only. Three of them, `ask.mjs`, `front.mjs` and `model.yaml`, have since moved to `deploy/chart/ci/fake-model/` and changed there. Commit `9dfcaef` holds all of them as they ran. **The figures are from run 51812019334, which passed every check.** Two runs before it, 51810654157 and 51809274811, each failed on faults in the trial's own checks, and their figures were close. The cold time in 51809274811, 8.8 s, included downloading one of OpenShell's images.
 
 | Question | Answer |
 |---|---|
@@ -56,7 +58,32 @@ Run A, 2026-12-25, in CI on kind with Kubernetes 1.35.8 and kind's own network p
 | A gateway restart in the middle of a turn | The turn ends with `MODEL` about 30 s after the restart begins. The script's 45 s counts from the question, asked 15 s earlier |
 | A server that is killed | Both sandbox pods were still there 30 s after it came back |
 
-**Still open:** sessions for each node. The trial ran one sandbox at a time, so four at once was not tried.
+**Still open:** sessions for each node. The trial ran one sandbox at a time, so four at once was not tried. Plan 6a ran four: see "What plan 6a measured".
+
+## What plan 6a measured
+
+By `deploy/chart/ci/assistant-test.sh`, in job `assistant` of `.github/workflows/kubernetes.yml`, on kind with OpenShell 0.1.14, Agent Sandbox v1.0.3, SDK 0.1.14, our chart with nothing patched, and a fake model. **The figures are from run 51897361110 of 2026-12-26 (UTC), which passed every check on Kubernetes 1.35.8 and 1.37.0,** unless a line names another run. Every figure is from one of GitHub's runners, with everything on one node.
+
+| Question | Answer, 1.35.8 and 1.37.0 | What limits it |
+|---|---|---|
+| Memory of one person's sandbox over 30 turns of 20 KB, 10 of question and 10 of answer | The pod that runs `claude` held at most 168 and 170 MiB that the kernel could not simply drop, and 172 and 173 MiB with every file page. Its supervisor held 24 MiB | `claude`'s own process, which starts anew for each turn. A sandbox in its second turn held 153 MiB, so the 600 KB of conversation adds under 20. The fake model reports one token for each answer, so `claude` never shortened the conversation, and it ran no tool. A real one was not measured |
+| Four people's turns at once | 696 and 695 MiB for the eight pods at one moment | The same. The four sandboxes do not share |
+| Time to the first answer | 5.9 s in a new sandbox, 0.5 s in a running one | OpenShell's start of two pods, then `claude`'s start. Every image was on the node and the model answered at once, so neither a pull nor a model is in it |
+| What the wait before each turn adds | Medians of ten warm turns, with it and without it: 480 and 472 ms, and 460 and 444 ms. In all ten jobs of the unbroken build it was higher with the wait, by 4.5 to 27.5 ms (runs 51894557003, 51896168650, 51897361110, 51898778480, 51901226440 and 51902463327). One `true` in a sandbox, on a connection already open, took 10.4 ms, the median of 50 (run 51896168650) | A round trip through the gateway and the supervisor. The two sets of ten ran one after the other, on two servers. The difference between two servers alone is as large as most of this: three jobs with no wait on either side gave 10.5, -8 and -4.5 ms (runs 51897302226, 51898762705 and 51901246633), and three of the other broken builds, which have the wait, gave -3.5, -3.5 and -1 (runs 51897319950, 51897339209 and 51901266340). So it is about 10 ms by the one command, and under 30 by the turns. The job no longer takes this figure: it needed a server with the wait patched out, and the checks after it then ran against that server |
+| A question asked as the gateway's restart finishes | Its first text came 19 s later, about 53 s after the restart began | When OpenShell's supervisor tries again, not our server, which asks each second |
+
+**The sandbox's request stays 100m and 192Mi** (call 6 of the plan): 173 MiB rounded up to 64Mi is 192Mi. The LimitRange's 64Mi for the supervisor covers its 24.
+
+What the same runs settled:
+
+- **A conversation survives a real gateway restart,** with a skill and with none, asked just after it and after a turn it cut. In a build without the wait before each turn both conversations are lost (run 51897302226).
+- **The network record goes on after a restart.** Lines read before it are written, the first row after it says `lost`, and later rows do not. No request was counted twice.
+- **A killed server's sandboxes go** when it starts again. In a build without the sweep four stay, and two are still there after the assistant is turned off (run 51897319950).
+- **Only the server and the supervisors reach the gateway.** Before `policies.yaml` was applied a pod in another namespace did too, and it does when the NetworkPolicy is left out (run 51897339209). So kind's network enforces the policy, and nothing else kept that pod out.
+- **The LimitRange upsets nothing.** Every pod in OpenShell's namespace is `Burstable`, under the enforced `restricted` standard.
+- **How a gateway's end looks to our server.** Eight loops ran commands in one sandbox through a restart (run 51894557003, both versions) and through a `kill -9` of the gateway (run 51896168650). Every failure was one the wait goes on from: gRPC 14, 1 and, on 1.35.8, 9. None was a stream that closed cleanly with no exit code. That one would end the wait at once, and so would a certificate file that cannot be read (both run against our built code, with no gateway). 17 million reads of the three files while their Secret changed four times failed not once. Some read files of two versions, which the wait goes on from too (run the same way).
+- **A gateway that goes in the moment between the wait and the start of `claude` still costs the conversation.** Run 51894557003 sent a question and a restart together, and on 1.37.0 it ended with `SANDBOX` after 0.13 s.
+- **Helm 4.3.3 refuses OpenShell's chart by its address and digest.** It compares the digest of the manifest with that of the file inside it. 4.3.2 accepts it, and `helm pull` works in both, so `openshell.sh` pulls first (run on a Mac with `helm template`, no cluster).
 
 ## Faults found in our code
 
@@ -171,11 +198,15 @@ A comes first. The Kubernetes plan rests on it. The owner approved A on 2026-12-
 - `deployment-kubernetes.md`, section 6, leaves open whether SDK 0.1.11 fits a v0.1.14 gateway. `deployment-gateway.md` found the client code the same at both versions. The plan moves the SDK to 0.1.14 anyway.
 - `deployment-kubernetes.md`, 1.6, says the next turn in the same sandbox works after a gateway restart. It does once the supervisor is Ready, and fails before that.
 - `deployment-kubernetes.md`, section 4, says one run settles every row. It left "four at once" open.
+- `decisions-image-and-clouds.md`, section 3, says the personal-notes notice uses only the host, so a path does not change it. Since plan 6a's Task 8 a changed path of the model's address asks each person again, because a path can name another receiver (checked by `a changed model base URL asks again` in `apps/server/src/http/routes/assistant.test.ts`). What the notice shows is still the host.
+- The same section says `bedrock-mantle` does not offer Claude Opus 5.6 or Sonnet 5.6. Read again on 2026-12-26 on Anthropic's "Claude in Amazon Bedrock (bedrock-mantle)" page: its list has neither, and has Claude Haiku 5.5. The guide says so.
+- `decisions-openshell.md`, section 2, says a misspelled value of OpenShell's chart renders without a word. Run again on 2026-12-26 on the chart 0.1.14 with Helm 4.3.2 and two misspelled keys: exit 0, no warning, the same render.
+- The README named Fable and Mythos as the models whose text a provider keeps for 30 days. Anthropic's "API and data retention" page, read on 2026-12-26, lists Claude Opus 5.6 with them.
 
 ## Not checked
 
 - Anything that needs a run: see the table above.
 - Managed clusters, OpenShift and service meshes.
-- Whether a namespace `LimitRange` upsets OpenShell's check of its own pods. Its source reads no resources there (reported). Plan 6a runs it.
+- Whether a namespace `LimitRange` upsets OpenShell's check of its own pods. Its source reads no resources there (reported). Plan 6a ran it, and it does not: see "What plan 6a measured".
 - The attestations and signatures on OpenShell's files.
 - Every line marked "reported". The plan should recheck the ones it builds on.

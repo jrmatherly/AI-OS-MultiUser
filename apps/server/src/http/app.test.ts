@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import dns from "node:dns";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { globalAgent } from "node:https";
 import { createServer, type Socket } from "node:net";
@@ -101,11 +102,21 @@ describe("a deployed config with a database that accepts and never answers", () 
   const stalled = createServer((s) => held.push(s));
   let db: Db;
   let deps: ReturnType<typeof buildDeps>;
+  let answerAfterMs = 0;
   beforeAll(async () => {
+    vi.spyOn(dns, "lookup").mockImplementation(((
+      _host: string,
+      _options: object,
+      found: (e: null, addresses: dns.LookupAddress[]) => void,
+    ) =>
+      setTimeout(
+        () => found(null, [{ address: "127.0.0.1", family: 4 }]),
+        answerAfterMs,
+      )) as never);
     await new Promise<void>((done) => stalled.listen(0, "127.0.0.1", done));
     const address = stalled.address();
     if (address === null || typeof address === "string") throw new Error();
-    const url = `postgres://aios_app:x@127.0.0.1:${address.port}/aios`;
+    const url = `postgres://aios_app:x@db.test:${address.port}/aios`;
     const config = loadConfig({
       PUBLIC_URL: "https://localhost:8443",
       DATABASE_URL: url,
@@ -117,6 +128,7 @@ describe("a deployed config with a database that accepts and never answers", () 
     deps = buildDeps(config, db, () => {});
   });
   afterAll(async () => {
+    vi.restoreAllMocks();
     deps.unlock.stop();
     for (const s of held) s.destroy();
     await db.close();
@@ -127,7 +139,15 @@ describe("a deployed config with a database that accepts and never answers", () 
     const start = performance.now();
     const r = await createApp(deps).request("/readyz");
     expect(r.status).toBe(503);
-    expect(performance.now() - start).toBeLessThan(8_000);
+    expect(performance.now() - start).toBeLessThan(10_000);
+  }, 15_000);
+
+  // glibc's resolver waits 5 seconds before it asks again.
+  it("a connection outlasts one lost DNS answer", async () => {
+    answerAfterMs = 5_100;
+    held.length = 0;
+    await createApp(deps).request("/readyz");
+    expect(held).toHaveLength(1);
   }, 15_000);
 });
 

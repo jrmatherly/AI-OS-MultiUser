@@ -18,6 +18,7 @@ on:
       - vitest.tmp.ts
       - mise.toml
       - .github/workflows/kubernetes.yml
+      - .github/workflows/openshell-watch.yml
   push:
     branches: [main]
     paths: *paths
@@ -54,6 +55,7 @@ jobs:
           tar -xzf kubeconform-linux-amd64.tar.gz kubeconform
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: node deploy/chart/check.mjs
+      - run: node deploy/assistant/watch.mjs --self-test
 
   install:
     needs: render
@@ -103,7 +105,8 @@ jobs:
           echo "$got"
           [ "$got" = "$want (Claude Code)"$'\n1001' ] || { echo "FAILED: expected Claude Code $want and uid 1001" >&2; exit 1; }
 
-  # The real-sandbox tests, against OpenShell in the cluster. The tests, the meter and the fake model run on the runner.
+  # First the real-sandbox tests, against OpenShell in the cluster: the tests, the meter and the fake model run on the
+  # runner. Then the whole path as an operator installs it: everything runs in the cluster, from an OpenShell of its own.
   assistant:
     needs: render
     runs-on: ubuntu-latest
@@ -125,12 +128,17 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter "@aios/server^..." run build
-      - run: docker build -t aios-assistant:sandbox-test deploy/assistant
+      - name: Build the sandbox image and the server's
+        run: |
+          docker build -t aios-assistant:sandbox-test deploy/assistant &
+          sandbox=$!
+          docker build -f deploy/Containerfile -t aios:ci .
+          wait "$sandbox"
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: aios-ci
           node_image: ${{ matrix.node }}
-      - run: kind load docker-image aios-assistant:sandbox-test --name aios-ci
+      - run: kind load docker-image aios-assistant:sandbox-test aios:ci --name aios-ci
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.2
@@ -186,13 +194,19 @@ jobs:
           echo "$used"
           want="$(grep -oE 'sha256:[0-9a-f]{64}' deploy/assistant/openshell/values.yaml | sort)"
           [ "$(cut -d@ -f2 <<<"$used" | sort)" = "$want" ] || { echo "FAILED: the images are not the three in values.yaml" >&2; exit 1; }
+      # The suite's hostGatewayIP, and the Secrets its install made, must not help the next one.
+      - name: Remove the suite's OpenShell
+        run: |
+          helm --kube-context kind-aios-ci -n openshell uninstall openshell --wait --timeout 3m
+          kubectl --context kind-aios-ci delete namespace openshell --timeout=3m
+      - run: deploy/chart/ci/assistant-test.sh
       # The log is public: the end of each container's log through public-log.pl, never a Secret.
       - name: Print the cluster's state
         if: failure() || cancelled()
         run: |
           k() { kubectl --context kind-aios-ci "$@"; }
           cat "$RUNNER_TEMP/port-forward.log" || true
-          for ns in agent-sandbox-system openshell; do
+          for ns in agent-sandbox-system openshell aios test; do
             echo "=== $ns"
             k -n "$ns" get pods -o wide || true
             k -n "$ns" get events --sort-by=.lastTimestamp | tail -60 || true

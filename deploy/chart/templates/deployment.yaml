@@ -88,7 +88,8 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
-          # /readyz can hang on a stalled connection; this timeout turns a hang into not ready.
+          # /readyz can hang on a stalled connection, and waits 8 s for a new one. This timeout turns both into not ready,
+          # and leaves room for one lost DNS answer, which costs 5 s.
           readinessProbe:
             httpGet:
               path: /readyz

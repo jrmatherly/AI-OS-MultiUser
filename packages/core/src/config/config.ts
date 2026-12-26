@@ -192,8 +192,9 @@ function recoveryOf(v: z.output<typeof migrationSchema>): Config["recovery"] {
   return recovery;
 }
 
-// Under the compose healthcheck's 10 s, and long past a healthy connect.
-const CONNECT_TIMEOUT_MS = 5_000;
+// A resolver waits 5 s before it asks again, so at 5 s one lost DNS answer fails a person's request.
+// The compose healthcheck gives up at 10 s.
+const CONNECT_TIMEOUT_MS = 8_000;
 
 /** Both or neither of a pair, so a half-configured feature fails at start. */
 function pair<A, B, T>(

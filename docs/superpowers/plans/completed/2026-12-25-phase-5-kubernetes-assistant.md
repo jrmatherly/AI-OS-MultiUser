@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-25 and corrected the same day after a review against our code and OpenShell's source. The owner said to build it the same day. Tasks 1 to 7 are built and landed in pull requests 63 and 66. Tasks 8 and 9 are built and are in pull request 67. Tasks 10 to 12 are not built.
+**Status:** Built on 2026-12-25 and 2026-12-26. Tasks 1 to 5 landed in pull request 63, 6 and 7 in 66, 8 and 9 in 67, and 10 to 12 are in 71. Where the build departed from this text, "Corrected after the build" below says how. The steps' boxes were not ticked. The rest of this paragraph is the plan's status before the build. Written 2026-12-25 and corrected the same day after a review against our code and OpenShell's source. The owner said to build it the same day.
 
 **Goal:** An organization turns the assistant on in its Kubernetes deployment by following one guide, and a CI job on a throwaway kind cluster installs it the same way and gets an answer.
 
@@ -16,7 +16,24 @@
 
 **Research:** the same file, "What the kind trial showed", "Faults found in our code" and "What the second round changed". The three `decisions-*.md` reports in `deployment-reports/` hold the exact calls and values, with a source for each. This plan names the section to read. The trial's scripts are in `docs/superpowers/research/phase-5/scripts/deployment/`. **Where this plan and a report differ, this plan is right.** It differs on purpose in five places: registration repeats only after a failure at `attach` or `provider` (Task 3), `ready` tries the kept connection first (Task 5), the log resumes from a cursor (Task 6), a sandbox has no memory limit (call 6), and a private authority is trusted for the model alone (call 3).
 
-**Replaces:** the 6a half of `phase-5-6-deployment.skeleton.md`. The 6b half stays a skeleton.
+**Replaces:** the 6a half of `../phase-5-6-deployment.skeleton.md`. The 6b half stays a skeleton.
+
+## Corrected after the build
+
+Each line is a ruling of the build that changed what a task says. The tasks' text below is as it was planned.
+
+- **Task 1.** The kind job is started by hand, not by a push to a branch: `kubernetes.yml` does not run on one. OpenShell's three images are pinned by digest in `values.yaml`, which the plan did not ask for. Agent Sandbox's controller image stays by tag, as upstream's manifest names it.
+- **Task 2.** A stop tries its delete again each second, on a new connection, for up to 90 seconds. The planned two deletes at once were both lost to a gateway restart. A person's next question waits for that stop.
+- **Task 3.** A failed registration logs a fixed word for its step and the numeric gRPC code, not one fixed line.
+- **Task 4.** A leftover that cannot be deleted is logged and left, and does not fail the start. A list that fails does.
+- **Task 5.** The page's sentence for a long wait became "This can take a few minutes.", which the owner approved on 2026-12-25: a gateway restart takes up to 90 seconds and a first pull 10 minutes.
+- **Task 6.** The log gets one line for each sandbox in an outage. The check for a false host counts the ends of process names, not arrows.
+- **Task 7.** `runtime_bootstrap_grace_seconds` is 900: OpenShell's driver deletes a sandbox not ready after 300 seconds, so the server's 600 had no effect. A person who presses Stop during a start ends it, which took a signal into `start`.
+- **Task 8.** A version suffix is stripped from a model's name only after an `anthropic.` prefix. A changed path of the model's address asks each person to agree to the notice again. The server refuses an address that ends in `/v1`, `/v1/messages` or `/v1/messages/count_tokens`, not any address with a `v1` segment. A file for `ASSISTANT_MODEL_CA` with no certificate stops the start.
+- **Task 9.** With the switch off and every required value set, the chart renders with the assistant off and the install notes say so. Only some of them still fails. The render also refuses personal notes without an operator line, a model address the server would refuse, and 80 or 8787 as the meter's port.
+- **Task 10.** `openshell.sh` runs `helm pull` first, because Helm 4.3.3 refuses the chart by its address. Call 4's wait costs about 10 ms a turn. The job no longer measures it: that took a server with the wait patched out, and the check of the switch then ran against it. Call 6's request stays 192Mi: a long conversation held 173 MiB. Call 8: 1.37.0 passes, so both versions are claimed. The check of the network record looks for the row that says `lost` and a later request after it, not a count.
+- **Task 11.** The trial with the temporary trigger ran on a throwaway branch, with the pin at 0.1.9.
+- **Task 12.** Step 4 is a check in `deploy/chart/check.mjs` that compares the guide's marked commands with whole lines of the job's scripts, and its values with the job's, and the kind job's own run. The list of what moves with OpenShell's version is in `.claude/rules/server.md`, not in the guide. Nobody followed the guide by hand on a cluster. Step 5's `pnpm test` was left to CI's `check` job.
 
 ## What this plan leaves out, on purpose
 

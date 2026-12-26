@@ -2,6 +2,8 @@
 # trial.sh: run A of ../../deployment.md. Installs OpenShell 0.1.14 and our chart on the kind cluster that
 # .github/workflows/openshell-trial.yml makes, asks questions through our meter, and prints what it measured.
 # Run only by that workflow. Its log is public: no set -x, and no secret is ever printed.
+# Kept as it ran, and it no longer runs: the workflow is gone, and ask.mjs, front.mjs and model.yaml moved to
+# deploy/chart/ci/fake-model/, where deploy/chart/ci/assistant-test.sh uses them, changed. `git show 9dfcaef:<path>` has them as they ran.
 if [ "$(kubectl config current-context 2>/dev/null)" != kind-aios-ci ]; then
   echo "refusing: the context is not kind-aios-ci" >&2
   exit 1

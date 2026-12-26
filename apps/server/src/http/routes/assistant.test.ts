@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import {
   type AssistantConfig,
   createNote,
+  DEFAULT_LIMIT,
   listNotes,
   monthOf,
   recordUsage,
@@ -650,7 +651,7 @@ forEachServerEngine(
       ]);
     });
 
-    const limitFor = (userId: string, micros: number) => {
+    const limitFor = (userId: string, micros: number | null) => {
       const { deps, users } = get();
       return withUser(deps.db, users.admin.id, (trx) =>
         setLimit(trx, users.admin.actor, userId, micros),
@@ -704,6 +705,23 @@ forEachServerEngine(
       const { runtime } = await setup([{ text: "never" }]);
       await refusedForLimit(await turns(m, { prompt: "a" }));
       expect(runtime.started).toEqual([]);
+    });
+
+    // How deploy/ASSISTANT.md tells an operator to keep everyone out until the trial is over.
+    it("with a default limit of zero, a person who has spent nothing is refused, and one with their own limit is not", async () => {
+      await limitFor(DEFAULT_LIMIT, 0);
+      onTestFinished(async () => {
+        await limitFor(DEFAULT_LIMIT, null);
+      });
+      const trial = await newMember(get(), "member");
+      await limitFor(trial.id, 1_000_000);
+      const { runtime } = await setup([{ text: "hello" }]);
+      await refusedForLimit(
+        await turns(await newMember(get(), "member"), { prompt: "a" }),
+      );
+      expect(runtime.started).toEqual([]);
+      const chat = await post(trial, { prompt: "a" });
+      expect((await events(trial, chat)).at(-1)?.event).toBe("done");
     });
 
     it("a person under their limit, and a person with no limit, are not refused", async () => {

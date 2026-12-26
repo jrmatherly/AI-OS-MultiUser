@@ -1,6 +1,6 @@
 # Phase 5: Assistant (skeleton)
 
-**Status:** Umbrella for phase 5. Plans 1 to 5 are built. Plan 6a is planned and not built. Plan 6b is not planned yet. The owner split it in two on 2026-12-25, Kubernetes first and the Mac after it, and what both need is in one skeleton. This is not an implementation plan.
+**Status:** Umbrella for phase 5. Plans 1 to 5 and 6a are built. Plan 6b is not planned yet. The owner split it in two on 2026-12-25, Kubernetes first and the Mac after it, and the skeleton now holds the Mac half alone. This is not an implementation plan.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant". What is open is there, under "Open and unverified".
 **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`.
@@ -15,8 +15,8 @@ The owner chose the six plans and their order on 2026-12-04.
 | 3 | Chat in the web UI and the desktop app's connect mode | Built 2026-12-05. `completed/2026-12-04-phase-5-chat.md` |
 | 4 | Skills: three skills for the assistant, an owner's approval, pinned versions, the network record | Built 2026-12-05. `completed/2026-12-05-phase-5-skills.md` |
 | 5 | Budgets and usage: the server's meter, which holds the model key | Built 2026-12-06. `completed/2026-12-05-phase-5-budgets.md` |
-| 6a | Deployment on Kubernetes: OpenShell beside the chart, the sandbox image, other model sources | Next. Planned 2026-12-25, not built. `2026-12-25-phase-5-kubernetes-assistant.md` |
-| 6b | Deployment on the Mac: the standalone install and the person's own key | After 6a. `phase-5-6-deployment.skeleton.md` |
+| 6a | Deployment on Kubernetes: OpenShell beside the chart, the sandbox image, other model sources | Built 2026-12-26. `completed/2026-12-25-phase-5-kubernetes-assistant.md` |
+| 6b | Deployment on the Mac: the standalone install and the person's own key | Next. Not planned yet. `phase-5-6-deployment.skeleton.md` |
 
 ## Goal
 
