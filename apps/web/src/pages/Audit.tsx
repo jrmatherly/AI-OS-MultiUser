@@ -64,6 +64,11 @@ const LABELS: Record<string, string> = {
   "budget.default": "Default spending limit set",
   "budget.reached": "Spending limit reached",
   "budget.price": "Model price set",
+  "schedule.created": "Schedule created",
+  "schedule.changed": "Schedule changed",
+  "schedule.deleted": "Schedule deleted",
+  "schedule.run": "Scheduled run ended",
+  "schedule.settings": "Schedule settings changed",
 };
 
 /** The only data fields shown, by name, so a key, wrap, proof or slot index never is. */

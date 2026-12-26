@@ -108,6 +108,7 @@ async function open({
     passkeysRemoved: false,
     isCustodian: false,
     escrowNotice: false,
+    newAnswers: null,
   };
   const router = createMemoryRouter(
     [

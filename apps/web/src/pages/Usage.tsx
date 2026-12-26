@@ -74,7 +74,7 @@ type PriceRow = Rates & { model: string; shipped: boolean | null };
 type Prices = { checked: string; prices: PriceRow[] };
 
 /** Dollars as typed, in micro-dollars, or null unless 0 to 1,000,000. */
-function microsOf(text: string): number | null {
+export function microsOf(text: string): number | null {
   const t = text.trim();
   // Digits only: Number() would also take "1e3" and "0x10".
   if (!/^\d+(\.\d+)?$/.test(t) || Number(t) > 1_000_000) return null;

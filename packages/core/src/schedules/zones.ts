@@ -1,4 +1,5 @@
 import { sql, type Tx } from "../db/tx.js";
+import { modernZone } from "./renamed-zones.js";
 
 /** The message names the field, never what was in it. */
 export class ScheduleInputError extends Error {
@@ -9,31 +10,9 @@ export class ScheduleInputError extends Error {
   }
 }
 
-// Names that Node and browsers still list and PostgreSQL's image does not have.
-const RENAMED = new Map([
-  ["Africa/Asmera", "Africa/Asmara"],
-  ["America/Buenos_Aires", "America/Argentina/Buenos_Aires"],
-  ["America/Catamarca", "America/Argentina/Catamarca"],
-  ["America/Cordoba", "America/Argentina/Cordoba"],
-  ["America/Godthab", "America/Nuuk"],
-  ["America/Indianapolis", "America/Indiana/Indianapolis"],
-  ["America/Jujuy", "America/Argentina/Jujuy"],
-  ["America/Louisville", "America/Kentucky/Louisville"],
-  ["America/Mendoza", "America/Argentina/Mendoza"],
-  ["Asia/Calcutta", "Asia/Kolkata"],
-  ["Asia/Katmandu", "Asia/Kathmandu"],
-  ["Asia/Rangoon", "Asia/Yangon"],
-  ["Asia/Saigon", "Asia/Ho_Chi_Minh"],
-  ["Atlantic/Faeroe", "Atlantic/Faroe"],
-  ["Europe/Kiev", "Europe/Kyiv"],
-  ["Pacific/Enderbury", "Pacific/Kanton"],
-  ["Pacific/Ponape", "Pacific/Pohnpei"],
-  ["Pacific/Truk", "Pacific/Chuuk"],
-]);
-
 /** The zone's modern name, or ScheduleInputError for one the database does not list or Node cannot use. */
 export async function zoneOf(trx: Tx, zone: string): Promise<string> {
-  const name = RENAMED.get(zone) ?? zone;
+  const name = modernZone(zone);
   // The runner writes the date in it, and PostgreSQL also lists `posixrules`,
   // `localtime` and `Factory`. A NUL stops here too: in a query it would end the transaction.
   try {

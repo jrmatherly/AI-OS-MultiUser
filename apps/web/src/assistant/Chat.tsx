@@ -2,7 +2,6 @@ import {
   type FormEvent,
   Fragment,
   memo,
-  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -72,7 +71,7 @@ import {
   startTurn,
   stopRun,
 } from "./api";
-import { NoteLink } from "./NoteLink";
+import { noteLink } from "./NoteLink";
 import { Notice } from "./Notice";
 import { saveAnswer } from "./save";
 import { nextDelay } from "./stream";
@@ -105,10 +104,6 @@ const failure = (e: unknown) =>
   e instanceof ApiError && e.code === "UNAUTHENTICATED"
     ? errorMessage(e)
     : OTHER_FAILURE;
-
-const noteLink = (id: string, plain: ReactNode) => (
-  <NoteLink id={id} plain={plain} />
-);
 
 const Answer = memo(function Answer(props: { text: string }) {
   return renderAnswer(props.text, { noteLink });

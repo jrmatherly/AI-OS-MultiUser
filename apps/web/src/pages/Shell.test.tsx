@@ -8,7 +8,11 @@ import type { Unsaved } from "../unsaved";
 import { type Me, NotSaved, Shell } from "./Shell";
 
 /** The shell for a person with `orgRole`, with the assistant on or off. */
-async function open(orgRole: Me["orgRole"], assistant: boolean) {
+async function open(
+  orgRole: Me["orgRole"],
+  assistant: boolean,
+  newAnswers: number | null = null,
+) {
   const me: Me = {
     user: { id: "u", email: "u@example.com", name: "U" },
     orgRole,
@@ -17,6 +21,7 @@ async function open(orgRole: Me["orgRole"], assistant: boolean) {
     passkeysRemoved: false,
     isCustodian: false,
     escrowNotice: false,
+    newAnswers,
   };
   vi.stubGlobal(
     "fetch",
@@ -39,9 +44,14 @@ async function open(orgRole: Me["orgRole"], assistant: boolean) {
   );
   const { container } = renderInto(<RouterProvider router={router} />);
   await act(async () => {});
-  return [...container.querySelectorAll("nav a")].some(
-    (a) => a.textContent === USAGE && a.getAttribute("href") === "/usage",
-  );
+  const links = [...container.querySelectorAll("nav a")];
+  return {
+    usage: links.some(
+      (a) => a.textContent === USAGE && a.getAttribute("href") === "/usage",
+    ),
+    scheduled: links.find((a) => a.getAttribute("href") === "/scheduled")
+      ?.textContent,
+  };
 }
 
 afterEach(() => {
@@ -53,7 +63,7 @@ it("the Usage link shows only for an administrator with the assistant on", async
   const seen: [string, boolean, boolean][] = [];
   for (const role of ["owner", "admin", "editor", "member"] as const) {
     for (const on of [true, false]) {
-      seen.push([role, on, await open(role, on)]);
+      seen.push([role, on, (await open(role, on)).usage]);
       document.body.replaceChildren();
     }
   }
@@ -67,6 +77,15 @@ it("the Usage link shows only for an administrator with the assistant on", async
     ["member", true, false],
     ["member", false, false],
   ]);
+});
+
+it("the Scheduled link counts the new answers, and is not there while scheduled runs are off", async () => {
+  const seen: unknown[] = [];
+  for (const n of [null, 0, 2]) {
+    seen.push((await open("member", true, n)).scheduled);
+    document.body.replaceChildren();
+  }
+  expect(seen).toEqual([undefined, "Scheduled", "Scheduled (2 new)"]);
 });
 
 it("a note that was not saved is named, unless it is personal or has no title", () => {

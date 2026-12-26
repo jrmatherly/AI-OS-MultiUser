@@ -20,6 +20,10 @@
       "types": "./dist/keys/kdf-params.d.ts",
       "default": "./dist/keys/kdf-params.js"
     },
+    "./renamed-zones": {
+      "types": "./dist/schedules/renamed-zones.d.ts",
+      "default": "./dist/schedules/renamed-zones.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
