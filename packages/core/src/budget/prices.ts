@@ -108,18 +108,20 @@ function matches(served: string, row: string): boolean {
   return true;
 }
 
-/** The row for a served name, an own row before a shipped one, else the "" row. Pure. */
+/** A Bedrock id's plain name: no `us.anthropic.` before it and no `-v1:0` after it. */
+const bare = (m: string) =>
+  m.replace(/^(?:[a-z-]+\.)?anthropic\./, "").replace(/-v\d+(?::\d+)?$/, "");
+
+/** The row for a served name, an own row before a shipped one, else the "" row. In each list the name as served comes before its plain name. Pure. */
 export function priceFor(model: string | null, own: readonly Price[]): Price {
   if (model !== null) {
+    const find = (rows: readonly Price[], name: string) =>
+      rows.find((p) => p.model !== "" && matches(name, p.model));
     for (const rows of [own, SHIPPED_PRICES]) {
-      const hit = rows.find((p) => p.model !== "" && matches(model, p.model));
+      const hit = find(rows, model) ?? find(rows, bare(model));
       if (hit === undefined) continue;
       const list =
-        rows === own
-          ? SHIPPED_PRICES.find(
-              (p) => p.model !== "" && matches(hit.model, p.model),
-            )
-          : undefined;
+        rows === own ? find(SHIPPED_PRICES, bare(hit.model)) : undefined;
       if (list?.long === undefined) return hit;
       // An own row sets no long tier, so the list's proportion holds: saving the shown rates changes nothing, and a discount or a markup reaches long prompts too.
       const { above, rates } = list.long;

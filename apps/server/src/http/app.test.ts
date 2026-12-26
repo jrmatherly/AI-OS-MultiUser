@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { globalAgent } from "node:https";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rootCertificates } from "node:tls";
 import {
   type Db,
   latestMigration,
@@ -17,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { TURN_HEADER } from "../assistant/meter.js";
 import { buildDeps } from "../main.js";
 import { TEST_METER_KEY, TEST_MODEL_KEY } from "../testing/assistant.js";
+import { certificate } from "../testing/certificate.js";
 import {
   auditRows,
   countUsersWithEmail,
@@ -978,6 +981,54 @@ forEachServerEngine("http app", (get) => {
       deps.unlock.stop();
       await deps.meter?.close();
       await model.close();
+    }
+  });
+
+  it("ASSISTANT_MODEL_CA is added to Node's own authorities, and a missing file stops the start", async () => {
+    const kit = get();
+    const dir = await mkdtemp(join(tmpdir(), "model-ca-"));
+    const { cert } = certificate(dir, "model");
+    const build = (modelCa: string) =>
+      buildDeps(
+        {
+          ...kit.deps.config,
+          assistant: { ...assistantConfig, modelCa },
+          assistantKeys: { model: TEST_MODEL_KEY, meter: TEST_METER_KEY },
+        },
+        kit.deps.db,
+        () => {},
+        { runtime: { start: () => Promise.reject(new Error("no sandbox")) } },
+      );
+    expect(() => build(join(dir, "no-such-file"))).toThrow("ENOENT");
+    const deps = build(cert);
+    const pem = await readFile(cert, "utf8");
+    // Read once: the file is gone before the first request.
+    await rm(dir, { recursive: true, force: true });
+    const connected = vi.spyOn(globalAgent, "createConnection");
+    try {
+      const { meter } = deps;
+      if (meter === undefined) throw new Error("buildDeps made no meter");
+      const port = await meter.listen(0, "127.0.0.1");
+      const turn = meter.open(kit.users.alice.id, () => {});
+      // models.invalid never resolves, so only what the meter offered is seen.
+      const r = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+        method: "POST",
+        headers: {
+          "x-api-key": TEST_METER_KEY,
+          [TURN_HEADER]: turn.token,
+        },
+        body: "{}",
+      });
+      await r.text();
+      expect(r.status).toBe(502);
+      expect(connected.mock.calls[0]?.[0]).toMatchObject({
+        host: "models.invalid",
+        ca: [...rootCertificates, pem],
+      });
+    } finally {
+      connected.mockRestore();
+      deps.unlock.stop();
+      await deps.meter?.close();
     }
   });
 

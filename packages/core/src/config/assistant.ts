@@ -17,6 +17,8 @@ export type AssistantConfig = {
   model: string;
   /** The meter's upstream. Absent means https://api.anthropic.com. */
   modelBaseUrl?: string;
+  /** Path to a PEM file of certificate authorities the meter trusts for the model, besides Node's own. */
+  modelCa?: string;
   /** Who runs the model, as a person is told before the assistant reads their personal notes. Set whenever personalNotes is. */
   modelOperator?: string;
   idleSeconds: number;
@@ -41,11 +43,11 @@ function isPinnedImage(image: string): boolean {
   return tag !== undefined && tag !== "" && tag !== "latest";
 }
 
-// The SDK appends its own paths to the base URL.
-function isOrigin(url: string): boolean {
+/** An https address, with a path or none. The meter puts its two paths after it. */
+function isModelBase(url: string): boolean {
   if (!URL.canParse(url)) return false;
-  const { protocol, pathname, search, hash } = new URL(url);
-  return protocol === "https:" && pathname === "/" && !search && !hash;
+  const { protocol, username, password, search, hash } = new URL(url);
+  return protocol === "https:" && !username && !password && !search && !hash;
 }
 
 /**
@@ -74,7 +76,8 @@ const schema = z.object({
   ASSISTANT_OPENSHELL_KEY: z.string().optional(),
   ASSISTANT_IMAGE: z.string().refine(isPinnedImage),
   ASSISTANT_MODEL: z.string().min(1),
-  ASSISTANT_MODEL_BASE_URL: z.string().refine(isOrigin).optional(),
+  ASSISTANT_MODEL_BASE_URL: z.string().refine(isModelBase).optional(),
+  ASSISTANT_MODEL_CA: z.string().optional(),
   ASSISTANT_MODEL_OPERATOR: z
     .string()
     .regex(/^\P{Cc}{1,200}$/u)
@@ -112,6 +115,13 @@ export function parseAssistant(
 ): AssistantConfig | undefined {
   if (readEnv("ASSISTANT_OPENSHELL_URL", env) === undefined) return undefined;
   const v = parse(schema, env);
+  // Foundry's portal and AWS's table show an address that goes on to /v1/messages.
+  if (
+    v.ASSISTANT_MODEL_BASE_URL !== undefined &&
+    new URL(v.ASSISTANT_MODEL_BASE_URL).pathname.split("/").includes("v1")
+  ) {
+    throw new ConfigError("ASSISTANT_MODEL_BASE_URL must stop before /v1");
+  }
   const ca = v.ASSISTANT_OPENSHELL_CA;
   const cert = v.ASSISTANT_OPENSHELL_CERT;
   const key = v.ASSISTANT_OPENSHELL_KEY;
@@ -146,6 +156,7 @@ export function parseAssistant(
     image: v.ASSISTANT_IMAGE,
     model: v.ASSISTANT_MODEL,
     modelBaseUrl: v.ASSISTANT_MODEL_BASE_URL,
+    modelCa: v.ASSISTANT_MODEL_CA,
     modelOperator: v.ASSISTANT_MODEL_OPERATOR,
     idleSeconds: v.ASSISTANT_IDLE_SECONDS,
     maxSandboxes: v.ASSISTANT_MAX_SANDBOXES,

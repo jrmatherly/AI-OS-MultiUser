@@ -124,6 +124,10 @@ test("the version changes with the host and with the operator's line, and with n
   expect(
     noticeFacts({ ...cfg, modelBaseUrl: "https://llm.example.com:8443" })?.host,
   ).toBe("llm.example.com:8443");
+  // The host is what a person is told, so a path does not ask them again.
+  expect(version({ modelBaseUrl: "https://llm.example.com/anthropic" })).toBe(
+    version({ modelBaseUrl: "https://llm.example.com/" }),
+  );
   expect(() => noticeFacts({ ...cfg, modelOperator: undefined })).toThrow();
   expect(version({ modelOperator: "Someone else" })).not.toBe(base?.version);
   expect(version({ model: "claude-opus-4-1" })).toBe(base?.version);

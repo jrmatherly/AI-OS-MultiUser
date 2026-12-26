@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
+import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 import {
   type Config,
@@ -81,6 +83,11 @@ export function buildDeps(
       modelKey: keys.model,
       meterKey: keys.meter,
       betas: BETAS,
+      // Node's `ca` replaces its own list, so that goes first.
+      ca:
+        cfg.modelCa === undefined
+          ? undefined
+          : [...rootCertificates, readFileSync(cfg.modelCa, "utf8")],
     });
     deps.meter = meter;
     let runtime = test?.runtime;

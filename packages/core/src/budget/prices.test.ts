@@ -64,12 +64,65 @@ describe("prices", () => {
       "claude-sonnet-5-7",
       "claude-sonnet-5-5-fast",
       "claude-sonnet-5-5-2026100",
-      "anthropic.claude-sonnet-5-5",
+      "claude-sonnet-5-5-eu",
+      "my-deployment",
       "fake",
       null,
     ]) {
       expect(priceFor(name, [])).toEqual(fallback);
     }
+  });
+
+  it("a Bedrock name finds its shipped price", () => {
+    for (const [name, row] of [
+      ["anthropic.claude-haiku-5-5", "claude-haiku-5-5"],
+      ["us.anthropic.claude-haiku-5-5", "claude-haiku-5-5"],
+      ["global.anthropic.claude-haiku-5-5", "claude-haiku-5-5"],
+      ["anthropic.claude-haiku-4-5-20251001-v1:0", "claude-haiku-4-5"],
+      ["global.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"],
+    ] as const) {
+      expect([name, priceFor(name, [])]).toEqual([name, shipped(row)]);
+    }
+  });
+
+  it("an own price for the exact name wins over one for the plain name", () => {
+    const plain: Price = { model: "claude-sonnet-5-5", ...rates(1) };
+    const exact: Price = {
+      model: "us.anthropic.claude-sonnet-5-5",
+      ...rates(2),
+    };
+    for (const own of [
+      [plain, exact],
+      [exact, plain],
+    ]) {
+      expect(priceFor(exact.model, own)).toEqual(exact);
+      expect(priceFor("global.anthropic.claude-sonnet-5-5", own)).toEqual(
+        plain,
+      );
+      expect(priceFor(plain.model, own)).toEqual(plain);
+    }
+  });
+
+  it("own prices for us. and global. each keep to their own", () => {
+    const own: Price[] = [
+      { model: "us.anthropic.claude-sonnet-5-5", ...rates(1) },
+      { model: "global.anthropic.claude-sonnet-5-5", ...rates(2) },
+    ];
+    for (const row of own) expect(priceFor(row.model, own)).toEqual(row);
+    for (const name of ["anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"]) {
+      expect(priceFor(name, own)).toEqual(shipped("claude-sonnet-5-5"));
+    }
+  });
+
+  it("an own price under a Bedrock name keeps the long tier", () => {
+    const { long, ...base } = shipped("claude-haiku-5-5");
+    const model = "us.anthropic.claude-haiku-5-5";
+    expect(long).toBeDefined();
+    expect(priceFor(model, [{ ...base, model }])).toEqual({
+      ...base,
+      model,
+      long,
+    });
   });
 
   it("an administrator's row wins over the shipped one, and their default over the shipped default", () => {

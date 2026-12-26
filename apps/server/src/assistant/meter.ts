@@ -152,9 +152,12 @@ export function createMeter(
     modelKey: string;
     meterKey: string;
     betas: readonly string[];
+    /** In place of Node's own list of authorities, for the upstream alone. */
+    ca?: string[];
   },
 ): Meter {
   const upstream = new URL(opts.upstream);
+  const prefix = upstream.pathname.replace(/\/+$/, "");
   const client = upstream.protocol === "http:" ? http : https;
   const meterKey = sha256(opts.meterKey);
   const betas = new Set(opts.betas);
@@ -302,7 +305,8 @@ export function createMeter(
         port: upstream.port === "" ? undefined : upstream.port,
         method: "POST",
         // Check 1 has shown it is one of the two paths, and a query at most.
-        path: req.url,
+        path: prefix + req.url,
+        ca: opts.ca,
         headers: forwardHeaders(req, live),
       });
     } catch (e) {

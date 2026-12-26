@@ -1,7 +1,6 @@
-import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import {
   type ClientRequest,
   createServer,
@@ -11,7 +10,11 @@ import {
   request,
   type ServerResponse,
 } from "node:http";
-import { request as httpsRequest } from "node:https";
+import {
+  createServer as createHttpsServer,
+  globalAgent,
+  request as httpsRequest,
+} from "node:https";
 import {
   type AddressInfo,
   connect,
@@ -21,6 +24,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { rootCertificates } from "node:tls";
 import {
   costOf,
   type Db,
@@ -35,6 +39,7 @@ import {
 import { asOwner, sql as ownerSql, withOwnerTx } from "@aios/core/testing";
 import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TEST_METER_KEY } from "../testing/assistant.js";
+import { certificate } from "../testing/certificate.js";
 import { forEachServerEngine, type Kit, newMember } from "../testing/kit.js";
 import {
   createMeter,
@@ -111,7 +116,10 @@ const startAndHold = (res: ServerResponse, input: number, text = "") => {
   res.write(messageStart(input) + (text === "" ? "" : textDelta(text)));
 };
 
-async function startUpstream(): Promise<Upstream> {
+async function startUpstream(tls?: {
+  cert: string;
+  key: string;
+}): Promise<Upstream> {
   const got: Got[] = [];
   const bodies = new EventEmitter();
   const up: Upstream = {
@@ -135,7 +143,7 @@ async function startUpstream(): Promise<Upstream> {
         server.close(() => resolve());
       }),
   };
-  const server = createServer((req, res) => {
+  const onRequest = (req: IncomingMessage, res: ServerResponse) => {
     const g: Got = {
       url: req.url ?? "",
       headers: req.headers,
@@ -156,9 +164,15 @@ async function startUpstream(): Promise<Upstream> {
       bodies.emit("body");
       up.answer(g, res);
     });
-  });
+  };
+  const server = tls
+    ? createHttpsServer(
+        { cert: readFileSync(tls.cert), key: readFileSync(tls.key) },
+        onRequest,
+      )
+    : createServer(onRequest);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  up.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  up.url = `${tls ? "https://localhost" : "http://127.0.0.1"}:${(server.address() as AddressInfo).port}`;
   return up;
 }
 
@@ -331,18 +345,24 @@ async function begin(
   kit: Kit,
   o: {
     upstream?: string;
+    /** After the test upstream's own address. */
+    basePath?: string;
+    /** The test upstream serves TLS with it. */
+    upstreamTls?: { cert: string; key: string };
+    ca?: string[];
     db?: Db;
     tls?: { cert: string; key: string };
     host?: string;
     modelKey?: string;
   } = {},
 ) {
-  const up = await startUpstream();
+  const up = await startUpstream(o.upstreamTls);
   const lines: string[] = [];
   const meter = createMeter(
     { db: o.db ?? kit.deps.db, now: kit.clock.now, log: (l) => lines.push(l) },
     {
-      upstream: o.upstream ?? up.url,
+      upstream: o.upstream ?? up.url + (o.basePath ?? ""),
+      ca: o.ca,
       modelKey: o.modelKey ?? MODEL_KEY,
       meterKey: TEST_METER_KEY,
       betas: ["a"],
@@ -532,6 +552,51 @@ forEachServerEngine("meter", (get) => {
     const t = await begin(get());
     expect((await t.send({ path: "/v1/messages?beta=true" })).status).toBe(200);
     expect(t.up.got[0]?.url).toBe("/v1/messages?beta=true");
+  });
+
+  it("a base URL with a path puts it before the two paths", async () => {
+    for (const basePath of ["/anthropic", "/anthropic/"]) {
+      const t = await begin(get(), { basePath });
+      for (const path of [
+        "/v1/messages?beta=true",
+        "/v1/messages/count_tokens",
+      ]) {
+        expect((await t.send({ path })).status).toBe(200);
+      }
+      // The path is the operator's to set, never the sandbox's to ask for.
+      const asked = await t.send({ path: "/anthropic/v1/messages" });
+      expect(asked.status).toBe(404);
+      expect(t.up.got.map((g) => g.url)).toEqual([
+        "/anthropic/v1/messages?beta=true",
+        "/anthropic/v1/messages/count_tokens",
+      ]);
+    }
+  });
+
+  it("a private authority is trusted for the model alone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "meter-ca-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const upstreamTls = certificate(dir, "model");
+    const ca = [...rootCertificates, readFileSync(upstreamTls.cert, "utf8")];
+    const before = { ...globalAgent.options };
+
+    const trusting = await begin(get(), { upstreamTls, ca });
+    expect((await trusting.send()).status).toBe(200);
+    expect(trusting.up.got).toHaveLength(1);
+    expect(globalAgent.options).toEqual(before);
+    // The same process and the same upstream, asked by another client.
+    await expect(fetch(trusting.up.url)).rejects.toThrow();
+    const plain = await new Promise<string>((resolve) => {
+      const req = httpsRequest(trusting.up.url, () => resolve("answered"));
+      req.on("error", (e: NodeJS.ErrnoException) => resolve(String(e.code)));
+      req.end();
+    });
+    expect(plain).toBe("DEPTH_ZERO_SELF_SIGNED_CERT");
+    expect(trusting.up.got).toHaveLength(1);
+
+    const without = await begin(get(), { upstreamTls });
+    expect((await without.send()).status).toBe(502);
+    expect(without.up.got).toHaveLength(0);
   });
 
   it("a stream passes through as it arrives", async () => {
@@ -1153,28 +1218,8 @@ forEachServerEngine("meter", (get) => {
 
   it("the meter serves TLS when given a certificate", async () => {
     const dir = mkdtempSync(join(tmpdir(), "meter-tls-"));
-    const tls = { cert: join(dir, "cert.pem"), key: join(dir, "key.pem") };
-    execFileSync(
-      "openssl",
-      [
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-days",
-        "1",
-        "-subj",
-        "/CN=localhost",
-        "-addext",
-        "subjectAltName=DNS:localhost",
-        "-keyout",
-        tls.key,
-        "-out",
-        tls.cert,
-      ],
-      { stdio: "ignore" },
-    );
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const tls = certificate(dir, "meter");
     const t = await begin(get(), { tls });
     const res = await new Promise<IncomingMessage>((resolve, reject) => {
       const req = httpsRequest({
