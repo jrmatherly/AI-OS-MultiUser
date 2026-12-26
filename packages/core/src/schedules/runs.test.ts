@@ -407,6 +407,26 @@ forEachEngine(
       expect(await dueNow()).toBe(3);
     });
 
+    it("a run by hand at the exact due time holds up neither that schedule's due run nor the person's next", async () => {
+      const ann = await person();
+      const s = await make(ann, {}, NOW - DAY);
+      const other = await make(ann);
+      const { runId } = await byHand(ann, s.id, NOW);
+      await done(ann, runId);
+      for (const id of [s.id, other.id]) {
+        const [run] = await claim();
+        expect(run?.scheduleId).toBe(id);
+        expect((await get(ann, id)).nextDueAt).toEqual(new Date(NOW + DAY));
+        await done(ann, run?.runId ?? "");
+      }
+      expect(await claim()).toEqual([]);
+      const of = (await list(ann)).filter((r) => r.scheduleId === s.id);
+      expect(of.map((r) => [r.kind, r.dueAt]).sort()).toEqual([
+        ["due", new Date(NOW)],
+        ["now", new Date(NOW)],
+      ]);
+    });
+
     it("a finish while the schedule is deleted ends without an error, and so does an open", async () => {
       const ann = await person();
       const acts = {

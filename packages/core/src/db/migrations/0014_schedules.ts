@@ -239,7 +239,7 @@ const statements = [
       sealed bytea,
       nonce bytea check (octet_length(nonce) = 12),
       opened_at timestamptz,
-      unique (schedule_id, due_at),
+      unique (schedule_id, kind, due_at), -- kind: one by hand never holds up a due one
       -- With the person, since a foreign key's check goes round row-level security.
       foreign key (schedule_id, user_id) references app.schedules (id, user_id)
         on delete cascade,
