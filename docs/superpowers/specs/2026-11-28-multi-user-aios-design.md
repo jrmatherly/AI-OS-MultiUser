@@ -1,6 +1,6 @@
 # Multi-user AIOS: design
 
-Date: 2026-11-28. Status: approved and in build. Phases 1 to 4 and plans 1 to 5 of phase 5 are built. Plan 6 of phase 5 (deploying the assistant, in two halves: 6a Kubernetes, 6b the Mac) and phase 6 are not. "Phases" has the state of each.
+Date: 2026-11-28. Status: approved and in build. Phases 1 to 4 and plans 1 to 5 and 6a of phase 5 are built. Plan 6b of phase 5 (the assistant on the Mac) and phase 6 are not. "Phases" has the state of each.
 
 ## Intent
 
@@ -438,6 +438,7 @@ A container image, a compose file for a single host, and a Helm chart. Liveness,
 - **Secrets.** Mounted files are preferred. Environment variables are accepted, including for bootstrap, with the start-up warning described under sign-in.
 - **TLS.** The compose file includes a reverse proxy that terminates TLS, because unlock and browser cryptography need a secure origin. Localhost is the only exception.
 - **Kubernetes (built 2026-12-02).** The chart is `deploy/chart/`, named `aios`, and the guide is `deploy/KUBERNETES.md`. One Deployment with one replica and the `Recreate` strategy, a Service, an Ingress and a NetworkPolicy. Migrations run in an init container, which alone mounts the owner credential and never mounts the pepper. The chart creates no Secret and no database: it takes the names of Secrets the operator made, and mounts from each only the keys that container reads (read in `deploy/chart/templates/deployment.yaml`). `deploy/examples/cloudnative-pg.yaml` is one way to make the database. `.github/workflows/server-release.yml` publishes the image and the chart on a tag `server-v<version>`. Its dry run has passed. It has never published: the first tag is the owner's to give, so the guide marks every pull from `ghcr.io` "not run from the public registry".
+- **The assistant on Kubernetes (built 2026-12-26).** Off by default. The chart has one switch, `assistant.enabled`, and refuses to render a half-finished setup or a value the server would refuse. The operator installs Agent Sandbox and OpenShell beside the chart, in a namespace of their own, from `deploy/assistant/openshell/`, and builds the sandbox image from `deploy/assistant/Dockerfile`. The guide is `deploy/ASSISTANT.md`. Job `assistant` of `.github/workflows/kubernetes.yml` installs the same way on kind and asks questions through a gateway restart and a server crash, with a fake model. `deploy/chart/check.mjs` fails when the guide's commands and the job's differ.
 
 ### Assistant
 
@@ -445,11 +446,11 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 | Target | Sandbox |
 |---|---|
-| Kubernetes | OpenShell, through its Helm chart. Plan 6a, not built |
+| Kubernetes | OpenShell 0.1.14, installed beside our chart from `deploy/ASSISTANT.md`. Built 2026-12-26 (plan 6a). No real model has run through it |
 | macOS Apple Silicon, standalone | OpenShell with its lightweight virtual machine, no container runtime. Plan 6b, not built |
 | Windows, standalone | None yet. Windows uses the assistant through an organization's server |
 
-- **Model key.** Organization-held, set once by the administrator. The server holds it, as `ASSISTANT_MODEL_KEY` or the file `ASSISTANT_MODEL_KEY_FILE` names. Its meter adds the key to each model request after the request has left the sandbox. The sandbox holds OpenShell's placeholder, which OpenShell swaps for the meter's access key, and that key buys nothing anywhere else. Only Anthropic's API is built. Bedrock and Foundry are plan 6a's, standalone mode is plan 6b's, and Google Cloud is recommended for later. In standalone the user may enter their own key, kept in the operating system's secure storage, or connect to an organization's server.
+- **Model key.** Organization-held, set once by the administrator. The server holds it, as `ASSISTANT_MODEL_KEY` or the file `ASSISTANT_MODEL_KEY_FILE` names. Its meter adds the key to each model request after the request has left the sandbox. The sandbox holds OpenShell's placeholder, which OpenShell swaps for the meter's access key, and that key buys nothing anywhere else. The meter takes one `https` address: Anthropic's API, a Foundry or Bedrock address with a static key, or an organization's own gateway. Neither cloud has been run. A private authority for that address is trusted for the model alone, through `ASSISTANT_MODEL_CA`. A Bedrock name such as `us.anthropic.claude-haiku-5-5` is charged at the price of its plain name, and a regional endpoint's 10% is the administrator's to add (`deploy/ASSISTANT.md`, "Model sources"). Standalone mode is plan 6b's, and Google Cloud is recommended for later. In standalone the user may enter their own key, kept in the operating system's secure storage, or connect to an organization's server.
 - **Notes.** The sandbox reads and writes notes through the same policy layer as every other client, not through a mounted directory.
 - **Spend.** Per-user budgets and usage attribution are enforced at a meter the server runs on a port of its own. Every model request a sandbox makes goes through it. It reads the token counts from each response, prices them from a table that ships with the server, and writes one row for each request, for the person and the run. A limit is dollars for a calendar month by UTC. An administrator sets a default, a person's own limit and the prices on the Usage page, and nobody has a limit until one is set. Once a person's month reaches their limit, the meter refuses their next model request, the answer under way ends, and a new question is refused before a sandbox starts. A person can pass their limit by the answers in flight when they cross it, two at most.
 
@@ -489,7 +490,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.3 Chat | Built 2026-12-05 | `../plans/completed/2026-12-04-phase-5-chat.md` |
 | 5.4 Skills | Built 2026-12-05 | `../plans/completed/2026-12-05-phase-5-skills.md` |
 | 5.5 Budgets | Built 2026-12-06 | `../plans/completed/2026-12-05-phase-5-budgets.md` |
-| 5.6a Deployment of the assistant, Kubernetes | Planned 2026-12-25, not built | `../plans/2026-12-25-phase-5-kubernetes-assistant.md` |
+| 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
 | 6 Cadence | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
@@ -539,7 +540,7 @@ Four prototypes were run on 2026-12-04 on an Apple Silicon Mac and passed: the A
 ## Open and unverified
 
 - OpenShell is pre-1.0 and at the CNCF's entry tier. Pin its release and match the SDK version to the gateway.
-- OpenShell's memory use per sandbox was measured for one short turn on Kubernetes, about 160 MiB (the kind trial, `../research/phase-5/deployment.md`). A long conversation was not. Its virtual machine driver uses 2 GiB by default, which is a setting. On Kubernetes it sets no request and no limit.
+- OpenShell's memory use per sandbox on Kubernetes was measured with a fake model: at most 173 MiB for the pod that runs `claude` over 30 turns of 20 KB, and 24 for its supervisor (`../research/phase-5/deployment.md`, "What plan 6a measured"). A real model, tools and a sandbox that lives for hours were not. The server asks for 100m and 192Mi for each sandbox, with no limit. OpenShell's virtual machine driver uses 2 GiB by default, which is a setting.
 - PGlite's behaviour on power loss is not verified. An upstream change that added recovery for a corrupt write-ahead log was closed unmerged on 2026-05-25, so a corrupt log has no repair. Standalone needs a backup and export habit.
 - Passkey unlock is unproven in Electron on Windows and across synced devices.
 - How several server replicas would share state. The unlocked keys, the assistant's sandboxes and the meter's live turns are in one process, so a stop or a new skill version reaches only that process's sandboxes, and a meter in another process would refuse a turn's token.
@@ -578,7 +579,7 @@ Each line is open, with what would settle it.
 Not run, as `deploy/KUBERNETES.md` section 11 lists:
 
 - Any pull from the public registry, a push to and a pull from an operator's own registry, and `imagePullSecrets`. Settled by the first release and one install from it.
-- Any cluster but kind, any managed Kubernetes, any Kubernetes version but v1.37.0, and Helm 3. Settled by the install test on each.
+- Any cluster but kind, any managed Kubernetes, any Kubernetes version but v1.37.0, and Helm 3. Settled by the install test on each. Job `assistant` also runs the chart on v1.35.8, with the assistant on.
 - Any controller but Traefik, Traefik with other values than CI's, and any entry point but its plain-HTTP one. Settled by the forged-address and plain-HTTP checks behind each.
 - A client from outside the cluster, through a node port, a load balancer or a Service with an `externalTrafficPolicy`. Every client in CI was a pod. Settled by the forged-address check from outside a cluster.
 - A real TLS certificate, a TLS entry point, cert-manager and a redirect from HTTP. Settled by an install under a real name.
@@ -682,8 +683,8 @@ Not run:
 
 - A real model. No test calls one, because there is no credential to run one with, and the fake reads only the fields it needs. So nothing shows: that a Claude Code release has not changed what it sends; that a real model picks a skill from its description or is led well by the three texts; how often its output holds inner runs of spaces; whether it links notes as `/notes/<id>`; a provider's `usage` frames; that the forwarded headers and `BETAS` are enough for a real provider; or that a month's rows equal the provider's invoice. Settled by a person running each skill once against a real credential with the log read after, then a scheduled test.
 - The line of `main.ts` that builds `openShellRuntime`. The browser-test entry point runs the rest of `main.ts` with a local runtime. Settled by one start of the server against a gateway, one removal and one stop.
-- OpenShell's VM driver in CI, and our chart with the assistant on in a kept job. Job `assistant` runs OpenShell on kind, on Kubernetes 1.35.8 and 1.37.0, and signs in with the gateway's client certificate, but the tests, the meter and the fake model run on the runner and not from the chart. The chart's meter values as they then were, and a private certificate authority through OpenShell's `supervisor.network.additionalCaConfigMapName`, ran once, in the kind trial of 2026-12-25 (`../research/phase-5/deployment.md`). Task 10 of plan 6a adds the chart.
-- The compose stack with the assistant or its skills on. The chart ran with both once, in the kind trial.
+- OpenShell's VM driver in CI. Job `assistant` runs OpenShell's Kubernetes driver on kind, on Kubernetes 1.35.8 and 1.37.0: first the real-sandbox tests from the runner, then our chart with the assistant on, installed as the guide says (`deploy/chart/ci/assistant-test.sh`).
+- The compose stack with the assistant or its skills on. The chart runs with both in the kind job.
 - More than a handful of sandboxes at once, and memory under load.
 - Long conversations: compaction, and what Claude Code writes in `/sandbox` over many turns.
 - A gateway that misbehaves on purpose.
@@ -863,6 +864,31 @@ Found while building or recording, and open:
 - The owner has not decided calls 28 to 45 of the plan, and has not read the sentence of call 36 or the words of call 38.
 - The whole server suite does not pass on every run on a busy Mac: once in four for plan 5, two of three for plan 2. The failures are 5-second timeouts on PostgreSQL, mostly in the auth and connector files, and each failing file passed alone. That they come from the machine's load is inferred, not shown.
 - `a share from another split rebuilds a wrong key with no error` in `apps/web/src/crypto/escrow.test.ts`, a phase 4 test, failed once by chance: the two shares it joins carried the same coordinate (inferred from the library's error).
+
+From phase 5's Kubernetes build (2026-12-26):
+
+Not run:
+
+- A real model. Run B in `../research/phase-5/deployment.md` needs the owner's key with a $1 limit. Until it runs, the forwarded headers, the beta list and the token counts are unproven against a real provider.
+- Microsoft Foundry and Amazon Bedrock, which nobody has called. `deploy/ASSISTANT.md`, "Model sources", lists what is unknown for each.
+- Managed clusters, OpenShift, service meshes, and any Kubernetes version but 1.35.8 and 1.37.0.
+- An arm64 cluster. The sandbox image is built and started on arm64, not run under OpenShell there.
+- A sandbox that lives for hours, a sandbox image pulled from a registry, and a pull longer than 300 seconds.
+- An upgrade of OpenShell or Agent Sandbox on a cluster, and a cluster that already runs Agent Sandbox.
+- A gateway's client certificate renewed with a new key. The Secret's change that ran was a line break at the end of each file.
+- A start that fails at `attach` or `provider` on a cluster, which registers again. The failed start that ran failed at `create`.
+- `assistant.meter.url`, another `assistant.meter.port`, another release name or namespace.
+
+Open:
+
+- **The two questions to Anthropic** in `../research/phase-5/deployment.md` (2 and 3). They are the owner's to ask, and the assistant should not be opened to an organization before they are answered.
+- A gateway that goes in the moment between the check before a turn and the start of `claude` costs the conversation (seen once on kind, run 51894557003).
+- One question's `POST` was answered `500 INTERNAL` about 5 seconds after a gateway restart, in a build without the check before a turn (run 51901246633). Its cause is not known. A slow database connection is a guess. The script now prints the server's `error:` lines, so a second one names itself.
+- After a crash, turning the assistant off before the server has started with it on leaves the crash's sandboxes at the gateway. The guide has the check.
+- The check that the guide and the kind job agree compares commands as text. It does not see a step the job has and the guide lacks, the `openssl` commands, or the `helm upgrade` of our own chart.
+- Agent Sandbox's controller image is named by tag in upstream's manifest, so the manifest's hash does not pin it.
+- Minors the reviews deferred (read in `apps/server/src/assistant/openshell.ts`, not run): a stop in the one round trip after a log is cut gives no `lost`; a start called with a signal already aborted gives its delete 30 seconds, not 90; a contrived shutdown can take 155 seconds, and a shared sweep 150, past the 125 the server allows itself. The next server start sweeps in every case. With a private authority set, the trust store is built for each new connection to the model, 4 to 8 ms measured.
+- `deploy/assistant/watch.mjs`'s self-test does not see a wrong script path, an empty body or `continue-on-error: true` on the workflow's step.
 
 ## Left to the builder
 

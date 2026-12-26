@@ -297,3 +297,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** A public image once Anthropic answers. OpenShell as a dependency of our chart. An operator registering the provider by hand. Weekly bumps.
 
 **Consequence:** An organization needs a registry of its own and a cluster administrator once. `ASSISTANT_PROVIDER` and `deploy/assistant/profile.yaml` go away. The questions to Anthropic about who the key serves and about sign-in methods still need an answer before the assistant is released.
+
+## 2026-12-26 - Plan 6a is built: what the owner decided on the way
+
+**Decision:** Three things the owner told the build on 2026-12-25. Build the Kubernetes plan now, with the two tasks suggested with it. Keep the logs of CI runs 51831651232, 51810654157 and 51809274811, which show the first eight characters of turn tokens that are dead: "if the logs are useful, keep them". The page's sentence for a long wait is "This can take a few minutes."
+
+**Why:** The logs are useful. The first shows that the tests of what a sandbox is refused can fail, and it is the source of the line `deploy/chart/check.mjs` tests CI's log filter against. The other two back the research record. The old sentence promised half a minute, and a gateway restart takes up to 90 seconds and a first image pull up to ten minutes.
+
+**Alternatives considered:** Deleting the three logs once the plan's pull requests were merged, which the owner chose first and then replaced.
+
+**Consequence:** Eight characters of each dead token stay public until GitHub expires the logs. The plan is built, in pull requests 63, 66, 67 and 71, and is at `docs/superpowers/plans/completed/2026-12-25-phase-5-kubernetes-assistant.md`. Still the owner's alone: one real answer with a key of his (run B in `docs/superpowers/research/phase-5/deployment.md`), and the two questions to Anthropic there, before the assistant is opened to an organization.

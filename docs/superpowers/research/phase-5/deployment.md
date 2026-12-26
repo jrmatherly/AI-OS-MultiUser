@@ -4,6 +4,8 @@ Written 2026-12-25 for plan 6, before the plan was written. The brief is `docs/s
 
 Each line says how it is known. "Lead" means the lead session opened the source or ran the command. "Reported" means a research agent read it and the lead session did not. "Inferred" means nobody has seen it happen. The research itself ran no cluster, gateway, virtual machine or model provider. **The kind trial (run A) ran afterwards, on the same day. Its results are in "What the kind trial showed", and where they differ from a line elsewhere, they are right.**
 
+**Plan 6a is built (2026-12-26):** `docs/superpowers/plans/completed/2026-12-25-phase-5-kubernetes-assistant.md`. The operator's guide is `deploy/ASSISTANT.md`. What its kind job measured is in "What plan 6a measured". The skeleton named above now holds the Mac half alone.
+
 ## How this was gathered
 
 Four read-only agents, one for each track. Their full reports are in `deployment-reports/`: `deployment-gateway.md`, `deployment-kubernetes.md`, `deployment-standalone-mac.md` and `deployment-model-sources.md`. The lead session rechecked the claims the plan rests on and ran three small probes. Where a report and this record disagree, this record is right. "Corrections to the reports" lists each case.
@@ -196,6 +198,10 @@ A comes first. The Kubernetes plan rests on it. The owner approved A on 2026-12-
 - `deployment-kubernetes.md`, section 6, leaves open whether SDK 0.1.11 fits a v0.1.14 gateway. `deployment-gateway.md` found the client code the same at both versions. The plan moves the SDK to 0.1.14 anyway.
 - `deployment-kubernetes.md`, 1.6, says the next turn in the same sandbox works after a gateway restart. It does once the supervisor is Ready, and fails before that.
 - `deployment-kubernetes.md`, section 4, says one run settles every row. It left "four at once" open.
+- `decisions-image-and-clouds.md`, section 3, says the personal-notes notice uses only the host, so a path does not change it. Since plan 6a's Task 8 a changed path of the model's address asks each person again, because a path can name another receiver (checked by `a changed model base URL asks again` in `apps/server/src/http/routes/assistant.test.ts`). What the notice shows is still the host.
+- The same section says `bedrock-mantle` does not offer Claude Opus 5.6 or Sonnet 5.6. That was read on 2026-12-25 and not again. Anthropic's migration guide for Opus 5.6 says to check `bedrock-mantle`'s list (read on 2026-12-26), so the guide does not repeat the claim.
+- `decisions-openshell.md`, section 2, says a misspelled value of OpenShell's chart renders without a word. Run again on 2026-12-26 on the chart 0.1.14 with Helm 4.3.2 and two misspelled keys: exit 0, no warning, the same render.
+- The README named Fable and Mythos as the models whose text a provider keeps for 30 days. Anthropic's "API and data retention" page, read on 2026-12-26, lists Claude Opus 5.6 with them.
 
 ## Not checked
 
