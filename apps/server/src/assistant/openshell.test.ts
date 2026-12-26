@@ -1149,20 +1149,96 @@ describe("the OpenShell runtime", () => {
       expect(wait?.at(-1)).toEqual({ signal: stop.signal });
     });
 
-    it("a sandbox it cannot delete is logged, and not as a failed start", async () => {
+    /** A start stopped while it waits for the image. From then on no delete is answered, until `back`. */
+    const away = async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
       const { fake, lines, stop, runtime } = setup();
       fake.api.sandbox.waitReady = async () => {
-        fake.fail("deleteSandbox", new Error("gateway text"));
+        fake.fail("deleteSandbox", grpcError(14));
         stop.abort();
         throw sdkError(1);
       };
-      await expect(runtime.start("user-1", stop.signal)).rejects.toBeInstanceOf(
-        SandboxError,
-      );
-      expect(lines).toEqual([
+      const state = { fake, lines, ended: false };
+      runtime.start("user-1", stop.signal).catch(() => {
+        state.ended = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      return state;
+    };
+
+    it("its sandbox is deleted once the gateway is back", async () => {
+      const s = await away();
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(s.ended).toBe(false);
+      s.fake.fail("deleteSandbox", grpcError(14), 0);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(s.ended).toBe(true);
+      expect(s.fake.held.size).toBe(0);
+      expect(s.lines).toEqual([]);
+    });
+
+    it("a sandbox it cannot delete in 90 seconds is logged, and not as a failed start", async () => {
+      const s = await away();
+      await vi.advanceTimersByTimeAsync(88_000);
+      expect(s.ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(s.ended).toBe(true);
+      expect(s.lines).toEqual([
         "assistant: sandbox of a stopped start not deleted",
       ]);
     });
+
+    it("a slow create takes its time from the 90 seconds, as a shutdown has 125", async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      const { fake, stop, runtime } = setup();
+      fake.api.raw.createSandbox = () =>
+        new Promise((_resolve, reject) => {
+          stop.abort();
+          fake.fail("deleteSandbox", grpcError(14));
+          setTimeout(() => reject(grpcError(4)), 60_000);
+        });
+      let ended = false;
+      runtime.start("user-1", stop.signal).catch(() => {
+        ended = true;
+      });
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(ended).toBe(true);
+    });
+
+    it.each([
+      ["sweep", "listSandboxes"],
+      ["registration", "importProviderProfiles"],
+    ] as const)(
+      "a stop during a %s two starts share does not end it for the other",
+      async (_, method) => {
+        const { fake, lines, stop, runtime } = setup();
+        const call = fake.api.raw[method] as (...a: unknown[]) => unknown;
+        let release = () => {};
+        const gap = new Promise<void>((r) => (release = r));
+        Object.assign(fake.api.raw, {
+          [method]: async (...a: unknown[]) => {
+            await gap;
+            return call(...a);
+          },
+        });
+        const first = runtime.start("user-1", stop.signal);
+        const second = runtime.start("user-2");
+        await flush();
+        stop.abort();
+        release();
+        await expect(first).rejects.toBeInstanceOf(SandboxError);
+        await second;
+        const made = (m: string) => fake.calls.filter((c) => c[0] === m);
+        expect(made(method)).toHaveLength(1);
+        expect(made("createSandbox")).toHaveLength(1);
+        expect([...fake.held.keys()]).toEqual([
+          sandboxName("https://a.example", "user-2"),
+        ]);
+        expect(lines).toEqual([]);
+      },
+    );
   });
 
   it("a failed create also deletes, and a failed cleanup still rejects with SandboxError", async () => {

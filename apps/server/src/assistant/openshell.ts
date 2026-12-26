@@ -169,13 +169,16 @@ export function openShellRuntime(
       { timeoutMs },
     );
   /**
-   * Tries until the sandbox is deleted or `ms.stop` is over: the pool asks once
+   * Tries until the sandbox is deleted or `deadline` is over: the pool asks once
    * and forgets the person. The SDK cannot close a connection, so one the
    * gateway answers on is kept: `api`, when given, then each new one.
    */
-  const remove = async (name: string, api?: OpenShellApi) => {
+  const remove = async (
+    name: string,
+    api?: OpenShellApi,
+    deadline = Date.now() + ms.stop,
+  ) => {
     let conn = api;
-    const deadline = Date.now() + ms.stop;
     for (;;) {
       try {
         // At least 1: a pause can end late, and the SDK reads a limit of 0 or less as none.
@@ -277,6 +280,10 @@ export function openShellRuntime(
       let api: OpenShellApi;
       let registration: Promise<void> | undefined;
       let step = "connect";
+      let stoppedAt = 0;
+      signal?.addEventListener("abort", () => (stoppedAt = Date.now()), {
+        once: true,
+      });
       const next = (to: string) => {
         signal?.throwIfAborted();
         step = to;
@@ -330,14 +337,20 @@ export function openShellRuntime(
           registered === registration
         )
           registered = undefined;
-        // One try, as the person waits for the answer. Their next start deletes it too.
-        await connect()
-          .then((fresh) => deleteSandbox(fresh, name))
-          .catch(() =>
-            log(
-              `assistant: sandbox of a ${stopped ? "stopped" : "failed"} start not deleted`,
-            ),
-          );
+        // A failed start gets one try, as the person waits for the answer, and their next start deletes it too. A stopped
+        // one may be of a person who was removed. Its time runs from the stop, for a shutdown, but one call always fits.
+        await (stopped
+          ? remove(
+              name,
+              undefined,
+              Math.max(stoppedAt + ms.stop, Date.now() + ms.call),
+            )
+          : connect().then((fresh) => deleteSandbox(fresh, name))
+        ).catch(() =>
+          log(
+            `assistant: sandbox of a ${stopped ? "stopped" : "failed"} start not deleted`,
+          ),
+        );
         // The gateway's text may name its hosts or policy, and this reaches the member.
         throw new SandboxError("The sandbox did not start");
       }
