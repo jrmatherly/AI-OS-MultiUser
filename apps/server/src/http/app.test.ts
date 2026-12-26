@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { globalAgent } from "node:https";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import {
+  ConfigError,
   type Db,
   latestMigration,
   loadConfig,
@@ -13,10 +16,19 @@ import {
   withSystem,
 } from "@aios/core";
 import { asBareApp, withOwnerTx } from "@aios/core/testing";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { TURN_HEADER } from "../assistant/meter.js";
 import { buildDeps } from "../main.js";
 import { TEST_METER_KEY, TEST_MODEL_KEY } from "../testing/assistant.js";
+import { certificate } from "../testing/certificate.js";
 import {
   auditRows,
   countUsersWithEmail,
@@ -978,6 +990,71 @@ forEachServerEngine("http app", (get) => {
       deps.unlock.stop();
       await deps.meter?.close();
       await model.close();
+    }
+  });
+
+  it("ASSISTANT_MODEL_CA is added to Node's own authorities, and a file that is missing or holds no certificate stops the start", async () => {
+    const kit = get();
+    const dir = await mkdtemp(join(tmpdir(), "model-ca-"));
+    const { cert } = certificate(dir, "model");
+    // Two in one file, as a company's bundle has.
+    const second = await readFile(certificate(dir, "second").cert, "utf8");
+    await writeFile(cert, (await readFile(cert, "utf8")) + second);
+    // As NODE_EXTRA_CA_CERTS would add one.
+    const defaults = getCACertificates("default");
+    const extra = await readFile(certificate(dir, "extra").cert, "utf8");
+    setDefaultCACertificates([...defaults, extra]);
+    onTestFinished(() => setDefaultCACertificates(defaults));
+    const build = (modelCa: string) =>
+      buildDeps(
+        {
+          ...kit.deps.config,
+          assistant: { ...assistantConfig, modelCa },
+          assistantKeys: { model: TEST_MODEL_KEY, meter: TEST_METER_KEY },
+        },
+        kit.deps.db,
+        () => {},
+        { runtime: { start: () => Promise.reject(new Error("no sandbox")) } },
+      );
+    const empty = join(dir, "content-canary");
+    await writeFile(empty, "content-canary");
+    for (const bad of [join(dir, "no-such-file"), empty]) {
+      // The whole message, so neither the path nor the content is in it.
+      expect(() => build(bad)).toThrow(
+        new ConfigError(
+          "ASSISTANT_MODEL_CA cannot be read or holds no certificate",
+        ),
+      );
+    }
+    const deps = build(cert);
+    const pem = await readFile(cert, "utf8");
+    // Read once: the file is gone before the first request.
+    await rm(dir, { recursive: true, force: true });
+    const connected = vi.spyOn(globalAgent, "createConnection");
+    try {
+      const { meter } = deps;
+      if (meter === undefined) throw new Error("buildDeps made no meter");
+      const port = await meter.listen(0, "127.0.0.1");
+      const turn = meter.open(kit.users.alice.id, () => {});
+      // models.invalid never resolves, so only what the meter offered is seen.
+      const r = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+        method: "POST",
+        headers: {
+          "x-api-key": TEST_METER_KEY,
+          [TURN_HEADER]: turn.token,
+        },
+        body: "{}",
+      });
+      await r.text();
+      expect(r.status).toBe(502);
+      expect(connected.mock.calls[0]?.[0]).toMatchObject({
+        host: "models.invalid",
+        ca: [...getCACertificates("default"), pem],
+      });
+    } finally {
+      connected.mockRestore();
+      deps.unlock.stop();
+      await deps.meter?.close();
     }
   });
 

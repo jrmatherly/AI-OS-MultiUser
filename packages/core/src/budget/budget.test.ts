@@ -486,11 +486,12 @@ forEachEngine(
       await record(p, served(0, "claude-sonnet-5-5"), now);
       await record(p, served(0, "unknown-z"), now);
       await record(p, served(0, "unknown-a"), now);
+      await record(p, served(0, "us.anthropic.claude-haiku-5-5"), now);
       await record(p, served(0, null), now);
       const u = await as(adm, (trx) => usageByMonth(trx, monthOf(now)));
       const mine = u.people.find((x) => x.userId === p.userId);
       expect(mine).toMatchObject({
-        answers: 5,
+        answers: 6,
         estimated: 1,
         tokens: {
           input: 300,
@@ -500,7 +501,7 @@ forEachEngine(
           cacheWrite1h: 0,
         },
       });
-      // 300 at a micro-dollar each, one output token, and four rows at nothing.
+      // 300 at a micro-dollar each, one output token, and five rows at nothing.
       expect(mine?.spent).toBe(301);
       expect(u.unpriced).toEqual(["unknown-a", "unknown-z"]);
     });

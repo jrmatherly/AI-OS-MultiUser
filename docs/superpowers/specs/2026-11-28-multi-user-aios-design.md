@@ -182,7 +182,7 @@ The owner did not decide these. Each is open to correction.
   - Call 7. A sandbox stops after 600 seconds idle, at most 4 run at once, and a turn ends after 300 seconds. All three are settings. A turn also ends after 20 steps of the model, which is not a setting. As built, a turn that nobody reads is ended by its request closing, its session ending or the deadline. The chat plan's call 1 reversed the first of these: since that plan a turn goes on when its reader leaves.
   - Call 8, changed by plans 2 and 4: the built-in tool `Skill` is offered too, with five note tools, or ten with personal notes. As made: the tools are an allowlist at both ends. `tools: []` removes the built-in tools, a test pins the exact set the model is offered, and a `canUseTool` callback on the server refuses every tool but the three note tools. `allowedTools` is not set: the SDK never calls `canUseTool` for a tool that `allowedTools` names, so with it the callback was not in the path of the three.
   - Call 9, changed by plan 5: it gets four, with `ANTHROPIC_CUSTOM_HEADERS` for the turn's token. As made: the sandboxed process gets three variables and nothing from the server's environment: `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and, when set, `ANTHROPIC_BASE_URL`.
-  - Call 10. The model endpoint is a setting with a default. `ASSISTANT_MODEL_BASE_URL` is optional, takes an `https` address with no path, and defaults to Anthropic's API.
+  - Call 10, changed on 2026-12-25: the address may have a path, which stops before `/v1`. The model endpoint is a setting with a default. `ASSISTANT_MODEL_BASE_URL` is optional, takes an `https` address, and defaults to Anthropic's API.
   - Call 11. Tests use a fake model server in the repo's test folder, never a real one. Anthropic promises no stable contract for a fake. Two guards: the Claude Code version is the one the pinned SDK bundles, and the fake reads only the fields it needs. As built, the SDK reports a failed upstream call as a success result with an error flag, and quotes the upstream body in an assistant message. A turn treats the first as a failure and drops the second.
   - Call 12. Most tests run the SDK's bundled `claude` as a child process of the test, through the same sandbox interface. Only `openshell.sandbox.ts` uses OpenShell.
   - Call 13. A sandbox's name mixes in the deployment's public URL, so two deployments that share a gateway never touch each other's sandboxes. As built, the name is `aios-` and the first 14 hex characters of a SHA-256 of the URL and the user id, because OpenShell refuses a name over 19 characters.
@@ -243,7 +243,7 @@ The owner did not decide these. Each is open to correction.
   - Call 5. The log is capped at the start of a turn. A conversation whose log holds 2 MiB takes no further turn, and a person has at most 20 conversations. One turn can still add more than that.
   - Call 6. A settled approval keeps no body in the log. Its path and title stay.
   - Call 7. A team removal or a role change removes the person's conversations as well as stopping their run. The log is readable only by a session whose role and teams are the ones the sandbox was started for.
-  - Call 8. The notice's version is a SHA-256 of a template number, the host and the operator's line. The OpenShell gateway's address and the model's name are in neither the version nor the notice. A purge deletes the row.
+  - Call 8, changed on 2026-12-25: the address's path is in the version too when it has one, and not in the notice. The notice's version is a SHA-256 of a template number, the host and the operator's line. The OpenShell gateway's address and the model's name are in neither the version nor the notice. A purge deletes the row.
   - Call 9. Agreeing writes one audit row, `assistant.notice`. There is no route to withdraw: the switch is off at every page load.
   - Call 10. Saving an answer uses the notes route the page already has.
   - Call 11. Each answer is in an error boundary of its own.
@@ -681,9 +681,8 @@ From phase 5's session-core build (2026-12-04):
 Not run:
 
 - A real model. No test calls one, because there is no credential to run one with, and the fake reads only the fields it needs. So nothing shows: that a Claude Code release has not changed what it sends; that a real model picks a skill from its description or is led well by the three texts; how often its output holds inner runs of spaces; whether it links notes as `/notes/<id>`; a provider's `usage` frames; that the forwarded headers and `BETAS` are enough for a real provider; or that a month's rows equal the provider's invoice. Settled by a person running each skill once against a real credential with the log read after, then a scheduled test.
-- Mutual TLS sign-in to the gateway in a kept test. Plan 1's six tests on the Mac and the kind trial of 2026-12-25 used it. Job `assistant-sandbox` and every other run had TLS and sign-in off.
 - The line of `main.ts` that builds `openShellRuntime`. The browser-test entry point runs the rest of `main.ts` with a local runtime. Settled by one start of the server against a gateway, one removal and one stop.
-- OpenShell's VM driver in CI, and Kubernetes in a kept job. The chart's meter values and a private certificate authority through OpenShell's `supervisor.network.additionalCaConfigMapName` ran once, in the kind trial of 2026-12-25 (`../research/phase-5/deployment.md`). Plan 6a adds the job.
+- OpenShell's VM driver in CI, and our chart with the assistant on in a kept job. Job `assistant` runs OpenShell on kind, on Kubernetes 1.35.8 and 1.37.0, and signs in with the gateway's client certificate, but the tests, the meter and the fake model run on the runner and not from the chart. The chart's meter values as they then were, and a private certificate authority through OpenShell's `supervisor.network.additionalCaConfigMapName`, ran once, in the kind trial of 2026-12-25 (`../research/phase-5/deployment.md`). Task 10 of plan 6a adds the chart.
 - The compose stack with the assistant or its skills on. The chart ran with both once, in the kind trial.
 - More than a handful of sandboxes at once, and memory under load.
 - Long conversations: compaction, and what Claude Code writes in `/sandbox` over many turns.
@@ -699,7 +698,6 @@ Found while building, and open:
 - With the assistant off, a signed-out request to an assistant route gets 401 and a signed-in person who is not a member 403, where a missing route gives 404. So the answer shows the route exists in this build (read in `apps/server/src/http/routes/assistant.ts`).
 - A turn whose audit write fails leaves no row. The server's log line is the only record (read in `pool.ts`).
 - Two people whose sandbox names collide would stop each other's sandboxes. The name keeps 56 bits of the hash, which puts the chance below one in a billion at 10,000 people (calculated, not run).
-- A sandbox start has no overall deadline. OpenShell's `delete`, `create` and `attachProvider` calls have no timeout, so a gateway that accepts a call and never answers leaves that person busy until the server restarts. Left for plan 6 (run on 2026-12-25: against a listener that never answers, `start` had not settled after 90 seconds). The provider status calls added on 2026-12-04 do carry one.
 - A member removed while their request body is still arriving can get one last turn. It reads no note, because the row policies refuse it, and it costs up to the turn deadline of model time (from review, not run).
 
 From phase 5's leak-rules build (2026-12-04):
@@ -817,7 +815,6 @@ From phase 5's budgets build (2026-12-06):
 
 Not run:
 
-- The `aios-meter` provider profile was not linted or imported with OpenShell's own tool, and the command that makes a provider from it was not run.
 - The Usage page with thousands of people. It lists every member on one page.
 
 Carried from the plan's "What is not closed". None of these is closed:

@@ -26,6 +26,7 @@ import {
 import { ProviderReadinessState as State } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { certificate } from "../testing/certificate.js";
 import { fakeProviders } from "../testing/providers.js";
 import {
   type OpenShellApi,
@@ -318,36 +319,6 @@ async function listen(server: Server): Promise<number> {
     server.close();
   });
   return (server.address() as AddressInfo).port;
-}
-
-/** A self-signed certificate for localhost and its key, under `dir`. */
-function certificate(dir: string, name: string) {
-  const files = {
-    cert: join(dir, `${name}.crt`),
-    key: join(dir, `${name}.key`),
-  };
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-days",
-      "1",
-      "-subj",
-      `/CN=${name}`,
-      "-addext",
-      "subjectAltName=DNS:localhost",
-      "-keyout",
-      files.key,
-      "-out",
-      files.cert,
-    ],
-    { stdio: "ignore" },
-  );
-  return files;
 }
 
 describe("the OpenShell runtime", () => {

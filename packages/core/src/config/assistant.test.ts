@@ -27,6 +27,7 @@ test("the defaults apply when only the required variables are set", () => {
     image: "ghcr.io/example/sandbox:1.2.3",
     model: "claude-sonnet-4-5",
     modelBaseUrl: undefined,
+    modelCa: undefined,
     modelOperator: undefined,
     idleSeconds: 600,
     maxSandboxes: 4,
@@ -101,20 +102,6 @@ test("ASSISTANT_MODEL is required", () => {
   expect(() => parseAssistant(rest)).toThrow(/ASSISTANT_MODEL/);
 });
 
-test("the model base URL is still an https origin", () => {
-  expect(
-    parseAssistant({
-      ...on,
-      ASSISTANT_MODEL_BASE_URL: "https://llm.example.com/",
-    })?.modelBaseUrl,
-  ).toBe("https://llm.example.com/");
-  for (const bad of ["http://llm.example.com", "https://llm.example.com/v1"]) {
-    expect(() =>
-      parseAssistant({ ...on, ASSISTANT_MODEL_BASE_URL: bad }),
-    ).toThrow(/ASSISTANT_MODEL_BASE_URL/);
-  }
-});
-
 /** The message, which must name the variable and hold none of `values`. */
 const refusal = (env: Record<string, string>, values: string[]) => {
   let message = "";
@@ -126,6 +113,49 @@ const refusal = (env: Record<string, string>, values: string[]) => {
   for (const v of values) expect(message).not.toContain(v);
   return message;
 };
+
+test.each([
+  "https://llm.example.com",
+  "https://llm.example.com/",
+  "https://llm.example.com/anthropic",
+  "https://llm.example.com/anthropic/",
+  "https://llm.example.com/xv1",
+  // Cloudflare's gateway has a /v1 of its own before the provider's name.
+  "https://gateway.ai.cloudflare.com/v1/account/gateway/anthropic",
+])("the model base URL %s is accepted", (url) => {
+  expect(
+    parseAssistant({ ...on, ASSISTANT_MODEL_BASE_URL: url })?.modelBaseUrl,
+  ).toBe(url);
+});
+
+const INVALID = "Missing or invalid: ASSISTANT_MODEL_BASE_URL";
+const PAST_V1 = "ASSISTANT_MODEL_BASE_URL must stop before /v1";
+test.each([
+  ["https://llm.example.com/v1", PAST_V1],
+  ["https://llm.example.com/anthropic/v1", PAST_V1],
+  ["https://llm.example.com/anthropic/v1/", PAST_V1],
+  ["https://llm.example.com/anthropic/v1/messages", PAST_V1],
+  ["https://llm.example.com/anthropic/v1/messages/count_tokens", PAST_V1],
+  ["https://gateway.ai.cloudflare.com/v1/a/g/anthropic/v1/messages/", PAST_V1],
+  ["https://user:pw@llm.example.com/", INVALID],
+  ["https://user@llm.example.com/", INVALID],
+  ["https://:pw@llm.example.com/", INVALID],
+  ["http://llm.example.com/", INVALID],
+  ["https://llm.example.com/?a=1", INVALID],
+  ["https://llm.example.com/#x", INVALID],
+])("the model base URL %s is refused without being quoted", (url, message) => {
+  // The whole message, so no part of the value is in it.
+  expect(refusal({ ...on, ASSISTANT_MODEL_BASE_URL: url }, [url])).toBe(
+    message,
+  );
+});
+
+test("ASSISTANT_MODEL_CA is an optional path", () => {
+  expect(
+    parseAssistant({ ...on, ASSISTANT_MODEL_CA: "/run/secrets/model-ca.pem" })
+      ?.modelCa,
+  ).toBe("/run/secrets/model-ca.pem");
+});
 
 test("the meter's address is an origin, https anywhere and http only on this machine", () => {
   const meter = (url: string, gateway = on.ASSISTANT_OPENSHELL_URL) => ({

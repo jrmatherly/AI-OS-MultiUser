@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-25 and corrected the same day after a review against our code and OpenShell's source. The owner said to build it the same day. Tasks 1 to 5 are built and land in pull request 63. The rest is not built.
+**Status:** Written 2026-12-25 and corrected the same day after a review against our code and OpenShell's source. The owner said to build it the same day. Tasks 1 to 7 are built and landed in pull requests 63 and 66. Tasks 8 and 9 are built and are in pull request 67. Tasks 10 to 12 are not built.
 
 **Goal:** An organization turns the assistant on in its Kubernetes deployment by following one guide, and a CI job on a throwaway kind cluster installs it the same way and gets an answer.
 
@@ -336,6 +336,8 @@ assistant:
 
 **Interfaces:** Consumes the values of Task 9 and `openshell.sh`.
 
+**Do not copy the trial's `aios-values.yaml` or `aios-patch.yaml`.** The first uses `assistant.meter.enabled`, and puts `ASSISTANT_OPENSHELL_URL`, `ASSISTANT_METER_URL`, `ASSISTANT_IMAGE` and `ASSISTANT_MODEL` under `env`. The chart now refuses all of them. Use `assistant.enabled`, `assistant.openshell.url`, `assistant.image` and `assistant.model`, and leave the meter's address to the chart. `assistant.openshell.tlsSecretName` and `assistant.modelCa.configMapName` replace the patch.
+
 - [ ] **Step 1:** Write `policies.yaml` from `decisions-openshell.md`, section 2.
   - A LimitRange with `defaultRequest` 50m and 64Mi and no limit.
   - A NetworkPolicy that selects only the gateway's pod and admits TCP 8080 from the server's pod in namespace `aios` and from pods in `openshell` labelled `openshell.ai/boundary-role: supervisor`.
@@ -377,11 +379,11 @@ assistant:
 
 ### Task 12: The guide and the record
 
-**Files:** Create `deploy/ASSISTANT.md`. Modify `deploy/KUBERNETES.md` ("The assistant's meter"), `deploy/README.md` ("The assistant (not finished)", "On your gateway"), the spec (Phases, Deployment, the Assistant table, "Open and unverified"), `deployment.md`, `phase-5-6-deployment.skeleton.md`, `decisions/log.md`.
+**Files:** Create `deploy/ASSISTANT.md`. Modify `deploy/KUBERNETES.md` ("The assistant"), `deploy/README.md` ("The assistant (not finished)", "On your gateway"), the spec (Phases, Deployment, the Assistant table, "Open and unverified"), `deployment.md`, `phase-5-6-deployment.skeleton.md`, `decisions/log.md`.
 
 - [ ] **Step 1:** Write `ASSISTANT.md` in this order. What you need, with the Kubernetes versions the job ran, and a warning for a cluster that already runs Agent Sandbox. Build and push the image. Make the certificates and Secrets, with every command. Install Agent Sandbox and OpenShell from the two files. Install or upgrade our chart. Check that it works. Turn it off. Upgrade: the order, and that old sandboxes must go. Rotate each key. Model sources. When something fails.
-- [ ] **Step 2:** The model sources table has Anthropic, Foundry, Bedrock and your own gateway, each with its base URL, model id, key and price note. Foundry and Bedrock are marked **not run**, with the list in `decisions-image-and-clouds.md`, end of section 3. Include AWS's warning about long-lived keys, the 1.1 rule for regional prices, and where Opus 5.6 on Foundry keeps text.
-- [ ] **Step 3:** State plainly: the client certificate administers the whole gateway, so nothing else may share it. A namespace in GitOps needs `openshell-kek`. `helm` does not warn of a misspelled value. Turn the assistant off the same day for an unfixed escape.
+- [ ] **Step 2:** The model sources table has Anthropic, Foundry, Bedrock and your own gateway, each with its base URL, model id, key and price note. Foundry and Bedrock are marked **not run**, with the list in `decisions-image-and-clouds.md`, end of section 3. Include AWS's warning about long-lived keys, the 1.1 rule for regional prices, and where Opus 5.6 on Foundry keeps text. That report says the personal-notes notice does not change with the address's path. It does now: a changed path asks each person again.
+- [ ] **Step 3:** State plainly: the client certificate administers the whole gateway, so nothing else may share it. A namespace in GitOps needs `openshell-kek`. Our chart refuses a misspelled value (`assistant.enabld` fails the render, run on 2026-12-25). Whether OpenShell's chart warns of one is not checked: check it before the guide says so. Turn the assistant off the same day for an unfixed escape. After turning it off, check that the gateway lists no sandbox: a server that was killed, or that stopped while the gateway was away, leaves its sandboxes there, and one with the assistant off never sweeps them (read in `pool.ts` and `main.ts`).
 - [ ] **Step 4:** Follow the guide from its text alone in the kind job: `assistant-test.sh` uses the guide's files and the same commands. Where they differ, change the guide.
 - [ ] **Step 5:** Move this plan to `plans/completed/` with its "Corrected after the build" notes. Run `pnpm lint` and `pnpm test`. Commit: `docs: deploying the assistant on Kubernetes`.
 

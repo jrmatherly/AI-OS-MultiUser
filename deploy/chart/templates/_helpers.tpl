@@ -55,8 +55,10 @@ so a setting given to one container alone would fail the other.
 - name: BETTER_AUTH_SECRETS_FILE
   value: /run/secrets/app/auth_secrets
 {{- range $name, $value := .Values.env }}
+{{- if or $.Values.assistant.enabled (not (hasPrefix "ASSISTANT_" $name)) }}
 - name: {{ $name }}
   value: {{ $value | toString | quote }}
+{{- end }}
 {{- end }}
 {{- if .Values.secrets.bootstrap }}
 - name: BOOTSTRAP_ADMIN_EMAIL_FILE
@@ -95,19 +97,64 @@ so a setting given to one container alone would fail the other.
 {{- end }}
 {{- end -}}
 
-{{/* The meter's three required values, checked only when it is on. */}}
-{{- define "aios.meter.required" -}}
-{{- $m := .Values.assistant.meter -}}
-{{- if $m.enabled -}}
-{{- $when := "is required when assistant.meter.enabled is true" -}}
-{{- if not $m.from -}}
-{{- fail (printf "assistant.meter.from %s: the NetworkPolicy peers that reach the meter, which are OpenShell's supervisor pods" $when) -}}
+{{/* On, every required value. Off, all of them, so the switch alone turns a working install off, or no assistant value at all. */}}
+{{- define "aios.assistant.required" -}}
+{{- $a := .Values.assistant -}}
+{{- $required := list
+  (list "secrets.assistant" .Values.secrets.assistant "the name of a Secret you created, with keys assistant_model_key and assistant_meter_key")
+  (list "assistant.image" $a.image "the sandbox image you built, with a tag or a digest")
+  (list "assistant.model" $a.model "the model's name")
+  (list "assistant.openshell.url" $a.openshell.url "the https address of OpenShell's gateway")
+  (list "assistant.openshell.tlsSecretName" $a.openshell.tlsSecretName "the name of a Secret you created, with keys ca.crt, tls.crt and tls.key")
+  (list "assistant.meter.tlsSecretName" $a.meter.tlsSecretName "the name of a kubernetes.io/tls Secret you created") -}}
+{{- $from := list "assistant.meter.from" $a.meter.from "the NetworkPolicy peers that reach the meter, which are OpenShell's supervisor pods" -}}
+{{- if .Values.networkPolicy.enabled -}}
+{{- $required = append $required $from -}}
 {{- end -}}
-{{- if not .Values.secrets.assistant -}}
-{{- fail (printf "secrets.assistant %s: the name of a Secret you created, with keys assistant_model_key and assistant_meter_key" $when) -}}
+{{- $given := list -}}
+{{- range $required -}}
+{{- if index . 1 -}}
+{{- $given = append $given . -}}
+{{- else if $a.enabled -}}
+{{- fail (printf "%s is required when assistant.enabled is true: %s" (index . 0) (index . 2)) -}}
 {{- end -}}
-{{- if not $m.tlsSecretName -}}
-{{- fail (printf "assistant.meter.tlsSecretName %s: the name of a kubernetes.io/tls Secret you created" $when) -}}
+{{- end -}}
+{{- if $a.enabled -}}
+{{- $env := .Values.env -}}
+{{- $operator := toString (get $env "ASSISTANT_MODEL_OPERATOR") -}}
+{{- if and (eq (toString $env.ASSISTANT_PERSONAL_NOTES) "true") (not (trim $operator)) -}}
+{{- fail "env.ASSISTANT_MODEL_OPERATOR is required when env.ASSISTANT_PERSONAL_NOTES is true: one line that names who runs the model" -}}
+{{- end -}}
+{{- if and $operator (not (and (trim $operator) (regexMatch "^\\P{Cc}{1,200}$" $operator))) -}}
+{{- fail "env.ASSISTANT_MODEL_OPERATOR must be one line of 1 to 200 characters. In YAML, put it in quotes, or fold it with >- and not >" -}}
+{{- end -}}
+{{- with toString (get $env "ASSISTANT_MODEL_BASE_URL") -}}
+{{- $url := trim . -}}
+{{- /* The value is never printed: it may hold a password. */ -}}
+{{- if not (regexMatch "^(?i:https)://[^/?#@\\s]+(/[^?#\\s]*)?$" $url) -}}
+{{- fail "env.ASSISTANT_MODEL_BASE_URL must be an https address with no user name, query, fragment or space: the address of the model's provider or gateway" -}}
+{{- end -}}
+{{- if regexMatch "^[^/]+//[^/]+/(.*/)?v1(/messages(/count_tokens)?)?/*$" $url -}}
+{{- fail "env.ASSISTANT_MODEL_BASE_URL must stop before /v1: the server adds /v1/messages" -}}
+{{- end -}}
+{{- end -}}
+{{- else if ne (len $given) (len $required) -}}
+{{- $set := concat $given (list $from
+  (list "assistant.meter.url" $a.meter.url)
+  (list "assistant.modelCa.configMapName" $a.modelCa.configMapName)) -}}
+{{- range $name, $_ := .Values.env -}}
+{{- if hasPrefix "ASSISTANT_" $name -}}
+{{- $set = append $set (list (printf "env.%s" $name) true) -}}
+{{- end -}}
+{{- end -}}
+{{- $names := list -}}
+{{- range $set -}}
+{{- if index . 1 -}}
+{{- $names = append $names (index . 0) -}}
+{{- end -}}
+{{- end -}}
+{{- if $names -}}
+{{- fail (printf "assistant.enabled is false and these are set: %s. Set assistant.enabled to true, or remove them" (join ", " (uniq $names))) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

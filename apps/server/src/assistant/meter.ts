@@ -152,9 +152,12 @@ export function createMeter(
     modelKey: string;
     meterKey: string;
     betas: readonly string[];
+    /** In place of Node's own list of authorities, for the upstream alone. */
+    ca?: string[];
   },
 ): Meter {
   const upstream = new URL(opts.upstream);
+  const prefix = upstream.pathname.replace(/\/+$/, "");
   const client = upstream.protocol === "http:" ? http : https;
   const meterKey = sha256(opts.meterKey);
   const betas = new Set(opts.betas);
@@ -302,7 +305,8 @@ export function createMeter(
         port: upstream.port === "" ? undefined : upstream.port,
         method: "POST",
         // Check 1 has shown it is one of the two paths, and a query at most.
-        path: req.url,
+        path: prefix + req.url,
+        ca: opts.ca,
         headers: forwardHeaders(req, live),
       });
     } catch (e) {
@@ -344,7 +348,11 @@ export function createMeter(
 
     up.on("response", (ur) => {
       const status = ur.statusCode ?? 502;
-      if (status < 200 || status > 299) free = true;
+      if (status < 200 || status > 299) {
+        free = true;
+        // The number alone: the body can quote what was sent.
+        deps.log(`assistant: model answered ${status}`);
+      }
       if (!free) {
         const type = ur.headers["content-type"];
         reader = usageReader(type);
@@ -373,12 +381,19 @@ export function createMeter(
         res.end();
       });
       ur.once("close", () => {
-        if (!ur.complete) res.destroy();
+        if (ur.complete) return;
+        // A reset has its own line, and has destroyed `res`, whose close may still be to come.
+        if (!settled && !res.destroyed) {
+          deps.log("assistant: model closed before its answer ended");
+        }
+        res.destroy();
       });
     });
 
-    up.on("error", () => {
+    up.on("error", (e: NodeJS.ErrnoException) => {
       if (settled) return;
+      // The code alone: a message can quote what was sent or answered.
+      deps.log(`assistant: model not reached: ${e.code ?? kind(e)}`);
       if (res.headersSent) {
         res.destroy();
         return;

@@ -1,26 +1,31 @@
-import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import {
   type ClientRequest,
   createServer,
+  globalAgent as httpAgent,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type OutgoingHttpHeaders,
   request,
   type ServerResponse,
 } from "node:http";
-import { request as httpsRequest } from "node:https";
+import {
+  createServer as createHttpsServer,
+  globalAgent,
+  request as httpsRequest,
+} from "node:https";
 import {
   type AddressInfo,
   connect,
   createServer as createNetServer,
-  type Socket,
+  Socket,
 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { rootCertificates } from "node:tls";
 import {
   costOf,
   type Db,
@@ -35,6 +40,7 @@ import {
 import { asOwner, sql as ownerSql, withOwnerTx } from "@aios/core/testing";
 import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TEST_METER_KEY } from "../testing/assistant.js";
+import { certificate } from "../testing/certificate.js";
 import { forEachServerEngine, type Kit, newMember } from "../testing/kit.js";
 import {
   createMeter,
@@ -111,7 +117,10 @@ const startAndHold = (res: ServerResponse, input: number, text = "") => {
   res.write(messageStart(input) + (text === "" ? "" : textDelta(text)));
 };
 
-async function startUpstream(): Promise<Upstream> {
+async function startUpstream(tls?: {
+  cert: string;
+  key: string;
+}): Promise<Upstream> {
   const got: Got[] = [];
   const bodies = new EventEmitter();
   const up: Upstream = {
@@ -135,7 +144,7 @@ async function startUpstream(): Promise<Upstream> {
         server.close(() => resolve());
       }),
   };
-  const server = createServer((req, res) => {
+  const onRequest = (req: IncomingMessage, res: ServerResponse) => {
     const g: Got = {
       url: req.url ?? "",
       headers: req.headers,
@@ -156,9 +165,15 @@ async function startUpstream(): Promise<Upstream> {
       bodies.emit("body");
       up.answer(g, res);
     });
-  });
+  };
+  const server = tls
+    ? createHttpsServer(
+        { cert: readFileSync(tls.cert), key: readFileSync(tls.key) },
+        onRequest,
+      )
+    : createServer(onRequest);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  up.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  up.url = `${tls ? "https://localhost" : "http://127.0.0.1"}:${(server.address() as AddressInfo).port}`;
   return up;
 }
 
@@ -331,18 +346,24 @@ async function begin(
   kit: Kit,
   o: {
     upstream?: string;
+    /** After the test upstream's own address. */
+    basePath?: string;
+    /** The test upstream serves TLS with it. */
+    upstreamTls?: { cert: string; key: string };
+    ca?: string[];
     db?: Db;
     tls?: { cert: string; key: string };
     host?: string;
     modelKey?: string;
   } = {},
 ) {
-  const up = await startUpstream();
+  const up = await startUpstream(o.upstreamTls);
   const lines: string[] = [];
   const meter = createMeter(
     { db: o.db ?? kit.deps.db, now: kit.clock.now, log: (l) => lines.push(l) },
     {
-      upstream: o.upstream ?? up.url,
+      upstream: o.upstream ?? up.url + (o.basePath ?? ""),
+      ca: o.ca,
       modelKey: o.modelKey ?? MODEL_KEY,
       meterKey: TEST_METER_KEY,
       betas: ["a"],
@@ -532,6 +553,54 @@ forEachServerEngine("meter", (get) => {
     const t = await begin(get());
     expect((await t.send({ path: "/v1/messages?beta=true" })).status).toBe(200);
     expect(t.up.got[0]?.url).toBe("/v1/messages?beta=true");
+  });
+
+  it("a base URL with a path puts it before the two paths", async () => {
+    for (const basePath of ["/anthropic", "/anthropic/"]) {
+      const t = await begin(get(), { basePath });
+      for (const path of [
+        "/v1/messages?beta=true",
+        "/v1/messages/count_tokens",
+      ]) {
+        expect((await t.send({ path })).status).toBe(200);
+      }
+      // The path is the operator's to set, never the sandbox's to ask for.
+      const asked = await t.send({ path: "/anthropic/v1/messages" });
+      expect(asked.status).toBe(404);
+      expect(t.up.got.map((g) => g.url)).toEqual([
+        "/anthropic/v1/messages?beta=true",
+        "/anthropic/v1/messages/count_tokens",
+      ]);
+    }
+  });
+
+  it("a private authority is trusted for the model alone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "meter-ca-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const upstreamTls = certificate(dir, "model");
+    const ca = [...rootCertificates, readFileSync(upstreamTls.cert, "utf8")];
+    const before = { ...globalAgent.options };
+
+    const trusting = await begin(get(), { upstreamTls, ca });
+    expect((await trusting.send()).status).toBe(200);
+    expect(trusting.up.got).toHaveLength(1);
+    expect(globalAgent.options).toEqual(before);
+    // The same process and the same upstream, asked by another client.
+    await expect(fetch(trusting.up.url)).rejects.toThrow();
+    const plain = await new Promise<string>((resolve) => {
+      const req = httpsRequest(trusting.up.url, () => resolve("answered"));
+      req.on("error", (e: NodeJS.ErrnoException) => resolve(String(e.code)));
+      req.end();
+    });
+    expect(plain).toBe("DEPTH_ZERO_SELF_SIGNED_CERT");
+    expect(trusting.up.got).toHaveLength(1);
+
+    const without = await begin(get(), { upstreamTls });
+    expect((await without.send()).status).toBe(502);
+    expect(without.up.got).toHaveLength(0);
+    expect(without.lines).toEqual([
+      "assistant: model not reached: DEPTH_ZERO_SELF_SIGNED_CERT",
+    ]);
   });
 
   it("a stream passes through as it arrives", async () => {
@@ -852,6 +921,87 @@ forEachServerEngine("meter", (get) => {
     ]);
   });
 
+  it("a request its sender drops, or the meter cuts, is not logged as a model out of reach", async () => {
+    const t = await begin(get());
+    t.up.answer = () => {};
+    const dropped = t.open();
+    dropped.req.end(BODY);
+    await t.up.arrived(1);
+    dropped.req.destroy();
+    const large = t.open();
+    large.req.write(BODY);
+    await vi.waitFor(() => expect(t.up.got).toHaveLength(2));
+    large.req.end(Buffer.alloc(MAX_BODY_BYTES));
+    expect((await large.response).statusCode).toBe(413);
+    const cut = t.send();
+    cut.catch(() => {});
+    await vi.waitFor(() => expect(t.up.got[2]?.complete).toBe(true));
+    t.turn.close();
+    await expect(cut).rejects.toThrow();
+    await vi.waitFor(() =>
+      expect(t.up.got.map((g) => g.closed)).toEqual([true, true, true]),
+    );
+    expect(t.lines.filter((l) => l.includes("not reached"))).toEqual([]);
+  });
+
+  it("an answer the model's side breaks off is logged once, by how it ended", async () => {
+    for (const [end, line] of [
+      [
+        (res: ServerResponse) => res.socket?.resetAndDestroy(),
+        "assistant: model not reached: ECONNRESET",
+      ],
+      [
+        (res: ServerResponse) => res.socket?.end(),
+        "assistant: model closed before its answer ended",
+      ],
+    ] as const) {
+      const kit = get();
+      const t = await begin(kit);
+      t.up.answer = (_g, res) => startAndHold(res, 10);
+      const { req, response } = t.open();
+      req.end(BODY);
+      const res = await response;
+      const broken = text(res);
+      broken.catch(() => {});
+      await readUntil(res, "message_start");
+      end((t.up.got[0] as Got).res);
+      await expect(broken).rejects.toThrow();
+      await rowsAfter(kit, t.user.id, 1);
+      expect(t.lines).toEqual([line]);
+    }
+  });
+
+  it("an answer that is over, or that the sender or a closed turn cuts, is not logged as the model's close", async () => {
+    const kit = get();
+    const t = await begin(kit);
+    t.up.answer = (_g, res) => startAndHold(res, 10);
+    await abandon(t, "message_start");
+    await rowsAfter(kit, t.user.id, 1);
+    const cut = t.open();
+    cut.req.end(BODY);
+    await readUntil(await cut.response, "message_start");
+    t.turn.close();
+    await rowsAfter(kit, t.user.id, 2);
+    // Every event has arrived, and only the end of the body is missing.
+    const next = t.meter.open(t.user.id, () => {});
+    t.up.answer = (_g, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(ANSWER);
+    };
+    const over = t.open({ headers: headersFor(next) });
+    over.req.end(BODY);
+    const res = await over.response;
+    const closed = new Promise((resolve) => res.once("close", resolve));
+    res.on("error", () => {});
+    await readUntil(res, "message_stop");
+    (t.up.got[2] as Got).res.socket?.end();
+    await closed;
+    await vi.waitFor(() =>
+      expect(t.up.got.map((g) => g.closed)).toEqual([true, true, true]),
+    );
+    expect(t.lines).toEqual([]);
+  });
+
   it("an answer with no readable usage is charged by its size", async () => {
     const kit = get();
     const t = await begin(kit);
@@ -913,7 +1063,9 @@ forEachServerEngine("meter", (get) => {
     // The next request waits for any row still being written.
     expect((await t.send()).status).toBe(500);
     expect(await rows(kit, t.user.id)).toEqual([]);
-    expect(t.lines.join("\n")).not.toContain(CANARY);
+    // The whole lines, so nothing of the answer is in them.
+    const line = "assistant: model answered 500";
+    expect(t.lines).toEqual([line, line]);
   });
 
   it("a model that cannot be reached is a 502 the sender may retry", async () => {
@@ -1045,6 +1197,7 @@ forEachServerEngine("meter", (get) => {
       header: "header-canary-77c4",
       beta: "beta-canary-0e12",
       answer: "answer-canary-c5d8",
+      error: "error-canary-48fe",
     };
     // The abandoned answer costs far less than this, and the served one more.
     await limitFor(kit, t.user.id, 100_000);
@@ -1055,8 +1208,22 @@ forEachServerEngine("meter", (get) => {
       "anthropic-beta": `a,${C.beta}`,
     };
     const body = JSON.stringify({ model: MODEL, note: C.body });
+    // An answer that is not HTTP, then an error with no code: neither costs anything.
+    t.up.answer = (_g, res) => res.socket?.end(C.answer);
+    expect((await t.send({ headers, body })).status).toBe(502);
+    const connect = vi
+      .spyOn(httpAgent, "createConnection")
+      .mockImplementationOnce(() =>
+        new Socket().destroy(new TypeError(C.error)),
+      );
+    onTestFinished(() => connect.mockRestore());
+    expect((await t.send({ headers, body })).status).toBe(502);
+    expect(t.lines.filter((l) => l.includes("not reached"))).toEqual([
+      "assistant: model not reached: HPE_INVALID_CONSTANT",
+      "assistant: model not reached: TypeError",
+    ]);
     t.up.answer = (g, res) => {
-      if (g === t.up.got[0]) startAndHold(res, 10, C.answer);
+      if (g === t.up.got[1]) startAndHold(res, 10, C.answer);
       else
         streamed(
           res,
@@ -1153,28 +1320,8 @@ forEachServerEngine("meter", (get) => {
 
   it("the meter serves TLS when given a certificate", async () => {
     const dir = mkdtempSync(join(tmpdir(), "meter-tls-"));
-    const tls = { cert: join(dir, "cert.pem"), key: join(dir, "key.pem") };
-    execFileSync(
-      "openssl",
-      [
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-days",
-        "1",
-        "-subj",
-        "/CN=localhost",
-        "-addext",
-        "subjectAltName=DNS:localhost",
-        "-keyout",
-        tls.key,
-        "-out",
-        tls.cert,
-      ],
-      { stdio: "ignore" },
-    );
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const tls = certificate(dir, "meter");
     const t = await begin(get(), { tls });
     const res = await new Promise<IncomingMessage>((resolve, reject) => {
       const req = httpsRequest({
