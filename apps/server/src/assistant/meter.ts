@@ -381,8 +381,10 @@ export function createMeter(
       });
     });
 
-    up.on("error", () => {
+    up.on("error", (e: NodeJS.ErrnoException) => {
       if (settled) return;
+      // The code alone: a message can quote what was sent or answered.
+      deps.log(`assistant: model not reached: ${e.code ?? kind(e)}`);
       if (res.headersSent) {
         res.destroy();
         return;

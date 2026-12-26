@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rootCertificates } from "node:tls";
 import {
+  ConfigError,
   type Db,
   latestMigration,
   loadConfig,
@@ -984,7 +985,7 @@ forEachServerEngine("http app", (get) => {
     }
   });
 
-  it("ASSISTANT_MODEL_CA is added to Node's own authorities, and a missing file stops the start", async () => {
+  it("ASSISTANT_MODEL_CA is added to Node's own authorities, and a file that is missing or holds no certificate stops the start", async () => {
     const kit = get();
     const dir = await mkdtemp(join(tmpdir(), "model-ca-"));
     const { cert } = certificate(dir, "model");
@@ -999,7 +1000,16 @@ forEachServerEngine("http app", (get) => {
         () => {},
         { runtime: { start: () => Promise.reject(new Error("no sandbox")) } },
       );
-    expect(() => build(join(dir, "no-such-file"))).toThrow("ENOENT");
+    const empty = join(dir, "content-canary");
+    await writeFile(empty, "content-canary");
+    for (const bad of [join(dir, "no-such-file"), empty]) {
+      // The whole message, so neither the path nor the content is in it.
+      expect(() => build(bad)).toThrow(
+        new ConfigError(
+          "ASSISTANT_MODEL_CA cannot be read or holds no certificate",
+        ),
+      );
+    }
     const deps = build(cert);
     const pem = await readFile(cert, "utf8");
     // Read once: the file is gone before the first request.

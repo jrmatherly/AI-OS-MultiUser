@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { expect, it, test } from "vitest";
 import type { AssistantConfig } from "../config/assistant.js";
 import { type Tx, withUser } from "../db/tx.js";
@@ -9,7 +9,7 @@ import {
   sql,
   stubAuthTables,
 } from "../testing/index.js";
-import { noticeFacts, recordTold, wasTold } from "./notice.js";
+import { NOTICE_TEMPLATE, noticeFacts, recordTold, wasTold } from "./notice.js";
 
 // adm is an admin, so may purge; the people told are not members.
 const seedAuth = async () => [
@@ -95,7 +95,7 @@ forEachEngine(
   { authMigrations: seedAuth },
 );
 
-test("the version changes with the host and with the operator's line, and with nothing else", () => {
+test("the version changes with the host, with the path and with the operator's line, and with nothing else", () => {
   const cfg: AssistantConfig = {
     gatewayUrl: "https://openshell.example.com",
     image: "sandbox:1",
@@ -124,10 +124,21 @@ test("the version changes with the host and with the operator's line, and with n
   expect(
     noticeFacts({ ...cfg, modelBaseUrl: "https://llm.example.com:8443" })?.host,
   ).toBe("llm.example.com:8443");
-  // The host is what a person is told, so a path does not ask them again.
-  expect(version({ modelBaseUrl: "https://llm.example.com/anthropic" })).toBe(
-    version({ modelBaseUrl: "https://llm.example.com/" }),
-  );
+  // One gateway host can route two paths to two companies.
+  const path = (p: string) =>
+    noticeFacts({ ...cfg, modelBaseUrl: `https://llm.example.com${p}` });
+  expect(path("/one")?.version).not.toBe(path("")?.version);
+  expect(path("/one")?.version).not.toBe(path("/two")?.version);
+  expect(path("/one/")?.version).toBe(path("/one")?.version);
+  expect(path("/one")?.host).toBe("llm.example.com");
+  // What a person agreed to before a path could be set still holds.
+  const before = createHash("sha256")
+    .update(
+      JSON.stringify([NOTICE_TEMPLATE, "llm.example.com", base?.operator]),
+    )
+    .digest("hex");
+  expect(path("")?.version).toBe(before);
+  expect(path("/")?.version).toBe(before);
   expect(() => noticeFacts({ ...cfg, modelOperator: undefined })).toThrow();
   expect(version({ modelOperator: "Someone else" })).not.toBe(base?.version);
   expect(version({ model: "claude-opus-4-1" })).toBe(base?.version);

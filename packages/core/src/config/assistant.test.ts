@@ -119,6 +119,8 @@ test.each([
   "https://llm.example.com/",
   "https://llm.example.com/anthropic",
   "https://llm.example.com/anthropic/",
+  // Cloudflare's gateway has a /v1 of its own before the provider's name.
+  "https://gateway.ai.cloudflare.com/v1/account/gateway/anthropic",
 ])("the model base URL %s is accepted", (url) => {
   expect(
     parseAssistant({ ...on, ASSISTANT_MODEL_BASE_URL: url })?.modelBaseUrl,
@@ -130,7 +132,10 @@ const PAST_V1 = "ASSISTANT_MODEL_BASE_URL must stop before /v1";
 test.each([
   ["https://llm.example.com/v1", PAST_V1],
   ["https://llm.example.com/anthropic/v1", PAST_V1],
+  ["https://llm.example.com/anthropic/v1/", PAST_V1],
   ["https://llm.example.com/anthropic/v1/messages", PAST_V1],
+  ["https://llm.example.com/anthropic/v1/messages/count_tokens", PAST_V1],
+  ["https://gateway.ai.cloudflare.com/v1/a/g/anthropic/v1/messages/", PAST_V1],
   ["https://user:pw@llm.example.com/", INVALID],
   ["https://user@llm.example.com/", INVALID],
   ["https://:pw@llm.example.com/", INVALID],

@@ -1102,6 +1102,8 @@ forEachServerEngine(
       expect((await agree(alice)).status).toBe(204);
       for (const change of [
         { modelBaseUrl: "https://other.example" },
+        // The default's own host, with a path.
+        { modelBaseUrl: "https://api.anthropic.com/two" },
         { modelOperator: "Someone Else" },
       ]) {
         reconfigure(change);

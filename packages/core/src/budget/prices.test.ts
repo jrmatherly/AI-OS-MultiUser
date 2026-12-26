@@ -66,11 +66,15 @@ describe("prices", () => {
       "claude-sonnet-5-5-2026100",
       "claude-sonnet-5-5-eu",
       "my-deployment",
+      "claude-haiku-5-5-v2",
+      "claude-haiku-5-5-v1:0",
       "fake",
       null,
     ]) {
       expect(priceFor(name, [])).toEqual(fallback);
     }
+    const own: Price[] = [{ model: "my-deployment", ...rates(1) }];
+    expect(priceFor("my-deployment-v2", own)).toEqual(fallback);
   });
 
   it("a Bedrock name finds its shipped price", () => {

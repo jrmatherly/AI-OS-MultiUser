@@ -243,7 +243,7 @@ The owner did not decide these. Each is open to correction.
   - Call 5. The log is capped at the start of a turn. A conversation whose log holds 2 MiB takes no further turn, and a person has at most 20 conversations. One turn can still add more than that.
   - Call 6. A settled approval keeps no body in the log. Its path and title stay.
   - Call 7. A team removal or a role change removes the person's conversations as well as stopping their run. The log is readable only by a session whose role and teams are the ones the sandbox was started for.
-  - Call 8. The notice's version is a SHA-256 of a template number, the host and the operator's line. The OpenShell gateway's address and the model's name are in neither the version nor the notice. A purge deletes the row.
+  - Call 8, changed on 2026-12-25: the address's path is in the version too when it has one, and not in the notice. The notice's version is a SHA-256 of a template number, the host and the operator's line. The OpenShell gateway's address and the model's name are in neither the version nor the notice. A purge deletes the row.
   - Call 9. Agreeing writes one audit row, `assistant.notice`. There is no route to withdraw: the switch is off at every page load.
   - Call 10. Saving an answer uses the notes route the page already has.
   - Call 11. Each answer is in an error boundary of its own.

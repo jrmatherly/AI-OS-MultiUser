@@ -1,9 +1,11 @@
+import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 import {
   type Config,
+  ConfigError,
   createAuditSink,
   createUnlockStore,
   type Db,
@@ -33,6 +35,20 @@ import { migrateAll } from "./migrate-all.js";
 
 /** An export may run 120 seconds, and the chart gives a pod 130 to stop. */
 const STOP_GRACE_MS = 125_000;
+
+/** Node's own authorities, which its `ca` option would replace, and the file's. */
+function modelAuthorities(path: string): string[] {
+  try {
+    const pem = readFileSync(path, "utf8");
+    // Node ignores a `ca` that holds no certificate. This throws.
+    new X509Certificate(pem);
+    return [...rootCertificates, pem];
+  } catch {
+    throw new ConfigError(
+      "ASSISTANT_MODEL_CA cannot be read or holds no certificate",
+    );
+  }
+}
 
 /**
  * The deployed wiring. The mailer is made once, and its presence turns the
@@ -83,11 +99,7 @@ export function buildDeps(
       modelKey: keys.model,
       meterKey: keys.meter,
       betas: BETAS,
-      // Node's `ca` replaces its own list, so that goes first.
-      ca:
-        cfg.modelCa === undefined
-          ? undefined
-          : [...rootCertificates, readFileSync(cfg.modelCa, "utf8")],
+      ca: cfg.modelCa === undefined ? undefined : modelAuthorities(cfg.modelCa),
     });
     deps.meter = meter;
     let runtime = test?.runtime;

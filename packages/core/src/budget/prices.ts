@@ -108,9 +108,9 @@ function matches(served: string, row: string): boolean {
   return true;
 }
 
-/** A Bedrock id's plain name: no `us.anthropic.` before it and no `-v1:0` after it. */
+/** A Bedrock id's plain name: no `us.anthropic.` before it and no `-v1:0` after it. Any other name is left as it is. */
 const bare = (m: string) =>
-  m.replace(/^(?:[a-z-]+\.)?anthropic\./, "").replace(/-v\d+(?::\d+)?$/, "");
+  m.replace(/^(?:[a-z-]+\.)?anthropic\.(.+?)(?:-v\d+(?::\d+)?)?$/, "$1");
 
 /** The row for a served name, an own row before a shipped one, else the "" row. In each list the name as served comes before its plain name. Pure. */
 export function priceFor(model: string | null, own: readonly Price[]): Price {

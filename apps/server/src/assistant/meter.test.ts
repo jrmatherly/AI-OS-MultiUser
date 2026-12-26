@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import {
   type ClientRequest,
   createServer,
+  globalAgent as httpAgent,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type OutgoingHttpHeaders,
@@ -19,7 +20,7 @@ import {
   type AddressInfo,
   connect,
   createServer as createNetServer,
-  type Socket,
+  Socket,
 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -597,6 +598,9 @@ forEachServerEngine("meter", (get) => {
     const without = await begin(get(), { upstreamTls });
     expect((await without.send()).status).toBe(502);
     expect(without.up.got).toHaveLength(0);
+    expect(without.lines).toEqual([
+      "assistant: model not reached: DEPTH_ZERO_SELF_SIGNED_CERT",
+    ]);
   });
 
   it("a stream passes through as it arrives", async () => {
@@ -917,6 +921,29 @@ forEachServerEngine("meter", (get) => {
     ]);
   });
 
+  it("a request its sender drops, or the meter cuts, is not logged as a model out of reach", async () => {
+    const t = await begin(get());
+    t.up.answer = () => {};
+    const dropped = t.open();
+    dropped.req.end(BODY);
+    await t.up.arrived(1);
+    dropped.req.destroy();
+    const large = t.open();
+    large.req.write(BODY);
+    await vi.waitFor(() => expect(t.up.got).toHaveLength(2));
+    large.req.end(Buffer.alloc(MAX_BODY_BYTES));
+    expect((await large.response).statusCode).toBe(413);
+    const cut = t.send();
+    cut.catch(() => {});
+    await vi.waitFor(() => expect(t.up.got[2]?.complete).toBe(true));
+    t.turn.close();
+    await expect(cut).rejects.toThrow();
+    await vi.waitFor(() =>
+      expect(t.up.got.map((g) => g.closed)).toEqual([true, true, true]),
+    );
+    expect(t.lines.filter((l) => l.includes("not reached"))).toEqual([]);
+  });
+
   it("an answer with no readable usage is charged by its size", async () => {
     const kit = get();
     const t = await begin(kit);
@@ -1110,6 +1137,7 @@ forEachServerEngine("meter", (get) => {
       header: "header-canary-77c4",
       beta: "beta-canary-0e12",
       answer: "answer-canary-c5d8",
+      error: "error-canary-48fe",
     };
     // The abandoned answer costs far less than this, and the served one more.
     await limitFor(kit, t.user.id, 100_000);
@@ -1120,8 +1148,22 @@ forEachServerEngine("meter", (get) => {
       "anthropic-beta": `a,${C.beta}`,
     };
     const body = JSON.stringify({ model: MODEL, note: C.body });
+    // An answer that is not HTTP, then an error with no code: neither costs anything.
+    t.up.answer = (_g, res) => res.socket?.end(C.answer);
+    expect((await t.send({ headers, body })).status).toBe(502);
+    const connect = vi
+      .spyOn(httpAgent, "createConnection")
+      .mockImplementationOnce(() =>
+        new Socket().destroy(new TypeError(C.error)),
+      );
+    onTestFinished(() => connect.mockRestore());
+    expect((await t.send({ headers, body })).status).toBe(502);
+    expect(t.lines.filter((l) => l.includes("not reached"))).toEqual([
+      "assistant: model not reached: HPE_INVALID_CONSTANT",
+      "assistant: model not reached: TypeError",
+    ]);
     t.up.answer = (g, res) => {
-      if (g === t.up.got[0]) startAndHold(res, 10, C.answer);
+      if (g === t.up.got[1]) startAndHold(res, 10, C.answer);
       else
         streamed(
           res,

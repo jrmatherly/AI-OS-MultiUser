@@ -118,7 +118,9 @@ export function parseAssistant(
   // Foundry's portal and AWS's table show an address that goes on to /v1/messages.
   if (
     v.ASSISTANT_MODEL_BASE_URL !== undefined &&
-    new URL(v.ASSISTANT_MODEL_BASE_URL).pathname.split("/").includes("v1")
+    /\/v1(?:\/messages(?:\/count_tokens)?)?\/*$/.test(
+      new URL(v.ASSISTANT_MODEL_BASE_URL).pathname,
+    )
   ) {
     throw new ConfigError("ASSISTANT_MODEL_BASE_URL must stop before /v1");
   }

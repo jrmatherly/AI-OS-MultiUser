@@ -14,12 +14,20 @@ export function noticeFacts(cfg: AssistantConfig): NoticeFacts | null {
   if (operator === undefined) {
     throw new Error("personalNotes is on with no modelOperator");
   }
-  const host =
-    cfg.modelBaseUrl === undefined
-      ? "api.anthropic.com"
-      : new URL(cfg.modelBaseUrl).host;
+  const { host, pathname } = new URL(
+    cfg.modelBaseUrl ?? "https://api.anthropic.com",
+  );
+  // One host can route two paths to two companies. No path adds nothing, so an agreement given before a path could be set still holds.
+  const path = pathname.replace(/\/+$/, "");
   const version = createHash("sha256")
-    .update(JSON.stringify([NOTICE_TEMPLATE, host, operator]))
+    .update(
+      JSON.stringify([
+        NOTICE_TEMPLATE,
+        host,
+        operator,
+        ...(path ? [path] : []),
+      ]),
+    )
     .digest("hex");
   return { host, operator, version };
 }
