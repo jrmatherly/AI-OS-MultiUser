@@ -84,7 +84,7 @@ export const DDL = [
 export async function setUp(config) {
   let db;
   if (config.engine === "pglite") db = await openDatabase(config);
-  await migrate(config, { authMigrations: stubAuth });
+  await migrate(config, { authMigrations: stubAuth, until: "0013_budgets" });
   db ??= await openDatabase(config);
   await withOwnerTx(db, async (trx) => { for (const s of DDL) await sql.raw(s).execute(trx); });
   return db;

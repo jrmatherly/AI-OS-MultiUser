@@ -68,6 +68,15 @@ describe("dumpSql", () => {
     expect(await currentUser()).toBe("aios_embedded");
   });
 
+  it("leaves no transaction open, so the next statement can write", async () => {
+    await dumpSql(db);
+    await asBareApp(
+      db,
+      sql`insert into auth."user" (id, email) values ('u2', 'after@example.com')`,
+    );
+    expect(await dumpSql(db)).toContain("after@example.com");
+  });
+
   it("leaves the session as aios_embedded when the dump throws", async () => {
     failNext.on = true;
     try {

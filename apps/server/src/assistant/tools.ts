@@ -59,10 +59,14 @@ export const TOOLS = {
 
 export type ToolName = keyof typeof TOOLS;
 
-/** `mcp__notes__<name>` for each tool a run with or without personal notes is given, sorted. */
-export function toolNames(personal: boolean): string[] {
+/** `mcp__notes__<name>` for each tool a run with or without personal notes is given, sorted. With `readOnly`, the shared read tools alone. */
+export function toolNames(personal: boolean, readOnly = false): string[] {
   return Object.entries(TOOLS)
-    .filter(([, kind]) => personal || !kind.startsWith("personal"))
+    .filter(([, kind]) =>
+      readOnly
+        ? kind === "shared-read"
+        : personal || !kind.startsWith("personal"),
+    )
     .map(([name]) => `mcp__notes__${name}`)
     .sort();
 }
@@ -200,17 +204,21 @@ export function noteServer(
   actor: Actor,
   opts: {
     personal: boolean;
+    /** Only the shared read tools are registered, whatever `personal` says, for an actor without WRITE_SCOPE. */
+    readOnly?: boolean;
     onCall(name: ToolName, outcome: "ok" | "refused"): void;
     /** Called before a tool's handler. False refuses the call with "The person did not approve this change." and writes nothing. Absent: every call runs. */
     admit?(name: ToolName, args: unknown): boolean;
   },
 ): McpSdkServerConfigWithInstance {
   const as = assistantActor(actor);
-  const tools = [
-    ...readTools(deps, as),
-    ...writeTools(deps, as),
-    ...(opts.personal ? personalTools(deps, as) : []),
-  ];
+  const tools = opts.readOnly
+    ? readTools(deps, { ...as, scopes: Object.values(READ_SCOPE) })
+    : [
+        ...readTools(deps, as),
+        ...writeTools(deps, as),
+        ...(opts.personal ? personalTools(deps, as) : []),
+      ];
   return createSdkMcpServer({
     name: "notes",
     version: "0.0.0",

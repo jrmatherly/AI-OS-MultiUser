@@ -111,13 +111,13 @@ it("the local sandbox writes placed files where claude can read them, and a seco
     expect(existsSync(d1)).toBe(false);
     expect(readFileSync(join(d2, "e.md"), "utf8")).toBe("z");
     expect(runtime.placed).toEqual([
-      { userId: "u1", name: "d1", dir: d1, files: { "a/b.md": "x" } },
-      { userId: "u1", name: "d1", dir: d1, files: { "c.md": "y" } },
-      { userId: "u1", name: "d2", dir: d2, files: { "e.md": "z" } },
+      { id: "u1", name: "d1", dir: d1, files: { "a/b.md": "x" } },
+      { id: "u1", name: "d1", dir: d1, files: { "c.md": "y" } },
+      { id: "u1", name: "d2", dir: d2, files: { "e.md": "z" } },
     ]);
     expect(runtime.roots).toHaveLength(1);
     const [root] = runtime.roots;
-    expect(root?.userId).toBe("u1");
+    expect(root?.id).toBe("u1");
     expect(existsSync(root?.home ?? "")).toBe(true);
     expect(existsSync(root?.work ?? "")).toBe(true);
     expect(await collect(sandbox.log(new AbortController().signal))).toEqual(

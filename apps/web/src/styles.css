@@ -111,6 +111,17 @@ button:disabled {
   list-style: none;
 }
 
+fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+legend {
+  font-weight: 600;
+}
+
 .check {
   display: flex;
   align-items: flex-start;
@@ -553,4 +564,13 @@ nav.chats a.active {
 /* A skill version's buttons, each with the sentence on what it does. */
 .approval .decision {
   flex: 1 1 16rem;
+}
+
+/* A table wider than a phone. */
+.scroll {
+  overflow-x: auto;
+}
+
+.scroll table {
+  min-width: 44rem;
 }

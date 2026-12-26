@@ -1,6 +1,9 @@
+import { expect, it } from "vitest";
 import {
+  asOwner,
   catalogSuite,
   forEachEngine,
+  sql,
   stubAuthTables,
 } from "../testing/index.js";
 
@@ -26,6 +29,12 @@ forEachEngine(
         "escrow_context",
         "escrow_counts",
         "vault_delete",
+        "schedules_claim",
+        "schedules_interrupt",
+        "schedules_sweep",
+        "schedules_clear",
+        "schedules_overview",
+        "schedules_skip_missed",
       ],
       views: [],
       appGrants: {
@@ -47,7 +56,24 @@ forEachEngine(
         assistant_usage: ["SELECT", "INSERT"],
         assistant_limits: ["SELECT", "INSERT", "UPDATE", "DELETE"],
         model_prices: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+        schedule_keys: ["SELECT", "INSERT"],
+        schedules: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+        schedule_runs: write,
+        schedule_settings: ["SELECT", "UPDATE"],
       },
+    });
+
+    it("aios_app may run each definer function and schedule_near, and nobody else may", async () => {
+      const r = await asOwner(
+        ctx.db,
+        sql`
+          select p.proname, a.grantee::regrole::text as may
+          from pg_proc p left join lateral aclexplode(p.proacl) a on a.grantee <> p.proowner
+          where p.pronamespace = 'app'::regnamespace
+            and (p.prosecdef or p.proname = 'schedule_near')
+            and a.grantee is distinct from 'aios_app'::regrole::oid`,
+      );
+      expect(r.rows).toEqual([]);
     });
   },
   { authMigrations: stubAuthTables },

@@ -18,6 +18,10 @@ import { Crashed, NotFound } from "./pages/NotFound";
 import { Passkeys } from "./pages/Passkeys";
 import { PersonalNotes } from "./pages/PersonalNotes";
 import { PersonalSettings } from "./pages/PersonalSettings";
+import { ScheduleAdmin } from "./pages/ScheduleAdmin";
+import { ScheduleAnswer } from "./pages/ScheduleAnswer";
+import { ScheduleEdit } from "./pages/ScheduleEdit";
+import { Schedules } from "./pages/Schedules";
 import { Search } from "./pages/Search";
 import { Setup } from "./pages/Setup";
 import { Home, Shell } from "./pages/Shell";
@@ -59,6 +63,11 @@ const router = createBrowserRouter([
       { path: "/search", element: <Search /> },
       // One route for both, so opening a chat or starting a new one keeps the page and what is typed.
       { path: "/assistant/:chat?", element: <Chat /> },
+      { path: "/scheduled", element: <Schedules /> },
+      { path: "/scheduled/new", element: <ScheduleEdit /> },
+      { path: "/scheduled/:id", element: <ScheduleEdit /> },
+      { path: "/scheduled/answers/:run", element: <ScheduleAnswer /> },
+      { path: "/scheduled/all", element: <ScheduleAdmin /> },
       { path: "/skills", element: <Skills /> },
       { path: "/skills/:name/:version", element: <SkillVersion /> },
       { path: "/members", element: <Members /> },

@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import {
   type Actor,
   type AssistantConfig,
+  type BackgroundLimit,
   decide,
   ForbiddenError,
   getNote,
@@ -138,7 +139,7 @@ class SandboxedClaude extends EventEmitter implements SpawnedProcess {
   }
 }
 
-/** One turn of `query` run in `sandbox`. Ends with exactly one `done` or `error`, and never throws. */
+/** One turn of `query` run in `sandbox`. Ends with exactly one `done` or `error`, and throws only for a `readOnly` that comes with `personal` or `skills`. */
 export async function* runTurn(
   deps: ServerDeps,
   cfg: AssistantConfig,
@@ -149,6 +150,8 @@ export async function* runTurn(
     conversation?: string;
     signal: AbortSignal;
     personal?: boolean;
+    /** Offers the three shared read tools and nothing else, so it goes without `personal` and `skills`. */
+    readOnly?: boolean;
     approvals?: Approvals;
     /** The sandbox was marked before this turn. */
     marked?: boolean;
@@ -160,9 +163,28 @@ export async function* runTurn(
     onSkill?(names: string[]): void;
     /** The meter this turn's model requests go through. */
     meter: Meter;
+    /** A scheduled run. */
+    background?: {
+      /** The meter's run id. */
+      runId: string;
+      /** Which limit ends it, just before the `LIMIT`. */
+      onLimit(which: BackgroundLimit): void;
+      /** The texts after the last tool result, just before the `done`. */
+      onAnswer(texts: string[]): void;
+    };
   },
 ): AsyncIterable<AssistantEvent> {
-  const metered = input.meter.open(actor.userId, () => stop("LIMIT"));
+  // Before the meter opens a token: a caller's mistake is no turn's ending.
+  if (input.readOnly && (input.personal || input.skills))
+    throw new Error("A read-only turn takes no personal notes and no skills");
+  const metered = input.meter.open(
+    actor.userId,
+    (which) => {
+      input.background?.onLimit(which);
+      stop("LIMIT");
+    },
+    input.background,
+  );
   const queue: AssistantEvent[] = [];
   let wake = () => {};
   let ended = false;
@@ -207,7 +229,7 @@ export async function* runTurn(
 
   const tickets = createTickets();
   const approvals = input.approvals ?? createApprovals();
-  const offered = toolNames(input.personal ?? false);
+  const offered = toolNames(input.personal ?? false, input.readOnly);
   let personal = input.marked ?? false;
 
   const readNote = async (id: string, withKey: boolean) => {
@@ -390,6 +412,8 @@ export async function* runTurn(
   // A person's own "/name" can load a skill with no Skill call the server sees.
   if (placed && input.prompt.trimStart().startsWith("/"))
     input.onSkill?.(Object.keys(placed.skills));
+  // Told by the results, since a call that is refused as malformed or unknown leaves no `tool` event.
+  let answer: string[] = [];
   let silent: NodeJS.Timeout | undefined;
   void (async () => {
     let started = false;
@@ -433,6 +457,7 @@ export async function* runTurn(
             notes: {
               ...noteServer(deps, actor, {
                 personal: input.personal ?? false,
+                readOnly: input.readOnly,
                 onCall: (name, outcome) => {
                   if (outcome === "ok" && TOOLS[name].startsWith("personal")) {
                     personal = true;
@@ -471,8 +496,10 @@ export async function* runTurn(
         } else if (m.type === "assistant") {
           for (const block of m.message.content)
             if (block.type === "text") {
-              if (m.error === undefined)
+              if (m.error === undefined) {
                 push({ type: "text", text: block.text });
+                answer.push(block.text);
+              }
             } else if (block.type === "tool_use" && block.name === "Skill") {
               const name = skillOf(block.input);
               skillCalls.set(block.id, name);
@@ -482,6 +509,7 @@ export async function* runTurn(
             }
         } else if (m.type === "user" && Array.isArray(m.message.content)) {
           for (const block of m.message.content) {
+            if (block.type === "tool_result") answer = [];
             if (
               block.type !== "tool_result" ||
               !skillCalls.has(block.tool_use_id)
@@ -502,8 +530,15 @@ export async function* runTurn(
                 .catch(() => deps.log("assistant: audit row not written"));
           }
         } else if (m.type === "result") {
+          const ok = m.subtype === "success" && !m.is_error;
+          if (ok) input.background?.onAnswer(answer);
+          // Out of the sandbox, so only a name goes to the log, never a text.
+          else
+            deps.log(
+              `assistant: a turn's result was ${/^[a-z_]{1,40}$/.test(m.subtype) ? m.subtype : "unknown"}`,
+            );
           end(
-            m.subtype === "success" && !m.is_error
+            ok
               ? { type: "done", conversation: m.session_id, turns: m.num_turns }
               : { type: "error", code: "MODEL" },
           );

@@ -1,11 +1,18 @@
 import type { FakeTurn } from "@aios/server/testing";
 import AxeBuilder from "@axe-core/playwright";
-import type { APIRequest, APIRequestContext, Page } from "@playwright/test";
+import type {
+  APIRequest,
+  APIRequestContext,
+  Locator,
+  Page,
+} from "@playwright/test";
 import { savePath } from "../src/assistant/save";
 import { skillLine, toolLine } from "../src/assistant/tools";
 import {
+  ALL_SCHEDULES,
   ALLOW,
   ANSWER_ENDED,
+  ANSWERS,
   APPROVAL_READ_PERSONAL,
   APPROVAL_REGION,
   APPROVAL_SETTLED,
@@ -19,6 +26,7 @@ import {
   DONT_ALLOW,
   dollars,
   END_CONVERSATION,
+  EVERY_DAY,
   FORGOTTEN,
   LIMIT_REACHED,
   limitReached,
@@ -26,6 +34,7 @@ import {
   MORE_TIME,
   moreTimeGiven,
   NEW_CONVERSATION,
+  NEW_SCHEDULE,
   NO_LIMIT,
   NOTICE_AGREE,
   NOTICE_CHANGED,
@@ -39,7 +48,17 @@ import {
   personLimitField,
   personLimitNow,
   personUsesDefault,
+  RUN_NOW,
+  RUN_RUNNING,
+  SAVE,
   SAVE_ANSWER,
+  SCHEDULE_MONTH_LIMIT,
+  SCHEDULE_NAME,
+  SCHEDULE_PROMPT,
+  SCHEDULE_TIME,
+  SCHEDULE_ZONE,
+  SCHEDULES_NO_LIMIT_ADMIN,
+  SCHEDULES_STOPPED,
   SEND,
   SKILL_BODY,
   SKILL_NAME,
@@ -50,8 +69,10 @@ import {
   SKILLS,
   SPEAKER_ASSISTANT,
   STOP,
+  STOP_ALL_SCHEDULES,
   STOP_SKILL,
   savedAs,
+  scheduled,
   skillDecided,
   skillSent,
   skillState,
@@ -110,6 +131,25 @@ async function ask(page: Page, prompt: string) {
   await page.getByLabel(ASK_LABEL).fill(prompt);
   await page.getByRole("button", { name: SEND }).click();
 }
+
+/** The owner's API session beside the page's own, on the test's address. The caller disposes it. */
+const ownerApi = async (f: {
+  playwright: { request: APIRequest };
+  baseURL: string | undefined;
+  extraHTTPHeaders: Record<string, string> | undefined;
+  seedInfo: SeedInfo;
+}) => {
+  const baseURL = f.baseURL ?? "";
+  const api = await f.playwright.request.newContext({
+    baseURL,
+    extraHTTPHeaders: { ...f.extraHTTPHeaders, origin: baseURL },
+  });
+  const r = await api.post("/api/auth/sign-in/email", {
+    data: f.seedInfo.users.owner,
+  });
+  expect(r.status(), "the owner's sign-in").toBe(200);
+  return api;
+};
 
 // Each test's runs and conversations end with it, so the next one finds the assistant idle.
 test.afterEach(async ({ page, baseURL }) => {
@@ -2072,24 +2112,6 @@ test.describe("skills", () => {
 });
 
 test.describe("spending limits", () => {
-  /** The owner's API session beside the page's own, on the test's address. The caller disposes it. */
-  const ownerApi = async (f: {
-    playwright: { request: APIRequest };
-    baseURL: string | undefined;
-    extraHTTPHeaders: Record<string, string> | undefined;
-    seedInfo: SeedInfo;
-  }) => {
-    const baseURL = f.baseURL ?? "";
-    const api = await f.playwright.request.newContext({
-      baseURL,
-      extraHTTPHeaders: { ...f.extraHTTPHeaders, origin: baseURL },
-    });
-    const r = await api.post("/api/auth/sign-in/email", {
-      data: f.seedInfo.users.owner,
-    });
-    expect(r.status(), "the owner's sign-in").toBe(200);
-    return api;
-  };
   // A dollar for a million tokens of each kind: 20,000 input tokens cost 2 cents.
   const priceFake = async (api: APIRequestContext) => {
     const dollar = 1_000_000;
@@ -2327,6 +2349,289 @@ test.describe("spending limits", () => {
     ).toBeVisible();
     await expect(page.getByText(/^Total for /)).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  });
+});
+
+test.describe("schedules", () => {
+  type Request = { page: Page; baseURL: string | undefined };
+  const settings = {
+    stopped: false,
+    monthLimit: 5_000_000,
+    runLimit: 1_000_000,
+    keepDays: 30,
+  };
+  let cleaned = 0;
+  // The server's own tick would start what these leave behind, and that run would take another test's scripted turn.
+  test.afterEach(async ({ playwright, baseURL, seedInfo }, testInfo) => {
+    cleaned += 1;
+    const api = await playwright.request.newContext({
+      baseURL,
+      extraHTTPHeaders: {
+        // An address of its own, since the test may have used up its sign-ins.
+        "x-real-ip": `10.255.${testInfo.workerIndex % 250}.${cleaned}`,
+        origin: baseURL ?? "",
+      },
+    });
+    const signedIn = await api.post("/api/auth/sign-in/email", {
+      data: seedInfo.users.owner,
+    });
+    expect(signedIn.status(), "the owner's sign-in").toBe(200);
+    const stopped = await api.put("/api/admin/schedules/settings", {
+      data: { ...settings, stopped: true, monthLimit: null },
+    });
+    expect(stopped.status()).toBe(204);
+    await api.dispose();
+  });
+  /** As the administrator signed in on the page. The settings are the whole server's. */
+  const setSettings = async ({ page, baseURL }: Request, more = {}) => {
+    const r = await page.request.put("/api/admin/schedules/settings", {
+      data: { ...settings, ...more },
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(204);
+  };
+  /** The time in Asia/Kolkata twelve hours from now. A schedule that came due while a later test has lifted the stop would take its scripted turn. */
+  const far = () =>
+    new Date(Date.now() + 17.5 * 3_600_000).toISOString().slice(11, 16);
+  /** A schedule of the person signed in on the page. Resolves with its id. */
+  const make = async ({ page, baseURL }: Request, name: string, more = {}) => {
+    const r = await page.request.post("/api/schedules", {
+      data: {
+        name,
+        prompt: "the prompt of a schedule",
+        mail: true,
+        at: far(),
+        days: [1, 2, 3, 4, 5],
+        zone: "Asia/Kolkata",
+        ...more,
+      },
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(201);
+    return ((await r.json()) as { id: string }).id;
+  };
+  const newAnswers = async (page: Page) =>
+    (
+      (await (await page.request.get("/api/me")).json()) as {
+        newAnswers: number;
+      }
+    ).newAnswers;
+
+  test("a person makes a schedule, presses Run now, signs out, and reads the answer when they come back @assistant", async ({
+    page,
+    baseURL,
+    signInAs,
+    script,
+    seedInfo,
+    requests,
+  }) => {
+    await signInAs(page, "owner");
+    await setSettings({ page, baseURL });
+    await signInAs(page, "alice");
+    // Long enough that the person has gone before the answer is there.
+    await script([
+      {
+        text: `The brief is ready. See [the note](/notes/${seedInfo.orgNoteId}).`,
+        delayMs: 3_000,
+      },
+    ]);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await nav.getByRole("link", { name: scheduled(0), exact: true }).click();
+    await page.getByRole("link", { name: NEW_SCHEDULE }).click();
+    await page.getByLabel(SCHEDULE_NAME, { exact: true }).fill("Morning brief");
+    await page
+      .getByLabel(SCHEDULE_PROMPT)
+      .fill("Sum up what is new in the notes.");
+    const at = far();
+    await page.getByLabel(SCHEDULE_TIME, { exact: true }).fill(at);
+    await page.getByRole("button", { name: EVERY_DAY }).click();
+    await page
+      .getByRole("combobox", { name: SCHEDULE_ZONE, exact: true })
+      .selectOption("Asia/Kolkata");
+    await page.getByRole("button", { name: SAVE }).click();
+
+    const mine = page.getByRole("region", { name: "Morning brief" });
+    await expect(mine).toContainText(`${at}, every day · Asia/Kolkata`);
+    await expect(mine.getByRole("status")).toContainText("Next: ");
+    await mine.getByRole("button", { name: RUN_NOW }).click();
+    await expect(mine.getByRole("status")).toContainText(RUN_RUNNING);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+
+    await signInAs(page, "alice");
+    await expect.poll(() => newAnswers(page), { timeout: 60_000 }).toBe(1);
+    await page.goto("/");
+    await nav.getByRole("link", { name: scheduled(1), exact: true }).click();
+    await page
+      .getByRole("region", { name: ANSWERS })
+      .getByRole("link", { name: "Morning brief" })
+      .click();
+    await expect(page.getByText("The brief is ready.")).toBeVisible();
+    const note = (await (
+      await page.request.get(`/api/notes/${seedInfo.orgNoteId}`)
+    ).json()) as { title: string };
+    await expect(page.getByRole("link", { name: note.title })).toHaveAttribute(
+      "href",
+      `/notes/${seedInfo.orgNoteId}`,
+    );
+    await page.getByRole("link", { name: scheduled(0), exact: true }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: scheduled(0), exact: true }),
+    ).toBeVisible();
+    for (const { url } of requests)
+      expect(decodeURIComponent(url)).not.toMatch(/Morning|Sum up|brief/);
+  });
+
+  test("an administrator sets the limit, sees the schedule and stops all @assistant", async ({
+    page,
+    baseURL,
+    signInAs,
+  }) => {
+    await signInAs(page, "bob");
+    await make({ page, baseURL }, "the name of a schedule");
+    const bob = (await (await page.request.get("/api/me")).json()) as {
+      user: { name: string };
+    };
+    await signInAs(page, "admin");
+    await setSettings({ page, baseURL }, { monthLimit: null });
+    await page.goto("/scheduled");
+    await expect(page.getByText(SCHEDULES_NO_LIMIT_ADMIN)).toBeVisible();
+    await page.getByRole("link", { name: ALL_SCHEDULES }).click();
+    await expect(page.getByText(SCHEDULES_NO_LIMIT_ADMIN)).toBeVisible();
+    await page.getByLabel(SCHEDULE_MONTH_LIMIT).fill("2.5");
+    await page.getByRole("button", { name: SAVE }).click();
+    await expect(page.getByText(SCHEDULES_NO_LIMIT_ADMIN)).toHaveCount(0);
+
+    const row = page.getByRole("row").filter({
+      has: page.getByRole("rowheader", { name: bob.user.name, exact: true }),
+    });
+    await expect(row).toContainText("Asia/Kolkata");
+    await expect(row).toContainText("Next: ");
+    await expect(row).toContainText("$0.00");
+    await expect(page.locator("body")).not.toContainText("of a schedule");
+    // On a phone the table scrolls and the page does not.
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(390);
+
+    await page.getByLabel(STOP_ALL_SCHEDULES).check();
+    await page.getByRole("button", { name: SAVE }).click();
+    await expect(page.getByText(SCHEDULES_STOPPED)).toBeVisible();
+    const r = await page.request.get("/api/admin/schedules");
+    expect(await r.json()).toMatchObject({
+      settings: { ...settings, stopped: true, monthLimit: 2_500_000 },
+    });
+  });
+
+  test("the schedule pages have no accessibility violations @assistant", async ({
+    page,
+    baseURL,
+    signInAs,
+    script,
+  }) => {
+    await signInAs(page, "owner");
+    await setSettings({ page, baseURL });
+    const id = await make({ page, baseURL }, "Weekly review");
+    await script([
+      { text: "# Review\n\n| Note | State |\n|---|---|\n| One | New |" },
+    ]);
+    const started = await page.request.post(`/api/schedules/${id}/run`, {
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(started.status()).toBe(202);
+    const { run } = (await started.json()) as { run: string };
+    await expect.poll(() => newAnswers(page), { timeout: 60_000 }).toBe(1);
+
+    const pages: [string, Locator][] = [
+      ["/scheduled", page.getByRole("region", { name: ANSWERS })],
+      ["/scheduled/new", page.getByRole("button", { name: SAVE })],
+      [`/scheduled/${id}`, page.getByRole("button", { name: SAVE })],
+      [`/scheduled/answers/${run}`, page.getByRole("cell", { name: "One" })],
+      ["/scheduled/all", page.getByRole("table")],
+    ];
+    for (const [path, ready] of pages) {
+      await page.goto(path);
+      await expect(ready).toBeVisible();
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      expect([path, violations]).toEqual([path, []]);
+    }
+  });
+
+  // Last in the group: if it fails early, no later test lifts the stop before its schedule is due.
+  test("a schedule started by the clock is answered while its owner is signed out @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    script,
+    offered,
+    // New, so the session that signs out below is their only one.
+    personalUser,
+  }) => {
+    // Up to 70 seconds to the due time, 30 to the server's tick, then the turn.
+    test.setTimeout(150_000);
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    const set = await owner.put("/api/admin/schedules/settings", {
+      data: settings,
+    });
+    expect(set.status()).toBe(204);
+    await script([{ text: "Written by the clock." }]);
+
+    await page.goto("/");
+    const minute = 60_000;
+    const due = new Date(
+      Math.ceil((Date.now() + 10_000) / minute) * minute,
+    ).toISOString();
+    await make({ page, baseURL }, "Minute brief", {
+      at: due.slice(11, 16),
+      days: [1, 2, 3, 4, 5, 6, 7],
+      zone: "UTC",
+    });
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+    expect((await page.request.get("/api/me")).status()).toBe(401);
+    expect(Date.now()).toBeLessThan(Date.parse(due));
+
+    // Only the administrator looks, so the person stays signed out until the run has ended.
+    const outcome = async () => {
+      const r = await owner.get("/api/admin/schedules");
+      const { schedules } = (await r.json()) as {
+        schedules: { userId: string; lastOutcome: string | null }[];
+      };
+      return schedules.find((s) => s.userId === personalUser.id)?.lastOutcome;
+    };
+    await expect
+      .poll(outcome, { timeout: 120_000, intervals: [1_000] })
+      .toBe("done");
+    await owner.dispose();
+
+    const back = Date.now();
+    const signedIn = await page.request.post("/api/auth/sign-in/email", {
+      data: { email: personalUser.email, password: "personal-secret-1" },
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(signedIn.status()).toBe(200);
+    const { runs } = (await (
+      await page.request.get("/api/schedules")
+    ).json()) as { runs: { kind: string; dueAt: string; endedAt: string }[] };
+    // `due` is the clock's: Run now makes one of kind `now`.
+    expect(runs).toMatchObject([{ kind: "due", dueAt: due, outcome: "done" }]);
+    expect(Date.parse(runs[0]?.endedAt ?? "")).toBeLessThan(back);
+    expect(await offered(), "one run took the one turn").toHaveLength(1);
+
+    await page.goto("/scheduled");
+    await page
+      .getByRole("region", { name: ANSWERS })
+      .getByRole("link", { name: "Minute brief" })
+      .click();
+    await expect(page.getByText("Written by the clock.")).toBeVisible();
   });
 });
 

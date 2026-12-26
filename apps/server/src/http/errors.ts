@@ -20,10 +20,13 @@ import {
   PurgeNotAllowedError,
   RecoveryProofError,
   RecoveryUsedError,
+  ScheduleBusyError,
+  ScheduleInputError,
   SkillInputError,
   StaleRevisionError,
   StillAMemberError,
   TooLargeError,
+  TooManySchedulesError,
   VaultExistsError,
   VaultFullError,
   VaultMissingError,
@@ -38,9 +41,15 @@ import { InviteError } from "../auth/invites.js";
 import { MembershipError } from "../auth/membership.js";
 import { ProviderError } from "../auth/providers.js";
 
-/** `current` is the note as it stands, on STALE_REVISION only, and a vault note's revision number alone. `committed` is how many files an import saved before it failed. `field` names the input a provider was refused for, and `count` how many people a provider's removal would lock out. */
+/** `current` is the note as it stands, on STALE_REVISION only, and a vault note's revision number alone. `committed` is how many files an import saved before it failed. `field` names the input that was refused, and `count` how many people a provider's removal would lock out. `state` says why no scheduled run may start. */
 export type ErrorBody = {
-  error: { code: string; message: string; field?: string; count?: number };
+  error: {
+    code: string;
+    message: string;
+    field?: string;
+    count?: number;
+    state?: "stopped" | "no-limit";
+  };
   current?: NoteView | { revision: number };
   committed?: number;
 };
@@ -166,6 +175,8 @@ const NOTE_ERRORS: [
   [NoteExistsError, 409, "NOTE_EXISTS"],
   [VaultStaleError, 409, "STALE_REVISION"],
   [BudgetInputError, 400, "INVALID_INPUT"],
+  [TooManySchedulesError, 409, "TOO_MANY_SCHEDULES"],
+  [ScheduleBusyError, 409, "SCHEDULE_BUSY"],
 ];
 
 // Answered as an unknown route is, so a refusal says nothing of why.
@@ -230,6 +241,12 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
     return [
       400,
       { error: { ...body("SKILL_INVALID", e.message).error, field: e.field } },
+    ];
+  }
+  if (e instanceof ScheduleInputError) {
+    return [
+      400,
+      { error: { ...body("INVALID_INPUT", e.message).error, field: e.field } },
     ];
   }
   if (e instanceof BootstrapError) {

@@ -61,6 +61,12 @@
         },
         "ASSISTANT_IDLE_SECONDS": { "type": ["string", "integer", "boolean"] },
         "ASSISTANT_MAX_SANDBOXES": { "type": ["string", "integer", "boolean"] },
+        "ASSISTANT_BACKGROUND_RUNS": {
+          "type": ["string", "integer"],
+          "minimum": 0,
+          "maximum": 16,
+          "pattern": "^([0-9]|1[0-6])$"
+        },
         "ASSISTANT_TURN_SECONDS": { "type": ["string", "integer", "boolean"] },
         "ASSISTANT_PERSONAL_NOTES": {
           "type": ["string", "integer", "boolean"]

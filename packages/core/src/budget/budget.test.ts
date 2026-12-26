@@ -13,6 +13,10 @@ import {
 } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import {
+  type ScheduleSettings,
+  setScheduleSettings,
+} from "../schedules/settings.js";
+import {
   asAuthOwner,
   asOwner,
   asRawApp,
@@ -24,6 +28,7 @@ import {
 } from "../testing/index.js";
 import {
   type BudgetInputError,
+  backgroundStanding,
   DEFAULT_LIMIT,
   listLimits,
   listPrices,
@@ -116,7 +121,7 @@ forEachEngine(
       a: Actor,
       s: Served,
       now: number,
-      opts: { runId?: string; estimated?: boolean } = {},
+      opts: { runId?: string; estimated?: boolean; background?: boolean } = {},
     ) =>
       as(a, (trx) =>
         recordUsage(
@@ -126,6 +131,7 @@ forEachEngine(
             runId: opts.runId ?? randomUUID(),
             served: s,
             estimated: opts.estimated ?? false,
+            background: opts.background,
           },
           now,
         ),
@@ -462,6 +468,65 @@ forEachEngine(
       expect(await reached(p.userId)).toEqual([
         { month: "2026-12", limit: 10_000, spent: 12_000 },
       ]);
+    });
+
+    it("a scheduled run is held by the first limit it reaches, and none reads as unlimited when unset", async () => {
+      const p = await person();
+      const runId = randomUUID();
+      const set = (over: Partial<ScheduleSettings> = {}) =>
+        as(own, (trx) =>
+          setScheduleSettings(
+            trx,
+            own,
+            {
+              stopped: false,
+              monthLimit: 1_000,
+              runLimit: 100,
+              keepDays: 30,
+              ...over,
+            },
+            NOW,
+          ),
+        );
+      const reaches = (now = NOW, run = runId) =>
+        as(p, (trx) => backgroundStanding(trx, p.userId, run, now));
+      const background = true;
+
+      expect(await reaches()).toBe("background");
+      await set();
+      expect(await reaches()).toBeNull();
+
+      // A chat's rows count toward the person's own limit alone.
+      await record(p, served(5_000), NOW);
+      await record(p, served(99), NOW, { runId, background });
+      expect(await reaches()).toBeNull();
+      await record(p, served(1), NOW, { runId, background });
+      expect(await reaches()).toBe("run");
+      expect(await reaches(NOW, randomUUID())).toBeNull();
+
+      await record(p, served(899), NOW, { background });
+      expect(await reaches(NOW, randomUUID())).toBeNull();
+      await record(p, served(1), NOW, { background });
+      expect(await reaches()).toBe("background");
+      await limit(p.userId, 6_001);
+      expect(await reaches()).toBe("background");
+      await limit(p.userId, 6_000);
+      expect(await reaches()).toBe("month");
+      await set({ stopped: true });
+      expect(await reaches()).toBe("stopped");
+
+      // A run that goes on past the month's end keeps what it spent before.
+      await set();
+      const last = at("2026-12-31T23:50:00Z");
+      const over = randomUUID();
+      await record(p, served(100), last, { runId: over, background });
+      await record(p, served(900), last, { background });
+      const next = at("2027-01-01T00:10:00Z");
+      expect(await reaches(next, over)).toBe("run");
+      expect(await reaches(next, randomUUID())).toBeNull();
+      expect(
+        await as(bob, (trx) => backgroundStanding(trx, "bob", over, next)),
+      ).toBeNull();
     });
 
     it("a limit lowered below what is spent writes no budget.reached row", async () => {

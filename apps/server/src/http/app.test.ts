@@ -1013,6 +1013,47 @@ forEachServerEngine("http app", (get) => {
     }
   });
 
+  it("buildDeps makes the runner of scheduled runs when they are on, and a dropped person's keys and a changed access reach it", async () => {
+    const kit = get();
+    const build = (backgroundRuns?: number) =>
+      buildDeps(
+        {
+          ...kit.deps.config,
+          assistant: { ...assistantConfig, backgroundRuns },
+          assistantKeys: { model: TEST_MODEL_KEY, meter: TEST_METER_KEY },
+        },
+        kit.deps.db,
+        () => {},
+        { runtime: { start: () => Promise.reject(new Error("no sandbox")) } },
+      );
+    const off = build();
+    off.unlock.stop();
+    expect(off.background).toBeUndefined();
+    const deps = build(1);
+    try {
+      const { background } = deps;
+      if (background === undefined) throw new Error("buildDeps made no runner");
+      const keys = vi.spyOn(background, "keysDropped");
+      const access = vi.spyOn(background, "accessChanged");
+      deps.keyBus.dropUser("someone");
+      expect(keys).toHaveBeenCalledExactlyOnceWith("someone");
+      deps.keyBus.dropSession("a-session");
+      expect(keys).toHaveBeenCalledOnce();
+      expect(access).not.toHaveBeenCalled();
+      const { bob } = kit.users;
+      // To the role he has, so the kit's users stay as they are.
+      await deps.auth.api.updateMemberRole({
+        body: { memberId: bob.memberId, role: "member" },
+        headers: kit.users.owner.headers,
+      });
+      expect(access).toHaveBeenCalledExactlyOnceWith(bob.id);
+    } finally {
+      deps.unlock.stop();
+      await deps.assistant?.stopAll();
+      await deps.background?.stopAll();
+    }
+  });
+
   it("ASSISTANT_MODEL_CA is added to Node's own authorities, and a file that is missing or holds no certificate stops the start", async () => {
     const kit = get();
     const dir = await mkdtemp(join(tmpdir(), "model-ca-"));

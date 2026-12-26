@@ -9,7 +9,7 @@ import {
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { beforeAll, expect, it, onTestFinished } from "vitest";
+import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import {
   type NoteTool,
   readTools,
@@ -30,6 +30,19 @@ import {
   type ToolName,
   toolNames,
 } from "./tools.js";
+
+// The scopes of each actor the shared read tools were built for.
+const built = vi.hoisted(() => [] as (readonly string[] | undefined)[]);
+vi.mock("../connector/tools.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../connector/tools.js")>();
+  return {
+    ...real,
+    readTools: (...[deps, actor]: Parameters<typeof real.readTools>) => {
+      built.push(actor.scopes);
+      return real.readTools(deps, actor);
+    },
+  };
+});
 
 forEachServerEngine("the assistant's note tools", (get) => {
   // Alice is an editor in t1, bob a member in t2, carol a member in t1.
@@ -195,6 +208,32 @@ forEachServerEngine("the assistant's note tools", (get) => {
         "mcp__notes__update_personal_note",
       ].sort(),
     );
+  });
+
+  it("the read set is the three shared read tools, and its server registers no other", async () => {
+    const reads = [
+      "mcp__notes__list_notes",
+      "mcp__notes__read_note",
+      "mcp__notes__search_notes",
+    ];
+    for (const personal of [false, true]) {
+      expect(toolNames(personal, true)).toEqual(reads);
+      const client = await connect(
+        noteServer(get().deps, get().users.alice.actor, {
+          personal,
+          readOnly: true,
+          onCall: () => {},
+        }),
+      );
+      expect(built.at(-1)).toEqual(["notes:org:read", "notes:team:read"]);
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => `mcp__notes__${t.name}`).sort()).toEqual(reads);
+      const read = await client.callTool({
+        name: "read_note",
+        arguments: { id: t1Note },
+      });
+      expect(read.structuredContent).toMatchObject({ body: "aliceteamword" });
+    }
   });
 
   it("read_personal_note serves alice her own note and refuses bob's and a team note's id", async () => {

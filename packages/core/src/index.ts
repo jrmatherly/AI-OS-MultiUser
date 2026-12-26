@@ -14,7 +14,9 @@ export {
   verifyAuditChain,
 } from "./audit/audit.js";
 export {
+  type BackgroundLimit,
   BudgetInputError,
+  backgroundStanding,
   DEFAULT_LIMIT,
   listLimits,
   listPrices,
@@ -209,6 +211,46 @@ export {
   decideSkill,
   type Target,
 } from "./policy/policy.js";
+export {
+  type Claimed,
+  claimDue,
+  claimNow,
+  clearSchedules,
+  finishRun,
+  interruptRuns,
+  listRuns,
+  type Outcome,
+  openAnswer,
+  type Reason,
+  type RunView,
+  ScheduleBusyError,
+  startRun,
+  sweepSchedules,
+  unreadAnswers,
+} from "./schedules/runs.js";
+export {
+  changeSchedule,
+  createSchedule,
+  deleteSchedule,
+  getSchedule,
+  listSchedules,
+  MAX_ACTIVE,
+  type PausedBy,
+  pauseSchedule,
+  resumeSchedule,
+  type ScheduleInput,
+  type ScheduleView,
+  type Timing,
+  TooManySchedulesError,
+} from "./schedules/schedules.js";
+export {
+  type OverviewRow,
+  type ScheduleSettings,
+  scheduleSettings,
+  schedulesOverview,
+  setScheduleSettings,
+} from "./schedules/settings.js";
+export { ScheduleInputError, zoneOf } from "./schedules/zones.js";
 export {
   type Audience,
   approveSkill,

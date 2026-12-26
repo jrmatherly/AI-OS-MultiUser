@@ -11,6 +11,8 @@ import {
   type Kit,
   newMember,
   orgRoleOf,
+  scheduleRows,
+  seedSchedule,
   setupPersonal,
   storedAuditRows,
   type TestUser,
@@ -378,6 +380,15 @@ forEachServerEngine(
       const r = await deactivate(kit, p);
       expect(r.status).toBe(200);
       await endedEverything(kit, p);
+    });
+
+    it("removing a member, by the directory, deletes their schedules, answers and key", async () => {
+      const kit = get();
+      const p = await linkedPerson(kit);
+      await seedSchedule(kit, p);
+      expect(await scheduleRows(kit, p.id)).toEqual([1, 1, 1]);
+      expect((await deactivate(kit, p)).status).toBe(200);
+      expect(await scheduleRows(kit, p.id)).toEqual([0, 0, 0]);
     });
 
     it("a deactivation that fails changes nothing", async () => {

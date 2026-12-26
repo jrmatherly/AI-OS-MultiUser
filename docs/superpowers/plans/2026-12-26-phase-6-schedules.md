@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-26 for the owner's approval. Nothing is built.
+**Status:** Approved by the owner on 2026-12-26. Being built on `phase-6-schedules`.
 
 **Goal:** A person schedules a prompt, and its answer, drawn from organization and team notes, waits for them in a private list in the app, written while they are signed out.
 
@@ -74,7 +74,7 @@ Migration `packages/core/src/db/migrations/0014_schedules.ts`, run as `aios_owne
 |---|---|
 | `app.schedule_keys` | `user_id` text primary key, `wrapped` bytea of 60 bytes, `created_at` |
 | `app.schedules` | `id` uuid, `user_id`, `sealed` and `nonce` bytea (the JSON `{ name, prompt }`), `at_time` time, `days` int[] (1 Monday to 7 Sunday, not empty, no repeats), `zone` text, `mail` boolean default true, `next_due_at` timestamptz null, `paused` text null, one of `person`, `failures`, `unread`, `zone`, `failures` int default 0, `last_opened_at` timestamptz default now(), `created_at` |
-| `app.schedule_runs` | `id` uuid, `schedule_id` references `app.schedules` on delete cascade, `user_id`, `kind` one of `due`, `now`, `due_at`, `claimed_at`, `boot` uuid, `started_at`, `ended_at`, `outcome` null or one of `done`, `failed`, `skipped`, `interrupted`, `reason` text null, `team_ids` text[] null, `sealed` and `nonce` bytea null, `opened_at`. Unique on `(schedule_id, due_at)`, and on `(user_id)` where `ended_at is null`, so a person has one run going whatever the code does |
+| `app.schedule_runs` | `id` uuid, `schedule_id` and `user_id`, together a reference to `app.schedules` on delete cascade, so a run is its schedule's person's, `kind` one of `due`, `now`, `due_at`, `claimed_at`, `boot` uuid, `started_at`, `ended_at`, `outcome` null or one of `done`, `failed`, `skipped`, `interrupted`, `reason` text null, `team_ids` text[] null, `sealed` and `nonce` bytea null, `opened_at`. Unique on `(schedule_id, kind, due_at)`, so a run by hand never holds up a due one, and on `(user_id)` where `ended_at is null`, so a person has one run going whatever the code does |
 | `app.schedule_settings` | one row, `id` boolean primary key default true check (id), `stopped` boolean default false, `month_micros` bigint null, `run_micros` bigint default 1000000, `keep_days` int default 30 (1 to 30), `set_by` text null, `set_at`. The migration inserts it |
 | `app.assistant_usage` | gains `background` boolean not null default false |
 
@@ -142,6 +142,7 @@ Inputs the spec implies and a person will meet. Each has its test in the task na
 | At the limit of schedules | You can have five active schedules. Pause or delete one first. |
 | A schedule | {time}, every day · {time} on {days} · {zone} · Next: {when} |
 | Paused | You paused this. · Paused after three failures in a row. · Paused because no answer was opened for 30 days. · Paused because the time zone is not known. |
+| Paused, on the administrators' page | This person paused it. |
 | Deleting | Delete this schedule and its answers? This cannot be undone. |
 | A run | New · Done · Running · Failed · Skipped · Stopped |
 | Why | The assistant could not start. · The model did not answer. · It took too long. · It gave no answer. · The answer was too long to keep. · It was too late to run, and the next run was near. · You have reached your spending limit for this month. · You have reached this month's limit for scheduled runs. · This run cost more than one run is allowed. · The server restarted. · Your access changed. · An administrator stopped it. |
@@ -226,7 +227,7 @@ export function schedulesOverview(trx: Tx, now: number): Promise<OverviewRow[]>;
 ```
 
 - A name is 1 to 100 characters after trimming, with no control character. A prompt is 1 to 32,768 bytes. `at` is `HH:MM`. Making or resuming takes an advisory lock for the person before it counts active schedules.
-- `changeSchedule` sets a new next time only when the schedule is not paused, except that a changed zone lifts a `zone` pause. That counts against the five. `resumeSchedule` refuses with `ScheduleInputError("zone")` whenever no next time can be worked out.
+- `changeSchedule` sets a new next time only when the time, the days or the zone changed, so a rename loses no run that is due, and only when the schedule is not paused, except that a changed zone lifts a `zone` pause. That counts against the five. `resumeSchedule` refuses with `ScheduleInputError("zone")` whenever no next time can be worked out.
 - `setScheduleSettings` moves every past `next_due_at` to its next time when `monthLimit` leaves null or `stopped` turns false (call 12). It calls `app.schedules_skip_missed`.
 - The associated data of `seal` is a `Buffer`, as `pepperWrap` makes one.
 - The 18 old names, each mapped to its modern one: `Africa/Asmera`, `America/Buenos_Aires`, `America/Catamarca`, `America/Cordoba`, `America/Godthab`, `America/Indianapolis`, `America/Jujuy`, `America/Louisville`, `America/Mendoza`, `Asia/Calcutta`, `Asia/Katmandu`, `Asia/Rangoon`, `Asia/Saigon`, `Atlantic/Faeroe`, `Europe/Kiev`, `Pacific/Enderbury`, `Pacific/Ponape`, `Pacific/Truk`. After the map, a name not in `pg_timezone_names` is refused.
@@ -274,7 +275,7 @@ export function claimNow(trx: Tx, userId: string, scheduleId: string, now: numbe
 export function startRun(trx: Tx, userId: string, runId: string, teamIds: string[], now: number): Promise<void>;
 export function finishRun(trx: Tx, pepper: Buffer, userId: string, runId: string,
   end: { outcome: "done"; answer: string } | { outcome: Exclude<Outcome, "done">; reason: Reason },
-  now: number): Promise<{ paused: boolean; mail: boolean }>;
+  now: number): Promise<{ paused: boolean; mail: boolean } | null>;
 export function listRuns(trx: Tx, userId: string, teamIds: string[]): Promise<RunView[]>; // newest first
 export function openAnswer(trx: Tx, pepper: Buffer, userId: string, runId: string, teamIds: string[], now: number): Promise<string>; // NotFoundError when hidden or absent; marks it opened
 export function unreadAnswers(trx: Tx, userId: string, teamIds: string[]): Promise<number>;
@@ -283,7 +284,7 @@ export function sweepSchedules(trx: Tx, now: number): Promise<number>;
 export function clearSchedules(trx: Tx, userId: string): Promise<number>;
 ```
 
-- `finishRun` changes nothing for a run that has ended already, and resolves `{ paused: false, mail: false }` for one whose schedule was deleted meanwhile. A pause set while the run went on stays.
+- `finishRun` changes nothing and resolves null for a run that has ended already, and for one whose schedule was deleted meanwhile. A pause set while the run went on stays.
 - `openAnswer` also sets the schedule's `last_opened_at`. `listRuns` leaves out runs older than the kept days, and `unreadAnswers` those and the hidden ones.
 - In `finishRun`, `done` sets `failures` to 0. `failed` with any reason but `SANDBOX` adds one, and the third pauses the schedule with `failures`.
 - An answer is hidden when `team_ids` holds a team that is not in `teamIds`.

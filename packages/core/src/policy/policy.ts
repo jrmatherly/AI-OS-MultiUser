@@ -33,7 +33,7 @@ export function decideSkill(
     : actor.orgRole === "owner";
 }
 
-/** Owners and administrators set spending limits and model prices. */
+/** Owners and administrators set spending limits, model prices and the settings of scheduled runs. */
 export function decideBudget(actor: Actor): boolean {
   return actor.orgRole === "owner" || actor.orgRole === "admin";
 }

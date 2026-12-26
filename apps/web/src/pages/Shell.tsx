@@ -9,7 +9,7 @@ import {
 } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
 import { useAssistant } from "../assistant/useAssistant";
-import { ASSISTANT, SKILLS, USAGE } from "../copy";
+import { ASSISTANT, SKILLS, scheduled, USAGE } from "../copy";
 import { isStandalone } from "../desktop";
 import { passkeysHere, usePasskeysOn } from "../passkey";
 import {
@@ -31,6 +31,8 @@ export type Me = {
   isCustodian: boolean;
   /** A recovery was asked for, or the recovery setting changed, since this person last looked. */
   escrowNotice: boolean;
+  /** Answers of scheduled runs not opened yet, or null while scheduled runs are off. */
+  newAnswers: number | null;
 };
 
 export const isAdmin = (me: Me) =>
@@ -130,6 +132,11 @@ export function Shell() {
             {assistant && (
               <li>
                 <NavLink to="/assistant">{ASSISTANT}</NavLink>
+              </li>
+            )}
+            {me.newAnswers !== null && (
+              <li>
+                <NavLink to="/scheduled">{scheduled(me.newAnswers)}</NavLink>
               </li>
             )}
             {assistant && me.orgRole !== "member" && (

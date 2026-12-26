@@ -1,10 +1,13 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   type Actor,
   type Caller,
   type Config,
+  claimNow,
   createAuditSink,
+  createSchedule,
   createUnlockStore,
+  finishRun,
   type KeyBus,
   migrate,
   openDatabase,
@@ -12,6 +15,7 @@ import {
   sql,
   type UnlockStore,
   withSystem,
+  withUser,
 } from "@aios/core";
 import {
   asOwner,
@@ -22,6 +26,7 @@ import {
 import type { User } from "better-auth";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, expect } from "vitest";
+import { createBackground } from "../assistant/background.js";
 import {
   createPool,
   revokeAssistant,
@@ -97,7 +102,7 @@ export type Kit = {
 type Overrides = {
   config?: Partial<Config>;
   withMail?: boolean;
-  /** With `config.assistant`, the kit builds `deps.assistant` and `deps.meter` on it. */
+  /** With `config.assistant`, the kit builds `deps.assistant` and `deps.meter` on it, and `deps.background` when `backgroundRuns` is set. */
   assistantRuntime?: SandboxRuntime;
   /** The address the kit's own meter forwards to. Without it the kit's meter forwards to a closed port, which suits a kit whose pool runs no turn. */
   assistantUpstream?: string;
@@ -246,7 +251,7 @@ export function makeBareDeps(
 
   const audit = createAuditSink(ctx.db, log);
   const withMail = overrides.withMail === true ? { mail } : {};
-  const bus = withAssistant(keyBus, () => deps.assistant);
+  const bus = withAssistant(keyBus, () => deps);
   const auth = createAuth({
     config,
     db: ctx.db,
@@ -255,7 +260,7 @@ export function makeBareDeps(
     log,
     now: clock.now,
     fetchClientMetadata,
-    onAccessChange: revokeAssistant(() => deps.assistant),
+    onAccessChange: revokeAssistant(() => deps),
     ...withMail,
   });
   const deps: ServerDeps = {
@@ -295,12 +300,11 @@ export async function makeKit(
       url: overrides.assistantUpstream ?? "http://127.0.0.1:1",
     });
     bare.deps.meter = meter;
-    bare.deps.assistant = createPool(
-      bare.deps,
-      { ...assistant, meterUrl: meter.url },
-      overrides.assistantRuntime,
-      meter,
-    );
+    const cfg = { ...assistant, meterUrl: meter.url };
+    const runtime = overrides.assistantRuntime;
+    bare.deps.assistant = createPool(bare.deps, cfg, runtime, meter);
+    if (cfg.backgroundRuns)
+      bare.deps.background = createBackground(bare.deps, cfg, runtime, meter);
   }
 
   const names = Object.keys(PASSWORDS) as (keyof typeof PASSWORDS)[];
@@ -671,6 +675,49 @@ export async function storedAuditRows(kit: Pick<Kit, "deps">, type: string) {
     subjectId: row.subject_id,
     data: JSON.parse(row.data) as Record<string, unknown>,
   }));
+}
+
+/** A schedule of the person's with one stored answer. */
+export async function seedSchedule(
+  { deps }: Pick<Kit, "deps">,
+  { id: userId }: Pick<TestUser, "id">,
+): Promise<void> {
+  const pepper = deps.config.personalKeyPepper;
+  const now = deps.now();
+  await withUser(deps.db, userId, async (trx) => {
+    const s = await createSchedule(
+      trx,
+      pepper,
+      userId,
+      {
+        name: "Morning brief",
+        prompt: "What changed?",
+        mail: false,
+        at: "07:00",
+        days: [1],
+        zone: "UTC",
+      },
+      now,
+    );
+    const { runId } = await claimNow(trx, userId, s.id, now, randomUUID());
+    const end = { outcome: "done", answer: "Nothing." } as const;
+    await finishRun(trx, pepper, userId, runId, end, now);
+  });
+}
+
+/** How many schedules, runs and schedule keys are stored for the person. */
+export async function scheduleRows(
+  kit: Pick<Kit, "deps">,
+  userId: string,
+): Promise<number[]> {
+  const r = await asOwner(
+    kit.deps.db,
+    ownerSql<{ s: number; r: number; k: number }>`select
+      (select count(*)::int from app.schedules where user_id = ${userId}) as s,
+      (select count(*)::int from app.schedule_runs where user_id = ${userId}) as r,
+      (select count(*)::int from app.schedule_keys where user_id = ${userId}) as k`,
+  );
+  return r.rows.flatMap(({ s, r, k }) => [s, r, k]);
 }
 
 /** Better Auth checks expiry against the real clock, so the kit's clock cannot. */

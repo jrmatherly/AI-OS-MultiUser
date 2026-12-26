@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   type AuditSink,
+  clearSchedules,
   clearShares,
   type KeyBus,
   withSystem,
@@ -8,6 +9,7 @@ import {
 import { scim } from "@better-auth/scim";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
+import { kind } from "../assistant/meter.js";
 import type { ServerDeps } from "../deps.js";
 import { reservedForOwner } from "./access.js";
 import { endAccess } from "./end-access.js";
@@ -250,8 +252,9 @@ export function buildScim(
 
 /**
  * Deletes the shares of a person who is no longer a member and cancels their
- * request. A failure is logged only: the release refuses a non-member, and
- * the next start sweeps.
+ * request, and deletes their schedules, answers and schedule key. A failure is
+ * logged only: the release refuses a non-member, and the next start sweeps the
+ * shares, the hourly sweep the schedules.
  */
 export async function clearLeaver(
   deps: Pick<ServerDeps, "db" | "log">,
@@ -262,6 +265,13 @@ export async function clearLeaver(
     await withSystem(deps.db, (trx) => clearShares(trx, userId, "left"));
   } catch {
     deps.log("escrow: the shares of a person who left were not deleted");
+  }
+  try {
+    await withSystem(deps.db, (trx) => clearSchedules(trx, userId));
+  } catch (e) {
+    deps.log(
+      `schedules: the schedules of a person who left were not deleted: ${kind(e)}`,
+    );
   }
 }
 

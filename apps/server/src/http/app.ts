@@ -18,6 +18,7 @@ import { meRoutes } from "./routes/me.js";
 import { noteRoutes } from "./routes/notes.js";
 import { personalRoutes } from "./routes/personal.js";
 import { providerRoutes } from "./routes/providers.js";
+import { scheduleRoutes } from "./routes/schedules.js";
 import { searchRoutes } from "./routes/search.js";
 import { setupRoutes } from "./routes/setup.js";
 import { skillRoutes } from "./routes/skills.js";
@@ -38,9 +39,9 @@ const SECRET_SEGMENTS: [RegExp, string][] = [
 const logPath = (path: string) =>
   SECRET_SEGMENTS.reduce((p, [re, to]) => p.replace(re, to), path);
 
-// Notes and keys pass through these. Set after the handler, so an error answer carries it too.
+// Notes, keys, prompts, answers and who has a schedule pass through these. Set after the handler, so an error answer carries it too.
 const NO_STORE =
-  /^\/(api\/(notes|personal|search|import|export|vault|assistant)|mcp)(\/|$)/;
+  /^\/(api\/(notes|personal|search|import|export|vault|assistant|schedules|admin\/schedules)|mcp)(\/|$)/;
 
 // The built web UI: apps/web/dist, from src/http or dist/http.
 const WEB_ROOT = fileURLToPath(new URL("../../../web/dist/", import.meta.url));
@@ -136,8 +137,9 @@ export function createApp(
   app.route("/", inviteRoutes(deps));
   app.route("/", meRoutes(deps));
   app.route("/", adminRoutes(deps));
-  // After adminRoutes, whose gate its paths pass first.
+  // After adminRoutes, whose gate their admin paths pass first.
   app.route("/", usageRoutes(deps));
+  app.route("/", scheduleRoutes(deps));
   app.route("/", providerRoutes(deps));
   app.route("/", noteRoutes(deps));
   app.route("/", personalRoutes(deps));

@@ -32,8 +32,10 @@ import {
   openDatabase,
   priceFor,
   recordUsage,
+  type ScheduleSettings,
   type Served,
   setLimit,
+  setScheduleSettings,
   withSystem,
   withUser,
 } from "@aios/core";
@@ -338,6 +340,17 @@ const rowOf = (
 const limitFor = (kit: Kit, userId: string, micros: number) =>
   withUser(kit.deps.db, kit.users.admin.id, (trx) =>
     setLimit(trx, kit.users.admin.actor, userId, micros),
+  );
+
+const scheduleLimits = (kit: Kit, over: Partial<ScheduleSettings>) =>
+  withUser(kit.deps.db, kit.users.admin.id, (trx) =>
+    setScheduleSettings(trx, kit.users.admin.actor, {
+      stopped: false,
+      monthLimit: 1_000_000_000,
+      runLimit: 1_000_000_000,
+      keepDays: 30,
+      ...over,
+    }),
   );
 
 // ---- one meter per test
@@ -671,6 +684,54 @@ forEachServerEngine("meter", (get) => {
     }
     expect(t.told()).toBe(1);
     expect(t.up.got).toHaveLength(0);
+  });
+
+  it("a background turn's rows are marked and carry the run's id, and a chat's are not", async () => {
+    const kit = get();
+    const t = await begin(kit);
+    await scheduleLimits(kit, {});
+    const runId = randomUUID();
+    const run = t.meter.open(t.user.id, () => {}, { runId });
+    expect(run.runId).toBe(runId);
+    expect((await t.send()).status).toBe(200);
+    expect((await t.send({ headers: headersFor(run) })).status).toBe(200);
+    await rowsAfter(kit, t.user.id, 2);
+    const stored = await asOwner(
+      kit.deps.db,
+      ownerSql<{ run_id: string; background: boolean }>`
+        select run_id, background from app.assistant_usage
+        where user_id = ${t.user.id}`,
+    );
+    expect(
+      Object.fromEntries(stored.rows.map((r) => [r.run_id, r.background])),
+    ).toEqual({ [t.turn.runId]: false, [runId]: true });
+  });
+
+  it("a background turn is refused at the first limit it reaches, which it is told, and a chat is not", async () => {
+    const kit = get();
+    const t = await begin(kit);
+    const told: string[] = [];
+    const refused = async () => {
+      const run = t.meter.open(t.user.id, (which) => told.push(which), {
+        runId: randomUUID(),
+      });
+      const r = await t.send({ headers: headersFor(run) });
+      expect(r.status).toBe(429);
+      expect(errorType(r)).toBe("billing_error");
+      expect(r.headers["x-should-retry"]).toBe("false");
+    };
+    await scheduleLimits(kit, { runLimit: 0 });
+    await refused();
+    await scheduleLimits(kit, { monthLimit: null });
+    await refused();
+    await scheduleLimits(kit, { stopped: true });
+    await refused();
+    expect((await t.send()).status).toBe(200);
+    await limitFor(kit, t.user.id, 0);
+    await scheduleLimits(kit, {});
+    await refused();
+    expect(told).toEqual(["run", "background", "stopped", "month"]);
+    expect(t.up.got).toHaveLength(1);
   });
 
   it("a limit set during a turn refuses the turn's next request", async () => {

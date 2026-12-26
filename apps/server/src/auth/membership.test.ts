@@ -1,4 +1,6 @@
-import { expect, it, vi } from "vitest";
+import { sweepSchedules, withSystem } from "@aios/core";
+import { asOwner, sql } from "@aios/core/testing";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { listConnections } from "../connector/grants.js";
 import {
   auditRows,
@@ -7,6 +9,8 @@ import {
   type Kit,
   newMember,
   orgRoleOf,
+  scheduleRows,
+  seedSchedule,
   signIn,
 } from "../testing/kit.js";
 import { connect, refresh, testClient } from "../testing/oauth.js";
@@ -200,6 +204,74 @@ forEachServerEngine("member removal and administrator reset", (get) => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.actorId).toBe(kit.users.admin.id);
     expect(rows[0]?.data).toEqual({ by: "removal", count: 1 });
+  });
+
+  it("removing a member, by an administrator, deletes their schedules, answers and key", async () => {
+    const kit = get();
+    const [m, stays] = [
+      await newMember(kit, "member"),
+      await newMember(kit, "member"),
+    ];
+    for (const who of [m, stays]) await seedSchedule(kit, who);
+    expect(await scheduleRows(kit, m.id)).toEqual([1, 1, 1]);
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect(await scheduleRows(kit, m.id)).toEqual([0, 0, 0]);
+    expect(await scheduleRows(kit, stays.id)).toEqual([1, 1, 1]);
+  });
+
+  it("a failed clear is made good by the next sweep", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await seedSchedule(kit, m);
+    await asOwner(
+      kit.deps.db,
+      sql`revoke execute on function app.schedules_clear(text) from aios_app`,
+    );
+    const grant = () =>
+      asOwner(
+        kit.deps.db,
+        sql`grant execute on function app.schedules_clear(text) to aios_app`,
+      );
+    onTestFinished(async () => {
+      await grant();
+    });
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect(await orgRoleOf(kit, m.email)).toBeNull();
+    expect(
+      auditRows(kit, "member.removed").filter((r) => r.subjectId === m.id),
+    ).toHaveLength(1);
+    expect(await scheduleRows(kit, m.id)).toEqual([1, 1, 1]);
+    expect(kit.log.lines).toContainEqual(
+      expect.stringMatching(
+        /^schedules: the schedules of a person who left were not deleted: \w+$/,
+      ),
+    );
+    await withSystem(kit.deps.db, (trx) =>
+      sweepSchedules(trx, kit.clock.now()),
+    );
+    expect(await scheduleRows(kit, m.id)).toEqual([0, 0, 0]);
+  });
+
+  it("schedules go also when the custodians' shares could not be deleted", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    await seedSchedule(kit, m);
+    const { db } = kit.deps;
+    await asOwner(
+      db,
+      sql`alter function app.escrow_clear(text, text) rename to escrow_clear_away`,
+    );
+    onTestFinished(async () => {
+      await asOwner(
+        db,
+        sql`alter function app.escrow_clear_away(text, text) rename to escrow_clear`,
+      );
+    });
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect(kit.log.lines).toContain(
+      "escrow: the shares of a person who left were not deleted",
+    );
+    expect(await scheduleRows(kit, m.id)).toEqual([0, 0, 0]);
   });
 
   it("an administrator reset ends the user's connections", async () => {

@@ -13,11 +13,9 @@ export async function dumpSql(db: Db): Promise<string> {
   try {
     const file = await pgDump({ pg: pglite, args: ["--data-only"] });
     return await file.text();
-  } catch (e) {
-    // A failed pg_dump leaves its transaction open and aborted on the one connection.
-    await pglite.exec("rollback");
-    throw e;
   } finally {
-    await pglite.exec(`set role ${EMBEDDED_ROLE}`);
+    // pg_dump leaves its read-only transaction open on the one connection, aborted if it failed, and row_security off.
+    await pglite.exec("commit");
+    await pglite.exec(`reset row_security; set role ${EMBEDDED_ROLE}`);
   }
 }

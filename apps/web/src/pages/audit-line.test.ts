@@ -244,4 +244,23 @@ describe("an audit line", () => {
       expect(line).not.toMatch(/000|2026-12 ·|sonnet/);
     }
   });
+
+  it("names what happened to a schedule", () => {
+    const said = (type: string, data = {}) =>
+      auditLine(row({ type, actorId: "u-bob", data }), names);
+    const schedule = "11111111-1111-4111-8111-111111111111";
+    expect(said("schedule.created", { schedule })).toMatch(
+      /Schedule created · by bob$/,
+    );
+    expect(said("schedule.changed", { schedule })).toMatch(
+      /Schedule changed · by bob$/,
+    );
+    expect(said("schedule.deleted", { schedule })).toMatch(
+      /Schedule deleted · by bob$/,
+    );
+    expect(said("schedule.run")).toMatch(/Scheduled run ended · by bob$/);
+    expect(said("schedule.settings")).toMatch(
+      /Schedule settings changed · by bob$/,
+    );
+  });
 });

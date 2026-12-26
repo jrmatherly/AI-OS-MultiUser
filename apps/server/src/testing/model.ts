@@ -13,14 +13,22 @@ export type FakeUsage = {
 };
 
 export type FakeTurn =
-  // delayMs waits before anything is sent, gapMs after message_start and before the rest
+  // delayMs waits before anything is sent, gapMs after message_start and before the rest.
+  // `say` is a text block of its own ahead of the turn's.
   | {
       tool: string;
       input: Record<string, unknown>;
+      say?: string;
       gapMs?: number;
       usage?: FakeUsage;
     }
-  | { text: string; delayMs?: number; gapMs?: number; usage?: FakeUsage }
+  | {
+      text: string;
+      say?: string;
+      delayMs?: number;
+      gapMs?: number;
+      usage?: FakeUsage;
+    }
   | { status: 401 | 429 | 500 }
   | { hang: true; usage?: FakeUsage }; // sends message_start, then nothing
 
@@ -73,24 +81,31 @@ const messageStart = (res: ServerResponse, usage: FakeUsage) => {
   });
 };
 
-/** One content block, streamed as a whole message. */
+/** The turn's content block, after its `say`, streamed as a whole message. */
 const answer = async (
   res: ServerResponse,
   turn:
-    | { text: string; gapMs?: number }
-    | { tool: string; input: Record<string, unknown>; gapMs?: number },
+    | { text: string; say?: string; gapMs?: number }
+    | {
+        tool: string;
+        input: Record<string, unknown>;
+        say?: string;
+        gapMs?: number;
+      },
   usage: FakeUsage,
 ) => {
   messageStart(res, usage);
   if ("gapMs" in turn && turn.gapMs) {
     await new Promise((r) => setTimeout(r, turn.gapMs));
   }
-  const [block, delta] =
+  const said = (text: string) => [
+    { type: "text", text: "" },
+    { type: "text_delta", text },
+  ];
+  const blocks = [
+    ...(turn.say === undefined ? [] : [said(turn.say)]),
     "text" in turn
-      ? [
-          { type: "text", text: "" },
-          { type: "text_delta", text: turn.text },
-        ]
+      ? said(turn.text)
       : [
           {
             type: "tool_use",
@@ -102,10 +117,13 @@ const answer = async (
             type: "input_json_delta",
             partial_json: JSON.stringify(turn.input),
           },
-        ];
-  event(res, "content_block_start", { index: 0, content_block: block });
-  event(res, "content_block_delta", { index: 0, delta });
-  event(res, "content_block_stop", { index: 0 });
+        ],
+  ];
+  for (const [index, [content_block, delta]] of blocks.entries()) {
+    event(res, "content_block_start", { index, content_block });
+    event(res, "content_block_delta", { index, delta });
+    event(res, "content_block_stop", { index });
+  }
   event(res, "message_delta", {
     delta: {
       stop_reason: "text" in turn ? "end_turn" : "tool_use",

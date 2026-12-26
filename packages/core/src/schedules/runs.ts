@@ -1,0 +1,307 @@
+import { open, seal } from "../crypto/aead.js";
+import type { ScheduleRunsTable } from "../db/schema.js";
+import { sql, type Tx } from "../db/tx.js";
+import { NotFoundError } from "../notes/repo.js";
+import { scheduleKey } from "./key.js";
+
+// Lock order: the schedule's row before its run's, as 0014 has it. The other way
+// deadlocks against the claim and against a deletion. `startRun` locks only the
+// run, so its transaction may lock no schedule after it.
+
+export type Outcome = NonNullable<ScheduleRunsTable["outcome"]>;
+export type Reason =
+  // failed
+  | "SANDBOX"
+  | "MODEL"
+  | "TIMEOUT"
+  | "EMPTY"
+  | "TOO_LONG"
+  | "run"
+  // skipped
+  | "late"
+  | "month"
+  | "background"
+  // interrupted
+  | "restart"
+  | "access"
+  | "stopped";
+
+/** A run of the person's is still going. They have one at a time. */
+export class ScheduleBusyError extends Error {
+  constructor() {
+    super("A scheduled run of this person is still going");
+  }
+}
+
+/** `runId` is also the meter's run id. */
+export type Claimed = { runId: string; scheduleId: string; userId: string };
+export type RunView = {
+  id: string;
+  scheduleId: string;
+  kind: ScheduleRunsTable["kind"];
+  dueAt: Date;
+  /** Null while it runs, as `outcome` is. */
+  endedAt: Date | null;
+  outcome: Outcome | null;
+  reason: Reason | null;
+  opened: boolean;
+  /** It was made in a team the person has left since. */
+  hidden: boolean;
+};
+
+const MAX_FAILURES = 3;
+
+// An answer opens only in its own run's row.
+const aad = (userId: string, runId: string) =>
+  Buffer.from(`schedule-answer:v1:${userId}:${runId}`, "utf8");
+
+/** Takes what is due into `slots`, one for each person. In the system context. `boot` is this start of the server. */
+export async function claimDue(
+  trx: Tx,
+  now: number,
+  boot: string,
+  slots: number,
+): Promise<Claimed[]> {
+  const r = await sql<Claimed>`
+    select run_id as "runId", schedule_id as "scheduleId", user_id as "userId"
+    from app.schedules_claim(${new Date(now)}, ${boot}, ${slots})`.execute(trx);
+  return r.rows;
+}
+
+/** A run by hand, of a paused schedule too. It leaves the next due time alone. */
+export async function claimNow(
+  trx: Tx,
+  userId: string,
+  scheduleId: string,
+  now: number,
+  boot: string,
+): Promise<Claimed> {
+  const schedule = await trx
+    .selectFrom("app.schedules")
+    .select("id")
+    .where("user_id", "=", userId)
+    .where("id", "=", scheduleId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (schedule === undefined) throw new NotFoundError();
+  const at = new Date(now);
+  const run = await trx
+    .insertInto("app.schedule_runs")
+    .values({
+      schedule_id: scheduleId,
+      user_id: userId,
+      kind: "now",
+      due_at: at,
+      claimed_at: at,
+      boot,
+    })
+    .onConflict((c) => c.doNothing())
+    .returning("id")
+    .executeTakeFirst();
+  if (run === undefined) throw new ScheduleBusyError();
+  return { runId: run.id, scheduleId, userId };
+}
+
+/** Records the teams whose notes the run may read. NotFoundError for one that has ended or gone. */
+export async function startRun(
+  trx: Tx,
+  userId: string,
+  runId: string,
+  teamIds: string[],
+  now: number,
+): Promise<void> {
+  const r = await trx
+    .updateTable("app.schedule_runs")
+    .set({ started_at: new Date(now), team_ids: teamIds })
+    .where("user_id", "=", userId)
+    .where("id", "=", runId)
+    .where("ended_at", "is", null)
+    .executeTakeFirst();
+  if (r.numUpdatedRows === 0n) throw new NotFoundError();
+}
+
+/** The schedule of a run, locked. */
+const lockScheduleOf = (trx: Tx, userId: string, runId: string) =>
+  trx
+    .selectFrom("app.schedules")
+    .select(["id", "mail", "paused", "failures"])
+    .where("user_id", "=", userId)
+    .where("id", "=", (eb) =>
+      eb
+        .selectFrom("app.schedule_runs")
+        .select("schedule_id")
+        .where("id", "=", runId),
+    )
+    .forUpdate()
+    .executeTakeFirst();
+
+/**
+ * Ends a run. `paused` says that this end paused the schedule, `mail` that its
+ * owner asked for mail. Null, and nothing changes, for a run that has ended or
+ * whose schedule was deleted. Rejects for someone who is no longer a member.
+ */
+export async function finishRun(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  runId: string,
+  end:
+    | { outcome: "done"; answer: string }
+    | { outcome: Exclude<Outcome, "done">; reason: Reason },
+  now: number,
+): Promise<{ paused: boolean; mail: boolean } | null> {
+  const schedule = await lockScheduleOf(trx, userId, runId);
+  if (schedule === undefined) return null;
+  let result: { reason: Reason } | { sealed: Buffer; nonce: Buffer };
+  if (end.outcome === "done") {
+    const { ciphertext, nonce } = await seal(
+      await scheduleKey(trx, pepper, userId),
+      Buffer.from(end.answer, "utf8"),
+      aad(userId, runId),
+    );
+    result = { sealed: ciphertext, nonce };
+  } else result = { reason: end.reason };
+  const r = await trx
+    .updateTable("app.schedule_runs")
+    .set({ ended_at: new Date(now), outcome: end.outcome, ...result })
+    .where("user_id", "=", userId)
+    .where("id", "=", runId)
+    .where("ended_at", "is", null)
+    .executeTakeFirst();
+  if (r.numUpdatedRows === 0n) return null;
+
+  // A sandbox that does not start is the server's failure and not the schedule's.
+  const counts = end.outcome === "failed" && end.reason !== "SANDBOX";
+  const failures =
+    end.outcome === "done" ? 0 : schedule.failures + (counts ? 1 : 0);
+  const paused = counts && failures >= MAX_FAILURES && schedule.paused === null;
+  if (failures !== schedule.failures) {
+    await trx
+      .updateTable("app.schedules")
+      .set({
+        failures,
+        ...(paused && { paused: "failures", next_due_at: null }),
+      })
+      .where("id", "=", schedule.id)
+      .execute();
+  }
+  return { paused, mail: schedule.mail };
+}
+
+/**
+ * The person's runs that a list shows: not those past the kept days, nor an
+ * answer whose text a sweep emptied while fewer days were kept.
+ */
+const shown = (trx: Tx, userId: string, teamIds: string[], now: number) =>
+  trx
+    .selectFrom("app.schedule_runs")
+    .select([
+      "id",
+      "schedule_id as scheduleId",
+      "kind",
+      "due_at as dueAt",
+      "ended_at as endedAt",
+      "outcome",
+      sql<Reason | null>`reason`.as("reason"),
+      sql<boolean>`opened_at is not null`.as("opened"),
+      sql<boolean>`not (coalesce(team_ids, '{}') <@ ${teamIds}::text[])`.as(
+        "hidden",
+      ),
+    ])
+    .where("user_id", "=", userId)
+    .where(
+      sql<boolean>`(ended_at is null
+        or ended_at >= ${new Date(now)}::timestamptz - make_interval(days =>
+            (select keep_days from app.schedule_settings))
+          and (outcome <> 'done' or sealed is not null))`,
+    );
+
+/** Newest first. `teamIds` are the person's teams of now. */
+export function listRuns(
+  trx: Tx,
+  userId: string,
+  teamIds: string[],
+  now: number,
+): Promise<RunView[]> {
+  return shown(trx, userId, teamIds, now)
+    .orderBy("due_at", "desc")
+    .orderBy("id")
+    .execute();
+}
+
+/** NotFoundError for a run with no answer, or one that is hidden or past the kept days. */
+export async function openAnswer(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  runId: string,
+  teamIds: string[],
+  now: number,
+): Promise<string> {
+  const schedule = await lockScheduleOf(trx, userId, runId);
+  const run =
+    schedule &&
+    (await shown(trx, userId, teamIds, now)
+      .select(["sealed", "nonce"])
+      .where("id", "=", runId)
+      .executeTakeFirst());
+  if (!run?.sealed || !run.nonce || run.hidden) throw new NotFoundError();
+  const text = await open(
+    await scheduleKey(trx, pepper, userId),
+    { ciphertext: Buffer.from(run.sealed), nonce: Buffer.from(run.nonce) },
+    aad(userId, runId),
+  );
+  const at = new Date(now);
+  if (!run.opened) {
+    await trx
+      .updateTable("app.schedule_runs")
+      .set({ opened_at: at })
+      .where("id", "=", runId)
+      .execute();
+  }
+  await trx
+    .updateTable("app.schedules")
+    .set({ last_opened_at: at })
+    .where("id", "=", run.scheduleId)
+    .execute();
+  return text.toString("utf8");
+}
+
+/** How many answers the person can open and has not. */
+export async function unreadAnswers(
+  trx: Tx,
+  userId: string,
+  teamIds: string[],
+  now: number,
+): Promise<number> {
+  const runs = await listRuns(trx, userId, teamIds, now);
+  return runs.filter((r) => r.outcome === "done" && !r.opened && !r.hidden)
+    .length;
+}
+
+/** Ends what another start of the server left going. In the system context, as the two below. */
+export async function interruptRuns(
+  trx: Tx,
+  now: number,
+  boot: string,
+): Promise<number> {
+  const r = await sql<{ n: number }>`
+    select app.schedules_interrupt(${new Date(now)}, ${boot}) as n`.execute(
+    trx,
+  );
+  return r.rows[0]?.n ?? 0;
+}
+
+/** Deletes what is past its days or has no member, and resolves with how many unread schedules it paused. */
+export async function sweepSchedules(trx: Tx, now: number): Promise<number> {
+  const r = await sql<{ n: number }>`
+    select app.schedules_sweep(${new Date(now)}) as n`.execute(trx);
+  return r.rows[0]?.n ?? 0;
+}
+
+/** Deletes the schedules, answers and schedule key of someone who has left, and resolves with how many schedules went. Error AIO03 for a member. */
+export async function clearSchedules(trx: Tx, userId: string): Promise<number> {
+  const r = await sql<{ n: number }>`
+    select app.schedules_clear(${userId}) as n`.execute(trx);
+  return r.rows[0]?.n ?? 0;
+}

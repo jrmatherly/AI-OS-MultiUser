@@ -1030,6 +1030,29 @@ const checks = {
     assert.equal(envValue(app, "ASSISTANT_IDLE_SECONDS"), "900");
   },
 
+  "background runs outside 0 to 16 fail the render"() {
+    const name = "ASSISTANT_BACKGROUND_RUNS";
+    for (const n of [0, 1, 9, 10, 16]) {
+      const { app } = containers([...assistant, `env.${name}=${n}`]);
+      assert.equal(envValue(app, name), `${n}`);
+    }
+    // A values file may give the number in quotes.
+    const quoted = (value) =>
+      run("helm", [
+        "template",
+        "aios",
+        chart,
+        ...assistant.flatMap((s) => ["--set", s]),
+        "--set-string",
+        `env.${name}=${value}`,
+      ]);
+    assert.equal(quoted("16").status, 0, quoted("16").err);
+    for (const value of ["-1", "17", "100", "1.5", "true", "two"]) {
+      failed([...assistant, `env.${name}=${value}`], `/env/${name}`);
+      assert.match(quoted(value).err, new RegExp(`/env/${name}`), value);
+    }
+  },
+
   "env refuses what the assistant's values set"() {
     for (const name of [
       "ASSISTANT_OPENSHELL_URL",

@@ -73,7 +73,7 @@ export type Standing = {
   resetsAt: Date;
 };
 
-const isMicros = (v: number) =>
+export const isMicros = (v: number) =>
   Number.isInteger(v) && v >= 0 && v <= MAX_MICROS;
 
 export async function standing(
@@ -101,6 +101,40 @@ export async function standing(
   };
 }
 
+/** What ends a scheduled run: the person's own monthly limit, the settings' one for scheduled runs, their one for a run, or their stop. */
+export type BackgroundLimit = "month" | "background" | "run" | "stopped";
+
+const DAY_MS = 86_400_000;
+
+/** The limit that holds a scheduled run of `userId`, or null: the stop before the others, then in the order above. No monthly limit in the settings reads as reached. */
+export async function backgroundStanding(
+  trx: Tx,
+  userId: string,
+  runId: string,
+  now: number,
+): Promise<BackgroundLimit | null> {
+  const { start, end } = monthOf(now);
+  // A turn may go on past the month's end, and is at most an hour.
+  const from = new Date(start.getTime() - DAY_MS);
+  const r = await sql<{ stopped: boolean; month: boolean; run: boolean }>`
+    select s.stopped, u.run >= s.run_micros as run,
+      s.month_micros is null or u.month >= s.month_micros as month
+    from app.schedule_settings s, (
+      select
+        coalesce(sum(cost_micros) filter (where background and at >= ${start}), 0) as month,
+        coalesce(sum(cost_micros) filter (where run_id = ${runId}), 0) as run
+      from app.assistant_usage
+      where user_id = ${userId} and at >= ${from} and at < ${end}) u`.execute(
+    trx,
+  );
+  const reached = r.rows[0];
+  if (reached === undefined || reached.stopped) return "stopped";
+  const { spent, limit } = await standing(trx, userId, now);
+  if (limit !== null && spent >= limit) return "month";
+  if (reached.month) return "background";
+  return reached.run ? "run" : null;
+}
+
 async function ownPrices(trx: Tx): Promise<Price[]> {
   const r = await sql<Record<"model" | keyof Rates, string>>`
     select model, input_micros::text as input, output_micros::text as output,
@@ -121,7 +155,14 @@ async function ownPrices(trx: Tx): Promise<Price[]> {
 /** Writes one row priced now. When it takes the person from under their limit to it, appends `budget.reached`, whose log line goes to `onLine`. Resolves with the standing after. */
 export async function recordUsage(
   trx: Tx,
-  row: { userId: string; runId: string; served: Served; estimated: boolean },
+  row: {
+    userId: string;
+    runId: string;
+    served: Served;
+    estimated: boolean;
+    /** Of a scheduled run. */
+    background?: boolean;
+  },
   now: number,
   onLine?: (line: string) => void,
 ): Promise<Standing> {
@@ -147,6 +188,7 @@ export async function recordUsage(
       cache_write_1h_tokens: t.cacheWrite1h,
       cost_micros: cost,
       estimated: row.estimated,
+      background: row.background,
     })
     .execute();
   const after = { ...before, spent: before.spent + cost };

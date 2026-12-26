@@ -406,7 +406,8 @@ export const USAGE = "Usage";
 export const USAGE_INTRO =
   "What the assistant has cost for each person this month, at the prices below. A person whose use reaches their limit gets no more answers until the next month. A month starts on the 1st, by UTC.";
 export const USAGE_MONTH = "Month";
-export const USAGE_COLUMNS = ["Person", "Used", "Limit", "Answers"] as const;
+export const ANSWERS = "Answers";
+export const USAGE_COLUMNS = ["Person", "Used", "Limit", ANSWERS] as const;
 export const NO_LIMIT = "No limit";
 export const defaultLimitCell = (amount: string) => `${amount}, the default`;
 export const ownLimitCell = (amount: string) => `${amount}, their own`;
@@ -454,3 +455,120 @@ export const USE_SHIPPED_PRICE = "Use the price that came with the server";
 export const BAD_PRICE = "A price is a number of dollars from 0 to 1,000,000.";
 export const priceField = (column: string, model: string) =>
   `${column}, ${model}`;
+
+// Schedules. These sentences change only with the owner's word.
+/** The entry in the navigation and the page's heading. */
+export const scheduled = (unread: number) =>
+  unread === 0 ? "Scheduled" : `Scheduled (${unread} new)`;
+export const SCHEDULED_INTRO =
+  "The assistant can answer a prompt on a schedule while you are away. It reads organization notes and your teams' notes, and changes nothing.";
+export const NO_SCHEDULES = "You have no schedules.";
+export const SCHEDULES_NO_LIMIT =
+  "Schedules do not run yet. An administrator has to set a spending limit for them first.";
+export const SCHEDULES_NO_LIMIT_ADMIN =
+  "No schedule runs until you set a limit for each person.";
+export const SCHEDULES_STOPPED = "An administrator has stopped all schedules.";
+export const NEW_SCHEDULE = "New schedule";
+export const RUN_NOW = "Run now";
+export const PAUSE = "Pause";
+export const RESUME = "Resume";
+export const EDIT = "Edit";
+export const DELETE = "Delete";
+export const CANCEL = "Cancel";
+export const SCHEDULE_NAME = "Name";
+export const SCHEDULE_PROMPT = "What should the assistant do?";
+export const SCHEDULE_TIME = "Time";
+export const SCHEDULE_DAYS = "Days";
+export const EVERY_DAY = "Every day";
+export const WEEKDAYS = "Weekdays";
+export const SCHEDULE_ZONE = "Time zone";
+export const SCHEDULE_MAIL = "Email me about this schedule";
+export const SCHEDULE_PROMPT_HINT =
+  "Nobody is there to answer a question, so say everything it needs. Your prompt and the answers are stored encrypted. Whoever runs the server can still read them. Administrators see when your schedules run and what they cost, not what they say.";
+/** By the `field` of a 400 INVALID_INPUT. A blank prompt has a sentence of its own. */
+export const SCHEDULE_REFUSED = {
+  name: "Give it a name of up to 100 characters.",
+  prompt: "This prompt is too long.",
+  at: "Choose a time.",
+  days: "Choose at least one day.",
+  zone: "Choose a time zone from the list.",
+} as const;
+export const SCHEDULE_NO_PROMPT = "Say what the assistant should do.";
+/** By the code of a refusal that is about no field. */
+export const SCHEDULE_REFUSALS = {
+  TOO_MANY_SCHEDULES:
+    "You can have five active schedules. Pause or delete one first.",
+  SCHEDULE_BUSY:
+    "One of your schedules is running. Try again when it has finished.",
+  SCHEDULES_OFF: "Schedules cannot run right now.",
+  SCHEDULES_FULL:
+    "Too many scheduled runs are going right now. Try again in a few minutes.",
+} as const;
+/** Day 1 is Monday, as the server counts them. */
+export const DAY_NAMES = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+] as const;
+export const scheduleTiming = (at: string, days: number[]) =>
+  days.length === 7
+    ? `${at}, every day`
+    : `${at} on ${list(days.map((d) => DAY_NAMES[d - 1] ?? ""))}`;
+export const nextRun = (when: string) => `Next: ${when}`;
+/** Why a schedule is paused, to the person whose it is. */
+export const SCHEDULE_PAUSED = {
+  person: "You paused this.",
+  failures: "Paused after three failures in a row.",
+  unread: "Paused because no answer was opened for 30 days.",
+  zone: "Paused because the time zone is not known.",
+} as const;
+/** The first of them, to an administrator. */
+export const PERSON_PAUSED = "This person paused it.";
+export const DELETE_SCHEDULE =
+  "Delete this schedule and its answers? This cannot be undone.";
+export const RUN_NEW = "New";
+export const RUN_RUNNING = "Running";
+export const RUN_OUTCOME = {
+  done: "Done",
+  failed: "Failed",
+  skipped: "Skipped",
+  interrupted: "Stopped",
+} as const;
+export const RUN_REASON = {
+  SANDBOX: "The assistant could not start.",
+  MODEL: "The model did not answer.",
+  TIMEOUT: "It took too long.",
+  EMPTY: "It gave no answer.",
+  TOO_LONG: "The answer was too long to keep.",
+  late: "It was too late to run, and the next run was near.",
+  month: LIMIT_REACHED,
+  background: "You have reached this month's limit for scheduled runs.",
+  run: "This run cost more than one run is allowed.",
+  restart: "The server restarted.",
+  access: "Your access changed.",
+  stopped: "An administrator stopped it.",
+} as const;
+export const ANSWER_HIDDEN =
+  "You have left a team you were in when this was written, so it is hidden.";
+export const answersKept = (days: number) =>
+  `Answers are deleted after ${units(days, "day")}.`;
+export const ALL_SCHEDULES = "All schedules";
+export const ALL_SCHEDULES_INTRO =
+  "Who has a schedule, when it runs and what it cost this month. Prompts and answers are not shown here.";
+export const STOP_ALL_SCHEDULES = "Stop all schedules";
+export const SCHEDULE_MONTH_LIMIT =
+  "Limit for each person's scheduled runs, in dollars a month";
+export const SCHEDULE_RUN_LIMIT = "Limit for one run, in dollars";
+export const SCHEDULE_KEEP_DAYS = "Keep answers for this many days";
+export const BAD_KEEP_DAYS = "Choose from 1 to 30 days.";
+export const ALL_SCHEDULES_COLUMNS = [
+  "Person",
+  "When",
+  "State",
+  "Last run",
+  "This month",
+] as const;

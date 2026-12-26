@@ -55,10 +55,10 @@ export async function teamIdsOf(
 }
 
 /**
- * What a connector token may stand on: a member row, no ban and no hold for
- * a password change, read from the database each time. The current adapter,
- * so a Better Auth callback inside its transaction does not wait on PGlite's
- * one connection.
+ * What a connector token or a scheduled run may stand on: a member row, no ban
+ * and no hold for a password change, read from the database each time. The
+ * current adapter, so a Better Auth callback inside its transaction does not
+ * wait on PGlite's one connection.
  */
 export async function standingOf(
   deps: Pick<ServerDeps, "auth">,

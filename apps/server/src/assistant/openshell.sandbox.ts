@@ -668,6 +668,28 @@ it("a start while the same sandbox is still being stopped gets a working sandbox
   expect(await exec(second, ["echo", "up"])).toEqual({ code: 0, out: "up" });
 });
 
+it("a second sandbox for the same person stands beside the first, and each stops alone", async () => {
+  const background = `schedule:${randomUUID()}`;
+  const name = sandboxName(DEPLOYMENT, background);
+  // By name, so one whose start or test failed goes too.
+  onTestFinished(async () => {
+    await client.sandbox.delete(name, { allowMissing: true });
+    await client.sandbox.waitDeleted(name, 120);
+  });
+  const up = { code: 0, out: "up" };
+  // The suite's own `alice` is the first, started on the same runtime.
+  const second = await runtime.start(background);
+  expect(
+    await Promise.all([
+      exec(alice, ["echo", "up"]),
+      exec(second, ["echo", "up"]),
+    ]),
+  ).toEqual([up, up]);
+  await second.stop();
+  await client.sandbox.waitDeleted(name, 120);
+  expect(await exec(alice, ["echo", "up"])).toEqual(up);
+});
+
 /** Alice's usage rows with `input` input tokens, so earlier turns' rows do not match. */
 const usageRows = async (input: number) =>
   (

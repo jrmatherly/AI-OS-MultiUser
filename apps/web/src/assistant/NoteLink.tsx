@@ -23,3 +23,8 @@ export function NoteLink(props: { id: string; plain: ReactNode }) {
     <Link to={`/notes/${props.id}`}>{title}</Link>
   );
 }
+
+/** For `renderAnswer`. */
+export const noteLink = (id: string, plain: ReactNode) => (
+  <NoteLink id={id} plain={plain} />
+);

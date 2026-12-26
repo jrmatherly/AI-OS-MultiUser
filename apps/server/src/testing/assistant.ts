@@ -65,30 +65,30 @@ export const inert: Pick<Sandbox, "ready" | "place" | "log"> = {
 
 /** Runs `claude` as a child process with a temporary HOME and ANTHROPIC_API_KEY=TEST_METER_KEY. ANTHROPIC_BASE_URL is the turn's, or the fake's when the turn gives none. */
 export function localSandbox(model: FakeModel): SandboxRuntime & {
-  started: string[]; // user ids, in order
+  started: string[]; // the ids, in order
   stopped: string[];
   spawns: { command: string[]; env: Record<string, string> }[];
   /** One entry per `place`, with `dir` the path it resolved with. */
   placed: {
-    userId: string;
+    id: string;
     name: string;
     dir: string;
     files: Record<string, string>;
   }[];
   /** One entry per start, with the sandbox's HOME and working folder. */
-  roots: { userId: string; home: string; work: string }[];
+  roots: { id: string; home: string; work: string }[];
   live(): number; // child processes still running
 } {
   const started: string[] = [];
   const stopped: string[] = [];
   const spawns: { command: string[]; env: Record<string, string> }[] = [];
   const placed: {
-    userId: string;
+    id: string;
     name: string;
     dir: string;
     files: Record<string, string>;
   }[] = [];
-  const roots: { userId: string; home: string; work: string }[] = [];
+  const roots: { id: string; home: string; work: string }[] = [];
   const children = new Set<ChildProcess>();
   const binary = claudeBinary();
   return {
@@ -98,8 +98,8 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
     placed,
     roots,
     live: () => children.size,
-    async start(userId) {
-      started.push(userId);
+    async start(id) {
+      started.push(id);
       // One HOME and one working folder for the sandbox's life, so a later
       // spawn can resume a conversation an earlier one saved.
       const root = mkdtempSync(join(tmpdir(), "sbx-"));
@@ -107,7 +107,8 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
       const work = join(root, "work");
       mkdirSync(home);
       mkdirSync(work);
-      roots.push({ userId, home, work });
+      roots.push({ id, home, work });
+      const own = new Set<ChildProcess>();
       const exits = new Set<Promise<number>>();
       let stopping: Promise<void> | undefined;
       return {
@@ -131,6 +132,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
             killSignal: "SIGKILL",
           });
           children.add(child);
+          own.add(child);
           child.on("error", () => {}); // a spawn failure or an abort; "close" still follows
           const exit = new Promise<number>((resolve) =>
             child.on("close", (code) => {
@@ -156,14 +158,14 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
             mkdirSync(dirname(join(dir, file)), { recursive: true });
             writeFileSync(join(dir, file), text);
           }
-          placed.push({ userId, name, dir, files });
+          placed.push({ id, name, dir, files });
           return dir;
         },
         async *log() {},
         stop() {
           stopping ??= (async () => {
-            stopped.push(userId);
-            for (const child of children) child.kill();
+            stopped.push(id);
+            for (const child of own) child.kill();
             await Promise.all(exits);
             rmSync(root, { recursive: true, force: true });
           })();
