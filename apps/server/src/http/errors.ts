@@ -41,7 +41,7 @@ import { InviteError } from "../auth/invites.js";
 import { MembershipError } from "../auth/membership.js";
 import { ProviderError } from "../auth/providers.js";
 
-/** `current` is the note as it stands, on STALE_REVISION only, and a vault note's revision number alone. `committed` is how many files an import saved before it failed. `field` names the input a provider was refused for, and `count` how many people a provider's removal would lock out. `state` says why no scheduled run may start. */
+/** `current` is the note as it stands, on STALE_REVISION only, and a vault note's revision number alone. `committed` is how many files an import saved before it failed. `field` names the input that was refused, and `count` how many people a provider's removal would lock out. `state` says why no scheduled run may start. */
 export type ErrorBody = {
   error: {
     code: string;

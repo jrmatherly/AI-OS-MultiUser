@@ -189,8 +189,8 @@ export async function finishRun(
 }
 
 /**
- * The person's runs that a list shows: not past the kept days, and with no text
- * that a sweep took under fewer days than now.
+ * The person's runs that a list shows: not those past the kept days, nor an
+ * answer whose text a sweep emptied while fewer days were kept.
  */
 const shown = (trx: Tx, userId: string, teamIds: string[], now: number) =>
   trx
@@ -299,7 +299,7 @@ export async function sweepSchedules(trx: Tx, now: number): Promise<number> {
   return r.rows[0]?.n ?? 0;
 }
 
-/** Deletes everything of someone who has left, and resolves with how many schedules went. Error AIO03 for a member. */
+/** Deletes the schedules, answers and schedule key of someone who has left, and resolves with how many schedules went. Error AIO03 for a member. */
 export async function clearSchedules(trx: Tx, userId: string): Promise<number> {
   const r = await sql<{ n: number }>`
     select app.schedules_clear(${userId}) as n`.execute(trx);

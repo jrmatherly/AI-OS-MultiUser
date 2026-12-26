@@ -209,7 +209,8 @@ export async function getSchedule(
 
 /**
  * A paused schedule stays paused, but for one that lost its zone and gets another.
- * The next time changes only with the timing, so an edit loses no run that is due.
+ * The next time changes only with the timing, so an edit of the text or the mail
+ * loses no run that is due.
  */
 export async function changeSchedule(
   trx: Tx,

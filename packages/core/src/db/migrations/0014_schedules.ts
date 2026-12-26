@@ -17,7 +17,7 @@ const adminOnly = `if app.current_user_id() is null
 const lockSchedules = (where: string) =>
   `perform 1 from app.schedules s where ${where} order by s.id for update;`;
 
-/** Deletes everything of the person `id` names. The runs go by cascade. */
+/** Deletes the schedules and the schedule key of the person `id` names. The runs go by cascade. */
 const purge = (id: string) => `${lockSchedules(`s.user_id = ${id}`)}
       delete from app.schedule_keys k where k.user_id = ${id};
       delete from app.schedules s where s.user_id = ${id};`;
@@ -45,6 +45,7 @@ const functions: Fn[] = [
         order by s.next_due_at, s.id for update of s skip locked),
       due as (
         select l.id, l.user_id, l.next_due_at, n.prev, n.next,
+          -- Nearer the next time than the last: too late to run, so it is recorded as skipped.
           n.next - p_now < (n.next - n.prev) / 2 as late
         from locked l
         cross join lateral app.schedule_near(l.at_time, l.days, l.zone, p_now) n),
@@ -58,7 +59,7 @@ const functions: Fn[] = [
         (select k.id, k.user_id, 'due', k.prev, p_now, p_boot, null::timestamptz, null, null
           from (select * from ranked k where not k.late and k.nth = 1
             order by k.next_due_at, k.id limit p_slots) k
-          -- Two claims that meet at a person's one run going then wait in one order.
+          -- In one order, so two claims that insert runs for the same people cannot deadlock.
           order by k.user_id)
         union all
         select k.id, k.user_id, 'due', k.prev, p_now, p_boot, p_now, 'skipped', 'late'
@@ -107,7 +108,7 @@ const functions: Fn[] = [
         where not exists (select 1 from auth.member m where m."userId" = s.user_id);
       delete from app.schedule_keys k
         where not exists (select 1 from auth.member m where m."userId" = k.user_id);
-      -- A run is at most an hour.
+      -- A turn is at most an hour and a start takes minutes, so nobody runs one this old.
       update app.schedule_runs r
         set ended_at = p_now, outcome = 'interrupted', reason = 'restart'
         where r.ended_at is null and r.claimed_at < p_now - interval '2 hours';

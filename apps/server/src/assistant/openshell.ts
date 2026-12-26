@@ -122,8 +122,8 @@ const LABEL = "aios-deployment";
 const NAME_HASH_CHARS = 14;
 
 /** One gateway can serve several deployments, so the name holds the deployment too. */
-export function sandboxName(deployment: string, userId: string): string {
-  const hash = createHash("sha256").update(`${deployment}\n${userId}`);
+export function sandboxName(deployment: string, id: string): string {
+  const hash = createHash("sha256").update(`${deployment}\n${id}`);
   return `aios-${hash.digest("hex").slice(0, NAME_HASH_CHARS)}`;
 }
 
@@ -275,8 +275,8 @@ export function openShellRuntime(
         throw new SandboxError("The gateway is not ready");
       }
     },
-    async start(userId, signal) {
-      const name = sandboxName(deployment, userId);
+    async start(sandboxId, signal) {
+      const name = sandboxName(deployment, sandboxId);
       let api: OpenShellApi;
       let registration: Promise<void> | undefined;
       let step = "connect";

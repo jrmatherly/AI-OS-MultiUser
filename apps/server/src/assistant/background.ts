@@ -37,13 +37,13 @@ export class BackgroundOffError extends Error {
 }
 
 export type Background = {
-  /** Claims what is due into the free slots. Called every 30 seconds, and by tests. Never rejects. */
+  /** Claims what is due into the free slots, and ends the runs of people whose access is gone. Called every 30 seconds, and by tests. Never rejects. */
   tick(): Promise<void>;
-  /** Resolves with the run's id. Throws ScheduleBusyError, BackgroundFullError, or BackgroundOffError with why. */
+  /** Resolves with the run's id. Throws NotFoundError, ScheduleBusyError, BackgroundFullError, or BackgroundOffError with why. */
   runNow(userId: string, scheduleId: string): Promise<string>;
   /** A changed role or team: ends the run. */
   accessChanged(userId: string): void;
-  /** The person's keys were dropped: reads `standingOf`, and ends the run only when it is null. Never rejects. */
+  /** The person's keys were dropped: ends the run when `standingOf` is null or cannot be read. Never rejects. */
   keysDropped(userId: string): Promise<void>;
   /** The administrator's switch. */
   stopRunning(): void;
@@ -150,7 +150,7 @@ export function createBackground(
       return undefined;
     });
 
-  /** Everything up to the run's end, which an abort replaces. Rejects when the assistant could not start. */
+  /** Runs the turn and resolves with how it ended. Rejects when anything before the turn fails. */
   const answer = async (run: Run): Promise<End> => {
     const { runId, scheduleId, userId } = run;
     const { signal } = run.abort;
@@ -276,7 +276,7 @@ export function createBackground(
           );
         return failed("SANDBOX");
       });
-      // Again: nothing is stored for someone whose access changed meanwhile.
+      // Again: no answer is stored for someone whose access changed meanwhile.
       const now = await standingNow(userId);
       if (now === undefined) end = interrupted(run.why ?? "access");
       else if (

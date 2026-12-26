@@ -166,7 +166,8 @@ export async function run(
   const stop = () => {
     deps.unlock.stop();
     endSchedules();
-    // Ends the runs whose streams the close below would otherwise wait on.
+    // Ends the chats' runs, whose streams the close below would wait on, and the
+    // scheduled ones, whose ends need the database.
     const assistant =
       deps.assistant &&
       Promise.race([

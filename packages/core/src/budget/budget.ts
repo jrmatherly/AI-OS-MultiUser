@@ -106,7 +106,7 @@ export type BackgroundLimit = "month" | "background" | "run" | "stopped";
 
 const DAY_MS = 86_400_000;
 
-/** The first of them that a scheduled run of `userId` has reached, or null. No monthly limit in the settings reads as reached. */
+/** The limit that holds a scheduled run of `userId`, or null: the stop before the others, then in the order above. No monthly limit in the settings reads as reached. */
 export async function backgroundStanding(
   trx: Tx,
   userId: string,
@@ -114,7 +114,7 @@ export async function backgroundStanding(
   now: number,
 ): Promise<BackgroundLimit | null> {
   const { start, end } = monthOf(now);
-  // A run may go on past the month's end, and is at most an hour.
+  // A turn may go on past the month's end, and is at most an hour.
   const from = new Date(start.getTime() - DAY_MS);
   const r = await sql<{ stopped: boolean; month: boolean; run: boolean }>`
     select s.stopped, u.run >= s.run_micros as run,

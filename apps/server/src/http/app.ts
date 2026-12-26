@@ -39,7 +39,7 @@ const SECRET_SEGMENTS: [RegExp, string][] = [
 const logPath = (path: string) =>
   SECRET_SEGMENTS.reduce((p, [re, to]) => p.replace(re, to), path);
 
-// Notes and keys pass through these. Set after the handler, so an error answer carries it too.
+// Notes, keys, prompts, answers and who has a schedule pass through these. Set after the handler, so an error answer carries it too.
 const NO_STORE =
   /^\/(api\/(notes|personal|search|import|export|vault|assistant|schedules|admin\/schedules)|mcp)(\/|$)/;
 

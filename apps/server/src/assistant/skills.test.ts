@@ -154,7 +154,7 @@ forEachServerEngine("the skills a turn loads", (get) => {
     await approve(text("probe-c", "canaryaaa"));
     const { model, runtime, pool } = await setup([{ text: "hi" }]);
     await turn(pool, users.bob);
-    const first = runtime.placed.find((p) => p.userId === users.bob.id);
+    const first = runtime.placed.find((p) => p.id === users.bob.id);
     if (first === undefined) throw new Error("nothing placed");
     writeFileSync(
       join(first.dir, "skills/probe-c/SKILL.md"),
@@ -167,9 +167,7 @@ forEachServerEngine("the skills a turn loads", (get) => {
     expect(messages(model, 1)).toContain("canaryaaa");
     expect(JSON.stringify(model.requests)).not.toContain("canaryccc");
     expect(existsSync(added)).toBe(false);
-    expect(
-      runtime.placed.filter((p) => p.userId === users.bob.id),
-    ).toHaveLength(2);
+    expect(runtime.placed.filter((p) => p.id === users.bob.id)).toHaveLength(2);
   });
 
   it("stopping a skill ends the conversations that loaded it, and leaves a person who did not", async () => {

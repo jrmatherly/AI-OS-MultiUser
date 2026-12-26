@@ -43,8 +43,10 @@ export type SandboxRuntime = {
   /**
    * Resolves when the sandbox can run a command. Rejects with SandboxError. When `signal` aborts first, a start that
    * waits removes what it made and then rejects. An abort after it resolved changes nothing.
+   * `id` is the person's for their chat and `schedule:<run id>` for a scheduled run. A start may replace the
+   * sandbox of the same id.
    */
-  start(userId: string, signal?: AbortSignal): Promise<Sandbox>;
+  start(id: string, signal?: AbortSignal): Promise<Sandbox>;
 };
 
 export class SandboxError extends Error {}

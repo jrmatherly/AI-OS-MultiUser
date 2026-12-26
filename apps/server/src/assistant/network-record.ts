@@ -18,7 +18,6 @@ export function recordNetwork(
 } {
   const net = createNetworkLog();
   const stop = new AbortController();
-  // One reader for the sandbox's life, from when it is up.
   const read = sandbox.then(
     async (s) => {
       let lost = false;

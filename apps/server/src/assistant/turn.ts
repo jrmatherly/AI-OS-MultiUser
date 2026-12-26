@@ -169,7 +169,7 @@ export async function* runTurn(
       runId: string;
       /** Which limit ends it, just before the `LIMIT`. */
       onLimit(which: BackgroundLimit): void;
-      /** The texts after the last tool call, just before the `done`. */
+      /** The texts after the last tool result, just before the `done`. */
       onAnswer(texts: string[]): void;
     };
   },
