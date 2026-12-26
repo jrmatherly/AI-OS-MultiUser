@@ -381,6 +381,21 @@ forEachServerEngine(
       expect(await t1Paths()).toContain("readerdrop.md");
     });
 
+    it("a HEAD request leaves no reader on the chat", async () => {
+      // The answer never ends, so only the request's own end can release the reader.
+      const { pool } = await setup([{ hang: true }]);
+      const follow = vi.spyOn(pool, "follow");
+      const chat = await post(alice, { prompt: "a" });
+      const res = await get().request(
+        alice,
+        "HEAD",
+        `/api/assistant/chats/${chat}/events`,
+      );
+      expect(res.status).toBe(200);
+      const signal = follow.mock.calls[0]?.[3];
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    });
+
     it("two readers of one chat get the same events", async () => {
       await setup([
         { tool: "mcp__notes__read_note", input: { id: t1Note } },

@@ -307,3 +307,13 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Deleting the three logs once the plan's pull requests were merged, which the owner chose first and then replaced.
 
 **Consequence:** Eight characters of each dead token stay public until GitHub expires the logs. The plan is built, in pull requests 63, 66, 67 and 71, and is at `docs/superpowers/plans/completed/2026-12-25-phase-5-kubernetes-assistant.md`. Still the owner's alone: one real answer with a key of his (run B in `docs/superpowers/research/phase-5/deployment.md`), and the two questions to Anthropic there, before the assistant is opened to an organization.
+
+## 2026-12-26 - Phase 6: how scheduled runs work
+
+**Decision:** The owner approved the five choices and the defaults in `docs/superpowers/research/phase-6/cadence.md`, "For the owner". Three plans: schedules and the inbox, then the Automation folder, then finish on unlock. The desktop scheduler, the tray and the login item follow plan 5.6b. Schedules run on time only, daily at most. Prompts and answers are stored, sealed under a key for each person that the server's secret wraps. No run starts until an administrator has set a monthly limit for background runs, and each run has a limit of its own. Unlocking makes the part that needs private notes ready, and one click starts it.
+
+**Why:** A run has to read its prompt and write its answer while the person is away, so nothing only the person can open would do. A copy of the database alone shows nothing. Runs that nobody watches need a limit before they start, not after. Starting work on private notes at every unlock would send them to the model when a person only wanted to read one.
+
+**Alternatives considered:** Prompts and answers in plain text, the record's first version, which every later backup would keep. Answers sealed to a key only the person's passphrase opens, which protects little more and shows nothing while locked. Starting the second part at unlock by itself.
+
+**Consequence:** This departs from two earlier decisions. Of 2026-12-04, that nothing of a conversation is written to the database or a backup: a schedule's prompt and final answer now are, sealed. And "finish on next unlock" now waits for a click. Whoever holds the database and the server's secret can read prompts and answers. The $1 for one run is a guess until a real model has been measured.

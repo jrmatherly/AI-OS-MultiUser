@@ -137,6 +137,12 @@ Each is verified at the source named, unless marked.
 | Personal skills (phase 5, 2026-12-05) | Not in plan 4. Only skills the server put in place, approved and pinned, load, and nothing the sandbox writes loads as a skill |
 | Plan 6 in two (phase 5, 2026-12-25) | Kubernetes first, then the Mac. A trial on a throwaway kind cluster in CI comes before the Kubernetes plan is written |
 | The assistant on Kubernetes (phase 5, plan 6a, 2026-12-25) | Off by default. No sandbox image is published: an organization builds it from our Dockerfile. OpenShell is installed beside our chart, from our guide. The server registers its own provider. Foundry and Bedrock by static key, labelled "not run". Decided by the research the owner asked for, on his word. The rows, the reasons and what would change each are decisions 3 to 9 in `../research/phase-5/deployment.md` |
+| Phase 6 as three plans (2026-12-26) | Schedules and the inbox, then the Automation folder with the draft context card, then finish on unlock. The desktop scheduler, the tray and the login item follow plan 5.6b |
+| What starts a scheduled run (phase 6, 2026-12-26) | Time only: daily, on chosen weekdays, or weekly. Events come later |
+| What a scheduled run stores (phase 6, 2026-12-26) | Its prompt and its final answer, sealed under a key for each person that the server's secret wraps, and never its steps. This is the one exception to "How long a conversation is kept" |
+| Spending by scheduled runs (phase 6, 2026-12-26) | None starts until an administrator has set a monthly limit for them, which counts inside the person's own. Each run has a limit of its own, $1 until measured |
+| Finish on next unlock (phase 6, 2026-12-26) | Unlocking makes the waiting part ready, and one click starts it. This narrows "Background runs" above |
+| The defaults for scheduled runs (phase 6, 2026-12-26) | Off by a deploy-time switch, five active schedules for each member, read-only, one catch-up, pauses after three failures or 30 days unread, answers kept 30 days. The list is in `../research/phase-6/cadence.md`, "Defaults the plans would use" |
 
 ## Calls made in this design
 
@@ -492,7 +498,8 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.5 Budgets | Built 2026-12-06 | `../plans/completed/2026-12-05-phase-5-budgets.md` |
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
-| 6 Cadence | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
+| 6.1 Schedules and the inbox | Planned 2026-12-26, not built | `../plans/2026-12-26-phase-6-schedules.md` |
+| 6.2 The Automation folder, 6.3 Finish on unlock | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.
 
