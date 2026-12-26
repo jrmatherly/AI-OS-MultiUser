@@ -4,7 +4,7 @@ Written 2026-12-26, before any plan, and revised the same day after a second rou
 
 How each line is known: "read" means the file was opened, "run" means a script here ran it, "reported" means a research agent read the page and the lead session did not, and "inferred" means nobody ran it. No scheduled run has been built, and no sandbox was started for this record.
 
-**Start with "For the owner" at the end.** It has five choices, then the defaults a plan would use.
+**The owner approved the five choices and the defaults at the end on 2026-12-26.** The first plan is `docs/superpowers/plans/2026-12-26-phase-6-schedules.md`.
 
 ## Findings that shape the plan
 
@@ -37,6 +37,8 @@ The scripts are in `scripts/`. Each uses the repo's own migrations, on PGlite 0.
 | Killed after the commit | never run twice, and marked `interrupted` at the next start |
 | 45 days down | one catch-up, not one for each missed day |
 | The server's role with no user set | sees no schedule and no prompt |
+
+`node claim-one-each.mjs` (23 s) runs the claim as plan 1 uses it: one run at a time for each person, also when "run now" races the clock, the latest missed time only, and a skip when the next run is near. All of it held on both engines.
 
 A run row holds the schedule, the person, when it was due, claimed, started and ended, the outcome, and an id of the server process. A run cut off by a crash is then shown to the person and not lost in silence.
 
