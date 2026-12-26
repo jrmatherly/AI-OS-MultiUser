@@ -20,7 +20,8 @@ import {
   type PersonChats,
 } from "./chats.js";
 import type { Meter } from "./meter.js";
-import { createNetworkLog, LOG_DRAIN_MS } from "./network.js";
+import { LOG_DRAIN_MS } from "./network.js";
+import { recordNetwork } from "./network-record.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
 import { type AssistantEvent, type Ending, runTurn } from "./turn.js";
@@ -128,12 +129,8 @@ type Person = {
   chats: PersonChats;
   /** The skills a turn in this sandbox called, so its conversations may hold their text. */
   loaded: Set<string>;
-  /** What the sandbox's log showed since the last network row. */
-  net: ReturnType<typeof createNetworkLog>;
-  /** Aborts the log's reader. */
-  netStop: AbortController;
-  /** Settles when the reader ends. */
-  netRead: Promise<void>;
+  /** The network rows of this sandbox. */
+  net: ReturnType<typeof recordNetwork>;
 };
 
 type Outcome = "done" | Extract<AssistantEvent, { type: "error" }>["code"];
@@ -155,16 +152,6 @@ export function createPool(
   const stopping = new Map<string, Promise<void>>();
   let closed = false;
 
-  /** Writes what the log showed since the last row, if anything. Never rejects. */
-  const writeNet = (userId: string, p: Person) => {
-    const data = p.net.take();
-    return data === undefined
-      ? Promise.resolve()
-      : deps
-          .audit({ type: "assistant.network", actorId: userId, data })
-          .catch(() => deps.log("assistant: network row not written"));
-  };
-
   /**
    * Forgets the record, aborts its run, and once the sandbox is up waits for its log (call 33),
    * writes the last network row and stops it. Never rejects.
@@ -181,19 +168,7 @@ export function createPool(
     const stop = p.sandbox
       .then(
         async (s) => {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          if (drain > 0)
-            await Promise.race([
-              p.netRead,
-              new Promise((r) => {
-                timer = setTimeout(r, drain);
-              }),
-            ]);
-          clearTimeout(timer);
-          p.netStop.abort();
-          // The log may still say that lines were lost.
-          await Promise.race([p.netRead, new Promise((r) => setImmediate(r))]);
-          await writeNet(userId, p);
+          await p.net.end(drain);
           await s.stop();
         },
         () => {}, // it never started; the turn that awaited it reports that
@@ -248,7 +223,7 @@ export function createPool(
           data: { ...data, personal: p.mark.length > 0 },
         })
         .catch(() => deps.log("assistant: audit row not written"));
-      await writeNet(actor.userId, p);
+      await p.net.write();
     };
     // A generator's finally runs only once iterated, so a caller that never
     // iterates is ended here: by its signal, by stopSession, or at the deadline.
@@ -425,37 +400,10 @@ export function createPool(
         // The run that begins a start holds the person until it settles, so no other run waits for it.
         return runtime.start(userId, run.abort.signal);
       });
-      const net = createNetworkLog();
-      const netStop = new AbortController();
       const fresh = {
         sandbox,
         unstarted: false,
-        net,
-        netStop,
-        // One reader for the sandbox's life, from when it is up.
-        netRead: sandbox.then(
-          async (s) => {
-            let lost = false;
-            let error: unknown;
-            try {
-              for await (const item of s.log(netStop.signal)) {
-                net.add(item);
-                lost = "lost" in item;
-              }
-            } catch (e) {
-              lost = true;
-              error = e;
-              net.add({ lost: true });
-            }
-            // A log with nothing to read, the local sandbox's, ends at once and loses nothing.
-            if (netStop.signal.aborted || !lost) return;
-            net.end();
-            deps.log(
-              `assistant: network log ended${error instanceof Error ? `: ${error.name}` : ""}`,
-            );
-          },
-          () => {},
-        ),
+        net: recordNetwork(deps, userId, sandbox),
       };
       // The same record, as the followers of its chats hold it.
       p = Object.assign(

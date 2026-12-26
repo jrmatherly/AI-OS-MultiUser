@@ -61,15 +61,18 @@ type Admit = NoteServerArgs[2]["admit"];
 const seen = vi.hoisted(() => ({
   servers: [] as unknown[],
   wrapAdmit: undefined as ((admit: Admit) => Admit) | undefined,
+  registerAll: false,
 }));
 vi.mock("./tools.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("./tools.js")>();
   return {
     ...real,
     noteServer: (...[deps, actor, opts]: NoteServerArgs) => {
-      const used = seen.wrapAdmit
-        ? { ...opts, admit: seen.wrapAdmit(opts.admit) }
-        : opts;
+      const used = {
+        ...opts,
+        ...(seen.wrapAdmit && { admit: seen.wrapAdmit(opts.admit) }),
+        ...(seen.registerAll && { readOnly: false }),
+      };
       seen.servers.push([deps, actor, used]);
       return real.noteServer(deps, actor, used);
     },
@@ -192,6 +195,7 @@ forEachServerEngine("one assistant turn", (get) => {
     cfg?: Partial<AssistantConfig>;
     signal?: AbortSignal;
     personal?: boolean;
+    readOnly?: boolean;
     marked?: boolean;
     onPersonal?(): void;
     actor?: Actor;
@@ -233,6 +237,7 @@ forEachServerEngine("one assistant turn", (get) => {
         conversation: opts.conversation,
         signal: opts.signal ?? new AbortController().signal,
         personal: opts.personal,
+        readOnly: opts.readOnly,
         marked: opts.marked,
         onPersonal: opts.onPersonal,
         approvals,
@@ -1384,6 +1389,70 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(
       await pathsOf({ scope: "personal", ownerId: users.alice.id }),
     ).not.toContain("not-offered.md");
+  });
+
+  it("a read-only turn is offered the three read tools and nothing that writes", async () => {
+    const { events, model } = await turn(
+      [readT1(), { text: "The note says quokka." }],
+      { readOnly: true },
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "read_note", ok: true },
+      { type: "text", text: "The note says quokka." },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    const offered = [
+      "DeferredToolPlaceholder",
+      ...toolNames(false, true),
+    ].sort();
+    expect(offered).toHaveLength(4);
+    expect(offeredIn(model)).toEqual([offered, offered]);
+  });
+
+  it("a read-only turn that calls create_note anyway is refused, writes nothing and asks nobody", async () => {
+    const { events } = await runWith(
+      [createT1("read-only.md"), { text: "ok" }],
+      answer(true),
+      { readOnly: true },
+    );
+    expect(events).toEqual([
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(await t1Paths()).not.toContain("read-only.md");
+  });
+
+  it("the gate alone refuses a read-only turn's create_note when the server has it", async () => {
+    seen.registerAll = true;
+    onTestFinished(() => {
+      seen.registerAll = false;
+    });
+    const { events } = await runWith(
+      [createT1("gate-only.md"), { text: "ok" }],
+      answer(true),
+      { readOnly: true },
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "create_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(await t1Paths()).not.toContain("gate-only.md");
+  });
+
+  it("a read-only turn with personal notes or skills throws at the first read, before it opens a token or a process", async () => {
+    const { meter, runtime, sandbox } = await start([{ text: "never" }]);
+    const open = vi.fn(meter.open);
+    meters.set(sandbox, { ...meter, open });
+    for (const opts of [
+      { personal: true },
+      { skills: { dir: "/nowhere", skills: {} } },
+    ])
+      await expect(run(sandbox, { ...opts, readOnly: true })).rejects.toThrow(
+        "A read-only turn takes no personal notes and no skills",
+      );
+    expect(open).not.toHaveBeenCalled();
+    expect(runtime.spawns).toEqual([]);
   });
 
   it("each approval leaves one audit row with no body, path or title", async () => {
