@@ -14,7 +14,6 @@ import {
   BAD_KEEP_DAYS,
   BAD_LIMIT,
   dollars,
-  nextRun,
   PERSON_PAUSED,
   RUN_OUTCOME,
   RUN_REASON,
@@ -31,7 +30,7 @@ import {
 import { Alerts, useDirectory } from "./Members";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
-import { inZone, type OnWire, timingLine } from "./Schedules";
+import { inZone, nextLine, type OnWire, timingLine } from "./Schedules";
 import { microsOf } from "./Usage";
 
 type Row = OnWire<OverviewRow>;
@@ -215,8 +214,7 @@ export function ScheduleAdmin() {
                       ? PERSON_PAUSED
                       : r.paused !== null
                         ? SCHEDULE_PAUSED[r.paused]
-                        : r.nextDueAt !== null &&
-                          nextRun(inZone(r.nextDueAt, r.zone))}
+                        : nextLine(r.nextDueAt, r.zone)}
                   </td>
                   <td>{lastRun(r)}</td>
                   <td>{dollars(r.spent, "up")}</td>

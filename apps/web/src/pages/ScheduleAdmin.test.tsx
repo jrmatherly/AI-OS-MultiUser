@@ -28,7 +28,8 @@ const row = (
   days: [1],
   zone: "UTC",
   paused: null,
-  nextDueAt: "2027-01-18T07:00:00.000Z",
+  // Far off, because a time that has passed is not shown.
+  nextDueAt: "2100-01-18T07:00:00.000Z",
   lastOutcome: null,
   lastReason: null,
   lastEndedAt: null,
@@ -220,6 +221,24 @@ it("an unset limit shows its sentence above the list", async () => {
     "admin",
   );
   expect(stopped.text()).toContain(SCHEDULES_STOPPED);
+});
+
+it("a next time that has passed is not in the list, and nothing stands in its place", async () => {
+  const { container } = await open(
+    "/scheduled/all",
+    answers({
+      settings: { ...settings, stopped: true },
+      schedules: [
+        row({ nextDueAt: "2026-01-05T07:00:00.000Z" }),
+        row({ id: "s2" }),
+      ],
+    }),
+    "admin",
+  );
+  const states = [...container.querySelectorAll("tbody tr")].map(
+    (tr) => tr.querySelectorAll("th, td")[2]?.textContent,
+  );
+  expect(states).toEqual(["", expect.stringMatching(/^Next: /)]);
 });
 
 it("the list names each person, their times, state, last run and cost, and speaks of nobody as you", async () => {

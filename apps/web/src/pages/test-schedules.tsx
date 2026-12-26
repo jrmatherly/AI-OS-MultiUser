@@ -17,7 +17,8 @@ export const schedule = (more: Partial<Schedule> = {}): Schedule => ({
   days: [1, 5],
   zone: "UTC",
   paused: null,
-  nextDueAt: "2027-01-15T07:00:00.000Z",
+  // Far off, because a time that has passed is not shown.
+  nextDueAt: "2100-01-15T07:00:00.000Z",
   createdAt: "2027-01-01T00:00:00.000Z",
   ...more,
 });

@@ -97,6 +97,10 @@ export function inZone(at: string, zone: string): string {
   }
 }
 
+/** Empty for a time that has passed: all schedules are stopped, no limit is set, or the run waits its turn. */
+export const nextLine = (at: string | null, zone: string) =>
+  at !== null && Date.parse(at) > Date.now() ? nextRun(inZone(at, zone)) : "";
+
 export const timingLine = (t: Timing) =>
   `${scheduleTiming(t.at, t.days)} · ${t.zone}`;
 
@@ -206,10 +210,14 @@ export function Schedules() {
             <h2 id={id}>{s.name}</h2>
             <p>{timingLine(s)}</p>
             <p role="status">
-              {s.paused !== null
-                ? SCHEDULE_PAUSED[s.paused]
-                : s.nextDueAt !== null && nextRun(inZone(s.nextDueAt, s.zone))}
-              {going && ` · ${RUN_RUNNING}`}
+              {[
+                s.paused !== null
+                  ? SCHEDULE_PAUSED[s.paused]
+                  : nextLine(s.nextDueAt, s.zone),
+                going && RUN_RUNNING,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
             <p className="actions">
               <button type="button" onClick={() => change(s, "POST", "/run")}>

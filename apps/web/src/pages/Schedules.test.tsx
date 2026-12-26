@@ -118,7 +118,7 @@ it("a schedule shows its days, its zone and its next time in that zone", async (
     [LIST]: listing({
       schedules: [
         // 07:00 in Kolkata is 01:30 by UTC.
-        schedule({ zone: "Asia/Kolkata", nextDueAt: "2027-01-15T01:30:00Z" }),
+        schedule({ zone: "Asia/Kolkata", nextDueAt: "2100-01-15T01:30:00Z" }),
         schedule({ id: "s2", days: [1, 2, 3, 4, 5, 6, 7] }),
         // A zone this browser does not know.
         schedule({ id: "s3", zone: "Mars/Base" }),
@@ -187,6 +187,25 @@ it("the page says why nothing runs, to an administrator in their own words", asy
   expect(await seen("stopped", "member")).toContain(SCHEDULES_STOPPED);
 });
 
+it("a next time that has passed is not shown, and nothing stands in its place", async () => {
+  const missed = "2026-01-02T07:00:00Z";
+  const { container } = await open("/scheduled", {
+    [LIST]: listing({
+      schedules: [
+        schedule({ nextDueAt: missed }),
+        schedule({ id: "s2", nextDueAt: missed }),
+        schedule({ id: "s3" }),
+      ],
+      runs: [run({ scheduleId: "s2", outcome: null, endedAt: null })],
+      state: "stopped",
+    }),
+  });
+  const said = [...container.querySelectorAll('[role="status"]')].map(
+    (p) => p.textContent,
+  );
+  expect(said).toEqual(["", RUN_RUNNING, expect.stringMatching(/^Next: /)]);
+});
+
 it("Run now, Pause and Resume send their request and read the list again", async () => {
   let paused: "person" | null = null;
   let running = false;
@@ -197,7 +216,7 @@ it("Run now, Pause and Resume send their request and read the list again", async
           schedules: [
             schedule({
               paused,
-              nextDueAt: paused ? null : "2027-01-15T07:00:00Z",
+              nextDueAt: paused ? null : "2100-01-15T07:00:00Z",
             }),
           ],
           runs: running ? [run({ outcome: null, endedAt: null })] : [],
