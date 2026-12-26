@@ -1,6 +1,6 @@
 # Multi-user AIOS: design
 
-Date: 2026-11-28. Status: approved and in build. Phases 1 to 4 and plans 1 to 5 and 6a of phase 5 are built. Plan 6b of phase 5 (the assistant on the Mac) and phase 6 are not. "Phases" has the state of each.
+Date: 2026-11-28. Status: approved and in build. Phases 1 to 4, plans 1 to 5 and 6a of phase 5, and plan 1 of phase 6 are built. Plan 6b of phase 5 (the assistant on the Mac) and plans 2 and 3 of phase 6 are not. "Phases" has the state of each.
 
 ## Intent
 
@@ -312,7 +312,7 @@ The workspace lists its packages by name, not by an `apps/*` pattern. The kit's 
 
 **Note shape.** A note is a path within its scope, a title, and a Markdown body. Text only, no attachments in the first releases. Every scope keeps revisions. A save carries the revision it was based on and is refused if that revision is stale.
 
-Personal notes carry a tier. The column exists from phase 1. Only Standard is built in phase 1. Vault is built in phase 4 (see "Personal-space encryption"). Automation is not built.
+Personal notes carry a tier. The column exists from phase 1. Only Standard is built in phase 1. Vault is built in phase 4 (see "Personal-space encryption"). Automation is not built: the scheduled runs of phase 6's plan 1 read no personal note.
 
 | Tier | Who can decrypt |
 |---|---|
@@ -469,6 +469,18 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 ### Scheduled and background runs
 
+**Built 2026-12-26 (phase 6, plan 1): schedules and the private list of answers.** The guide is `deploy/ASSISTANT.md`, "Scheduled runs". `ASSISTANT_BACKGROUND_RUNS`, 0 to 16 and 0 by default, is the switch and the number of runs at once.
+
+- A member makes up to five active schedules, on time only: daily, on chosen weekdays, or weekly. Every 30 seconds the server claims what is due. A person has one run at a time.
+- A run has a sandbox of its own, beside the person's chat, and three tools that list, read and search organization and team notes. It gets no other tool, no skill and no personal note.
+- The name, the prompt and the final answer are stored, sealed under a key for each person that `personal_key_pepper` wraps. The steps are not stored. Whoever holds the database and that secret can read them, and the page says so.
+- None runs before an administrator has set a monthly limit. The person's own limit, that monthly limit and the limit for one run are each checked at the start and at each model request.
+- The person's role and teams are read at the start and again before the answer is stored. An answer is hidden from someone who has left a team they were in when it was written.
+- An administrator can stop all schedules at once, and sees who has one, when it runs and what it costs, never its text.
+- Someone who leaves loses their schedules, answers and key.
+
+**The whole design.** What reads the Automation folder or waits for an unlock is plans 2 and 3, not built:
+
 - A run reads organization knowledge, the user's team knowledge, and the user's Automation folder.
 - Any part that needs other personal notes is queued and completes when the user next unlocks.
 - A run that reads private content gets no network beyond the model, writes nothing to shared scopes, and delivers only to that user's private inbox.
@@ -498,7 +510,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.5 Budgets | Built 2026-12-06 | `../plans/completed/2026-12-05-phase-5-budgets.md` |
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
-| 6.1 Schedules and the inbox | Planned 2026-12-26, not built | `../plans/2026-12-26-phase-6-schedules.md` |
+| 6.1 Schedules and the inbox | Built 2026-12-26. No scheduled run on a cluster yet, and none with a real model | `../plans/2026-12-26-phase-6-schedules.md` |
 | 6.2 The Automation folder, 6.3 Finish on unlock | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.
@@ -896,6 +908,27 @@ Open:
 - Agent Sandbox's controller image is named by tag in upstream's manifest, so the manifest's hash does not pin it.
 - Minors the reviews deferred (read in `apps/server/src/assistant/openshell.ts`, not run): a stop in the one round trip after a log is cut gives no `lost`; a start called with a signal already aborted gives its delete 30 seconds, not 90; a contrived shutdown can take 155 seconds, and a shared sweep 150, past the 125 the server allows itself. The next server start sweeps in every case. With a private authority set, the trust store is built for each new connection to the model, 4 to 8 ms measured.
 - `deploy/assistant/watch.mjs`'s self-test does not see a wrong script path, an empty body or `continue-on-error: true` on the workflow's step.
+
+From phase 6's schedules build (2026-12-26):
+
+Not run:
+
+- A scheduled run on a cluster. The kind job has the check, `a schedule runs while its owner has a chat open, and the chat goes on` in `deploy/chart/ci/assistant-test.sh`, and it has not run. A second sandbox beside a person's first did run there, on both Kubernetes versions (run 51965282902).
+- A real model, so what a run costs is not known. The $1 limit for one run is a guess until run B in `../research/phase-5/deployment.md`.
+- The lists of time zones in Firefox and Safari. A name that a browser offers and the server does not know is refused with "Choose a time zone from the list."
+- Mail about a run through a real mail server.
+
+Open:
+
+- **Whoever holds the database and the server's secret reads every prompt and answer,** now or from a backup, and a backup keeps deleted ones. The page and the guide say so.
+- A planted instruction in a shared note can still spoil an answer. It cannot write, reach a host or leave the person's own list.
+- One server only. The claim would hold with two, and the start of one would end the other's runs (from review, read in `0014_schedules.ts`).
+- When scheduled runs are turned on again by the variable, each schedule whose time passed meanwhile runs once. Lifting the administrator's stop starts nothing that was missed. The guide says how to use the second for the first.
+- After an outage, missed runs go in the order they were due, as many at once as the variable allows.
+- A hidden answer stays stored until the kept days are over.
+- A standing that cannot be read after a run ends is shown as "Your access changed." No approved sentence fits better (from review).
+- Someone who leaves in the moment they make a schedule keeps its row, which never runs, until the hourly sweep (from review).
+- On the page: a time in the list of answers names no time zone, a saved setting shows no message, and fewer kept days are saved without a question first (from review).
 
 ## Left to the builder
 

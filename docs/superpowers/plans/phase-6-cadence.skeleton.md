@@ -1,9 +1,9 @@
 # Phase 6: Cadence (skeleton)
 
-**Status:** Skeleton. This records what the phase builds and what is already decided. It is not an implementation plan. Research and a full plan come in a later session, before any of this is built.
+**Status:** Skeleton. Plan 1 of three, schedules and the inbox, was built on 2026-12-26: `2026-12-26-phase-6-schedules.md`. Plan 2, the Automation folder with the draft context card, and plan 3, finish on unlock, are not planned yet. This page records what they build and what is already decided. It is not an implementation plan.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, section "Scheduled and background runs".
-**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Encrypting the personal space", and `docs/superpowers/research/phase-6/cadence.md`, which answers "To research before planning" from the code, two prototypes and other products' pages, and lists what the owner chose on 2026-12-26. Plan 1 of three is written: `2026-12-26-phase-6-schedules.md`.
+**Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Encrypting the personal space", and `docs/superpowers/research/phase-6/cadence.md`, which answers "To research before planning" from the code, two prototypes and other products' pages, and lists what the owner chose on 2026-12-26.
 **Depends on:** Phase 5.
 
 ## Goal
@@ -12,20 +12,21 @@ The kit's own test of success: while a person is away from their desk, the syste
 
 ## What will be built
 
-- Schedules: a person sets a skill or prompt to run at a time or on a repeat, such as a morning brief or a weekly review.
-- Event triggers, where a run starts in response to something happening. Which events is open.
-- A private inbox per user where background runs deliver their output.
+- **Built in plan 1.** Schedules: a person sets a prompt to run daily, on chosen weekdays or weekly. A skill cannot be scheduled.
+- **Built in plan 1.** A private list of answers for each person, in the app, with a mail that says one has come.
+- Event triggers, where a run starts in response to something happening. Put off by the owner on 2026-12-26: time only at first.
 - **The Automation folder.** A part of each person's personal space that scheduled runs can read without the person being signed in.
   - It starts empty. The person chooses what goes in.
   - It has its own key, wrapped by a server secret that is kept out of the database.
   - It is visually distinct. Moving a note in or out asks for confirmation and names who can then read it.
   - Creating a first schedule offers a draft context card of priorities and preferences to edit and save there.
 - **Finish on next unlock.** A run does everything it can with organization, team and Automation-folder knowledge straight away. Any part that needs other personal notes is queued and completes when the person next unlocks.
-- In standalone mode, the app's own scheduler runs while the computer is awake, with one catch-up run on wake.
-- Controls for administrators: who may schedule, how often, and spending limits for unattended runs.
+- In standalone mode, the app's own scheduler runs while the computer is awake, with one catch-up run on wake. After plan 5.6b.
+- **Built in plan 1.** Controls for administrators: a monthly limit and a limit for one run, how long answers are kept, a switch that stops every schedule, and a list with no prompt or answer in it.
 
 ## Already decided
 
+- Unlocking makes the waiting part ready, and one click starts it (the owner, 2026-12-26).
 - An opt-in Automation folder per user. Everything else in the personal space is read only while the user is unlocked.
 - Finish on next unlock is the first version. "Keep unlocked" and "approve from phone" are named later options, not commitments.
 - Giving a connection or a schedule a standing key to all of someone's personal notes is rejected. A stolen token would then be the data itself.
@@ -49,11 +50,13 @@ The kit's own test of success: while a person is away from their desk, the syste
 
 ## Done when
 
-- A morning brief runs with the user signed out and reads nothing outside its allowed set.
+- A morning brief runs with the user signed out and reads nothing outside its allowed set. Plan 1 does this for organization and team notes.
 - A run that needs other personal notes waits, and completes within a moment of the user unlocking.
-- A removed member's schedules never run again.
+- A removed member's schedules never run again. Plan 1 does this.
 
 ## To research before planning
+
+Plan 1 and `../research/phase-6/cadence.md` answered the scheduler, the inbox and team schedules (there are none). These lines are the original list. Still open are the events, the connections to outside systems and the split of a run in two.
 
 - Which events can trigger a run, and where they come from. The kit's "Connections" idea, a registry of the systems it can reach, has no multi-user design yet.
 - How connections to outside systems work for many users: whose credentials, held where, and visible to which scope.

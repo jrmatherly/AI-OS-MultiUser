@@ -317,3 +317,24 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Prompts and answers in plain text, the record's first version, which every later backup would keep. Answers sealed to a key only the person's passphrase opens, which protects little more and shows nothing while locked. Starting the second part at unlock by itself.
 
 **Consequence:** This departs from two earlier decisions. Of 2026-12-04, that nothing of a conversation is written to the database or a backup: a schedule's prompt and final answer now are, sealed. And "finish on next unlock" now waits for a click. Whoever holds the database and the server's secret can read prompts and answers. The $1 for one run is a guess until a real model has been measured.
+
+## 2026-12-26 - Phase 6, plan 1: what the build decided
+
+**Decision:** Schedules and their answers are built as planned (`docs/superpowers/plans/2026-12-26-phase-6-schedules.md`), with these rulings on the way.
+
+- A schedule that is due and waiting keeps its time when only its name, prompt or mail box changes.
+- A run started by hand never takes the place of a due one, so a run is unique by schedule, kind and due time.
+- The answer is the text after the last tool result, where the plan said the last tool call. A refused call sends no event, so a step would have been stored.
+- Deleting a schedule stops its run. The plan did not say.
+- Mail goes for a finished run, a failed one and the failure that pauses a schedule. A skipped or interrupted run sends none.
+- When the end of a run could not be stored, no audit row or mail says that it ended.
+- The hourly sweep and the clean-up at start run on every server, also with the assistant off, so answers go after the kept days whatever is switched off.
+- A prompt or a name of only spaces is refused.
+- Administrators see "This person paused it." and only "Skipped" or "Stopped" where the reason speaks to the person as "you". The owner approved both.
+- The chart refuses a value of `ASSISTANT_BACKGROUND_RUNS` outside 0 to 16.
+
+**Why:** Each closes a case where a person would lose a run, pay for one that keeps nothing, or have more stored than they were told. The chart checks this one number because it is the switch an operator turns, and a server that refuses to start is the whole site down.
+
+**Alternatives considered:** Letting a deleted schedule's run finish, which costs money and stores nothing. Mail for skipped runs, for which no sentence is approved.
+
+**Consequence:** Turning scheduled runs off by the variable and on again starts one missed run for each schedule, while lifting the administrator's stop starts none. The guide says so. Not shown yet: a scheduled run on a cluster, and what a run costs with a real model. The $1 for one run stays a guess.

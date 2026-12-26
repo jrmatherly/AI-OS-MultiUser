@@ -45,7 +45,7 @@ The commands assume the names of `KUBERNETES.md`: a release `aios` in a namespac
 | Rights                                | Cluster administrator, once, for Agent Sandbox's cluster-wide definitions and the two namespaces (reported)                                                                                                      |                                                                                                                                                                                   |
 | A registry                            | One your nodes can pull from                                                                                                                                                                                     | We publish no sandbox image (the owner's decision of 2026-12-25, `decisions/log.md`)                                                                                              |
 
-**Room on the nodes.** Each person with a sandbox takes two pods in `openshell`, which ask for 150m of processor and 256Mi of memory together and have no limit (run in the kind job, log read). Over 30 turns with a fake model they held at most 197 MiB (`deployment.md`, "What plan 6a measured"). At most `ASSISTANT_MAX_SANDBOXES` people have one at a time, 4 by default. The gateway asks for 500m and 512Mi (read in `deploy/assistant/openshell/values.yaml`).
+**Room on the nodes.** Each person with a sandbox takes two pods in `openshell`, which ask for 150m of processor and 256Mi of memory together and have no limit (run in the kind job, log read). Over 30 turns with a fake model they held at most 197 MiB (`deployment.md`, "What plan 6a measured"). At most `ASSISTANT_MAX_SANDBOXES` people have one at a time, 4 by default. **Scheduled runs come on top:** up to `ASSISTANT_BACKGROUND_RUNS` more sandboxes with the same requests, none by default (section 10). The gateway asks for 500m and 512Mi (read in `deploy/assistant/openshell/values.yaml`).
 
 **Does your cluster already run Agent Sandbox?** A cluster has one controller for it. We ran v1.0.3 and no other, and OpenShell names no range of versions it supports (reported).
 
@@ -253,7 +253,7 @@ env:
 ```
 
 - `assistant.yaml` is the kind job's, but for the image and the model (checked by `check.mjs`: `the guide's values are the kind job's, and render`). Keep both selectors of `from` in one list entry. [`KUBERNETES.md`, "The assistant"](KUBERNETES.md#the-assistant) explains each value.
-- More settings go under `env`: `README.md` has the table. **Personal notes are off by default.** Read "Personal notes and the notice" there before you set `ASSISTANT_PERSONAL_NOTES`.
+- More settings go under `env`: `README.md` has the table. **Scheduled runs are off by default:** section 10. **Personal notes are off by default.** Read "Personal notes and the notice" there before you set `ASSISTANT_PERSONAL_NOTES`.
 - A proxy in front must not buffer the answer stream (`KUBERNETES.md`, section 6, "Rules for any controller").
 
 Check the image. This must print your server's image, twice (checked here):
@@ -276,14 +276,14 @@ helm -n aios upgrade aios "$checkout/deploy/chart" -f values.yaml -f assistant.y
 
 - The kind job runs this form with its own two files (read in `chart`, `assistant-test.sh`).
 - **The site is down while the pod is replaced,** and every personal space locks (`KUBERNETES.md`, section 7).
-- **A missing or wrong value stops the upgrade before anything changes, and is named** (checked by `check.mjs`: `with the assistant on, each required value is named when it is missing` and `a value the server would refuse fails the render`). What the render cannot see stops the server instead: a missing key in a Secret, and a number out of range under `env`. Section 10 has the way back.
+- **A missing or wrong value stops the upgrade before anything changes, and is named** (checked by `check.mjs`: `with the assistant on, each required value is named when it is missing` and `a value the server would refuse fails the render`). What the render cannot see stops the server instead: a missing key in a Secret, and most numbers out of range under `env`. Section 11 has the way back.
 - The server starts even when the gateway is away, and serves notes (run in the kind job: `the server starts with the gateway away, and serves notes`).
 
 **At once, before you ask anything:** every member who can sign in now sees **Assistant**, with no limit on what they spend. As an administrator open **Usage**, set the default limit to `0`, and give yourself a limit of your own. A member's question is then refused before a sandbox starts (checked by `with a default limit of zero, a person who has spent nothing is refused, and one with their own limit is not` in `apps/server/src/http/routes/assistant.test.ts`). Usage asks you to sign in again when your session is old (`README.md`, "Spending limits").
 
 ## 6. Check that it works
 
-1. This prints nothing when all is well (inferred). A line that begins `assistant` is explained in section 10. Any other is a failure of the server's own, most often its database.
+1. This prints nothing when all is well (inferred). A line that begins `assistant` is explained in section 11. Any other is a failure of the server's own, most often its database.
 
    <!-- kind-job -->
    ```sh
@@ -452,7 +452,62 @@ From the vendors' pages, read on 2026-12-26: Anthropic's ["Claude in Microsoft F
 
 Google Cloud takes only tokens that expire, and is not built (decision 7 in `deployment.md`).
 
-## 10. When something fails
+## 10. Scheduled runs
+
+A member can give the assistant a prompt that it answers on a schedule, daily at most, with the member signed out. The answer waits for them under **Scheduled**. A run can list, read and search the organization's notes and that member's teams' notes. It reads no personal note, changes nothing and gets no skill (checked by `a due schedule runs with nobody signed in, and its answer is there to open`, `the run reads what the person may read and nothing else` and `a planted instruction to write is refused, and the run ends with an answer` in `apps/server/src/assistant/background.test.ts`).
+
+**Scheduled runs are off until you turn them on and an administrator sets a limit.**
+
+**No scheduled run has been through this install yet.** The kind job has a check for one, `a schedule runs while its owner has a chat open, and the chat goes on`, and it has not run. What did run on kind is the sandbox under it: a second one for the same person stood beside the first (run in the kind job's first half, run 51965282902: `a second sandbox for the same person stands beside the first, and each stops alone` in `apps/server/src/assistant/openshell.sandbox.ts`).
+
+### Turn them on
+
+1. **Make room.** Choose how many runs may go at once, from 1 to 16. Each takes a sandbox of its own beside the members' chats, so your nodes need 150m of processor and 256Mi of memory more for each (section 1, "Room on the nodes"). Runs over that number wait and are not lost (checked by `the runs past the cap wait and are not lost` in `background.test.ts`).
+2. In `assistant.yaml` put the number under `env`, beside the model's address if you set one. Then upgrade as in section 5, which restarts the server:
+
+   ```yaml
+   env:
+     ASSISTANT_BACKGROUND_RUNS: 2
+   ```
+
+   A number outside 0 to 16 stops the upgrade before anything changes (checked by `check.mjs`: `background runs outside 0 to 16 fail the render`).
+
+3. **Set a limit on the page.** Every member now sees **Scheduled** and can make up to five active schedules, and none runs. As an administrator open **Scheduled**, then **All schedules**, and set **Limit for each person's scheduled runs, in dollars a month** (checked by `nothing is claimed while stopped, or before a monthly limit is set` in `packages/core/src/schedules/runs.test.ts`).
+
+A schedule whose time passed before you set the first limit waits for its next time (checked by `setting the first limit and lifting the stop start nothing that was missed` in the same file).
+
+### What they may spend
+
+- **The monthly limit counts inside the member's own.** A member at either limit gets no run, and the run is listed as skipped with its reason. So a default limit of `0` on **Usage** (section 5) stops scheduled runs too (checked by `no sandbox starts for a person at a limit` in `background.test.ts`; what a limit of `0` does is read in `backgroundStanding`, `packages/core/src/budget/budget.ts`).
+- **Each run has a limit of its own, $1 until you change it.** That number is a guess: no real model has been measured. A run that reaches it is stopped before its next model request and counts as a failure (checked by `a run over its own limit is stopped before its next model request, says so and counts toward the pause` in `background.test.ts`).
+- Three failures in a row pause a schedule. So do 30 days in which its member opened none of its answers. The page says why (checked by `the third failure in a row pauses, a success between starts the count again, and SANDBOX does not count` and `the sweep deletes answers past the kept days, and everything of a person with no member row, and pauses a schedule unread for 30 days` in `runs.test.ts`).
+
+### What is stored, and who can read it
+
+A chat is never written to the database. **A schedule's name, its prompt and its final answers are.** They are encrypted under a key for each member, and `personal_key_pepper` wraps that key (read in `packages/core/src/schedules/key.ts`). What the assistant did on the way to an answer is not stored.
+
+| Who                                                      | What they can read                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The member                                               | Their own schedules and answers. An answer is hidden once they have left a team they were in when it was written                                                                                                                                                                                     |
+| An owner or administrator, in the app                    | Who has a schedule, when it runs, its state, its last outcome and this month's cost. No name, prompt or answer (checked by `an administrator's list names owner, time, state and cost, and no prompt` in `apps/server/src/http/routes/schedules.test.ts`)                                            |
+| Whoever holds the database, or a backup of it, alone     | Whose schedule it is, its times and its outcomes (read in `0014_schedules.ts`). No name, prompt or answer (checked by `the text of a schedule is in no column and no dump` in `schedules.test.ts` and `an answer is sealed, and is in no dump` in `runs.test.ts`, in `packages/core/src/schedules/`) |
+| **Whoever holds the database and `personal_key_pepper`** | **Every name, prompt and answer, with no passphrase needed** (read in `key.ts`). The page tells each member that whoever runs the server can read them                                                                                                                                               |
+| Whoever runs the model's address                         | The prompt and each note a run reads, as with a chat                                                                                                                                                                                                                                                 |
+
+- **Answers are deleted after 30 days.** An administrator can choose fewer days on the same page. They go also while scheduled runs are off (checked by `with background runs off, the sweep still empties old answers` in `background.test.ts`).
+- **A backup keeps what was deleted since.** A deleted schedule or answer stays readable, to whoever also has the pepper, until the backup that holds it is destroyed (inferred, not run).
+- A member who leaves loses their schedules, answers and key at once (checked by `removing a member, by an administrator, deletes their schedules, answers and key` in `apps/server/src/auth/membership.test.ts`).
+- The server's log, the audit log and mail hold no name, prompt or answer (checked by `no prompt, name or answer is in the log, an audit row or a mail` in `background.test.ts`).
+
+With mail set up, a member gets one when a run finishes, fails or pauses its schedule, and can turn that off for each schedule. The mail holds a link and none of the text.
+
+### Stop them
+
+- **At once, for everyone:** as an administrator open **Scheduled**, then **All schedules**, tick **Stop all schedules** and save. Runs under way end too, and the server does not restart (checked by `stopping all schedules ends the runs that are going` in `apps/server/src/http/routes/schedules.test.ts`). Members keep their schedules and answers. When you take the tick away, each schedule waits for its next time.
+- **For good:** set `ASSISTANT_BACKGROUND_RUNS: 0` and upgrade as in section 5. **Scheduled** is then gone from the page, so nobody can read an old answer until runs are on again (checked by `with background runs off every route is 404, and /api/me says null` in `schedules.test.ts`). The schedules stay in the database. **When you turn runs on again, each schedule whose time passed meanwhile runs once,** or is skipped when its next time is near (read in `packages/core/src/db/migrations/0014_schedules.ts`; checked for a server that was down by `a server that was down for 45 days makes one run, for the latest missed time` in `runs.test.ts`). To prevent that, tick **Stop all schedules** before you set 0, and take it away after you turn runs on.
+- `assistant.enabled: false` (section 7) stops them with the rest of the assistant.
+
+## 11. When something fails
 
 **The site is down after you turned the assistant on?** Set `enabled: false` in `assistant.yaml` and run section 5's `helm upgrade` again. Then look for the cause.
 
@@ -478,16 +533,18 @@ Look in three places: the server's log (the command of section 6), the events of
 | `assistant: model not reached: <code>`                                                                      | The server cannot reach the model's address. `DEPTH_ZERO_SELF_SIGNED_CERT` and the like mean its authority is missing                                    | An egress rule, DNS, or `assistant.modelCa.configMapName`                                                                                                                                                                                                                 |
 | `assistant: anthropic-beta values not forwarded: <n>`                                                       | The sandbox image's Claude Code is newer than the server's list                                                                                          | Build the image from the server's own checkout (section 2)                                                                                                                                                                                                                |
 | A sandbox runs as uid 10001, and questions fail                                                             | `server.sandboxUid` did not reach OpenShell, for example by a misspelled key                                                                             | Compare your `values.yaml` with the repository's                                                                                                                                                                                                                          |
+| A schedule does not run                                                                                     | No limit is set, all schedules are stopped, the member is at a limit, it is paused, or every place is taken. The page names all but the last             | Section 10. A log line that begins `assistant: schedules not claimed` or `schedules:` means that a database call failed (read in `background.ts`)                                                                                                                         |
 | Sandboxes are listed after you turned the assistant off                                                     | A crash, or a stop while the gateway was away                                                                                                            | Section 7                                                                                                                                                                                                                                                                 |
 | People lose their conversation when the gateway restarts                                                    | A question sent in the moment the gateway went (seen once on kind, run 51894557003), or a gateway away for more than 90 seconds                          | Restart the gateway when few people are asking                                                                                                                                                                                                                            |
 
 The full list of log lines is in `README.md`, "On your gateway" and under "Spending limits".
 
-## 11. What was not run
+## 12. What was not run
 
 What was run is named where it stands above. Beside what this page marks "not run", these were not:
 
 - A real model, on any source.
+- A scheduled run on a cluster (section 10).
 - This page followed by hand on a cluster. The job runs its marked commands and its values. The `openssl`, `docker`, `helm template` and `helm upgrade` commands are not among them, and the check cannot see a step the job has that this page lacks.
 - `linux/arm64` under OpenShell, and a sandbox that lives for hours.
 - Another release name, namespace, cluster domain, `assistant.meter.url` or `assistant.meter.port`.
