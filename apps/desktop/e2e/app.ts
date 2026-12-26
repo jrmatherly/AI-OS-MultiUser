@@ -81,7 +81,8 @@ export async function shellShowing(
 export async function clickToClose(button: Locator) {
   const page = button.page();
   await Promise.all([
-    page.waitForEvent("close", { timeout: 30_000 }),
+    // Longer than the click's 30 seconds, so a button that cannot be clicked fails with the click's own reason.
+    page.waitForEvent("close", { timeout: 45_000 }),
     button.click().catch((e) => {
       if (!page.isClosed()) throw e;
     }),
