@@ -534,7 +534,7 @@ forEachEngine(
         gone.release();
         await gone.over;
         if (name === "finish") {
-          expect(await ending).toEqual({ paused: false, mail: false });
+          expect(await ending).toBeNull();
         } else expect(await ending).toBeInstanceOf(NotFoundError);
       }
     });
@@ -617,10 +617,7 @@ forEachEngine(
         reason: "restart",
       });
       // Its own end comes too late, and one that has ended cannot start.
-      expect(await done(ann, run?.runId ?? "")).toEqual({
-        paused: false,
-        mail: false,
-      });
+      expect(await done(ann, run?.runId ?? "")).toBeNull();
       await expect(start(ann, run?.runId ?? "")).rejects.toBeInstanceOf(
         NotFoundError,
       );
@@ -631,11 +628,10 @@ forEachEngine(
 
     it("a schedule deleted, paused or changed while its run goes", async () => {
       const ann = await person();
-      const nothing = { paused: false, mail: false };
       const deleted = await make(ann);
       const lost = await byHand(ann, deleted.id);
       await as(ann, (trx) => deleteSchedule(trx, ann, deleted.id));
-      expect(await done(ann, lost.runId)).toEqual(nothing);
+      expect(await done(ann, lost.runId)).toBeNull();
       expect(await list(ann)).toEqual([]);
 
       const paused = await make(ann);
@@ -661,12 +657,15 @@ forEachEngine(
           NOW,
         ),
       );
-      expect(await done(ann, run.runId, "Three.")).toEqual(nothing);
+      expect(await done(ann, run.runId, "Three.")).toEqual({
+        paused: false,
+        mail: false,
+      });
       expect(await read(ann, run.runId)).toBe("Three.");
       expect(await get(ann, changed.id)).toEqual(next);
 
       // A second end changes nothing.
-      expect(await fail(ann, run.runId)).toEqual(nothing);
+      expect(await fail(ann, run.runId)).toBeNull();
       expect(await read(ann, run.runId)).toBe("Three.");
     });
 
@@ -788,7 +787,7 @@ forEachEngine(
       expect(await unread(bob)).toBe(0);
       await expect(read(bob, newer)).rejects.toBeInstanceOf(NotFoundError);
       await expect(start(bob, newer)).rejects.toBeInstanceOf(NotFoundError);
-      expect(await done(bob, newer)).toEqual({ paused: false, mail: false });
+      expect(await done(bob, newer)).toBeNull();
       await expect(read(ann, failed.runId)).rejects.toBeInstanceOf(
         NotFoundError,
       );

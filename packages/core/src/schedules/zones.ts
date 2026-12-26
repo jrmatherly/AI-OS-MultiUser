@@ -31,11 +31,16 @@ const RENAMED = new Map([
   ["Pacific/Truk", "Pacific/Chuuk"],
 ]);
 
-/** The zone's modern name, or ScheduleInputError for one the database does not list. */
+/** The zone's modern name, or ScheduleInputError for one the database does not list or Node cannot use. */
 export async function zoneOf(trx: Tx, zone: string): Promise<string> {
   const name = RENAMED.get(zone) ?? zone;
-  // PostgreSQL refuses a NUL in any text, which would end the transaction.
-  if (name.includes("\0")) throw new ScheduleInputError("zone");
+  // The runner writes the date in it, and PostgreSQL also lists `posixrules`,
+  // `localtime` and `Factory`. A NUL stops here too: in a query it would end the transaction.
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: name });
+  } catch {
+    throw new ScheduleInputError("zone");
+  }
   // `at time zone` also takes nonsense such as Foo5, so the name is looked up.
   const r = await sql`
     select 1 from pg_catalog.pg_timezone_names where name = ${name}`.execute(

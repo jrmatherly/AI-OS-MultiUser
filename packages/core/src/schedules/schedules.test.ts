@@ -426,7 +426,7 @@ forEachEngine(
       ]);
     });
 
-    it("an old zone name is stored as its modern one, and an unknown name and Foo5 are refused", async () => {
+    it("an old zone name is stored as its modern one, and an unknown name, Foo5 and a name Node cannot use are refused", async () => {
       const ann = await person();
       const s = await make(ann, { zone: "Asia/Calcutta" });
       expect(s.zone).toBe("Asia/Kolkata");
@@ -460,6 +460,10 @@ forEachEngine(
         "america/new_york",
         "constructor",
         "UTC\0",
+        // In PostgreSQL's list, and no zone to Node.
+        "posixrules",
+        "localtime",
+        "Factory",
       ]) {
         await expect(make(ann, { zone })).rejects.toEqual(field("zone"));
         await expect(change(ann, s.id, { zone })).rejects.toBeInstanceOf(

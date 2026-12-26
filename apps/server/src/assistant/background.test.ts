@@ -7,6 +7,7 @@ import {
   createNote,
   createSchedule,
   type Db,
+  deleteSchedule,
   listNotes,
   openAnswer,
   ScheduleBusyError,
@@ -734,6 +735,38 @@ forEachServerEngine(
       await withSystem(deps.db, (trx) => sweepSchedules(trx, clock.now()));
       const next = await until(() => runner.runNow(a.id, id));
       expect(await ended(a.id, 2)).toMatchObject({ id: next, outcome: "done" });
+    });
+
+    it("deleting a schedule ends its run and no other, with no audit row and no mail, and its slot comes back", async () => {
+      const { runner, model, rt } = await setup([HANG, HANG, { text: "ok" }]);
+      const kit = get();
+      const [gone, stays, next] = [
+        await person(),
+        await person(),
+        await person(),
+      ];
+      const id = await due(gone, { mail: true });
+      await due(stays);
+      await runner.tick();
+      await until(() => expect(model.requests).toHaveLength(2));
+      const mails = kit.mail.sent.length;
+      await withUser(kit.deps.db, gone.id, (trx) =>
+        deleteSchedule(trx, gone.id, id),
+      );
+      runner.scheduleDeleted(id);
+      const hers = await due(next, {}, kit.clock.now());
+      // Refused until the slot is free.
+      await until(() => runner.runNow(next.id, hers));
+      expect(rt.stopped).toHaveLength(1);
+      expect(await ended(next.id)).toMatchObject({ outcome: "done" });
+      expect(await runsOf(gone.id)).toEqual([]);
+      expect(await runsOf(stays.id)).toMatchObject([{ outcome: null }]);
+      expect(
+        (await storedAuditRows(kit, "schedule.run")).filter(
+          (r) => r.actorId === gone.id,
+        ),
+      ).toEqual([]);
+      expect(kit.mail.sent).toHaveLength(mails);
     });
 
     it("the slot comes back whichever step fails", async () => {

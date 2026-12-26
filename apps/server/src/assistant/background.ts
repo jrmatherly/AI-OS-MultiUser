@@ -47,6 +47,8 @@ export type Background = {
   keysDropped(userId: string): Promise<void>;
   /** The administrator's switch. */
   stopRunning(): void;
+  /** Its schedule was deleted: ends the run, which stores and sends nothing. Call it after the commit. */
+  scheduleDeleted(scheduleId: string): void;
   /** Ends every run as interrupted and waits for the sandboxes to stop. */
   stopAll(): Promise<void>;
 };
@@ -158,6 +160,7 @@ export function createBackground(
     });
     const asked = `${preamble(deps.now(), zone)}\n\n${prompt}`;
 
+    // For an aborted run, here and below: `carryOut` puts the real cause in its place.
     if (signal.aborted) return interrupted("stopped");
     // Its own id: with the person's, OpenShell would delete their chat's sandbox for this one.
     const sessionId = `schedule:${runId}`;
@@ -348,6 +351,11 @@ export function createBackground(
     },
 
     stopRunning: () => stopEach("stopped"),
+
+    scheduleDeleted(scheduleId) {
+      for (const run of runs.values())
+        if (run.scheduleId === scheduleId) stop(run, "stopped");
+    },
 
     async stopAll() {
       closed = true;

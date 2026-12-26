@@ -137,8 +137,8 @@ const lockScheduleOf = (trx: Tx, userId: string, runId: string) =>
 
 /**
  * Ends a run. `paused` says that this end paused the schedule, `mail` that its
- * owner asked for mail. Both are false, and nothing changes, for a run that has
- * ended or whose schedule was deleted. Rejects for someone who is no longer a member.
+ * owner asked for mail. Null, and nothing changes, for a run that has ended or
+ * whose schedule was deleted. Rejects for someone who is no longer a member.
  */
 export async function finishRun(
   trx: Tx,
@@ -149,9 +149,9 @@ export async function finishRun(
     | { outcome: "done"; answer: string }
     | { outcome: Exclude<Outcome, "done">; reason: Reason },
   now: number,
-): Promise<{ paused: boolean; mail: boolean }> {
+): Promise<{ paused: boolean; mail: boolean } | null> {
   const schedule = await lockScheduleOf(trx, userId, runId);
-  if (schedule === undefined) return { paused: false, mail: false };
+  if (schedule === undefined) return null;
   let result: { reason: Reason } | { sealed: Buffer; nonce: Buffer };
   if (end.outcome === "done") {
     const { ciphertext, nonce } = await seal(
@@ -168,7 +168,7 @@ export async function finishRun(
     .where("id", "=", runId)
     .where("ended_at", "is", null)
     .executeTakeFirst();
-  if (r.numUpdatedRows === 0n) return { paused: false, mail: false };
+  if (r.numUpdatedRows === 0n) return null;
 
   // A sandbox that does not start is the server's failure and not the schedule's.
   const counts = end.outcome === "failed" && end.reason !== "SANDBOX";
