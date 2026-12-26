@@ -120,17 +120,28 @@ const rawPeer = [
   ...without(minimal, "networkPolicy.ingressNamespace"),
   "networkPolicy.from[0].ipBlock.cidr=192.0.2.0/24",
 ];
-const meter = [
+const assistant = [
   ...minimal,
-  "assistant.meter.enabled=true",
+  "assistant.enabled=true",
+  "assistant.image=registry.example.com/aios-assistant:1",
+  "assistant.model=claude-haiku-5-5",
+  "assistant.openshell.url=https://openshell.openshell.svc.cluster.local:8080",
+  "assistant.openshell.tlsSecretName=aios-openshell-tls",
   "assistant.meter.from[0].ipBlock.cidr=198.51.100.0/24",
   "assistant.meter.tlsSecretName=aios-meter-tls",
   "secrets.assistant=aios-assistant",
 ];
+const modelCa = [...assistant, "assistant.modelCa.configMapName=model-ca"];
+const assistantNoPolicy = [
+  ...without(assistant, "assistant.meter.from[0].ipBlock.cidr"),
+  "networkPolicy.enabled=false",
+];
 const succeeding = [
   minimal,
   everySecret,
-  meter,
+  assistant,
+  modelCa,
+  assistantNoPolicy,
   [...minimal, "ingress.tlsSecretName=aios-tls"],
   [...minimal, "ingress.enabled=false"],
   [...minimal, "publicUrl=http://localhost:8080"],
@@ -719,14 +730,22 @@ const checks = {
     none([...minimal, "networkPolicy.enabled=false"], "NetworkPolicy");
   },
 
-  "with the meter off nothing about it is rendered"() {
+  "with the assistant off nothing about it is rendered"() {
     const text = rendered(minimal);
-    assert.doesNotMatch(text, /8788/);
-    assert.doesNotMatch(text, /ASSISTANT_/);
+    assert.doesNotMatch(text, /8788|ASSISTANT_|assistant|meter|openshell/i);
+    const { migrate, app, volumes } = containers(minimal);
+    const base = ["app", "pepper", "owner", "tmp"];
+    assert.deepEqual(
+      volumes.map((v) => v.name),
+      base,
+    );
+    for (const name of [...mountNames(app), ...mountNames(migrate)]) {
+      assert.ok(base.includes(name), `mounts ${name}`);
+    }
   },
 
-  "with the meter on the app container, the Service and the policy each gain the meter's port, and the init container gains neither key"() {
-    const { migrate, app, volumes } = containers(meter);
+  "with the assistant on the app container, the Service and the policy each gain the meter's port, and the init container gains neither key"() {
+    const { migrate, app, volumes } = containers(assistant);
     assert.deepEqual(app.ports, [
       { name: "http", containerPort: 8787 },
       { name: "meter", containerPort: 8788 },
@@ -768,12 +787,12 @@ const checks = {
       envNames(migrate).filter((n) => n.startsWith("ASSISTANT_")),
       [],
     );
-    const service = only(meter, "Service");
+    const service = only(assistant, "Service");
     assert.deepEqual(service.spec.ports, [
       { name: "http", port: 80, targetPort: "http" },
       { name: "meter", port: 8788, targetPort: "meter" },
     ]);
-    const policy = only(meter, "NetworkPolicy");
+    const policy = only(assistant, "NetworkPolicy");
     assert.ok(
       policy.spec.ingress.some((r) => r.ports[0].port === 8788),
       "a rule for 8788",
@@ -781,7 +800,7 @@ const checks = {
   },
 
   "the meter's rule admits only its own peers, on its own port"() {
-    const { spec } = only(meter, "NetworkPolicy");
+    const { spec } = only(assistant, "NetworkPolicy");
     assert.deepEqual(spec.ingress, [
       {
         from: [
@@ -800,25 +819,222 @@ const checks = {
     ]);
   },
 
-  "the meter on without its peers, its Secret or its certificate fails with a sentence that names what is missing"() {
-    failed(
-      meter.filter((s) => !s.startsWith("assistant.meter.from")),
-      "assistant.meter.from is required when assistant.meter.enabled is true",
+  "with the assistant on, each required value is named when it is missing"() {
+    const what = {
+      "secrets.assistant":
+        "the name of a Secret you created, with keys assistant_model_key and assistant_meter_key",
+      "assistant.image": "the sandbox image you built",
+      "assistant.model": "the model's name",
+      "assistant.openshell.url": "the https address of OpenShell's gateway",
+      "assistant.openshell.tlsSecretName":
+        "the name of a Secret you created, with keys ca.crt, tls.crt and tls.key",
+      "assistant.meter.from[0].ipBlock.cidr":
+        "the NetworkPolicy peers that reach the meter",
+      "assistant.meter.tlsSecretName":
+        "the name of a kubernetes.io/tls Secret you created",
+    };
+    for (const [key, words] of Object.entries(what)) {
+      const [name] = key.split("[");
+      failed(
+        without(assistant, key),
+        `${name} is required when assistant.enabled is true: ${words}`,
+      );
+    }
+    rendered(assistantNoPolicy);
+  },
+
+  "assistant settings with the assistant off fail the render"() {
+    for (const set of [
+      "env.ASSISTANT_IDLE_SECONDS=600",
+      ...assistant.filter(
+        (s) => !minimal.includes(s) && s !== "assistant.enabled=true",
+      ),
+      "assistant.meter.url=https://aios.example.com",
+      "assistant.modelCa.configMapName=model-ca",
+    ]) {
+      const [name] = set.split(/[=[]/);
+      failed(
+        [...minimal, set],
+        `${name} is set and assistant.enabled is false`,
+      );
+    }
+  },
+
+  "env takes the assistant's other settings"() {
+    const { app } = containers([
+      ...assistant,
+      "env.ASSISTANT_IDLE_SECONDS=900",
+    ]);
+    assert.equal(envValue(app, "ASSISTANT_IDLE_SECONDS"), "900");
+  },
+
+  "env refuses what the assistant's values set"() {
+    for (const name of [
+      "ASSISTANT_OPENSHELL_URL",
+      "ASSISTANT_IMAGE",
+      "ASSISTANT_MODEL",
+      "ASSISTANT_METER_URL",
+      "ASSISTANT_MODEL_CA",
+      "ASSISTANT_MODEL_KEY",
+      "ASSISTANT_METER_KEY",
+    ]) {
+      failed([...assistant, `env.${name}=x`], `properties '${name}'`);
+    }
+  },
+
+  "the gateway's address, the image and the model reach the app container"() {
+    const { app } = containers(assistant);
+    assert.equal(
+      envValue(app, "ASSISTANT_OPENSHELL_URL"),
+      "https://openshell.openshell.svc.cluster.local:8080",
     );
-    failed(
-      without(meter, "secrets.assistant"),
-      "secrets.assistant is required when assistant.meter.enabled is true",
+    assert.equal(
+      envValue(app, "ASSISTANT_IMAGE"),
+      "registry.example.com/aios-assistant:1",
     );
-    failed(
-      without(meter, "assistant.meter.tlsSecretName"),
-      "assistant.meter.tlsSecretName is required when assistant.meter.enabled is true",
+    assert.equal(envValue(app, "ASSISTANT_MODEL"), "claude-haiku-5-5");
+  },
+
+  "the gateway's certificate reaches the app container and not the init container"() {
+    const { migrate, app, volumes } = containers(assistant);
+    const [volume] = volumes.filter(
+      (v) => v.secret?.secretName === "aios-openshell-tls",
+    );
+    assert.equal(volume?.secret.defaultMode, 0o440);
+    assert.deepEqual(
+      volume.secret.items.map((i) => i.key),
+      ["ca.crt", "tls.crt", "tls.key"],
+    );
+    // A whole folder: Kubernetes never renews a file mounted with subPath.
+    assert.deepEqual(
+      app.volumeMounts.filter((m) => m.name === volume.name),
+      [
+        {
+          name: volume.name,
+          mountPath: "/run/secrets/openshell-tls",
+          readOnly: true,
+        },
+      ],
+    );
+    assert.ok(!mountNames(migrate).includes(volume.name), "migrate mounts it");
+    for (const [name, file] of [
+      ["ASSISTANT_OPENSHELL_CA", "ca.crt"],
+      ["ASSISTANT_OPENSHELL_CERT", "tls.crt"],
+      ["ASSISTANT_OPENSHELL_KEY", "tls.key"],
+    ]) {
+      assert.equal(envValue(app, name), `/run/secrets/openshell-tls/${file}`);
+    }
+  },
+
+  "the meter's address is the Service's full name, or the one given"() {
+    const url = (sets, ...args) => {
+      const r = run("helm", [
+        "template",
+        "aios",
+        chart,
+        ...sets.flatMap((s) => ["--set", s]),
+        ...args,
+      ]);
+      assert.equal(r.status, 0, r.err);
+      const all = parseAllDocuments(r.out).map((d) => d.toJS());
+      const [app] = all.find((d) => d?.kind === "Deployment").spec.template.spec
+        .containers;
+      const service = all.find((d) => d?.kind === "Service").metadata.name;
+      return { url: envValue(app, "ASSISTANT_METER_URL"), service };
+    };
+    const made = url(
+      [...assistant, "assistant.meter.port=9443"],
+      "--namespace",
+      "team",
+    );
+    assert.equal(
+      made.url,
+      `https://${made.service}.team.svc.cluster.local:9443`,
+    );
+    const given = "https://meter.example.com:8788";
+    assert.equal(
+      url([...assistant, `assistant.meter.url=${given}`]).url,
+      given,
     );
   },
 
-  "env takes the assistant's plain settings and refuses a key's name"() {
-    const { app } = containers([...minimal, "env.ASSISTANT_MODEL=x"]);
-    assert.equal(envValue(app, "ASSISTANT_MODEL"), "x");
-    failed([...minimal, "env.ASSISTANT_MODEL_KEY=x"], "ASSISTANT_MODEL_KEY");
+  "the model's authority is mounted and named only when set"() {
+    const { migrate, app, volumes } = containers(modelCa);
+    assert.equal(
+      envValue(app, "ASSISTANT_MODEL_CA"),
+      "/run/config/model-ca/ca.crt",
+    );
+    assert.deepEqual(volumes.find((v) => v.name === "model-ca")?.configMap, {
+      name: "model-ca",
+      items: [{ key: "ca.crt", path: "ca.crt" }],
+    });
+    assert.deepEqual(
+      app.volumeMounts.filter((m) => m.name === "model-ca"),
+      [{ name: "model-ca", mountPath: "/run/config/model-ca", readOnly: true }],
+    );
+    assert.ok(!mountNames(migrate).includes("model-ca"), "migrate mounts it");
+    assert.doesNotMatch(rendered(assistant), /model-ca|ASSISTANT_MODEL_CA/);
+  },
+
+  // Each case was compared with parseAssistant in packages/core/src/config/assistant.ts. The chart is
+  // stricter: https alone, and no user name, query, space or IPv6 address.
+  "a value the server would refuse fails the render"() {
+    const digest = `sha256:${"0".repeat(64)}`;
+    const cases = {
+      "assistant.openshell.url": {
+        good: [
+          "https://openshell",
+          "https://openshell.openshell.svc.cluster.local.:8080",
+          "https://openshell.1team:65535",
+          "https://192.0.2.7:8080/path/",
+        ],
+        bad: [
+          "http://openshell.example.com",
+          "http://localhost:8080",
+          "openshell.example.com:8080",
+          "https://",
+          "https://:8080",
+          "https://openshell.example.com:65536",
+          "https://openshell.example.com:port",
+          "https://192.0.2.700",
+          "https://a b",
+          "https://[::1",
+          "https://openshell.example.com ",
+        ],
+      },
+      "assistant.meter.url": {
+        good: ["https://aios.example.com", "https://192.0.2.7:8788/"],
+        bad: [
+          "http://aios.example.com",
+          "http://localhost:8788",
+          "http://host.openshell.internal:8788",
+          "https://aios.example.com/v1",
+          "https://aios.example.com?a=b",
+          "https://aios.example.com:65536",
+        ],
+      },
+      "assistant.image": {
+        good: [
+          "aios-assistant:1",
+          "registry.example.com:5000/a/aios-assistant:1.0",
+          `registry.example.com/aios-assistant@${digest}`,
+          `aios-assistant:1@${digest}`,
+          "aios-assistant:latest-1",
+        ],
+        bad: [
+          "aios-assistant",
+          "registry.example.com:5000/aios-assistant",
+          "aios-assistant:",
+          "aios-assistant:latest",
+          "registry.example.com:5000/aios-assistant:latest",
+        ],
+      },
+    };
+    for (const [key, { good, bad }] of Object.entries(cases)) {
+      const path = `/${key.replaceAll(".", "/")}`;
+      for (const value of good) rendered([...assistant, `${key}=${value}`]);
+      for (const value of bad) failed([...assistant, `${key}=${value}`], path);
+    }
   },
 
   "CI's public log leaves out the gateway's command preview"() {

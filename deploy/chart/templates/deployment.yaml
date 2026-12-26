@@ -4,7 +4,7 @@ metadata:
   name: {{ include "aios.name" . }}
   labels:
     {{- include "aios.labels" . | nindent 4 }}
-{{- include "aios.meter.required" . }}
+{{- include "aios.assistant.required" . }}
 spec:
   # Unlock keys live in one process: never two pods, not even during an upgrade.
   replicas: 1
@@ -63,7 +63,7 @@ spec:
           ports:
             - name: http
               containerPort: 8787
-            {{- if .Values.assistant.meter.enabled }}
+            {{- if .Values.assistant.enabled }}
             - name: meter
               containerPort: {{ .Values.assistant.meter.port }}
             {{- end }}
@@ -107,8 +107,26 @@ spec:
             - name: CLIENT_IP_TRUSTED_PROXIES
               value: {{ join "," . | quote }}
             {{- end }}
-            {{- if .Values.assistant.meter.enabled }}
-            # The organization's model key, and the meter that spends it: never in the init container.
+            {{- if .Values.assistant.enabled }}
+            # The organization's model key, the meter that spends it and the gateway's client certificate: never in the init container.
+            - name: ASSISTANT_OPENSHELL_URL
+              value: {{ .Values.assistant.openshell.url | quote }}
+            - name: ASSISTANT_OPENSHELL_CA
+              value: /run/secrets/openshell-tls/ca.crt
+            - name: ASSISTANT_OPENSHELL_CERT
+              value: /run/secrets/openshell-tls/tls.crt
+            - name: ASSISTANT_OPENSHELL_KEY
+              value: /run/secrets/openshell-tls/tls.key
+            - name: ASSISTANT_IMAGE
+              value: {{ .Values.assistant.image | quote }}
+            - name: ASSISTANT_MODEL
+              value: {{ .Values.assistant.model | quote }}
+            {{- if .Values.assistant.modelCa.configMapName }}
+            - name: ASSISTANT_MODEL_CA
+              value: /run/config/model-ca/ca.crt
+            {{- end }}
+            - name: ASSISTANT_METER_URL
+              value: {{ .Values.assistant.meter.url | default (printf "https://%s.%s.svc.cluster.local:%v" (include "aios.name" .) .Release.Namespace .Values.assistant.meter.port) | quote }}
             - name: ASSISTANT_METER_HOST
               value: 0.0.0.0
             - name: ASSISTANT_METER_PORT
@@ -127,13 +145,22 @@ spec:
             - name: pepper
               mountPath: /run/secrets/pepper
               readOnly: true
-            {{- if .Values.assistant.meter.enabled }}
+            {{- if .Values.assistant.enabled }}
             - name: assistant
               mountPath: /run/secrets/assistant
               readOnly: true
             - name: meter-tls
               mountPath: /run/secrets/meter-tls
               readOnly: true
+            # The server reads these files again for each connection. A subPath mount would never show it a renewed certificate.
+            - name: openshell-tls
+              mountPath: /run/secrets/openshell-tls
+              readOnly: true
+            {{- if .Values.assistant.modelCa.configMapName }}
+            - name: model-ca
+              mountPath: /run/config/model-ca
+              readOnly: true
+            {{- end }}
             {{- end }}
             - name: tmp
               mountPath: /tmp
@@ -165,10 +192,11 @@ spec:
               {{- end }}
         {{- end }}
         {{- end }}
-        {{- if .Values.assistant.meter.enabled }}
+        {{- if .Values.assistant.enabled }}
         {{- range $name, $v := dict
           "assistant" (list .Values.secrets.assistant "assistant_model_key" "assistant_meter_key")
-          "meter-tls" (list .Values.assistant.meter.tlsSecretName "tls.crt" "tls.key") }}
+          "meter-tls" (list .Values.assistant.meter.tlsSecretName "tls.crt" "tls.key")
+          "openshell-tls" (list .Values.assistant.openshell.tlsSecretName "ca.crt" "tls.crt" "tls.key") }}
         - name: {{ $name }}
           secret:
             secretName: {{ first $v | quote }}
@@ -178,6 +206,14 @@ spec:
               - key: {{ . }}
                 path: {{ . }}
               {{- end }}
+        {{- end }}
+        {{- with .Values.assistant.modelCa.configMapName }}
+        - name: model-ca
+          configMap:
+            name: {{ . | quote }}
+            items:
+              - key: ca.crt
+                path: ca.crt
         {{- end }}
         {{- end }}
         # The root is read-only; the server writes to /tmp, in memory as compose gives it.

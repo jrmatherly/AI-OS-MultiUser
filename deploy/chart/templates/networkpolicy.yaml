@@ -27,7 +27,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8787
-    {{- if .Values.assistant.meter.enabled }}
+    {{- if .Values.assistant.enabled }}
     # The meter spends the organization's key: only its own peers, never the ingress controller's.
     - from:
         {{- toYaml .Values.assistant.meter.from | nindent 8 }}

@@ -1,5 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "httpsAddress": {
+      "type": "string",
+      "pattern": "^(https://(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|([A-Za-z0-9_-]+\\.)*[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*\\.?)(:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?(/[^\\s?#]*)?)?$"
+    }
+  },
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -47,9 +53,6 @@
         "RECOVERY_CUSTODIANS": { "type": ["string", "integer", "boolean"] },
         "PERSONAL_IDLE_SECONDS": { "type": ["string", "integer", "boolean"] },
         "SMTP_FROM": { "type": ["string", "integer", "boolean"] },
-        "ASSISTANT_OPENSHELL_URL": { "type": ["string", "integer", "boolean"] },
-        "ASSISTANT_IMAGE": { "type": ["string", "integer", "boolean"] },
-        "ASSISTANT_MODEL": { "type": ["string", "integer", "boolean"] },
         "ASSISTANT_MODEL_BASE_URL": {
           "type": ["string", "integer", "boolean"]
         },
@@ -64,8 +67,7 @@
         },
         "ASSISTANT_APPROVAL_SECONDS": {
           "type": ["string", "integer", "boolean"]
-        },
-        "ASSISTANT_METER_URL": { "type": ["string", "integer", "boolean"] }
+        }
       }
     },
     "ingress": {
@@ -108,14 +110,39 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "string",
+          "pattern": "^(([^\\s]*/)?[^\\s/:]+:[^\\s/:][^\\s/]*)?$",
+          "not": { "pattern": ":latest$" }
+        },
+        "model": { "type": "string" },
+        "openshell": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": { "$ref": "#/$defs/httpsAddress" },
+            "tlsSecretName": { "type": "string" }
+          }
+        },
         "meter": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": { "type": "boolean" },
             "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "url": {
+              "$ref": "#/$defs/httpsAddress",
+              "pattern": "^(https://[^/]*/?)?$"
+            },
             "from": { "type": "array", "items": { "type": "object" } },
             "tlsSecretName": { "type": "string" }
+          }
+        },
+        "modelCa": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "configMapName": { "type": "string" }
           }
         }
       }

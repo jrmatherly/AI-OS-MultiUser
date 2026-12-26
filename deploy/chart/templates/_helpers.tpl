@@ -95,19 +95,39 @@ so a setting given to one container alone would fail the other.
 {{- end }}
 {{- end -}}
 
-{{/* The meter's three required values, checked only when it is on. */}}
-{{- define "aios.meter.required" -}}
-{{- $m := .Values.assistant.meter -}}
-{{- if $m.enabled -}}
-{{- $when := "is required when assistant.meter.enabled is true" -}}
-{{- if not $m.from -}}
-{{- fail (printf "assistant.meter.from %s: the NetworkPolicy peers that reach the meter, which are OpenShell's supervisor pods" $when) -}}
+{{/* The assistant's required values when it is on, and no value of its own when it is off. */}}
+{{- define "aios.assistant.required" -}}
+{{- $a := .Values.assistant -}}
+{{- $required := list
+  (list "secrets.assistant" .Values.secrets.assistant "the name of a Secret you created, with keys assistant_model_key and assistant_meter_key")
+  (list "assistant.image" $a.image "the sandbox image you built, with a tag or a digest")
+  (list "assistant.model" $a.model "the model's name")
+  (list "assistant.openshell.url" $a.openshell.url "the https address of OpenShell's gateway")
+  (list "assistant.openshell.tlsSecretName" $a.openshell.tlsSecretName "the name of a Secret you created, with keys ca.crt, tls.crt and tls.key")
+  (list "assistant.meter.tlsSecretName" $a.meter.tlsSecretName "the name of a kubernetes.io/tls Secret you created") -}}
+{{- $from := list "assistant.meter.from" $a.meter.from "the NetworkPolicy peers that reach the meter, which are OpenShell's supervisor pods" -}}
+{{- if $a.enabled -}}
+{{- if .Values.networkPolicy.enabled -}}
+{{- $required = append $required $from -}}
 {{- end -}}
-{{- if not .Values.secrets.assistant -}}
-{{- fail (printf "secrets.assistant %s: the name of a Secret you created, with keys assistant_model_key and assistant_meter_key" $when) -}}
+{{- range $required -}}
+{{- if not (index . 1) -}}
+{{- fail (printf "%s is required when assistant.enabled is true: %s" (index . 0) (index . 2)) -}}
 {{- end -}}
-{{- if not $m.tlsSecretName -}}
-{{- fail (printf "assistant.meter.tlsSecretName %s: the name of a kubernetes.io/tls Secret you created" $when) -}}
+{{- end -}}
+{{- else -}}
+{{- $set := concat $required (list $from
+  (list "assistant.meter.url" $a.meter.url)
+  (list "assistant.modelCa.configMapName" $a.modelCa.configMapName)) -}}
+{{- range $name, $_ := .Values.env -}}
+{{- if hasPrefix "ASSISTANT_" $name -}}
+{{- $set = append $set (list (printf "env.%s" $name) true) -}}
+{{- end -}}
+{{- end -}}
+{{- range $set -}}
+{{- if index . 1 -}}
+{{- fail (printf "%s is set and assistant.enabled is false: set assistant.enabled to true, or remove the value" (index . 0)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
