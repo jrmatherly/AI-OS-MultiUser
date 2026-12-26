@@ -323,7 +323,7 @@ forEachServerEngine(
       ).toEqual([
         {
           actorId: m.id,
-          subjectId: null,
+          subjectId: m.id,
           data: {
             schedule,
             run: run.id,
@@ -482,13 +482,6 @@ forEachServerEngine(
         expect(rt.live()).toBe(0);
         expect(rt.stopped).toHaveLength(1);
       });
-      const [run] = await runsOf(m.id);
-      expect(run?.answered).toBe(false);
-      // The end is stored when it came before the member row went, and refused after.
-      expect([null, "interrupted"]).toContain(run?.outcome);
-      await withSystem(kit.deps.db, (trx) =>
-        sweepSchedules(trx, kit.clock.now()),
-      );
       expect(await runsOf(m.id)).toEqual([]);
     });
 

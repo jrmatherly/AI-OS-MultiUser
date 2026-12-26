@@ -220,6 +220,7 @@ export function createBackground(
       .audit({
         type: "schedule.run",
         actorId: run.userId,
+        subjectId: run.userId,
         data: {
           schedule: run.scheduleId,
           run: run.runId,

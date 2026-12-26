@@ -1,10 +1,13 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   type Actor,
   type Caller,
   type Config,
+  claimNow,
   createAuditSink,
+  createSchedule,
   createUnlockStore,
+  finishRun,
   type KeyBus,
   migrate,
   openDatabase,
@@ -12,6 +15,7 @@ import {
   sql,
   type UnlockStore,
   withSystem,
+  withUser,
 } from "@aios/core";
 import {
   asOwner,
@@ -671,6 +675,49 @@ export async function storedAuditRows(kit: Pick<Kit, "deps">, type: string) {
     subjectId: row.subject_id,
     data: JSON.parse(row.data) as Record<string, unknown>,
   }));
+}
+
+/** A schedule of the person's with one stored answer. */
+export async function seedSchedule(
+  { deps }: Pick<Kit, "deps">,
+  { id: userId }: Pick<TestUser, "id">,
+): Promise<void> {
+  const pepper = deps.config.personalKeyPepper;
+  const now = deps.now();
+  await withUser(deps.db, userId, async (trx) => {
+    const s = await createSchedule(
+      trx,
+      pepper,
+      userId,
+      {
+        name: "Morning brief",
+        prompt: "What changed?",
+        mail: false,
+        at: "07:00",
+        days: [1],
+        zone: "UTC",
+      },
+      now,
+    );
+    const { runId } = await claimNow(trx, userId, s.id, now, randomUUID());
+    const end = { outcome: "done", answer: "Nothing." } as const;
+    await finishRun(trx, pepper, userId, runId, end, now);
+  });
+}
+
+/** How many schedules, runs and schedule keys are stored for the person. */
+export async function scheduleRows(
+  kit: Pick<Kit, "deps">,
+  userId: string,
+): Promise<number[]> {
+  const r = await asOwner(
+    kit.deps.db,
+    ownerSql<{ s: number; r: number; k: number }>`select
+      (select count(*)::int from app.schedules where user_id = ${userId}) as s,
+      (select count(*)::int from app.schedule_runs where user_id = ${userId}) as r,
+      (select count(*)::int from app.schedule_keys where user_id = ${userId}) as k`,
+  );
+  return r.rows.flatMap(({ s, r, k }) => [s, r, k]);
 }
 
 /** Better Auth checks expiry against the real clock, so the kit's clock cannot. */
