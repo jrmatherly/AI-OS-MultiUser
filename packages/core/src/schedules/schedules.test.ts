@@ -356,7 +356,9 @@ forEachEngine(
       let s = await make(ann, over, Date.parse(after));
       const out = [s.nextDueAt?.toISOString()];
       while (out.length < n) {
-        s = await change(ann, s.id, over, s.nextDueAt?.getTime());
+        await pause(ann, s.id);
+        await resume(ann, s.id, s.nextDueAt?.getTime());
+        s = await get(ann, s.id);
         out.push(s.nextDueAt?.toISOString());
       }
       return out;
@@ -514,6 +516,41 @@ forEachEngine(
       ).toEqual([
         { failures: 0, last_opened_at: new Date(later + HOUR), paused: null },
       ]);
+    });
+
+    it("a due schedule keeps its time through a new name, prompt or mail box, and a changed time, day or zone moves it past now", async () => {
+      const ann = await person();
+      const timing = { days: [1, 5], zone: "Asia/Kolkata" };
+      const due = new Date("2027-01-15T01:30:00Z");
+      const waiting = async () => {
+        const s = await make(ann, timing, NOW - 24 * HOUR);
+        expect(s.nextDueAt).toEqual(due);
+        return s.id;
+      };
+      const id = await waiting();
+      for (const over of [
+        { name: "Renamed" },
+        { prompt: "And now?" },
+        { mail: false },
+        // The same timing, written another way.
+        { days: [5, 1], zone: "Asia/Calcutta" },
+      ]) {
+        const s = await change(ann, id, { ...timing, ...over });
+        expect(s).toMatchObject({ ...over, ...timing, nextDueAt: due });
+      }
+      for (const [over, next] of [
+        [{ at: "07:30" }, "2027-01-18T02:00:00Z"],
+        [{ days: [1, 6] }, "2027-01-16T01:30:00Z"],
+        [{ zone: "UTC" }, "2027-01-18T07:00:00Z"],
+      ] as const) {
+        const other = await waiting();
+        const s = await change(ann, other, {
+          ...timing,
+          ...over,
+          days: "days" in over ? [...over.days] : timing.days,
+        });
+        expect(s.nextDueAt).toEqual(new Date(next));
+      }
     });
 
     it("a changed zone lifts a zone pause and no other, and takes one of the five places", async () => {

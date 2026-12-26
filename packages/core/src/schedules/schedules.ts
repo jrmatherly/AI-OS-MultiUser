@@ -208,7 +208,10 @@ export async function getSchedule(
   return view(await scheduleKey(trx, pepper, userId), userId, row);
 }
 
-/** A paused schedule stays paused, but for one that lost its zone and gets another. */
+/**
+ * A paused schedule stays paused, but for one that lost its zone and gets another.
+ * The next time changes only with the timing, so an edit loses no run that is due.
+ */
 export async function changeSchedule(
   trx: Tx,
   pepper: Buffer,
@@ -225,6 +228,10 @@ export async function changeSchedule(
     .executeTakeFirst();
   if (was === undefined) throw new NotFoundError();
   const lifted = was.paused === "zone" && was.zone !== next.zone;
+  const moved =
+    was.at !== next.at ||
+    was.zone !== next.zone ||
+    was.days.join() !== next.days.join();
   if (lifted) await checkRoom(trx, userId);
   const key = await scheduleKey(trx, pepper, userId);
   await trx
@@ -235,7 +242,7 @@ export async function changeSchedule(
       days: next.days,
       zone: next.zone,
       mail: next.mail,
-      ...((lifted || was.paused === null) && {
+      ...((lifted || (moved && was.paused === null)) && {
         paused: null,
         next_due_at: await nextDue(trx, next, now),
       }),
