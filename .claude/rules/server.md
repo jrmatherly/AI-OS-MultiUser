@@ -49,6 +49,21 @@ A rule stays here only while something below can fail. When a mistake can no lon
 | A shipped assistant skill (`packages/skills/assistant/`) names only the assistant's own note tools and records the SHA-256 of the kit file it was adapted from. When a kit `SKILL.md` changes, read the two side by side, then update the hash. | `packages/skills/src/assistant.test.ts`, which fails when the kit file changes |
 | Agent worktrees go under `.claude/worktrees/`, which git and so Biome ignore. | `.gitignore`. Nothing checks the line stays: without it `pnpm lint` fails the next time a worktree exists |
 
+## Moving OpenShell's pins
+
+These move in one pull request:
+
+- `@ai-openshell/sdk` in `apps/server/package.json`, which `deploy/assistant/watch.mjs` reads as the pin.
+- The chart's address and digest in `deploy/chart/ci/openshell.sh` and in section 4 of `deploy/ASSISTANT.md`, and each `0.1.14` in that page's text. `check.mjs` fails while the two addresses differ, or while the chart's version is not the SDK's.
+- The three image digests in `deploy/assistant/openshell/values.yaml`, and the version in its comments.
+- Agent Sandbox's address and hash in the same two places, only when OpenShell tests another version. The guide's text names that version too.
+
+Keep `runtime_bootstrap_grace_seconds` above the server's 600 seconds (`check.mjs` fails otherwise). Then read the new version's source for three things the code relies on and no test of ours can see change:
+
+- **`command_preview`.** The gateway logs the first 120 characters of each command under that name, and a turn's holds the start of its token. `deploy/chart/ci/public-log.pl` removes it from CI's public log by that name and form (checked by `check.mjs` against a line of 0.1.14). A new name or escaping would print tokens.
+- **A page token that repeats.** The server lists a crash's leftovers page by page until no token comes back (read in `openshell.ts`). 0.1.14 cannot repeat one (read in its source). A version that could would loop.
+- **A log line with a process and no destination.** 0.1.14 writes none (read in its source). The network record would read such a line's process as a host (`apps/server/src/assistant/network.ts`).
+
 ## Running the tests
 
 - CI's `check` job runs `pnpm lint`, `pnpm typecheck` and `pnpm test`. The browser, desktop, sandbox and chart checks are other jobs. For one file, run `npx vitest run <file>` in its package. Run whole suites one at a time.

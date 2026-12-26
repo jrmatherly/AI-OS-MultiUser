@@ -300,7 +300,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 ## 2026-12-26 - Plan 6a is built: what the owner decided on the way
 
-**Decision:** Three things the owner told the build on 2026-12-25. Build the Kubernetes plan now, with the two tasks suggested with it. Keep the logs of CI runs 51831651232, 51810654157 and 51809274811, which show the first eight characters of turn tokens that are dead: "if the logs are useful, keep them". The page's sentence for a long wait is "This can take a few minutes."
+**Decision:** Three things the owner told the build on 2026-12-25. Build the Kubernetes plan now, with the two tasks suggested with it: keeping text whose save fails late (pull request 61) and a recording of the desktop app's windows when a test fails (pull request 62). Keep the logs of CI runs 51831651232, 51810654157 and 51809274811, which show the first eight characters of turn tokens that are dead: "if the logs are useful, keep them". The page's sentence for a long wait is "This can take a few minutes."
 
 **Why:** The logs are useful. The first shows that the tests of what a sandbox is refused can fail, and it is the source of the line `deploy/chart/check.mjs` tests CI's log filter against. The other two back the research record. The old sentence promised half a minute, and a gateway restart takes up to 90 seconds and a first image pull up to ten minutes.
 

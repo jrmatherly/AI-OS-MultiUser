@@ -1292,7 +1292,8 @@ const checks = {
       // What the scripts put round a command an operator types bare.
       .replace(/^\s*\(umask 077 && (.*)\)$/gm, "$1")
       .replace(/^\s*if names="\$\((.*?)\)"; then .*$/gm, "$1")
-      .replace(/ \| sed .*$/gm, "");
+      .replace(/ \| sed .*$/gm, "")
+      .replace(/ >\/dev\/null$/gm, "");
     // The same file under the same name, quotes that hold no space, and spacing do not make two commands differ.
     const plain = (text) =>
       text
@@ -1314,7 +1315,7 @@ const checks = {
       .map((line) => line.trim())
       .filter((line) => line !== "");
     // Exact, so a block that loses its marker is noticed. Change the number with the guide.
-    assert.equal(commands.length, 23, "the guide's marked commands");
+    assert.equal(commands.length, 27, "the guide's marked commands");
     // Whole lines: a flag or a key that only one of the two has makes a command another one.
     const lines = new Set(
       plain(job)

@@ -199,7 +199,7 @@ A comes first. The Kubernetes plan rests on it. The owner approved A on 2026-12-
 - `deployment-kubernetes.md`, 1.6, says the next turn in the same sandbox works after a gateway restart. It does once the supervisor is Ready, and fails before that.
 - `deployment-kubernetes.md`, section 4, says one run settles every row. It left "four at once" open.
 - `decisions-image-and-clouds.md`, section 3, says the personal-notes notice uses only the host, so a path does not change it. Since plan 6a's Task 8 a changed path of the model's address asks each person again, because a path can name another receiver (checked by `a changed model base URL asks again` in `apps/server/src/http/routes/assistant.test.ts`). What the notice shows is still the host.
-- The same section says `bedrock-mantle` does not offer Claude Opus 5.6 or Sonnet 5.6. That was read on 2026-12-25 and not again. Anthropic's migration guide for Opus 5.6 says to check `bedrock-mantle`'s list (read on 2026-12-26), so the guide does not repeat the claim.
+- The same section says `bedrock-mantle` does not offer Claude Opus 5.6 or Sonnet 5.6. Read again on 2026-12-26 on Anthropic's "Claude in Amazon Bedrock (bedrock-mantle)" page: its list has neither, and has Claude Haiku 5.5. The guide says so.
 - `decisions-openshell.md`, section 2, says a misspelled value of OpenShell's chart renders without a word. Run again on 2026-12-26 on the chart 0.1.14 with Helm 4.3.2 and two misspelled keys: exit 0, no warning, the same render.
 - The README named Fable and Mythos as the models whose text a provider keeps for 30 days. Anthropic's "API and data retention" page, read on 2026-12-26, lists Claude Opus 5.6 with them.
 

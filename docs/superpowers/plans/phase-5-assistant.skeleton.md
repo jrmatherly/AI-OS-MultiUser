@@ -1,6 +1,6 @@
 # Phase 5: Assistant (skeleton)
 
-**Status:** Umbrella for phase 5. Plans 1 to 5 and 6a are built. Plan 6b is not planned yet. The owner split it in two on 2026-12-25, Kubernetes first and the Mac after it, and what both need is in one skeleton. This is not an implementation plan.
+**Status:** Umbrella for phase 5. Plans 1 to 5 and 6a are built. Plan 6b is not planned yet. The owner split it in two on 2026-12-25, Kubernetes first and the Mac after it, and the skeleton now holds the Mac half alone. This is not an implementation plan.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant". What is open is there, under "Open and unverified".
 **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`.
