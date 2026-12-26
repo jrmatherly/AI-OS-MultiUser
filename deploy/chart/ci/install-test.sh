@@ -330,7 +330,7 @@ deleted_pod_returns() {
 }
 
 # Held on migrate's advisory lock (LOCK_KEY in packages/core/src/db/migrate.ts), not a wrong host:
-# the 5 s connect timeout would end the init container by itself.
+# the 8 s connect timeout would end the init container by itself.
 # Ends the session that holds the lock, however the check ends. The sleep bounds a session that connects after this ran.
 stop_lock() {
   kill "$lock_pid" 2>/dev/null || true

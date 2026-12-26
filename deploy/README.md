@@ -196,7 +196,7 @@ The app reads each variable `NAME` from the environment, or from the file named 
 
 The `ASSISTANT_*` variables are under **The assistant (not finished)**. `compose.yaml` passes none of them, so the assistant stays off in this stack. No plan turns it on there. See **Compose** there.
 
-PostgreSQL connections give up after 5 seconds, and `/readyz` then answers `503`. No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
+PostgreSQL connections give up after 8 seconds, and `/readyz` then answers `503`. That outlasts one lost DNS answer, which a resolver asks for again after 5 seconds (checked by `apps/server/src/http/app.test.ts`: `a connection outlasts one lost DNS answer`). No variable changes that. The app keeps at most 10 PostgreSQL connections for each of its two roles (inferred: the `pg` library's default). No variable changes that either.
 
 ## Desktop app sign-in
 
@@ -659,7 +659,7 @@ These are deliberate limits of this release. Tell your users the ones that affec
 - Other per-address limits are still shared when the address is: the session check that every page load makes (from review: 105 requests in a row gave 5 answers of `429`).
 - The personal space's own limiter is keyed by user, so it is not affected (inferred: read in the code).
 
-**Readiness.** `/readyz` answers `503` within 5 seconds when the database stops answering a new connection. When the database stalls on a connection the app already holds, `/readyz` hangs instead (from review: no answer in 40 seconds). Give any readiness probe its own timeout. The compose health check does not catch either case, since it calls `/healthz`.
+**Readiness.** `/readyz` answers `503` after 8 seconds when the database stops answering a new connection (checked by `apps/server/src/http/app.test.ts`: `readyz answers 503 within the connect timeout`). When the database stalls on a connection the app already holds, `/readyz` hangs instead (from review: no answer in 40 seconds). Give any readiness probe its own timeout. The compose health check does not catch either case, since it calls `/healthz`.
 
 **Search.** Search reads every note a person may see, one by one, and does not use the search index. Row security keeps PostgreSQL from using the index for the app's role. From review, on PostgreSQL as `aios_app`: 5,000 small notes take 2.0 to 3.3 ms, 50,000 small notes 11.8 to 18.7 ms, and 10,000 notes of about 9.7 KB of text each 90 to 145 ms. Text past the first 100,000 characters of a note is not searchable (inferred: read in the code).
 
