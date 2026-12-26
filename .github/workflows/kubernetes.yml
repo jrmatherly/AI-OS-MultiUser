@@ -97,9 +97,11 @@ jobs:
       - run: docker build -t aios-assistant:ci deploy/assistant
       - name: The image's Claude Code and its user
         run: |
+          want="$(sed -n 's/^RUN npm install -g @anthropic-ai\/claude-code@\([0-9][0-9.]*\)$/\1/p' deploy/assistant/Dockerfile)"
+          [ -n "$want" ] || { echo "FAILED: no Claude Code version in deploy/assistant/Dockerfile" >&2; exit 1; }
           got="$(docker run --rm --user sandbox aios-assistant:ci sh -c 'claude --version && id -u')"
           echo "$got"
-          [ "$got" = $'2.1.334 (Claude Code)\n1001' ] || { echo "FAILED: expected Claude Code 2.1.334 and uid 1001" >&2; exit 1; }
+          [ "$got" = "$want (Claude Code)"$'\n1001' ] || { echo "FAILED: expected Claude Code $want and uid 1001" >&2; exit 1; }
 
   # The real-sandbox tests, against OpenShell in the cluster. The tests, the meter and the fake model run on the runner.
   assistant:
