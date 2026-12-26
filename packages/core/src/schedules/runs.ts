@@ -5,7 +5,8 @@ import { NotFoundError } from "../notes/repo.js";
 import { scheduleKey } from "./key.js";
 
 // Lock order: the schedule's row before its run's, as 0014 has it. The other way
-// deadlocks against the claim and against a deletion.
+// deadlocks against the claim and against a deletion. `startRun` locks only the
+// run, so its transaction may lock no schedule after it.
 
 export type Outcome = NonNullable<ScheduleRunsTable["outcome"]>;
 export type Reason =

@@ -305,6 +305,64 @@ forEachEngine(
       ]);
     });
 
+    it("the restart's interrupt and a claim that holds a schedule it wants do not wait for each other", async () => {
+      // Two people, each with a run left by another start. A claim holds the
+      // second one's schedule and then comes to the first one, whose run the
+      // interrupt would have ended by then if it changed runs as it locked.
+      await crowd(2, 2);
+      // The first person's ids come first, so the interrupt gets to them first.
+      const all = await rows(
+        sql<{ id: string; userId: string }>`update app.schedules
+          set id = overlay(id::text placing right(user_id, 1) from 1)::uuid
+          returning id, user_id as "userId"`,
+      );
+      const [one, spare, two] = all.sort((x, y) => (x.id < y.id ? -1 : 1));
+      if (!one || !two || !spare) throw new Error("No crowd");
+      for (const s of [one, two]) {
+        await as(s.userId, (trx) =>
+          claimNow(trx, s.userId, s.id, NOW + 1, randomUUID()),
+        );
+      }
+      // A claim holds all it may take before it inserts its first run.
+      const hold = await held((wait) =>
+        withOwnerTx(ctx.db, async (trx) => {
+          await sql`select 1 from app.schedules where id in (${two.id}, ${spare.id})
+            for update`.execute(trx);
+          await wait(trx);
+          await expect(
+            claimNow(trx, one.userId, spare.id, NOW + 2, BOOT),
+          ).rejects.toBeInstanceOf(ScheduleBusyError);
+        }),
+      );
+      const interrupting = system((trx) => interruptRuns(trx, NOW, BOOT));
+      await waiting(1);
+      hold.release();
+      const ends = await Promise.allSettled([hold.over, interrupting]);
+      expect(ends).toEqual([
+        { status: "fulfilled", value: undefined },
+        { status: "fulfilled", value: 2 },
+      ]);
+    });
+
+    it("the restart's interrupt ends a run of another start that began while it waited", async () => {
+      const ann = await person();
+      await make(ann);
+      const hold = await held((wait) =>
+        withSystem(ctx.db, async (trx) => {
+          expect(await claimDue(trx, NOW, randomUUID(), 5)).toHaveLength(1);
+          await wait(trx);
+        }),
+      );
+      const interrupting = system((trx) => interruptRuns(trx, NOW, BOOT));
+      await waiting(1);
+      hold.release();
+      await hold.over;
+      expect(await interrupting).toBe(1);
+      expect(await list(ann)).toMatchObject([
+        { outcome: "interrupted", reason: "restart" },
+      ]);
+    });
+
     it("a person with five due schedules gets one run, and the next when it has ended", async () => {
       const [ann, bob] = [await person(), await person()];
       const mine: string[] = [];
@@ -677,6 +735,25 @@ forEachEngine(
           from app.schedule_runs f where f.id = ${runId} and t.id = ${other}`,
       );
       await expect(read(ann, other)).rejects.toBeInstanceOf(DecryptError);
+    });
+
+    it("the database refuses an answer on a run that failed or still goes", async () => {
+      const ann = await person();
+      const s = await make(ann);
+      const failed = await byHand(ann, s.id);
+      await fail(ann, failed.runId);
+      const going = await byHand(ann, s.id, NOW + 1);
+      const write = (runId: string) =>
+        asOwner(
+          ctx.db,
+          sql`update app.schedule_runs set sealed = 'x',
+            nonce = decode(repeat('00', 12), 'hex') where id = ${runId}`,
+        );
+      for (const { runId } of [failed, going]) {
+        await expect(write(runId)).rejects.toMatchObject({ code: "23514" });
+      }
+      await done(ann, going.runId);
+      await write(going.runId);
     });
 
     it("an answer written after the member row has gone is refused", async () => {

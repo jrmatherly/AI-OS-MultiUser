@@ -82,15 +82,12 @@ const functions: Fn[] = [
       n int;
     begin
       ${systemOnly}
-      with locked as (
-        select s.id from app.schedules s where exists (
-          select 1 from app.schedule_runs r
-          where r.schedule_id = s.id and r.ended_at is null and r.boot <> p_boot)
-        order by s.id for update)
+      -- Every schedule, and before any run changes: a claim can hold one of these
+      -- and wait for a run that ends here. A run that began meanwhile ends too.
+      ${lockSchedules("true")}
       update app.schedule_runs r
         set ended_at = p_now, outcome = 'interrupted', reason = 'restart'
-        from locked l
-        where r.schedule_id = l.id and r.ended_at is null and r.boot <> p_boot;
+        where r.ended_at is null and r.boot <> p_boot;
       get diagnostics n = row_count;
       return n;
     end`,
@@ -244,7 +241,9 @@ const statements = [
       foreign key (schedule_id, user_id) references app.schedules (id, user_id)
         on delete cascade,
       check ((ended_at is null) = (outcome is null)),
-      check ((sealed is null) = (nonce is null))
+      check ((sealed is null) = (nonce is null)),
+      -- Not a plain "=", which a run still going, with no outcome, would pass.
+      check (sealed is null or outcome is not distinct from 'done')
     )`,
   sql`
     create unique index schedule_runs_one_going on app.schedule_runs (user_id)
