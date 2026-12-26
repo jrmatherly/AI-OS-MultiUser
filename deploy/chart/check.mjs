@@ -1263,6 +1263,92 @@ const checks = {
       `imageName is ${cluster.spec.imageName}`,
     );
   },
+
+  "the guide's commands are the kind job's"() {
+    // The scripts as an operator would type them: kubectl and helm written out, and their folders as the guide's names.
+    const job = ["openshell.sh", "assistant-test.sh"]
+      .map((f) => readFileSync(join(chart, "ci", f), "utf8"))
+      .join("\n")
+      .replace(/\\\n\s*/g, "")
+      .replace(/(^|[\s(])k (?=\S)/gm, "$1kubectl ")
+      .replace(/(^|[\s(])h (?=\S)/gm, "$1helm ")
+      .replace(/^put (\S+) (".*")$/gm, "printf '%s' $2 >$1")
+      .replace(
+        /^secret (\S+) (.+)$/gm,
+        (_, name, keys) =>
+          `kubectl -n aios create secret generic ${name} ${keys
+            .split(" ")
+            .map((k) => `--from-file=${k}`)
+            .join(" ")}`,
+      )
+      .replace(/\$\{1:\+-f "\$1"\} /g, "")
+      .replace(/"\$tmp"\//g, "")
+      .replace(/"\$tmp"/g, ".")
+      .replace(/\$(tmp|s)\//g, "")
+      .replace(/\$root\//g, "$checkout/")
+      .replace(/\$openshell\//g, "$checkout/deploy/assistant/openshell/");
+    // The same file under the same name, quotes that hold no space, and spacing do not make two commands differ.
+    const plain = (text) =>
+      text
+        .replace(/--from-file=([\w.-]+)="?\1"?/g, "--from-file=$1")
+        .replace(/"([\w$./*-]+)"/g, "$1")
+        .replace(/>\s+/g, ">")
+        .replace(/[ \t]+/g, " ");
+    // The secret function above is written out by hand, so it must still be what it was.
+    assert.ok(
+      job.includes('kubectl -n aios create secret generic "$name" ') &&
+        job.includes('args+=("--from-file=$key=$key")'),
+      "assistant-test.sh makes its Secrets another way now",
+    );
+    const guide = readFileSync(join(root, "deploy/ASSISTANT.md"), "utf8");
+    const commands = [
+      ...guide.matchAll(/<!-- kind-job -->\n\s*```sh\n([\s\S]*?)```/g),
+    ]
+      .flatMap(([, block]) => block.replace(/\\\n\s*/g, "").split("\n"))
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    // Exact, so a block that loses its marker is noticed. Change the number with the guide.
+    assert.equal(commands.length, 23, "the guide's marked commands");
+    const scripts = plain(job);
+    const missing = commands.filter((c) => !scripts.includes(plain(c)));
+    assert.deepEqual(missing, [], "in the guide and not in the scripts");
+  },
+
+  "the guide's values are the kind job's, and render"() {
+    const guide = readFileSync(join(root, "deploy/ASSISTANT.md"), "utf8");
+    const [, block] =
+      /<!-- kind-job-values -->\n```yaml\n([\s\S]*?)```/.exec(guide) ?? [];
+    assert.ok(block, "no values block in the guide");
+    const text = block
+      .replace("<image>", "registry.example.com/aios-assistant:1")
+      .replace("<model>", "claude-haiku-5-5");
+    // The test's own file, up to what only the test needs.
+    const [operators] = readFileSync(
+      join(chart, "ci/assistant-values.yaml"),
+      "utf8",
+    ).split("  # From here on, only what the test needs");
+    const theirs = parse(operators);
+    delete theirs.secrets.bootstrap;
+    Object.assign(theirs.assistant, {
+      image: "registry.example.com/aios-assistant:1",
+      model: "claude-haiku-5-5",
+    });
+    assert.deepEqual(parse(text), theirs);
+    const r = run(
+      "helm",
+      [
+        "template",
+        "aios",
+        chart,
+        ...minimal.flatMap((s) => ["--set", s]),
+        "-f",
+        "-",
+      ],
+      text,
+    );
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /ASSISTANT_OPENSHELL_URL/);
+  },
 };
 
 let failures = 0;
