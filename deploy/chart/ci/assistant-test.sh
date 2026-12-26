@@ -159,7 +159,21 @@ expect() { # name answer text
   if jq -e --arg t "$3" '.ending == "done" and .texts == [$t]' <<<"$2" >/dev/null; then ok "$1"; else bad "$1" "$2"; return 1; fi
 }
 chat_of() { jq -r '.chat // ""' <<<"$1"; }
-sandboxes() { k -n openshell get sandboxes.agents.x-k8s.io -o name | grep -c . || true; }
+server_log() { # since: what it says of the assistant and of its own errors, which name no value
+  echo "the server's log since $1:"
+  k -n aios logs deployment/aios -c app | grep -E '^(assistant|error|database)' | sed 's/^/  /' || true
+}
+sandboxes() { # how many, or "unknown": a failed count is not none
+  local names
+  if names="$(k -n openshell get sandboxes.agents.x-k8s.io -o name)"; then grep -c . <<<"$names" || true; else echo unknown; fi
+}
+wait_for_sandboxes() { # how many: leaves the last count in `left`
+  for _ in $(seq 1 30); do
+    left="$(sandboxes)"
+    [ "$left" = "$1" ] && return
+    sleep 1
+  done
+}
 
 # --- the first questions ---
 k -n openshell scale statefulset/openshell --replicas=1
@@ -199,6 +213,7 @@ reach() { # name ip port
   # The one label the policy admits goes first, so a wrong address or port cannot pass for a refusal.
   out="$(k -n openshell exec control -- node -e "$connect" "$2" "$3" 2>&1)" || true
   if [ "$out" = reached ]; then ok "a pod labelled as a supervisor reaches $1"; else bad "a pod labelled as a supervisor reaches $1" "$out"; fi
+  # This one may be refused by OpenShell's own policy, so only the pod elsewhere tests ours.
   out="$(k -n openshell exec "$workload" -c agent -- node -e "$connect" "$2" "$3" 2>&1)" || true
   if [[ "$out" == refused* ]]; then ok "the workload pod does not reach $1 by itself"; else bad "the workload pod does not reach $1 by itself" "$out"; fi
   out="$(elsewhere "$2" "$3")"
@@ -218,15 +233,21 @@ k -n openshell delete pod control --grace-period=0 --force >/dev/null 2>&1
 
 # --- the gateway restarts, and people ask at once ---
 # A turn's row is written as it ends, and its last lines arrive about four seconds later: the next turn's row has them.
-rows() { sql "select data from app.audit_log where type = 'assistant.network' order by seq" | tee /dev/stderr; }
+rows() { # the owner's
+  sql "select data from app.audit_log where type = 'assistant.network'
+    and actor_id = (select id from auth.\"user\" where email = 'owner@example.com') order by seq"
+}
 sleep 6
 ask owner '{"turns":[{"text":"settled"}]}' "$chat" >/dev/null
 rows="$(rows)"
+echo "$rows"
 if jq -se 'all(.unparsed == 0 and .lost == false) and any(.[].requests[]; .host == "aios.aios.svc.cluster.local" and .allowed > 0)' <<<"$rows" >/dev/null; then
   ok "the network record names the meter, and every line was read"
 else bad "the network record names the meter, and every line was read" "$rows"; fi
 member="$(ask m1 '{"turns":[{"text":"member"}]}')"
 expect "a member with no skill is answered" "$member" member || true
+# So the server has read every line of the questions so far when the gateway goes.
+sleep 6
 restart_gateway
 person script '[{"text":"after"},{"text":"after"}]'
 ask owner '{}' "$chat" >"$tmp/owner.json" &
@@ -236,12 +257,22 @@ wait "$asked"
 expect "asked just after a gateway restart, the same conversation goes on, with a skill" "$(cat "$tmp/owner.json")" after || true
 expect "asked just after a gateway restart, the same conversation goes on, with no skill" "$(cat "$tmp/m1.json")" after || true
 note "a question asked as the gateway's restart finished: first text after $(jq '.firstText // "no"' "$tmp/owner.json") s and $(jq '.firstText // "no"' "$tmp/m1.json") s"
-sleep 10
-ask owner '{"turns":[{"text":"recorded"}]}' "$chat" >/dev/null
-# Five requests came before the restart and three after it, so more than five holds a later one, and over eight one twice.
-recorded="$(rows | jq -s 'map(.requests[] | select(.path == "/v1/messages").allowed) | add')"
-if [ "$recorded" -gt 5 ] && [ "$recorded" -le 8 ]; then ok "the network record goes on after a gateway restart, and keeps what it had"
-else bad "the network record goes on after a gateway restart, and keeps what it had" "$recorded requests"; fi
+# The owner made four requests before the restart, all read by then, so the rows up to the one that says `lost` hold them
+# and a request in a later row was made after it. No more than were made in all, or one was counted twice.
+made=5 recorded=no
+while [ "$made" -lt 11 ] && [ "$recorded" = no ]; do
+  sleep 5
+  ask owner '{"turns":[{"text":"recorded"}]}' "$chat" >/dev/null
+  made=$((made + 1))
+  rows="$(rows)"
+  if jq -se --argjson made "$made" '
+    def asked: [.[].requests[] | select(.host == "aios.aios.svc.cluster.local" and .path == "/v1/messages").allowed] | add // 0;
+    (map(.lost) | index(true)) as $cut
+    | $cut != null and (.[:$cut + 1] | asked) >= 4 and (.[$cut + 1:] | asked) > 0 and asked <= $made' <<<"$rows" >/dev/null; then recorded=yes; fi
+done
+echo "$rows"
+if [ "$recorded" = yes ]; then ok "the network record goes on after a gateway restart, and keeps what it had"
+else bad "the network record goes on after a gateway restart, and keeps what it had" "after $made requests"; fi
 
 # --- the gateway restarts under a question ---
 person script '[{"hang":true}]'
@@ -255,6 +286,7 @@ if jq -e '.ending == "MODEL"' <<<"$cut" >/dev/null; then ok "a question under wa
 expect "the next question in that conversation is answered" "$(ask owner '{"turns":[{"text":"next"}]}' "$chat")" next || true
 
 # --- a second start of the server, with nothing changed ---
+server_log "its first start"
 k -n aios rollout restart deployment/aios >/dev/null
 k -n aios rollout status deployment/aios --timeout=180s >/dev/null
 first="$(ask owner '{"turns":[{"text":"again"}]}')"
@@ -349,7 +381,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 expect "after a crash the server answers" "$(ask owner '{"turns":[{"text":"after the crash"}]}')" "after the crash" || true
-left="$(sandboxes)"
+wait_for_sandboxes 1
 if [ "$left" = 1 ]; then ok "a crash leaves no sandbox behind"; else bad "a crash leaves no sandbox behind" "$left sandboxes, and one person asked"; fi
 
 # --- one person's start fails under another's turn ---
@@ -372,8 +404,7 @@ else bad "one person's failed start leaves another's turn alone" "the start that
 k -n openshell delete quota one-sandbox
 expect "the person whose start failed is answered next time" "$(ask m1 '{"turns":[{"text":"recovered"}]}')" recovered || true
 
-echo "the assistant's lines in the server's log since the crash:"
-k -n aios logs deployment/aios -c app | grep '^assistant' | sed 's/^/  /' || true
+server_log "the crash"
 
 # --- what the wait before each turn costs ---
 ten_turns() {
@@ -388,12 +419,10 @@ chart upgrade --set image.tag=no-ready
 note "seconds to the first text of ten warm turns: $with with the wait before each turn, $(ten_turns) without"
 
 # --- the switch ---
+before="$(sandboxes)"
+[[ "$before" =~ ^[1-9] ]] || bad "a sandbox runs before the assistant is turned off" "$before"
 chart upgrade --set assistant.enabled=false
-for _ in $(seq 1 30); do
-  left="$(sandboxes)"
-  [ "$left" = 0 ] && break
-  sleep 1
-done
+wait_for_sandboxes 0
 off="$(person get owner /api/assistant)"
 person note owner || bad "notes are served with the assistant off"
 if [ "$left" = 0 ] && [ "$off" = 404 ]; then ok "the switch alone turns the assistant off, and no sandbox is left"
