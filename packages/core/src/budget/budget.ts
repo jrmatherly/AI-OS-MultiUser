@@ -73,7 +73,7 @@ export type Standing = {
   resetsAt: Date;
 };
 
-const isMicros = (v: number) =>
+export const isMicros = (v: number) =>
   Number.isInteger(v) && v >= 0 && v <= MAX_MICROS;
 
 export async function standing(

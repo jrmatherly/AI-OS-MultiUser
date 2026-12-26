@@ -463,6 +463,12 @@ forEachEngine(
           "escrow_context",
           "escrow_counts",
           "vault_delete",
+          "schedules_claim",
+          "schedules_interrupt",
+          "schedules_sweep",
+          "schedules_clear",
+          "schedules_overview",
+          "schedules_skip_missed",
         ],
         views: [],
         appGrants: {
@@ -484,6 +490,10 @@ forEachEngine(
           assistant_usage: ["SELECT", "INSERT"],
           assistant_limits: ["SELECT", "INSERT", "UPDATE", "DELETE"],
           model_prices: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+          schedule_keys: ["SELECT", "INSERT"],
+          schedules: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+          schedule_runs: write,
+          schedule_settings: ["SELECT", "UPDATE"],
         },
       });
     });

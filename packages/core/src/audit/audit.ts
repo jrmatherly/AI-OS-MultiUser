@@ -59,6 +59,11 @@ const AUDIT_TYPES = [
   "budget.default",
   "budget.reached",
   "budget.price",
+  "schedule.created",
+  "schedule.changed",
+  "schedule.deleted",
+  "schedule.run",
+  "schedule.settings",
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

@@ -2,6 +2,11 @@ import type { ColumnType, Generated } from "kysely";
 
 type CreatedAt = ColumnType<Date, Date | string | undefined, never>;
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
+type NullableTimestamp = ColumnType<
+  Date | null,
+  Date | string | null,
+  Date | string | null
+>;
 
 export type NotesTable = {
   id: Generated<string>;
@@ -129,6 +134,8 @@ export type AssistantUsageTable = {
   cache_write_1h_tokens: Bigint;
   cost_micros: Bigint;
   estimated: boolean;
+  /** Set for a scheduled run's rows. */
+  background: Generated<boolean>;
 };
 
 /** A monthly limit in micro-dollars. `user_id` '' is the default for everyone. */
@@ -151,6 +158,62 @@ export type ModelPricesTable = {
   set_at: Timestamp;
 };
 
+/** `wrapped` is the person's schedule key, wrapped under the pepper. */
+export type ScheduleKeysTable = {
+  user_id: string;
+  wrapped: Uint8Array;
+  created_at: CreatedAt;
+};
+
+/** `sealed` is the JSON of the name and the prompt. `next_due_at` is null exactly when `paused` is not. */
+export type SchedulesTable = {
+  id: Generated<string>;
+  user_id: string;
+  sealed: Uint8Array;
+  nonce: Uint8Array;
+  at_time: string;
+  /** 1 is Monday, 7 is Sunday. */
+  days: number[];
+  zone: string;
+  mail: Generated<boolean>;
+  next_due_at: NullableTimestamp;
+  paused: "person" | "failures" | "unread" | "zone" | null;
+  failures: Generated<number>;
+  last_opened_at: Timestamp;
+  created_at: CreatedAt;
+};
+
+/** `id` is also the meter's run id. `sealed` is the answer, null before there is one and after the kept days. */
+export type ScheduleRunsTable = {
+  id: Generated<string>;
+  schedule_id: string;
+  user_id: string;
+  kind: "due" | "now";
+  due_at: Timestamp;
+  claimed_at: Timestamp;
+  /** The start of the server that claimed it. */
+  boot: string;
+  started_at: NullableTimestamp;
+  ended_at: NullableTimestamp;
+  outcome: "done" | "failed" | "skipped" | "interrupted" | null;
+  reason: string | null;
+  team_ids: string[] | null;
+  sealed: Uint8Array | null;
+  nonce: Uint8Array | null;
+  opened_at: NullableTimestamp;
+};
+
+/** One row. Nothing runs while `month_micros` is null. */
+export type ScheduleSettingsTable = {
+  id: Generated<boolean>;
+  stopped: boolean;
+  month_micros: ColumnType<never, number | null, number | null>;
+  run_micros: Bigint;
+  keep_days: number;
+  set_by: string | null;
+  set_at: Timestamp;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type AppSchema = {
   "app.assistant_limits": AssistantLimitsTable;
@@ -162,6 +225,10 @@ export type AppSchema = {
   "app.note_revisions": NoteRevisionsTable;
   "app.user_keys": UserKeysTable;
   "app.recovery_codes": RecoveryCodesTable;
+  "app.schedule_keys": ScheduleKeysTable;
+  "app.schedule_runs": ScheduleRunsTable;
+  "app.schedule_settings": ScheduleSettingsTable;
+  "app.schedules": SchedulesTable;
   "app.skills": SkillsTable;
   "app.skill_versions": SkillVersionsTable;
   "app.vault_keys": VaultKeysTable;

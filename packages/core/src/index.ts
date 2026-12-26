@@ -210,6 +210,29 @@ export {
   type Target,
 } from "./policy/policy.js";
 export {
+  changeSchedule,
+  createSchedule,
+  deleteSchedule,
+  getSchedule,
+  listSchedules,
+  MAX_ACTIVE,
+  type PausedBy,
+  pauseSchedule,
+  resumeSchedule,
+  type ScheduleInput,
+  type ScheduleView,
+  type Timing,
+  TooManySchedulesError,
+} from "./schedules/schedules.js";
+export {
+  type OverviewRow,
+  type ScheduleSettings,
+  scheduleSettings,
+  schedulesOverview,
+  setScheduleSettings,
+} from "./schedules/settings.js";
+export { ScheduleInputError, zoneOf } from "./schedules/zones.js";
+export {
   type Audience,
   approveSkill,
   checkSkillText,
