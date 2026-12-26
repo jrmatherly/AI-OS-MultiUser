@@ -1,68 +1,119 @@
 # Phase 6 (cadence): research record
 
-Written 2026-12-26, before any plan. Code was read at `6a9d0c1`. The skeleton is `docs/superpowers/plans/phase-6-cadence.skeleton.md`, and its "To research before planning" list is answered below. Each line says how it is known. "Read" means the file was opened. "Inferred" means nobody ran it. Nothing here was run, and nothing is built.
+Written 2026-12-26, before any plan, and revised the same day after a second round of research. Code was read at `6a9d0c1`. The skeleton is `docs/superpowers/plans/phase-6-cadence.skeleton.md`, and its "To research before planning" list is answered below.
 
-Decisions already made are in the skeleton's "Already decided" and the design's "Owner decisions". They are not raised again here.
+How each line is known: "read" means the file was opened, "run" means a script here ran it, "reported" means a research agent read the page and the lead session did not, and "inferred" means nobody ran it. No scheduled run has been built, and no sandbox was started for this record.
+
+**Start with "For the owner" at the end.** It has five choices, then the defaults a plan would use.
 
 ## Findings that shape the plan
 
-1. **The standalone half has nothing to run yet.** The desktop's own assistant is plan 5.6b, which is not built and waits for a maintained OpenShell VM driver (read: the design's phase table, `phase-5-6-deployment.skeleton.md`). A scheduler in the desktop app, its catch-up on wake and "should the app stay running" belong after 5.6b.
-2. **A run is tied to a signed-in session today.** `Actor` needs a `sessionId`, a key is held under `{ kind: "session" }`, and the pool ends a run by its session id (read: `packages/core/src/policy/actor.ts`, `packages/core/src/keys/unlock-store.ts:8`, `apps/server/src/assistant/pool.ts:639`). `Caller` was written to gain a second kind. A scheduled run needs one, and must never be given a made-up session id that `unlock.get` could answer.
-3. **A person has one run and one sandbox.** `begin` throws `BusyError` while a run is on. A new sandbox at the cap evicts the longest-idle person's (read: `pool.ts`, `begin`). So a morning brief that shares the person's slot would refuse their own question, or be refused by it, and could throw away somebody's open conversation. A second sandbox for the same person is not free either: `sandboxName` is made from the deployment and the user id alone, and `start` deletes the sandbox of that name first (read: `apps/server/src/assistant/openshell.ts:125,278`). So a background start built on today's `start` would delete the sandbox the person is talking to. A background sandbox needs a name of its own.
-4. **Nobody can approve.** Every shared write, and every change to an existing personal note, waits for an approval (read: `apps/server/src/assistant/approval.ts:7`, `turn.ts:105`). A background run should not be offered those tools at all. `toolNames` filters by one boolean, `personal`, so this is a new set, not a new check.
-5. **Nothing reads an Automation note yet, its owner included.** The tier exists in the schema and may swap with `standard`, but every reader of personal notes filters to `standard`, and so does key rotation (read: `packages/core/src/notes/repo.ts:159,345,374,629`, `packages/core/src/keys/user-keys.ts:270`, `migrations/0010_vault.ts`). The person's own list, search, export and rotation each need a decision about the folder, and `vault-refusal.test.ts` a case.
-6. **The server secret and its wrap exist.** `pepperWrap` seals a key under the pepper, bound to a row and purpose (read: `packages/core/src/crypto/pepper.ts`). An Automation key can use it with a context of its own. No new secret is needed (inferred). The wrap alone does not make the folder follow the deployment's recovery setting, which is decided, so plan 2 has to say how a recovery reaches it.
-7. **Membership can be read with no request.** `standingOf` takes a user id and answers the role and teams, or nothing for a person who is banned, held for a password change or not a member (read: `apps/server/src/connector/standing.ts:63`). The connector stands on it already. Use it at the start of each run, and not `membershipOf`, which reads only the member row: a removal bans first and deletes the row later, so one that fails between leaves a banned person with a row (read: `apps/server/src/auth/membership.ts:100`).
-8. **A person leaves by several paths.** Removal and SCIM both reach `clearLeaver`, which today deletes escrow shares and only logs a failure (read: `apps/server/src/auth/membership.ts:78`, `scim.ts:256,302`). Deleting the Automation key and schedules belongs there. Because a failure there is only logged, the check at the start of each run has to stand by itself, and the server's start needs a sweep of what a failure left, as escrow has (read: `apps/server/src/escrow/startup.ts:59`).
-9. **Finding due runs is a read across people.** Row policies show a person only their own rows. `withSystem` runs as the same role with no user, so it sees no schedule (read: `packages/core/src/db/tx.ts:26`). The design says policies fail closed with no user set. A `SECURITY DEFINER` function that claims what is due and returns only ids keeps that rule. A policy open to the no-user context would not, though `0009_escrow.ts:511` has one.
-10. **Spend cannot tell a background run apart.** `assistant_usage` has a person and a run id and no kind (read: `migrations/0013_budgets.ts`). A limit for unattended runs needs to know the kind: a column, or a table of runs that holds the run id. The person's monthly limit already covers them, because the meter counts by person.
-11. **Nothing of a conversation is stored today, by the owner's decision of 2026-12-04.** An inbox stores an answer, and a schedule stores its prompt, which is the person's own text and must be readable while they are away. Both need the owner's word, and a rule for what key they are sealed under.
+1. **The standalone half has nothing to run yet.** The desktop's own assistant is plan 5.6b, which is not built and waits for a maintained OpenShell VM driver (read: `phase-5-6-deployment.skeleton.md`). The desktop scheduler, its catch-up on wake, and the tray and login item the design gives to phase 6 belong after 5.6b.
+2. **A run is tied to a signed-in session today.** `Actor` needs a `sessionId`, and the unlock key, the tools, an approval's note read, the sandbox's mark and a chat's followers all go by it (read: `packages/core/src/keys/unlock-store.ts:8`, `apps/server/src/assistant/tools.ts:90`, `turn.ts:214`, `pool.ts:331,596`). The connector already uses an id that matches no unlocked session, `mcp:<client>` (read: `apps/server/src/connector/actor.ts:25`). A scheduled run can do the same until it needs a key of its own.
+3. **The pool is the wrong place for a scheduled run.** It holds one run and one sandbox for each person, and evicts the longest-idle person at the cap. A run that shared the slot would refuse the person's own question or be refused by it. A second call to `runtime.start` for the same person deletes the sandbox they are talking to, because the name comes from the user id and `start` deletes that name first (read: `openshell.ts:125,299`).
+   - **Use a small runner beside the pool.** It calls the same runtime with an id of its own, `schedule:<run id>`, so `openshell.ts` need not change, and it stops the sandbox when the run ends. It shares the part of the pool's `events` that readies the sandbox, places skills and writes the audit row.
+   - It must share the one runtime `main.ts` makes. Each runtime object sweeps leftovers once, so a second one would delete live chats (read: `openshell.ts:197`).
+   - It has its own cap, on top of `maxSandboxes`. The cluster has to hold both.
+4. **What stops a chat has to stop a background run too.** `revoke`, `stopUser`, `checkKey`, `skillChanged` and `stopAll` look only in the pool (read: `pool.ts:609-668`). The runner answers to a removal, a changed role or team, a changed skill and the server's stop. It does not answer to sign-out or to the person closing their chat. Closing the chat calls `stopUser` as a removal does (read: `routes/assistant.ts:237`), so the two need telling apart.
+5. **Two checks are in the web route only.** The spending limit before a sandbox starts, and the notice of where text goes (read: `routes/assistant.ts:122-137`). A background start must make both. When the notice changes, a run that reads private notes waits until the person agrees again.
+6. **Nobody can approve, so a background run only reads.** Shared writes and changes to a personal note ask first. `create_personal_note` does not ask (read: `approval.ts:7`, `turn.ts:105`), and the design says such a run delivers only to the inbox, so it is left out too. `toolNames` and `noteServer` both choose tools (read: `tools.ts:63,209`), and both need the new set.
+7. **Nothing reads an Automation note yet, its owner included.** Every reader of personal notes filters to `standard`, and so does key rotation (read: `packages/core/src/notes/repo.ts:159,345,374,629`, `packages/core/src/keys/user-keys.ts:270`). Plan 2 decides each: the person's list, search, export and rotation.
+8. **`standingOf` is the check at the start of a run.** It takes a user id and answers the role and teams, or nothing for a person who is banned, held for a password change or not a member (read: `apps/server/src/connector/standing.ts:63`). `membershipOf` is not enough: a removal bans first and deletes the row later (read: `apps/server/src/auth/membership.ts:100`). Check again when the answer is written.
+9. **A person leaves by several paths.** Removal and SCIM both reach `clearLeaver`, which only logs a failure (read: `membership.ts:122`, `scim.ts:256,302`). The person's schedules, answers and background key are deleted there, in `app.purge_personal` (read: `migrations/0011_assistant_notice.ts`), and by a sweep when the server starts, as escrow has (read: `apps/server/src/escrow/startup.ts:59`).
+10. **Spend cannot tell a background run apart.** `assistant_usage` holds a person and a run id and no kind (read: `migrations/0013_budgets.ts`), and the meter makes the run id itself (read: `meter.ts:562`). The person's monthly limit covers background runs already. A turn has a time limit and 20 model turns (read: `turn.ts:195,457`), and no limit in dollars.
+11. **With personal notes off there is almost no skill to schedule.** The one shipped skill offered then is `onboard-organization`, an interview (read: `packages/skills/src/assistant.ts`). Plan 1 is for prompts a person writes.
 
-## The skeleton's questions
+## What was run
 
-| Question | Answer | Basis |
-|---|---|---|
-| Which events trigger a run | Time only, in the first plan. The product has events of its own, such as a changed shared note or a submitted skill, and any of them can be added to the same table later. Outside systems need connections, which have no multi-user design | Inferred |
-| Whose credentials for outside systems | Not needed for time triggers. A background run that reads private content may reach only the model, so it could not use a connection. A run on shared notes alone could, and that needs its own design round | The skeleton's rules |
-| Where jobs live, and missed runs | A table with the next due time. The server is one replica, so a timer in the process is enough. A run is claimed by moving its due time in the same statement, so a crash skips a run and never doubles it. After downtime, one catch-up per schedule | The design's single-replica rule; inferred |
-| How runs are spread out | A fixed offset per schedule inside a few minutes, and a cap on background sandboxes below `maxSandboxes`. A run that finds no room waits and never evicts a person | Finding 3 |
-| What the private inbox is | A list in the app. Mail, where it is set up, says only that a run finished and carries none of its text | The design's rule that a run delivers only to the private inbox |
-| How a run is split | By what the person chose, not by the model. See below | Finding 5 |
-| Team and organization schedules | None in the first plan. Their output would be a shared write with nobody to approve it | Finding 4 |
-| Standalone catch-up, staying running | After 5.6b | Finding 1 |
+The scripts are in `scripts/`. Each uses the repo's own migrations, on PGlite 0.6.1 and PostgreSQL 18.7. Build `packages/core` first.
 
-**How a run is split.** The model cannot say which personal notes it is missing, because their titles and paths are encrypted. So the schedule carries the person's own tick, "also use my other personal notes". The first part runs at its time on shared notes and the Automation folder. When the box is ticked, a second part is queued. It starts at the person's next unlock, with that session's key, and is given the first part's result. It is still a background run: it has no shared-write tools, and it uses the background sandbox, so the person's own question is not refused as busy.
+**Claiming due runs** (`node claim.mjs`, 14 s). One `SECURITY DEFINER` function takes the due rows with `for update skip locked`, moves each due time and inserts a run row, in one statement. It returns ids only, so the design's "policies fail closed with no user set" holds.
 
-**What an inbox item is sealed under.** A first part's result is sealed under the Automation key, so the server can write it with the person away. Whoever could read the Automation folder can read it, and the product has to say so. A second part's result has read other personal notes, so it is sealed under the person's own key and shows only while they are unlocked. Sealing it under the Automation key would move private text to where the server can read it unattended, which the design asks a confirmation for. A key rotation re-seals note revisions only (read: `packages/core/src/keys/user-keys.ts:260`), so plan 3 has to add these items to it.
+| Check | Result on both engines |
+|---|---|
+| 20 claimers, 200 due schedules, five rounds | each claimed once |
+| The same race with a read and then an update, as a control | on PostgreSQL, claimed many times over, so the check can fail |
+| Killed before the commit | the next claimer gets them |
+| Killed after the commit | never run twice, and marked `interrupted` at the next start |
+| 45 days down | one catch-up, not one for each missed day |
+| The server's role with no user set | sees no schedule and no prompt |
 
-**In plan 1 there is no Automation key.** A schedule's prompt and an answer drawn from shared notes are stored as shared notes are: readable to whoever holds the database, and in the app only to their owner. The page has to say so where a prompt is typed. From plan 2 a prompt is sealed under the Automation key.
+A run row holds the schedule, the person, when it was due, claimed, started and ended, the outcome, and an id of the server process. A run cut off by a crash is then shown to the person and not lost in silence.
 
-## Recommended split
+**The next due time** (`node --harmony-temporal next-due.mjs`, 7 s). PostgreSQL's `at time zone` gives the right time across both 2027 clock changes, with no new dependency. 07:00 on weekdays in New York stays 07:00. A time that does not exist runs once, an hour later. A time that comes twice runs once. Node 24 has no `Temporal` without a flag.
 
-One plan for all of this would be larger than any of phase 5's. Three, each useful by itself:
+- `postgres:18` lacks 18 old zone names that Node lists, such as `Asia/Calcutta` and `Europe/Kiev`. Map those when a schedule is saved, then refuse any name that is not in `pg_timezone_names`. `at time zone` also accepts nonsense such as `Foo5`.
 
-1. **Schedules and the inbox.** Time triggers, background runs on organization and team notes, the inbox, administrator controls, removal. No private key is involved, so its mistakes cost least.
-2. **The Automation folder.** Its key, moving a note in and out with a confirmation, the draft context card, and background runs that read it. This meets "a morning brief runs with the user signed out and reads nothing outside its allowed set".
-3. **Finish on next unlock.** The queued second part.
+## What other products do
 
-The standalone scheduler joins plan 5.6b or follows it.
+Read on 2026-12-26 from the vendors' pages. "Checked" means the lead session read it too. The rest is reported.
 
-## For the owner, before plan 1 is written
+| Product | Shortest interval | Active schedules for each person | Triggers | Controls and pauses |
+|---|---|---|---|---|
+| [ChatGPT](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt) | daily (free), hourly (paid) | 3 to 15 | time, Gmail, Slack, GitHub | waits for a review; may pause when unused |
+| [Claude Code in the cloud](https://code.claude.com/docs/en/routines) | hourly | none stated | time, API, GitHub | an owner's switch stops the schedules that exist (checked) |
+| [Claude Desktop](https://code.claude.com/docs/en/desktop-scheduled-tasks) | hourly in its forms | none stated | time | one catch-up for the last missed run in seven days (checked) |
+| [Microsoft 365 Copilot](https://learn.microsoft.com/copilot/manage/scheduled-prompts) | not stated | 10 | time | no policy setting of its own (checked) |
+| [Gemini](https://support.google.com/gemini/answer/16316416) | daily | 10 | time | may stop when unused |
+| [Notion agents](https://www.notion.com/help/custom-agents) | daily | none stated | time, Notion, Slack | owners pause any agent; credit limits for each agent |
 
-Each has a recommendation. Approving the list as it stands is enough.
+- **Anthropic.** Nothing found forbids scheduled use. The Agent SDK has `dontAsk`, which refuses what would prompt, and `maxBudgetUsd`, an estimate of a run's cost (checked in the installed SDK). The Batch API costs half and may take a day, and the Agent SDK does not use it (reported).
+- **Published attacks on unattended agents.** [EchoLeak](https://arxiv.org/html/2509.10540v1) leaked text through a Markdown image that loaded by itself, and [ShadowLeak](https://www.radware.com/blog/threat-intelligence/shadowleak/) from the vendor's own servers (reported, from search summaries). The first is closed if the inbox draws answers with the assistant's own renderer, which turns an image into plain text (read: `apps/web/src/assistant/answer.ts:200`). For the second, a sandbox reaches only the model.
 
-1. **Three plans in the order above**, with standalone after 5.6b.
-2. **Time triggers only** in the first plan. The phase's goal speaks of "a real event", and this puts that off.
-3. **An inbox stores answers in the database.** This departs from the decision of 2026-12-04 that nothing of a conversation is written to the database or a backup. It covers the schedule's prompt and the final answer, never the run's steps. In plan 1 both are readable to whoever holds the database, as shared notes are, and in the app only to their owner. The person can delete an answer, and it goes after 30 days.
-4. **Background runs are off by default**, by a deploy-time switch, with a shortest interval (one day) and a number of schedules for each person (five). When on, every member may schedule. Choosing who may, by role or by person, waits until somebody asks for it.
-5. **A separate monthly limit for background runs**, inside the person's own limit, so a schedule cannot use up what they need for their own questions. An administrator sets it beside the limits of today, and there is none until one is set, as with those.
-6. **Automation runs need the personal-notes switch and the notice.** The folder's text goes to the model as any personal note's does, so the decision of 2026-12-04 covers it.
-7. **No team or organization schedules** in the first plan.
-8. **The person ticks "also use my other personal notes" when they make the schedule.** The design says any part that needs other personal notes is queued. The model cannot tell which part that is, so the tick decides.
-9. **What an inbox item is sealed under**, from plan 2: the Automation key for a first part's answer, the person's own key for a second part's.
+## How text is stored
 
-## To prototype before the plan is final
+A schedule's prompt has to be readable while the person is away. An answer has to be written then.
 
-- A background run on its own sandbox beside the same person's open conversation, on the local sandbox and on OpenShell in CI. `runtime.start` names the sandbox by the user id, and the pool keeps `people` and `stopping` by user id too, so both need a second key (finding 3).
-- Two ticks and a restart in the middle of a claim, on both engines: one run, never two.
-- A run whose person is removed between the claim and the model's first request.
+| Choice | A copy of the database alone | The database and the server's secret | Costs |
+|---|---|---|---|
+| Plain text | reads everything | reads everything | later backups keep the plain text |
+| **A key for each person, wrapped by the server's secret** | reads nothing | reads everything | one more table in plan 1 |
+| Answers sealed to a key only the person's passphrase opens | reads nothing | reads the prompts, not the answers | nothing to read while locked, and no use without a personal space |
+
+**The second, from plan 1.** It is the Automation key arriving early, made with `pepperWrap` (read: `packages/core/src/crypto/pepper.ts`). The third protects little more, because whoever holds the database and the secret can already read the prompt and the shared notes the answer came from (inferred). Deleting a person's key does not reach a backup taken before: it still holds the wrapped key. The server unwraps the key when it writes an answer, not when the run starts, so a run that ends after a removal writes nothing.
+
+An answer that has read the person's other private notes is sealed under their own key, and shows only while they are unlocked. A key rotation re-seals note revisions only (read: `user-keys.ts:260`), so plan 3 adds these answers to it.
+
+Whether the Automation folder can follow the deployment's recovery setting, which is decided, with a key the server holds is for plan 2.
+
+## Finish on next unlock
+
+The model cannot say which private notes it is missing, because their titles and paths are encrypted. So the person says it, with a box on the schedule: "also use my other personal notes". The first part runs at its time. The second waits for an unlock, and gets the first part's answer marked as untrusted text. It only reads, like the first.
+
+Starting the second part by itself at unlock has two problems:
+
+- **It sends private notes at a moment the person did not choose.** Someone who unlocks to read one note would send others to the model.
+- **It can keep the space unlocked.** Each `unlock.get` refreshes the key's idle time (read: `unlock-store.ts:77`), so a run using private notes would hold an absent person's space open. It has to read the key without the refresh.
+
+Locking, the key's idle expiry or the end of the session stops the second part, by the owner's decision of 2026-12-04. The partial result is dropped and the part waits again. Only the newest waiting part of a schedule is kept, so a week away does not start seven runs.
+
+## For the owner
+
+### Five choices that need your word
+
+1. **Three plans, in this order.** (1) Schedules and the inbox, on organization and team notes. (2) The Automation folder, with the draft context card. (3) Finish on unlock. The desktop scheduler, the tray and the login item follow plan 5.6b. The design offers the context card with the first schedule and puts the tray in phase 6, so this moves both.
+2. **Time only at first: daily, on chosen weekdays, or weekly.** The phase's goal speaks of "a real event", and this puts that off. Copilot and Gemini run on time only. ChatGPT, Claude Code and Notion also take events.
+3. **Prompts and answers are stored, encrypted**, under a key for each person that the server's secret wraps. This departs from your decision of 2026-12-04 that nothing of a conversation is written to the database or a backup. The run's steps are still never stored.
+4. **A spending limit comes first.** Nothing runs until an administrator has set a monthly limit for background runs, which counts inside the person's own. Each run also has a limit of its own. Suggested: $1, a guess to be measured with a real model.
+5. **Unlocking makes the second part ready, and one click starts it.** This narrows "finish on next unlock". The other way is to start it at unlock, for a schedule whose owner chose that.
+
+### Defaults the plans would use
+
+- **Who.** Off by a deploy-time switch. When on, every member may schedule, up to five active schedules. An administrator has a switch in the app that stops them all, and a list with each schedule's owner, time, state and cost, and never its prompt.
+- **What a run may do.** Read notes. It writes nothing, and plan 1 gives it no skills. The assistant and the connector cannot create a schedule.
+- **Team and organization schedules.** None. Their output would be a shared write with nobody to approve it.
+- **A person who leaves a team.** An answer records the teams the person was in, and is hidden once they have left one of them.
+- **Missed runs.** One catch-up after downtime, skipped when the next run is closer than half an interval. A run that is still going when the next is due makes that one a skip, which is shown.
+- **Pauses.** After three failures in a row, or when no answer was opened for 30 days, with the reason shown. A person can pause, resume and "run now", which counts against the limits.
+- **Time zone.** Stored with the schedule as a name, and kept when the person travels.
+- **The inbox.** A list in the app, drawn by the assistant's own renderer. Mail, where it is set up, says that a run finished or failed, and names neither the schedule nor its text. An answer goes after 30 days, and an administrator may shorten that.
+- **Logs.** An audit row for each schedule created, changed or deleted and each run, with no prompt or answer in it or in the server's log.
+- **Automation runs** need the personal-notes switch and the notice, by your decision of 2026-12-04.
+
+The numbers are judgements. Five schedules and a day between runs are at the careful end of what the products above allow.
+
+## Still to prove, in plan 1's first tasks
+
+- A background run on its own sandbox beside the same person's open chat, on the local sandbox and on OpenShell in CI.
+- A person removed between the claim and the model's first request, and one removed just before the answer is written.
+- What a morning brief costs with a real model. It needs run B, which is the owner's (`../phase-5/deployment.md`).
