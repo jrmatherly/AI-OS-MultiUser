@@ -258,8 +258,8 @@ forEachServerEngine("the skills a turn loads", (get) => {
     const { runtime, pool } = await setup(
       [call("probe-l"), { text: "done" }],
       (rt) => ({
-        async start(userId) {
-          const s = await rt.start(userId);
+        async start(userId, signal) {
+          const s = await rt.start(userId, signal);
           return {
             ...s,
             spawn(command, opts) {
@@ -437,8 +437,8 @@ forEachServerEngine("the skills a turn loads", (get) => {
     const { users } = get();
     await approve(text("probe-j", "canaryaaa"));
     const { model, runtime, pool } = await setup([{ text: "hi" }], (rt) => ({
-      async start(userId) {
-        const s = await rt.start(userId);
+      async start(userId, signal) {
+        const s = await rt.start(userId, signal);
         if ((rt as typeof runtime).started.length > 1) return s;
         return {
           ...s,

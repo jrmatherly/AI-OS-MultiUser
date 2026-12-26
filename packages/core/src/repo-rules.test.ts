@@ -77,6 +77,19 @@ it("the server reads approval links with the marked version the web page renders
   );
 });
 
+it("the sandbox image installs the Agent SDK's own Claude Code", () => {
+  const sdk = JSON.parse(
+    read(
+      "apps/server/node_modules/@anthropic-ai/claude-agent-sdk/package.json",
+    ),
+  ) as { claudeCodeVersion: string };
+  const [, installed] =
+    /@anthropic-ai\/claude-code@(\S+)/.exec(
+      read("deploy/assistant/Dockerfile"),
+    ) ?? [];
+  expect(installed).toBe(sdk.claudeCodeVersion);
+});
+
 it("the assistant's tests write a character that does not print as an escape", () => {
   const hidden =
     /(?![\n\t ])[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu;

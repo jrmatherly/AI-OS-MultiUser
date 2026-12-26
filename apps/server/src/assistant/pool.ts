@@ -37,13 +37,13 @@ export type AssistantPool = {
   turn(actor: Actor, input: TurnInput): Promise<AsyncIterable<AssistantEvent>>;
   /** Settles a waiting approval of that person's run. False when there is none with that id. */
   answer(userId: string, id: string, allow: boolean): boolean;
-  /** Aborts that person's run and leaves their sandbox. */
+  /** Aborts that person's run. Their sandbox stays, unless it is still starting: then the start ends. */
   stopRun(userId: string): void;
   /** Drops that person's sandbox, and its run, if it is marked and one of its keys is gone. */
   checkKey(userId: string): void;
   /** Aborts the person's run and stops their sandbox. Resolves when it is stopped. */
   stopUser(userId: string): Promise<void>;
-  /** Aborts a run that this session started, and ends every follower it started. The sandbox stays. */
+  /** Aborts a run that this session started, and ends every follower it started. The sandbox stays, unless it is still starting. */
   stopSession(sessionId: string): void;
   /**
    * Starts a turn in the chat, or in a new one, and returns at once: the turn
@@ -69,7 +69,7 @@ export type AssistantPool = {
   ): { head: number; entries: AsyncIterable<Entry> };
   /** Stops the chat's run if it is running and removes the chat. False when there is none to read. */
   end(actor: Actor, chat: string, secure: boolean): boolean;
-  /** For a change of access: stops the run and removes the person's chats. The sandbox stays. */
+  /** For a change of access: stops the run and removes the person's chats. The sandbox stays, unless it is still starting. */
   revoke(userId: string): void;
   /** Gives a waiting approval of that person's run its time again, once. */
   extend(userId: string, id: string): boolean;
@@ -108,13 +108,16 @@ type Run = {
 
 /**
  * One per person, from the moment their sandbox starts starting until it is
- * stopped. Starting and running both hold `run`, so both count as busy and
- * neither can be stopped to make room. Idle holds no `run`.
+ * dropped. Starting and running both hold `run`, so both count as busy and
+ * neither can be stopped to make room. Idle holds no `run`. An `unstarted` one
+ * has no sandbox and takes no place.
  */
 type Person = {
   /** The orgRole and sorted teamIds of the actor that started the sandbox. */
   key: string;
   sandbox: Promise<Sandbox>;
+  /** Their run was stopped while the sandbox started, so there is none. The record keeps the chats, and the next turn starts one. */
+  unstarted?: boolean;
   /** The ids of the `done` events this sandbox yielded. */
   conversations: Set<string>;
   usedAt: number;
@@ -188,6 +191,8 @@ export function createPool(
             ]);
           clearTimeout(timer);
           p.netStop.abort();
+          // The log may still say that lines were lost.
+          await Promise.race([p.netRead, new Promise((r) => setImmediate(r))]);
           await writeNet(userId, p);
           await s.stop();
         },
@@ -394,13 +399,19 @@ export function createPool(
     const c = callerOf(actor);
     if (p?.mark.length && !p.mark.some((m) => m.sessionId === c.sessionId))
       p.mark.push(c);
+    const run: Run = {
+      abort: new AbortController(),
+      sessionId: actor.sessionId,
+      approvals: createApprovals(),
+    };
     // From here to people.set nothing awaits, so a concurrent turn sees this one's slot.
-    if (p === undefined) {
+    if (p === undefined || p.unstarted) {
       let room: Promise<void> | undefined;
-      if (people.size >= cfg.maxSandboxes) {
+      const up = [...people.values()].filter((o) => !o.unstarted).length;
+      if (up >= cfg.maxSandboxes) {
         let victim: [string, Person] | undefined;
         for (const entry of people) {
-          if (entry[1].run) continue;
+          if (entry[1].run || entry[1].unstarted) continue;
           if (victim === undefined || entry[1].usedAt < victim[1].usedAt)
             victim = entry;
         }
@@ -411,18 +422,14 @@ export function createPool(
       const sandbox = wait.then(() => {
         // The wait may be a minute and a half, and the server may have begun to stop.
         if (closed) throw new SandboxError("The assistant is stopped");
-        return runtime.start(userId);
+        // The run that begins a start holds the person until it settles, so no other run waits for it.
+        return runtime.start(userId, run.abort.signal);
       });
       const net = createNetworkLog();
       const netStop = new AbortController();
-      p = {
-        key,
+      const fresh = {
         sandbox,
-        conversations: new Set(),
-        usedAt: deps.now(),
-        mark: [],
-        chats: createChats(deps.now),
-        loaded: new Set(),
+        unstarted: false,
         net,
         netStop,
         // One reader for the sandbox's life, from when it is up.
@@ -450,13 +457,20 @@ export function createPool(
           () => {},
         ),
       };
+      // The same record, as the followers of its chats hold it.
+      p = Object.assign(
+        p ?? {
+          key,
+          conversations: new Set<string>(),
+          usedAt: deps.now(),
+          mark: [],
+          chats: createChats(deps.now),
+          loaded: new Set<string>(),
+        },
+        fresh,
+      );
       people.set(userId, p);
     }
-    const run: Run = {
-      abort: new AbortController(),
-      sessionId: actor.sessionId,
-      approvals: createApprovals(),
-    };
     p.run = run;
     return { p, run, conversation };
   };
@@ -472,8 +486,13 @@ export function createPool(
       sandbox = await p.sandbox;
     } catch (e) {
       if (people.get(actor.userId) === p) {
-        people.delete(actor.userId);
-        p.chats.fail();
+        if (run.abort.signal.aborted) {
+          p.unstarted = true;
+          release(p, run);
+        } else {
+          people.delete(actor.userId);
+          p.chats.fail();
+        }
       }
       throw e;
     }

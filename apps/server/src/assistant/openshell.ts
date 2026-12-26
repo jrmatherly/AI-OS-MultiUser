@@ -6,6 +6,7 @@ import { ProviderReadinessState } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
 import {
   deploymentId,
+  grpcCode,
   type ProviderApi,
   registerProvider,
   StepError,
@@ -17,7 +18,7 @@ import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 export type OpenShellApi = {
   sandbox: Pick<
     OpenShellClient["sandbox"],
-    "waitReady" | "execInteractive" | "exec" | "watchLogs" | "waitDeleted"
+    "waitReady" | "execInteractive" | "exec" | "get" | "waitDeleted"
   >;
   raw: Pick<
     OpenShellClient["raw"],
@@ -26,6 +27,7 @@ export type OpenShellApi = {
     | "deleteSandbox"
     | "attachSandboxProvider"
     | "getSandboxProviderStatus"
+    | "watchSandbox"
   > &
     ProviderApi;
 };
@@ -58,10 +60,26 @@ const DEADLINES = {
 };
 /** Between two tries of a stop or of a check. */
 const PAUSE_MS = 1_000;
-const pause = () => new Promise((r) => setTimeout(r, PAUSE_MS));
+/** Between two tries to read a sandbox's log. */
+const LOG_PAUSE_MS = 5_000;
+/** Ends early when `signal` aborts. */
+const pause = (ms = PAUSE_MS, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done);
+  });
 
 /** gRPC's FailedPrecondition: the gateway is back, and the sandbox is not yet. */
 const NOT_READY = 9;
+/** gRPC's NotFound: the sandbox is gone. */
+const NOT_FOUND = 5;
+/** gRPC's InvalidArgument and OutOfRange: the gateway does not know the cursor. It restarted, or dropped that line. */
+const CURSOR_REFUSED: unknown[] = [3, 11];
 
 const PROVIDER_READY_MS = 60_000;
 const PROVIDER_POLL_MS = 250;
@@ -74,9 +92,11 @@ async function waitProviderReady(
   api: OpenShellApi,
   name: string,
   provider: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   const deadline = Date.now() + PROVIDER_READY_MS;
   for (;;) {
+    signal?.throwIfAborted();
     const { status } = await api.raw.getSandboxProviderStatus(
       {
         ...WORKSPACE,
@@ -149,13 +169,16 @@ export function openShellRuntime(
       { timeoutMs },
     );
   /**
-   * Tries until the sandbox is deleted or `ms.stop` is over: the pool asks once
+   * Tries until the sandbox is deleted or `deadline` is over: the pool asks once
    * and forgets the person. The SDK cannot close a connection, so one the
    * gateway answers on is kept: `api`, when given, then each new one.
    */
-  const remove = async (name: string, api?: OpenShellApi) => {
+  const remove = async (
+    name: string,
+    api?: OpenShellApi,
+    deadline = Date.now() + ms.stop,
+  ) => {
     let conn = api;
-    const deadline = Date.now() + ms.stop;
     for (;;) {
       try {
         // At least 1: a pause can end late, and the SDK reads a limit of 0 or less as none.
@@ -252,59 +275,86 @@ export function openShellRuntime(
         throw new SandboxError("The gateway is not ready");
       }
     },
-    async start(userId) {
+    async start(userId, signal) {
       const name = sandboxName(deployment, userId);
       let api: OpenShellApi;
       let registration: Promise<void> | undefined;
       let step = "connect";
+      let stoppedAt = 0;
+      signal?.addEventListener("abort", () => (stoppedAt = Date.now()), {
+        once: true,
+      });
+      const next = (to: string) => {
+        signal?.throwIfAborted();
+        step = to;
+      };
       try {
         api = await connect();
-        step = "sweep";
+        next("sweep");
         await sweepOnce(api);
-        step = "register";
+        next("register");
         registration = register(api);
         await registration;
-        step = "delete";
+        next("delete");
         await deleteSandbox(api, name);
-        await api.sandbox.waitDeleted(name, 60);
-        step = "create";
+        await api.sandbox.waitDeleted(name, 60, { signal });
+        next("create");
         await api.raw.createSandbox(
           {
             ...WORKSPACE,
             name,
             labels: { [LABEL]: id },
-            spec: { template: { image: cfg.image } },
+            spec: {
+              template: {
+                image: cfg.image,
+                resources: { requests: { cpu: "100m", memory: "192Mi" } },
+              },
+            },
           },
           { timeoutMs: ms.create },
         );
-        step = "attach";
+        next("attach");
         await api.raw.attachSandboxProvider(
           { ...WORKSPACE, sandbox: name, provider },
           { timeoutMs: ms.call },
         );
-        step = "ready";
-        await api.sandbox.waitReady(name, 120);
-        step = "provider";
-        await waitProviderReady(api, name, provider);
+        next("ready");
+        // A node's first sandbox waits for the image's pull.
+        await api.sandbox.waitReady(name, 600, { signal });
+        next("provider");
+        await waitProviderReady(api, name, provider, signal);
       } catch (e) {
+        const stopped = signal?.aborted === true;
         // Nothing else logs why: the person sees only that the assistant could not start.
         const detail = e instanceof StepError ? `: ${e.message}` : "";
-        log(`assistant: sandbox start failed at ${step}${detail}`);
+        if (!stopped)
+          log(`assistant: sandbox start failed at ${step}${detail}`);
         // The gateway may have lost the provider. Not at any other step: registering
         // again writes over it under other people's turns. Not when another start already has.
         if (
+          !stopped &&
           (step === "attach" || step === "provider") &&
           registered === registration
         )
           registered = undefined;
-        // One try, as the person waits for the answer. Their next start deletes it too.
-        await connect()
-          .then((fresh) => deleteSandbox(fresh, name))
-          .catch(() => log("assistant: sandbox of a failed start not deleted"));
+        // A failed start gets one try, as the person waits for the answer, and their next start deletes it too. A stopped
+        // one may be of a person who was removed. Its time runs from the stop, for a shutdown, but one call always fits.
+        await (stopped
+          ? remove(
+              name,
+              undefined,
+              Math.max(stoppedAt + ms.stop, Date.now() + ms.call),
+            )
+          : connect().then((fresh) => deleteSandbox(fresh, name))
+        ).catch(() =>
+          log(
+            `assistant: sandbox of a ${stopped ? "stopped" : "failed"} start not deleted`,
+          ),
+        );
         // The gateway's text may name its hosts or policy, and this reaches the member.
         throw new SandboxError("The sandbox did not start");
       }
-      return openShellSandbox(api.sandbox, name, {
+      return openShellSandbox(api, name, {
         log,
         ms,
         connect,
@@ -335,7 +385,7 @@ const placeable = (name: string, files: Record<string, string>) =>
   );
 
 function openShellSandbox(
-  first: OpenShellApi["sandbox"],
+  first: OpenShellApi,
   name: string,
   {
     log,
@@ -350,7 +400,14 @@ function openShellSandbox(
   },
 ): Sandbox {
   /** The connection the next command uses. */
-  let sb = first;
+  let api = first;
+  /** Aborts when `api` is replaced. */
+  let replaced = new AbortController();
+  const use = (fresh: OpenShellApi) => {
+    api = fresh;
+    replaced.abort();
+    replaced = new AbortController();
+  };
   let stopped: Promise<void> | undefined;
   /** Runs `true` in the sandbox until it answers, `ms.ready` is over or `signal` aborts. */
   const check = async (signal: AbortSignal) => {
@@ -365,18 +422,16 @@ function openShellSandbox(
       const o = { signal: AbortSignal.any([signal, limit]) };
       try {
         if (round > 1) {
-          sb = (await connect()).sandbox;
-          await sb.waitReady(name, left / 1000, o);
+          use(await connect());
+          await api.sandbox.waitReady(name, left / 1000, o);
         }
         // Not `waitReady` alone: a restarted gateway calls a sandbox Ready that it cannot reach yet.
-        await sb.exec(name, ["true"], { noLoginShell: true, ...o });
+        await api.sandbox.exec(name, ["true"], { noLoginShell: true, ...o });
         return;
       } catch (e) {
         if (signal.aborted) return;
         const again =
-          limit.aborted ||
-          unanswered(e) ||
-          (e as { connectCode?: unknown }).connectCode === NOT_READY;
+          limit.aborted || unanswered(e) || grpcCode(e) === NOT_READY;
         if (!again || Date.now() + PAUSE_MS >= deadline) {
           const why = limit.aborted
             ? "reach"
@@ -400,7 +455,7 @@ function openShellSandbox(
       const stdin = new PassThrough();
       const stdout = new PassThrough();
       const killer = new AbortController();
-      const exit = sb
+      const exit = api.sandbox
         .execInteractive(name, command, {
           tty: false,
           workdir: "/sandbox",
@@ -431,7 +486,7 @@ function openShellSandbox(
       if (!placeable(folder, files))
         throw new SandboxError("The skills could not be placed");
       const dir = `${SKILLS_ROOT}/${folder}`;
-      const res = await sb
+      const res = await api.sandbox
         .exec(name, ["node", "-e", PLACE, dir], {
           stdin: Buffer.from(JSON.stringify(files)),
           workdir: "/sandbox",
@@ -453,30 +508,82 @@ function openShellSandbox(
       return dir;
     },
     async *log(signal) {
-      let error: unknown;
-      try {
-        for await (const ev of sb.watchLogs(name, {
-          followLogs: true,
-          logSources: ["sandbox"],
-          logTailLines: 2000,
-          signal,
-        })) {
-          // OpenShell sets source and target, not the line's text, so a process cannot pass for the supervisor by printing.
-          if (ev.kind === "warning") yield { lost: true as const };
-          else if (
-            ev.kind === "log" &&
-            ev.line.source === "sandbox" &&
-            ev.line.target === "ocsf"
-          )
-            yield { line: ev.line.message };
+      let cursor = "";
+      /** The connection the gateway last gave no answer on. */
+      let dead: OpenShellApi | undefined;
+      /** From a watch's end to the next line. */
+      let cut = false;
+      for (;;) {
+        let open = false;
+        let error: unknown;
+        // `ready` may replace `api` meanwhile.
+        let conn = api;
+        try {
+          if (conn === dead) {
+            conn = await connect();
+            use(conn);
+          }
+          const watched = AbortSignal.any([signal, replaced.signal]);
+          const limit = AbortSignal.timeout(ms.call);
+          // The watch has no limit of its own, so a silent connection must show here.
+          await conn.sandbox.get(name, {
+            signal: AbortSignal.any([watched, limit]),
+          });
+          open = true;
+          // Not the SDK's `watchLogs`: it tries again by itself after a gRPC 14, and tells nobody.
+          for await (const ev of conn.raw.watchSandbox(
+            {
+              ...WORKSPACE,
+              sandbox: name,
+              followLogs: true,
+              logSources: ["sandbox"],
+              logTailLines: 2000,
+              resumeAfterCursor: cursor,
+            },
+            { signal: watched },
+          )) {
+            // The greater, as OpenShell's contract for a cursor says. An empty one is never greater.
+            if (ev.cursor > cursor) cursor = ev.cursor;
+            const { payload } = ev;
+            if (payload.case !== "log" && payload.case !== "warning") continue;
+            cut = false;
+            if (payload.case === "warning") yield { lost: true as const };
+            // OpenShell sets source and target, not the line's text, so a process cannot pass for the supervisor by printing.
+            else if (
+              payload.value.source === "sandbox" &&
+              payload.value.target === "ocsf"
+            )
+              yield { line: payload.value.message };
+          }
+        } catch (e) {
+          error = e;
         }
-      } catch (e) {
-        error = e;
+        if (!signal.aborted) {
+          if (grpcCode(error) === NOT_FOUND) {
+            yield { lost: true as const };
+            return;
+          }
+          if (unanswered(error)) dead = conn;
+          if (CURSOR_REFUSED.includes(grpcCode(error))) cursor = "";
+          // Without a cursor nothing shows whether the gateway is the same one.
+          if (cursor === "") yield { lost: true as const };
+          if (!cut) {
+            const step = error === undefined ? "ended" : "refused";
+            const why = new StepError(step, error).message;
+            log(
+              `assistant: network log cut: ${why}; trying again every 5 seconds`,
+            );
+          }
+          cut = true;
+          open = false;
+          await pause(LOG_PAUSE_MS, signal);
+        }
+        if (signal.aborted) {
+          // Stopped with no watch open: what came since the last line is not read.
+          if (!open) yield { lost: true as const };
+          return;
+        }
       }
-      // A live sandbox's watch ends only when aborted: a throw or an early end (a gateway restart) drops lines.
-      if (signal.aborted) return;
-      yield { lost: true as const };
-      if (error !== undefined) throw error;
     },
     stop() {
       stopped ??= remove().catch(() => {

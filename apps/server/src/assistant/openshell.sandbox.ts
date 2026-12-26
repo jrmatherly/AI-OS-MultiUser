@@ -69,7 +69,8 @@ const CRASHED = `https://sandbox-test-${randomUUID()}.example`;
 // curl is on the profile too, for the probes below.
 const BINARIES = [CLAUDE_PATH, "/usr/bin/curl"];
 
-vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
+// The first start, in beforeAll, may wait ten minutes for the image.
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 900_000 });
 
 /** Runs `command` in `sandbox` the way a turn runs `claude`, with no input. */
 async function exec(sandbox: Sandbox, command: string[]) {
@@ -516,8 +517,8 @@ it("a request refused just before a stop is in the record", async () => {
     kit.deps,
     cfg,
     {
-      async start(userId) {
-        const sandbox = await runtime.start(userId);
+      async start(userId, signal) {
+        const sandbox = await runtime.start(userId, signal);
         started.push(sandbox);
         return sandbox;
       },

@@ -6,7 +6,7 @@ import {
   type Target,
   withUser,
 } from "@aios/core";
-import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   collect,
   inert,
@@ -35,6 +35,7 @@ import {
   type AssistantPool,
   BusyError,
   createPool,
+  FullError,
   GoneError,
 } from "./pool.js";
 import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
@@ -59,9 +60,9 @@ const testAssistantConfig: AssistantConfig = {
 // The kit's own pool starts sandboxes on the current test's runtime.
 let current: SandboxRuntime | undefined;
 const runtime: SandboxRuntime = {
-  start: (userId) => {
+  start: (userId, signal) => {
     if (current === undefined) throw new Error("no runtime for this test");
-    return current.start(userId);
+    return current.start(userId, signal);
   },
 };
 
@@ -487,9 +488,9 @@ forEachServerEngine(
         release = resolve;
       });
       const { pool } = await setup([{ text: "after" }], {}, (rt) => ({
-        async start(userId) {
+        async start(userId, signal) {
           await gap;
-          return rt.start(userId);
+          return rt.start(userId, signal);
         },
       }));
       const m = await person();
@@ -504,6 +505,98 @@ forEachServerEngine(
       release();
       const next = await vi.waitFor(() => start(pool, m, "c"));
       expect((await entriesOf(pool, m, next)).at(-1)?.event.type).toBe("done");
+    });
+
+    describe("a run stopped while its sandbox starts", () => {
+      /** Each person's first start waits until its signal aborts. Their next one is real. */
+      const held = async (cfg: Partial<AssistantConfig> = {}) => {
+        const signals = new Map<string, AbortSignal>();
+        const cleaned: string[] = [];
+        const s = await setup(
+          [{ text: "1" }, { text: "2" }, { text: "3" }],
+          cfg,
+          (rt) => ({
+            async start(userId, signal) {
+              if (signals.has(userId)) return rt.start(userId, signal);
+              if (signal === undefined) throw new Error("no signal");
+              signals.set(userId, signal);
+              await new Promise((resolve) =>
+                signal.addEventListener("abort", resolve),
+              );
+              await new Promise((r) => setImmediate(r));
+              cleaned.push(userId);
+              throw new SandboxError("stopped");
+            },
+          }),
+        );
+        const waiting = async (m: TestUser, prompt: string) => {
+          const chat = start(s.pool, m, prompt);
+          await vi.waitFor(() => expect(signals.has(m.id)).toBe(true));
+          return chat;
+        };
+        return { ...s, signals, cleaned, waiting };
+      };
+
+      it("the conversation goes on in a new sandbox, and nothing says it failed", async () => {
+        const { pool, runtime, waiting } = await held();
+        const { log } = get();
+        const m = await person();
+        const from = log.lines.length;
+        const chat = await waiting(m, "a");
+        const got = entriesOf(pool, m, chat);
+        pool.stopRun(m.id);
+        expect((await got).map((e) => e.event)).toEqual([
+          { type: "prompt", text: "a" },
+          { type: "error", code: "STOPPED" },
+        ]);
+        await vi.waitFor(() => start(pool, m, "b", chat));
+        const all = await entriesOf(pool, m, chat);
+        expect(types(all).slice(0, 3)).toEqual(["prompt", "error", "prompt"]);
+        expect(all.at(-1)?.event.type).toBe("done");
+        start(pool, m, "c", chat);
+        expect((await entriesOf(pool, m, chat)).at(-1)?.event.type).toBe(
+          "done",
+        );
+        // The third question is in the second one's sandbox.
+        expect(runtime.started).toEqual([m.id]);
+        expect(log.lines.slice(from).join("\n")).not.toMatch(/fail/);
+      });
+
+      it("its place is free, and another person's start goes on", async () => {
+        const { pool, signals, waiting } = await held({ maxSandboxes: 2 });
+        const [m, o, third] = [await person(), await person(), await person()];
+        const chat = await waiting(m, "a");
+        await waiting(o, "b");
+        expect(() => start(pool, third, "c")).toThrow(FullError);
+        pool.stopRun(m.id);
+        await vi.waitFor(() => start(pool, third, "c"));
+        expect(signals.get(o.id)?.aborted).toBe(false);
+        // Nobody was made to leave for the third person.
+        expect(pool.list(m.actor, true).map((c) => c.id)).toEqual([chat]);
+        expect(() => start(pool, m, "d", chat)).toThrow(FullError);
+      });
+
+      it("ending the conversation ends the start, and the next question is answered", async () => {
+        const { pool, cleaned, waiting } = await held();
+        const m = await person();
+        const chat = await waiting(m, "a");
+        expect(pool.end(m.actor, chat, true)).toBe(true);
+        const next = await vi.waitFor(() => start(pool, m, "b"));
+        expect(cleaned).toEqual([m.id]);
+        expect(pool.list(m.actor, true).map((c) => c.id)).toEqual([next]);
+        expect((await entriesOf(pool, m, next)).at(-1)?.event.type).toBe(
+          "done",
+        );
+      });
+
+      it("a shutdown ends the start and waits for its cleanup", async () => {
+        const { pool, runtime, cleaned, waiting } = await held();
+        const m = await person();
+        await waiting(m, "a");
+        await pool.stopAll();
+        expect(cleaned).toEqual([m.id]);
+        expect(runtime.started).toEqual([]);
+      });
     });
 
     it("a settled approval keeps no body, and says how it was settled", async () => {

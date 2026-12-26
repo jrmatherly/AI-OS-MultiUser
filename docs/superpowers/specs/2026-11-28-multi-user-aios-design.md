@@ -782,7 +782,7 @@ From phase 5's skills build (2026-12-05):
 
 Not run:
 
-- How long the log watch runs for a sandbox that lives for hours, and what a gateway restart does to it. The reader ends without a throw and the record says lines were lost (checked here for the reader, with a fake client).
+- How long the log watch runs for a sandbox that lives for hours. After a gateway restart the reader starts again, and the next row says lines were lost (checked here with a fake client: `a watch on a restarted gateway starts over and says lines were lost`). A restart of a real gateway was not run.
 - Memory and time for 50 skills of 64 KB placed in one sandbox at every turn. One small skill took 19 to 130 ms on the VM driver.
 - What Claude Code's five built-in plugins do.
 
@@ -795,7 +795,7 @@ Carried from the plan's "What is not closed". None of these is closed:
 - The placed folder can be written by the sandbox's own user. It is written again at every turn. A change during a turn would hold until that turn ends.
 - The server's gate is not asked about a `Skill` call. What limits which skill loads is what the server placed and the `skills` list. A Claude Code release that starts asking would fail Task 4's tests.
 - The skill's folder path, which ends in a digest, reaches the model.
-- The network record is the sandbox log, read late. A row at a turn's end usually misses that turn's last requests. A server that crashes loses what it had not written. A line refused at DNS has no port. A change in OpenShell's wording shows as `unparsed`. A refused line that names a process is recorded with the process as its host (run on 2026-12-25 with a line from OpenShell's own test). Left for plan 6.
+- The network record is the sandbox log, read late. A row at a turn's end usually misses that turn's last requests. A server that crashes loses what it had not written. A line refused at DNS has no port. A change in OpenShell's wording shows as `unparsed`. So does a request from a program whose path has a space (checked here: `a program's path cannot name another destination`).
 - A host name in the record can carry text. In this plan no tool lets the model choose a host.
 - What a stopped skill already did stays: a note it wrote, an answer a person saved.
 
