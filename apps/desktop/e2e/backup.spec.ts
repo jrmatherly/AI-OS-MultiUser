@@ -22,6 +22,7 @@ import { keyOfRecovery } from "../src/vault/key.js";
 import {
   APP_DIR,
   chooseStandalone,
+  clickToClose,
   h1,
   launch,
   launchTraced,
@@ -678,9 +679,7 @@ test.describe("the vault", () => {
     test.setTimeout(240_000);
     const running = app as ElectronApplication;
     let v = await windowAt(running, "app://vault");
-    const closed = v.waitForEvent("close");
-    await v.getByRole("button", { name: "Lock", exact: true }).click();
-    await closed;
+    await clickToClose(v.getByRole("button", { name: "Lock", exact: true }));
     v = await openVault(running);
     await expect(h1(v, "Unlock your vault")).toBeVisible({ timeout: 30_000 });
     await v

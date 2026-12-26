@@ -37,6 +37,7 @@ import {
 import {
   APP_DIR,
   chooseStandalone,
+  clickToClose,
   h1,
   launch,
   openVault,
@@ -366,7 +367,7 @@ test.describe("the proof", () => {
       .click();
     await expect(h1(v, "Vault")).toBeVisible({ timeout: 30_000 });
 
-    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await clickToClose(v.getByRole("button", { name: "Lock", exact: true }));
     await expect.poll(() => vaultOpen(a as ElectronApplication)).toBe(false);
     v = await openVault(a);
     await unlockVault(v, NEW_PASS);
@@ -386,7 +387,7 @@ test.describe("the proof", () => {
     const withVault = await dumpServer();
     back = await startServer(serverDir, { publicPort: proxy.port });
     proxy.target(back.port);
-    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await clickToClose(v.getByRole("button", { name: "Lock", exact: true }));
     await expect.poll(() => vaultOpen(b as ElectronApplication)).toBe(false);
     v = await openVault(b);
     await toRecovery(v);
@@ -1061,7 +1062,7 @@ test.describe("standalone", () => {
   test("Lock destroys the window", async () => {
     if (!app) throw new Error("the app is not running");
     const v = await vaultWindow();
-    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await clickToClose(v.getByRole("button", { name: "Lock", exact: true }));
     await expect.poll(() => vaultOpen(app as ElectronApplication)).toBe(false);
     const again = await openVault(app);
     await expect(h1(again, "Unlock your vault")).toBeVisible({
@@ -1122,7 +1123,7 @@ test.describe("standalone", () => {
     expect(await vaultOpen(app)).toBe(true);
     await expect(v.getByLabel("Body")).toHaveValue("Kept while Lock asks.");
     await answerDialogs(app, 0);
-    await v.getByRole("button", { name: "Lock", exact: true }).click();
+    await clickToClose(v.getByRole("button", { name: "Lock", exact: true }));
     await expect.poll(() => vaultOpen(app as ElectronApplication)).toBe(false);
     const again = await openVault(app);
     await unlockVault(again);

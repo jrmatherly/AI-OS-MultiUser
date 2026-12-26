@@ -12,6 +12,7 @@ import { type ElectronApplication, expect, test } from "@playwright/test";
 import {
   APP_DIR,
   chooseStandalone,
+  clickToClose,
   h1,
   launchTraced,
   openSettings,
@@ -144,7 +145,7 @@ test("the open window follows the download: the button works once the update is 
 
 test("Not now closes it, and it stays closed when a later check finds another version", async () => {
   const shell = await updateWindow();
-  await shell.getByRole("button", { name: "Not now" }).click();
+  await clickToClose(shell.getByRole("button", { name: "Not now" }));
   await expect.poll(() => shells().length).toBe(0);
   await windowAt(running(), "app://aios");
 
@@ -157,7 +158,7 @@ test("Not now closes it, and it stays closed when a later check finds another ve
 
 test("a closed Settings window stays closed when the update's state changes", async () => {
   const shell = await openSettings(running());
-  await shell.getByRole("button", { name: "Back", exact: true }).click();
+  await clickToClose(shell.getByRole("button", { name: "Back", exact: true }));
   await expect.poll(() => shells().length).toBe(0);
   await say("update-downloaded", "9.9.10");
   await logged("update ready: 9.9.10");
@@ -224,7 +225,7 @@ test("after Not now the indicator stays: a menu item, the Dock badge and the win
   const shell = await updateWindow();
   await expect.poll(titles).toHaveLength(2);
   for (const title of await titles()) expect(title).toMatch(MARK);
-  await shell.getByRole("button", { name: "Not now" }).click();
+  await clickToClose(shell.getByRole("button", { name: "Not now" }));
   await expect.poll(() => shells().length).toBe(0);
 
   expect(await menuLabels()).toContain("Update Available…");
@@ -270,7 +271,7 @@ test("Not now with the notes window closed brings the notes back, not a stale pa
     )
     .toBe(0);
   const shell = await windowAt(running(), "app://shell");
-  await shell.getByRole("button", { name: "Not now" }).click();
+  await clickToClose(shell.getByRole("button", { name: "Not now" }));
   await windowAt(running(), "app://aios");
   await expect.poll(() => shells().length).toBe(0);
 });

@@ -25,6 +25,7 @@ import {
 } from "@playwright/test";
 import { type SeedInfo, seed } from "../../web/e2e/seed.js";
 import {
+  clickToClose,
   h1,
   launch,
   openSettings,
@@ -275,7 +276,7 @@ test("signing out in the app shows the signed-out view", async () => {
   await page.evaluate(() =>
     addEventListener("beforeunload", (e) => e.preventDefault()),
   );
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await clickToClose(page.getByRole("button", { name: "Sign out" }));
   const shell = await windowAt(app, "app://shell");
   await expect(h1(shell, "Sign in")).toBeVisible();
   await expect
@@ -405,7 +406,7 @@ test("switching to standalone and back keeps the server address", async () => {
   let shell = await openSettings(app);
   await expect(shell.getByText(/^Connected to /)).toBeVisible();
   let closed = app.waitForEvent("close");
-  await shell.getByRole("button", { name: "Switch mode" }).click();
+  await clickToClose(shell.getByRole("button", { name: "Switch mode" }));
   await closed;
   app = undefined;
   expect(readFileSync(relaunchedFile(), "utf8")).toBe("1");
@@ -422,7 +423,7 @@ test("switching to standalone and back keeps the server address", async () => {
   expect(existsSync(join(userData, "data"))).toBe(true);
   shell = await openSettings(a);
   closed = a.waitForEvent("close");
-  await shell.getByRole("button", { name: "Switch mode" }).click();
+  await clickToClose(shell.getByRole("button", { name: "Switch mode" }));
   await closed;
   app = undefined;
   expect(savedSettings()).toMatchObject({
@@ -537,7 +538,7 @@ test("a lock the server does not confirm keeps the notes closed, from the dock a
     await shows();
 
     lockStatus = 0;
-    await shell.getByRole("button", { name: "Try again" }).click();
+    await clickToClose(shell.getByRole("button", { name: "Try again" }));
     const page = await windowAt(a, "app://aios");
     await expect(h1(page, "Unlock your personal space")).toBeVisible({
       timeout: 60_000,

@@ -4,6 +4,7 @@ import {
   type ElectronApplication,
   _electron as electron,
   expect,
+  type Locator,
   type Page,
   test,
 } from "@playwright/test";
@@ -74,6 +75,18 @@ export async function shellShowing(
     )
     .toBe(true);
   return found as Page;
+}
+
+/** Clicks a button that closes its own window, which can go before Playwright hears that its click was made. */
+export async function clickToClose(button: Locator) {
+  const page = button.page();
+  await Promise.all([
+    // Longer than the click's 30 seconds, so a button that cannot be clicked fails with the click's own reason.
+    page.waitForEvent("close", { timeout: 45_000 }),
+    button.click().catch((e) => {
+      if (!page.isClosed()) throw e;
+    }),
+  ]);
 }
 
 export async function openSettings(a: ElectronApplication) {
