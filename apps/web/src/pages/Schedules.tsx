@@ -59,13 +59,14 @@ export function useListing() {
   const [listing, setListing] = useState<Listing | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(async () => {
+  /** `quiet`: nobody asked for this read, so a failure is not told. */
+  const reload = useCallback(async (quiet = false) => {
     try {
       setListing(await api<Listing>("/api/schedules"));
       setError(null);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setMissing(true);
-      else setError(errorMessage(e));
+      else if (!quiet) setError(errorMessage(e));
     }
   }, []);
   useEffect(() => {
@@ -119,11 +120,23 @@ export function Schedules() {
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
 
+  const polls = !missing && listing?.runs.some((r) => r.outcome === null);
   useEffect(() => {
-    if (!listing?.runs.some((r) => r.outcome === null)) return;
-    const timer = setTimeout(reload, POLL_MS);
-    return () => clearTimeout(timer);
-  }, [listing, reload]);
+    if (!polls) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let left = false;
+    const next = () => {
+      timer = setTimeout(async () => {
+        await reload(true);
+        if (!left) next();
+      }, POLL_MS);
+    };
+    next();
+    return () => {
+      left = true;
+      clearTimeout(timer);
+    };
+  }, [polls, reload]);
 
   /** Sends one change and reads the list again. A second press meanwhile does nothing. */
   async function change(s: Schedule, method: string, act = "") {
@@ -136,7 +149,7 @@ export function Schedules() {
       setError(scheduleRefusal(e));
     }
     await reload();
-    setDeleting(null);
+    if (method === "DELETE") setDeleting(null);
     busy.current = false;
   }
 

@@ -61,9 +61,20 @@ const answers = (o: Partial<Overview> = {}) => ({
 });
 
 it("the administrators' page sends micro-dollars, and someone else gets the not-found page", async () => {
+  const both = { runLimit: 500_000, keepDays: 7 };
+  const first = { stopped: true, monthLimit: 4_200_000, ...both };
+  let stored = settings;
   const { field, press, writes } = await open(
     "/scheduled/all",
-    answers(),
+    {
+      ...answers(),
+      "GET /api/admin/schedules": () =>
+        Response.json({ settings: stored, schedules: [] }),
+      "PUT /api/admin/schedules/settings": () => {
+        stored = first;
+        return NO_CONTENT();
+      },
+    },
     "admin",
   );
   expect(field("monthLimit").value).toBe("5");
@@ -77,9 +88,8 @@ it("the administrators' page sends micro-dollars, and someone else gets the not-
   await act(async () => field("stopped").click());
   await press(SAVE);
   const path = "/api/admin/schedules/settings";
-  const both = { runLimit: 500_000, keepDays: 7 };
   expect(writes()).toEqual([
-    ["PUT", path, { stopped: true, monthLimit: 4_200_000, ...both }],
+    ["PUT", path, first],
     ["PUT", path, { stopped: false, monthLimit: null, ...both }],
   ]);
   document.body.replaceChildren();
@@ -129,6 +139,59 @@ it("a setting that does not fit shows its sentence beside it and sends nothing",
   for (const v of ["", "0", "31", "1.5", "x"])
     await bad("keepDays", v, BAD_KEEP_DAYS);
   expect(writes()).toEqual([]);
+});
+
+it("two quick presses of Save send one request", async () => {
+  let finish = () => {};
+  const { press, writes } = await open(
+    "/scheduled/all",
+    {
+      ...answers(),
+      "PUT /api/admin/schedules/settings": () =>
+        new Promise<Response>((resolve) => {
+          finish = () => resolve(NO_CONTENT());
+        }),
+    },
+    "admin",
+  );
+  await press(SAVE);
+  await press(SAVE);
+  expect(writes()).toHaveLength(1);
+  await act(async () => finish());
+  await press(SAVE);
+  expect(writes()).toHaveLength(2);
+});
+
+it("after a save the fields show what was stored, and the keyboard keeps its place", async () => {
+  let stored = settings;
+  let status = 500;
+  const { field, press, container } = await open(
+    "/scheduled/all",
+    {
+      ...answers(),
+      "GET /api/admin/schedules": () =>
+        Response.json({ settings: stored, schedules: [] }),
+      "PUT /api/admin/schedules/settings": () => {
+        if (status === 204) stored = { ...settings, runLimit: 0, keepDays: 7 };
+        return new Response(null, { status });
+      },
+    },
+    "admin",
+  );
+  const input = field("runLimit");
+  input.value = "0.0000004";
+  field("keepDays").value = "07";
+  const save = container.querySelector('[type="submit"]') as HTMLElement;
+  save.focus();
+  await press(SAVE);
+  // A save that failed leaves what was typed.
+  expect(input.value).toBe("0.0000004");
+  status = 204;
+  save.focus();
+  await press(SAVE);
+  expect([input.value, field("keepDays").value]).toEqual(["0", "7"]);
+  expect(field("runLimit")).toBe(input);
+  expect(document.activeElement).toBe(save);
 });
 
 it("an unset limit shows its sentence above the list", async () => {
@@ -192,6 +255,12 @@ it("the list names each person, their times, state, last run and cost, and speak
           lastReason: "access",
           ...ended,
         }),
+        row({
+          id: "s5",
+          lastOutcome: "failed",
+          lastReason: "NEWER",
+          ...ended,
+        }),
       ],
     }),
     "admin",
@@ -217,6 +286,8 @@ it("the list names each person, their times, state, last run and cost, and speak
   expect(cells[4]?.[3]).toMatch(/^Skipped · /);
   expect(cells[5]?.[0]).toBe(UNKNOWN_USER);
   expect(cells[5]?.[3]).toMatch(/^Stopped · /);
+  // One a newer server sends, which this page has no sentence for.
+  expect(cells[6]?.[3]).toMatch(/^Failed · .*[AP]M$/);
   expect(container.querySelector("table")?.textContent).not.toMatch(
     /\byour?\b/i,
   );

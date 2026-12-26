@@ -47,10 +47,13 @@ function lastRun(r: Row): string {
   return [
     RUN_OUTCOME[r.lastOutcome],
     inZone(r.lastEndedAt, r.zone),
-    ...(why === null || TO_THE_PERSON.includes(why)
-      ? []
-      : [RUN_REASON[why as Reason]]),
-  ].join(" · ");
+    why !== null &&
+      !TO_THE_PERSON.includes(why) &&
+      // Undefined for one this page does not know.
+      RUN_REASON[why as Reason],
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 const FIELDS = [
@@ -68,6 +71,8 @@ export function ScheduleAdmin() {
   const [error, setError] = useState<string | null>(null);
   const [refused, setRefused] = useState<Field | null>(null);
   const form = useRef<HTMLFormElement>(null);
+  // Not `disabled`, which would take the focus from Save.
+  const busy = useRef(false);
 
   const load = useCallback(async () => {
     try {
@@ -81,9 +86,13 @@ export function ScheduleAdmin() {
   useEffect(() => {
     if (!missing) void load();
   }, [missing, load]);
+  // What a save stored can differ from what was typed. A reset shows it and leaves the focus.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new overview is the trigger, not an input
+  useEffect(() => form.current?.reset(), [overview]);
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy.current) return;
     const data = new FormData(e.currentTarget);
     const typed = (field: Field) => String(data.get(field)).trim();
     const monthLimit = microsOf(typed("monthLimit"));
@@ -104,6 +113,7 @@ export function ScheduleAdmin() {
       form.current?.querySelector<HTMLElement>(`[name="${bad}"]`)?.focus();
       return;
     }
+    busy.current = true;
     try {
       await send("/api/admin/schedules/settings", {
         method: "PUT",
@@ -118,6 +128,7 @@ export function ScheduleAdmin() {
     } catch (err) {
       setError(errorMessage(err));
     }
+    busy.current = false;
   }
 
   if (missing || gone) return <NotFound />;

@@ -250,6 +250,105 @@ it("while a run goes the page reads the list again, and stops when it ends", asy
   expect(asked()).toHaveLength(reads);
 });
 
+it("a background read that fails is quiet and is tried again, and a 404 ends it", async () => {
+  vi.useFakeTimers();
+  const going = () =>
+    Response.json(listing({ runs: [run({ outcome: null, endedAt: null })] }));
+  let answer: () => Response = going;
+  const { asked, container, press } = await open("/scheduled", {
+    "GET /api/schedules": () => answer(),
+    "POST /api/schedules/s1/pause": NO_CONTENT,
+  });
+  const alert = () => container.querySelector('[role="alert"]');
+  const wait = () => act(() => vi.advanceTimersByTimeAsync(5_000));
+  const focused = document.activeElement;
+  answer = () => refusal(500, { code: "INTERNAL" });
+  await wait();
+  await wait();
+  expect(asked()).toHaveLength(3);
+  expect(alert()).toBeNull();
+  expect(document.activeElement).toBe(focused);
+
+  // The person's own act, and then the read after it, which fails.
+  await press(PAUSE);
+  expect(alert()?.textContent).toBe("The server's words");
+
+  answer = () => Response.json(listing({ runs: [run()] }));
+  await wait();
+  expect(lines(container)[0]).toMatch(/^New/);
+  expect(alert()).toBeNull();
+  document.body.replaceChildren();
+
+  answer = going;
+  const second = await open("/scheduled", {
+    "GET /api/schedules": () => answer(),
+  });
+  answer = () => refusal(404, { code: "NOT_FOUND" });
+  await wait();
+  expect(second.container.querySelector("h1")?.textContent).toBe("Not found");
+  const reads = second.asked().length;
+  await wait();
+  expect(second.asked()).toHaveLength(reads);
+});
+
+it("a first read that fails says so", async () => {
+  const { container } = await open("/scheduled", {
+    [LIST]: refusal(500, { code: "INTERNAL" }),
+  });
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "The server's words",
+  );
+});
+
+it("the page reads no more once it is left, also when left during a read", async () => {
+  vi.useFakeTimers();
+  const going = () =>
+    Response.json(listing({ runs: [run({ outcome: null, endedAt: null })] }));
+  for (const during of [false, true]) {
+    let answer: () => Response | Promise<Response> = going;
+    let finish = () => {};
+    const { asked, router } = await open("/scheduled", {
+      [LIST]: () => answer(),
+    });
+    if (during) {
+      answer = () =>
+        new Promise<Response>((resolve) => {
+          finish = () => resolve(going());
+        });
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      answer = going;
+    }
+    await act(() => router.navigate("/scheduled/new"));
+    await act(async () => finish());
+    const reads = asked().length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect([during, asked().length]).toEqual([during, reads]);
+    document.body.replaceChildren();
+  }
+});
+
+it("a second press while an act is under way sends nothing, and a Delete question opened meanwhile stays", async () => {
+  let finish = () => {};
+  const { press, writes, text } = await open("/scheduled", {
+    [LIST]: listing(),
+    "POST /api/schedules/s1/pause": () =>
+      new Promise<Response>((resolve) => {
+        finish = () => resolve(NO_CONTENT());
+      }),
+  });
+  await press(PAUSE);
+  await press(PAUSE);
+  await press(RUN_NOW);
+  expect(writes()).toHaveLength(1);
+  await press(DELETE);
+  expect(text()).toContain(DELETE_SCHEDULE);
+  await act(async () => finish());
+  expect(text()).toContain(DELETE_SCHEDULE);
+  await press(CANCEL);
+  await press(PAUSE);
+  expect(writes()).toHaveLength(2);
+});
+
 it("a refused act shows its sentence", async () => {
   const cases = [
     [409, "SCHEDULE_BUSY"],

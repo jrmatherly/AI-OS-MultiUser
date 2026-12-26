@@ -1,3 +1,4 @@
+import { modernZone } from "@aios/core/renamed-zones";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -21,7 +22,7 @@ const LIST = { "GET /api/schedules": listing() };
 const CREATED = Response.json({ id: "s9" }, { status: 201 });
 
 it("the form sends the zone and the days, and a refused field shows beside it", async () => {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = modernZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
   const answer = { now: CREATED };
   const { field, press, writes, router, container } = await open(
     "/scheduled/new",

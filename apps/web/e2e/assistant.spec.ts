@@ -2359,6 +2359,28 @@ test.describe("schedules", () => {
     runLimit: 1_000_000,
     keepDays: 30,
   };
+  let cleaned = 0;
+  // The server's own tick would start what these leave behind, and that run would take another test's scripted turn.
+  test.afterEach(async ({ playwright, baseURL, seedInfo }, testInfo) => {
+    cleaned += 1;
+    const api = await playwright.request.newContext({
+      baseURL,
+      extraHTTPHeaders: {
+        // An address of its own, since the test may have used up its sign-ins.
+        "x-real-ip": `10.255.${testInfo.workerIndex % 250}.${cleaned}`,
+        origin: baseURL ?? "",
+      },
+    });
+    const signedIn = await api.post("/api/auth/sign-in/email", {
+      data: seedInfo.users.owner,
+    });
+    expect(signedIn.status(), "the owner's sign-in").toBe(200);
+    const stopped = await api.put("/api/admin/schedules/settings", {
+      data: { ...settings, stopped: true, monthLimit: null },
+    });
+    expect(stopped.status()).toBe(204);
+    await api.dispose();
+  });
   /** As the administrator signed in on the page. The settings are the whole server's. */
   const setSettings = async ({ page, baseURL }: Request, more = {}) => {
     const r = await page.request.put("/api/admin/schedules/settings", {
