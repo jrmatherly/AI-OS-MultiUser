@@ -36,6 +36,8 @@ jobs:
         run: |
           code=0
           findings="$(node deploy/assistant/watch.mjs)" || code=1
+          # In the log first, in case the list of issues cannot be read.
+          echo "$findings"
           # Only our own issues count: anyone could open and close one to silence an advisory.
           titles="$(gh api --paginate "repos/$GH_REPO/issues?state=all&per_page=100" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and .pull_request == null) | .title')"

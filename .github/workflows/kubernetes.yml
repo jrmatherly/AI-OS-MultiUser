@@ -18,6 +18,7 @@ on:
       - vitest.tmp.ts
       - mise.toml
       - .github/workflows/kubernetes.yml
+      - .github/workflows/openshell-watch.yml
   push:
     branches: [main]
     paths: *paths

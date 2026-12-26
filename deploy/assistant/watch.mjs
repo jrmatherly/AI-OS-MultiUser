@@ -1,13 +1,18 @@
 // node deploy/assistant/watch.mjs: is there a published advisory on the OpenShell or Agent Sandbox we pin, or is our
 // OpenShell over 30 days behind? Prints one line for each finding, an issue's title, a tab and its body.
-// Exits 1 when any of it could not be found out, after printing what was. --self-test checks this file, with no network.
+// Exits 1 when any of its three checks could not find out. The other checks still print theirs, but the failed one
+// prints nothing: one bad entry or page hides what else that list held.
+// --self-test checks this file and the shell step of openshell-watch.yml, with no network.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { env } from "node:process";
 import { fileURLToPath } from "node:url";
 
 const root = new URL("../../", import.meta.url);
+const openshell = "ai-openshell/openshell";
 
 const numbers = (text) => {
   const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(text);
@@ -22,7 +27,7 @@ function pinned(pin) {
 }
 
 // The range is free text. One bound, or a lower and then an upper one, is read. Anything else counts as holding the
-// pin: two ranges in one text would otherwise hold no version at all.
+// pin: two ranges in one text, or bounds the wrong way round, would otherwise hold no version at all.
 function holds(range, version) {
   const bounds = String(range)
     .split(",")
@@ -32,6 +37,7 @@ function holds(range, version) {
     });
   const shape = bounds.map(({ op, v }) => (v ? op[0] : "?")).join("");
   if (!["<", ">", "=", "><"].includes(shape)) return true;
+  if (shape === "><" && compare(bounds[0].v, bounds[1].v) > 0) return true;
   return bounds.every(({ op, v }) => {
     const order = compare(version, v);
     if (order === 0) return op.includes("=");
@@ -55,6 +61,8 @@ function unfixed(advisories, pin) {
 // The newest release's version when the pin's own release came out over 30 days before it, or null.
 function behind(releases, pin) {
   const version = pinned(pin);
+  // shortcut: a tag not written as v1.2.3 is skipped, so a new form of tag would hide newer releases. Read that form
+  // here when OpenShell changes it.
   const stable = releases
     .filter((r) => !r.draft && !r.prerelease && numbers(r.tag_name))
     .map((r) => ({ v: numbers(r.tag_name), at: Date.parse(r.published_at) }))
@@ -98,7 +106,10 @@ const move =
   "Move the pin in one pull request: the SDK, the chart, the images and the Agent Sandbox version that OpenShell tests.";
 
 async function advisories(name, repo, pin) {
-  const found = unfixed(await list(`${repo}/security-advisories`), pin);
+  const published = await list(`${repo}/security-advisories`);
+  if (repo === openshell && published.length === 0)
+    throw new Error("the list is empty, and five were published by 2026-12-25");
+  const found = unfixed(published, pin);
   return found.map(
     ({ ghsa_id }) =>
       `${ghsa_id} affects ${name} ${pin}\thttps://github.com/${repo}/security/advisories/${ghsa_id} covers the ${name} version we pin, or gives its versions in a form this check cannot read. Read it first. If it touches what we use and a release has the fix, act within two working days. ${move} If no release has the fix, tell operators to turn the assistant off the same day, with \`assistant.enabled=false\` in the chart.`,
@@ -114,7 +125,6 @@ async function age(repo, pin) {
 }
 
 async function watch() {
-  const openshell = "ai-openshell/openshell";
   const sandbox = "kubernetes-sigs/agent-sandbox";
   const checks = {
     [`advisories on ${openshell}`]: () =>
@@ -134,7 +144,7 @@ async function watch() {
   }
 }
 
-function selfTest() {
+async function selfTest() {
   // The answers of 2026-12-25, cut to the fields read here. Nobody has withdrawn one yet, so that case is made up.
   const advisory = (ghsa_id, ...ranges) => ({
     ghsa_id,
@@ -183,6 +193,7 @@ function selfTest() {
     ">= 0.0.1, < 0.0.9, >= 0.1.0, < 0.1.20",
   ])
     assert.ok(affects("0.1.14", range), `unreadable: ${range}`);
+  assert.ok(affects("0.1.14", ">= 0.2.0, <= 0.1.3"), "bounds the wrong way");
   assert.ok(affects("0.1.14"), "an advisory that names no package");
   // More than one affected package: any of them counts.
   assert.ok(affects("0.1.14", "<= 0.1.2", "<= 0.1.14"));
@@ -247,14 +258,14 @@ function selfTest() {
     return { status: r.status, out: r.stdout, err: r.stderr };
   };
   const text = (...pages) => ({ pages: pages.map((p) => JSON.stringify(p)) });
-  const openshell = "/repos/ai-openshell/openshell";
+  const api = `/repos/${openshell}`;
   const sandbox = "/repos/kubernetes-sigs/agent-sandbox/security-advisories";
   const answers = {
-    [`${openshell}/security-advisories`]: text(
+    [`${api}/security-advisories`]: text(
       published.slice(0, 1),
       published.slice(1),
     ),
-    [`${openshell}/releases`]: text(releases.slice(0, 2), releases.slice(2)),
+    [`${api}/releases`]: text(releases.slice(0, 2), releases.slice(2)),
     [sandbox]: text([]),
   };
   const old = { OPENSHELL_PIN: "0.1.9" };
@@ -282,7 +293,7 @@ function selfTest() {
   const all = text([advisory("GHSA-aaaa-aaaa-aaaa", ">= 0.0.1")]);
   const pinned = run({
     ...answers,
-    [`${openshell}/security-advisories`]: all,
+    [`${api}/security-advisories`]: all,
     [sandbox]: all,
   });
   assert.match(
@@ -312,8 +323,109 @@ function selfTest() {
     assert.match(r.err, why, what);
     assert.doesNotMatch(r.err, /^::|@b/m, what);
   }
+  // Five are published, so an empty list is a check that sees nothing. Agent Sandbox's is empty today.
+  const blind = run(
+    { ...answers, [`${api}/security-advisories`]: text([]) },
+    old,
+  );
+  assert.equal(blind.status, 1);
+  assert.deepEqual(titles(blind), three.slice(2));
+  assert.match(blind.err, /^could not find out: advisories on ai-openshell/);
+
+  // The workflow's own shell step, as GitHub runs it, with a fake gh and the watch's lines from above. yaml is
+  // imported here because the workflow runs this file with nothing installed.
+  const { parse } = await import("yaml");
+  const workflow = new URL(".github/workflows/openshell-watch.yml", root);
+  const script = parse(readFileSync(workflow, "utf8")).jobs.watch.steps.at(
+    -1,
+  ).run;
+  const bin = mkdtempSync(join(tmpdir(), "watch-"));
+  try {
+    const fake = (name, body) =>
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}`, { mode: 0o755 });
+    fake("node", 'printf %s "$FINDINGS"; exit "$WATCH_EXIT"\n');
+    fake(
+      "gh",
+      `case "$1" in
+api)
+  [ -z "$LIST_FAILS" ] || exit 1
+  pages='.[0]'; state='map(select(.state == "open"))'
+  for arg; do
+    case "$arg" in --paginate) pages='.[]' ;; *state=all*) state=. ;; esac
+    filter="$arg"
+  done
+  printf %s "$ISSUES" | jq "$pages | $state" | jq -r "$filter" ;;
+issue)
+  echo "$4" >>"$CREATED"
+  [ "$4" != "$REFUSED" ] ;;
+esac
+`,
+    );
+    let runs = 0;
+    const step = (pages, more = {}) => {
+      const created = join(bin, `created-${runs++}`);
+      writeFileSync(created, "");
+      const r = spawnSync("bash", ["-e", "-c", script], {
+        cwd: bin,
+        encoding: "utf8",
+        env: {
+          ...env,
+          PATH: `${bin}:${env.PATH}`,
+          GH_REPO: "x/y",
+          CREATED: created,
+          FINDINGS: found.out,
+          WATCH_EXIT: "0",
+          ISSUES: JSON.stringify(pages),
+          LIST_FAILS: "",
+          REFUSED: "",
+          ...more,
+        },
+      });
+      return {
+        status: r.status,
+        out: r.stdout,
+        created: readFileSync(created, "utf8").split("\n").filter(Boolean),
+      };
+    };
+    const issue = (title, more) => ({
+      title,
+      state: "open",
+      user: { login: "github-actions[bot]" },
+      ...more,
+    });
+    const [first, second, third] = three;
+    const closed = { state: "closed" };
+    for (const [what, pages, want] of [
+      ["no issue yet", [[]], three],
+      ["our own, open", [[issue(first)]], [second, third]],
+      ["our own, closed", [[issue(first, closed)]], [second, third]],
+      ["on the second page", [[], [issue(first)]], [second, third]],
+      ["a stranger's", [[issue(first, { user: { login: "x" } })]], three],
+      ["a pull request", [[issue(first, { pull_request: {} })]], three],
+      ["a longer title", [[issue(`${first}0`)]], three],
+      ["dots in a title", [[issue(first.replaceAll(".", "x"))]], three],
+      ["all of them", [three.map((title) => issue(title, closed))], []],
+    ]) {
+      const r = step(pages);
+      assert.deepEqual(r.created, want, what);
+      assert.equal(r.status, 0, what);
+    }
+    const failed = step([[]], { WATCH_EXIT: "1" });
+    assert.deepEqual(failed.created, three, "a failed check hides no finding");
+    assert.equal(failed.status, 1, "a failed check is red");
+    const refused = step([[]], { REFUSED: first });
+    assert.deepEqual(refused.created, three, "a refused issue stops no other");
+    assert.equal(refused.status, 1, "a refused issue is red");
+    const unlisted = step([[]], { LIST_FAILS: "1" });
+    assert.deepEqual(unlisted.created, [], "no list, no issue");
+    assert.equal(unlisted.status, 1, "no list is red");
+    for (const title of three)
+      assert.ok(unlisted.out.includes(title), "the log has what was found");
+  } finally {
+    rmSync(bin, { recursive: true });
+  }
   console.log("watch ok");
 }
 
-if (process.argv[2] === "--self-test") selfTest();
+if (process.argv[2] === "--self-test") await selfTest();
 else await watch();
