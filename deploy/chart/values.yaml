@@ -69,7 +69,8 @@ networkPolicy:
   # of them can then claim HTTPS and any client address.
   from: []
 
-# The sandboxed assistant. Off, any assistant value or ASSISTANT_* setting fails the render.
+# The sandboxed assistant. The switch alone turns a working install off: its values may stay.
+# Off with only some of the required values, or with an ASSISTANT_* setting alone, the render fails.
 assistant:
   enabled: false
   # Required when enabled. The sandbox image you built from deploy/assistant, with a tag

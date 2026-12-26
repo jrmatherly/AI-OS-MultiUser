@@ -55,8 +55,10 @@ so a setting given to one container alone would fail the other.
 - name: BETTER_AUTH_SECRETS_FILE
   value: /run/secrets/app/auth_secrets
 {{- range $name, $value := .Values.env }}
+{{- if or $.Values.assistant.enabled (not (hasPrefix "ASSISTANT_" $name)) }}
 - name: {{ $name }}
   value: {{ $value | toString | quote }}
+{{- end }}
 {{- end }}
 {{- if .Values.secrets.bootstrap }}
 - name: BOOTSTRAP_ADMIN_EMAIL_FILE
@@ -95,7 +97,7 @@ so a setting given to one container alone would fail the other.
 {{- end }}
 {{- end -}}
 
-{{/* The assistant's required values when it is on, and no value of its own when it is off. */}}
+{{/* On, every required value. Off, all of them, so the switch alone turns a working install off, or no assistant value at all. */}}
 {{- define "aios.assistant.required" -}}
 {{- $a := .Values.assistant -}}
 {{- $required := list
@@ -106,17 +108,33 @@ so a setting given to one container alone would fail the other.
   (list "assistant.openshell.tlsSecretName" $a.openshell.tlsSecretName "the name of a Secret you created, with keys ca.crt, tls.crt and tls.key")
   (list "assistant.meter.tlsSecretName" $a.meter.tlsSecretName "the name of a kubernetes.io/tls Secret you created") -}}
 {{- $from := list "assistant.meter.from" $a.meter.from "the NetworkPolicy peers that reach the meter, which are OpenShell's supervisor pods" -}}
-{{- if $a.enabled -}}
 {{- if .Values.networkPolicy.enabled -}}
 {{- $required = append $required $from -}}
 {{- end -}}
+{{- $given := list -}}
 {{- range $required -}}
-{{- if not (index . 1) -}}
+{{- if index . 1 -}}
+{{- $given = append $given . -}}
+{{- else if $a.enabled -}}
 {{- fail (printf "%s is required when assistant.enabled is true: %s" (index . 0) (index . 2)) -}}
 {{- end -}}
 {{- end -}}
-{{- else -}}
-{{- $set := concat $required (list $from
+{{- if $a.enabled -}}
+{{- $env := .Values.env -}}
+{{- if and (eq (toString $env.ASSISTANT_PERSONAL_NOTES) "true") (not (trim (toString ($env.ASSISTANT_MODEL_OPERATOR | default "")))) -}}
+{{- fail "env.ASSISTANT_MODEL_OPERATOR is required when env.ASSISTANT_PERSONAL_NOTES is true: one line that names who runs the model" -}}
+{{- end -}}
+{{- with $env.ASSISTANT_MODEL_BASE_URL -}}
+{{- $url := trim (toString .) -}}
+{{- if not (regexMatch "^(?i:https)://[^/]" $url) -}}
+{{- fail "env.ASSISTANT_MODEL_BASE_URL must be https: the address of the model's provider or gateway" -}}
+{{- end -}}
+{{- if regexMatch "^[^/]+//[^/]+/(.*/)?v1(/messages(/count_tokens)?)?/*$" $url -}}
+{{- fail "env.ASSISTANT_MODEL_BASE_URL must stop before /v1: the server adds /v1/messages" -}}
+{{- end -}}
+{{- end -}}
+{{- else if ne (len $given) (len $required) -}}
+{{- $set := concat $given (list $from
   (list "assistant.meter.url" $a.meter.url)
   (list "assistant.modelCa.configMapName" $a.modelCa.configMapName)) -}}
 {{- range $name, $_ := .Values.env -}}

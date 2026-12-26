@@ -860,6 +860,84 @@ const checks = {
     }
   },
 
+  "the switch alone turns a working install off"() {
+    const off = [
+      ...without(modelCa, "assistant.enabled"),
+      "assistant.enabled=false",
+      "assistant.meter.url=https://aios.example.com",
+      "env.ASSISTANT_IDLE_SECONDS=600",
+      "env.ASSISTANT_PERSONAL_NOTES=true",
+    ];
+    assert.equal(rendered(off), rendered(minimal));
+    // With no policy, no peers are needed.
+    const noPolicy = "networkPolicy.enabled=false";
+    assert.equal(
+      rendered([
+        ...without(assistantNoPolicy, "assistant.enabled"),
+        "assistant.enabled=false",
+      ]),
+      rendered([...minimal, noPolicy]),
+    );
+    for (const set of assistant.filter((s) => !minimal.includes(s))) {
+      const [key] = set.split("=");
+      if (key === "assistant.enabled") continue;
+      failed(without(off, key), "is set and assistant.enabled is false");
+    }
+    const notes = (sets) => {
+      const r = run("helm", [
+        "install",
+        "aios",
+        chart,
+        "--dry-run=client",
+        ...sets.flatMap((s) => ["--set", s]),
+      ]);
+      assert.equal(r.status, 0, r.err);
+      return r.out.slice(r.out.indexOf("NOTES:"));
+    };
+    const line =
+      /The assistant is off\. Set assistant\.enabled to true to turn it on\./;
+    assert.match(notes(off), line);
+    assert.doesNotMatch(notes(minimal), line);
+    assert.doesNotMatch(notes(assistant), line);
+  },
+
+  "personal notes without the model's operator fail the render"() {
+    const personal = [...assistant, "env.ASSISTANT_PERSONAL_NOTES=true"];
+    const message =
+      "env.ASSISTANT_MODEL_OPERATOR is required when env.ASSISTANT_PERSONAL_NOTES is true";
+    failed(personal, message);
+    failed([...personal, "env.ASSISTANT_MODEL_OPERATOR=  "], message);
+    rendered([...personal, "env.ASSISTANT_MODEL_OPERATOR=Example"]);
+    rendered([...assistant, "env.ASSISTANT_PERSONAL_NOTES=false"]);
+  },
+
+  "a model address that is not https or goes on to /v1 fails the render"() {
+    const name = "env.ASSISTANT_MODEL_BASE_URL";
+    for (const url of ["http://llm.example.com", "llm.example.com"]) {
+      failed([...assistant, `${name}=${url}`], `${name} must be https`);
+    }
+    for (const path of [
+      "/v1",
+      "/v1//",
+      "/anthropic/v1/",
+      "/v1/messages",
+      "/v1/messages/count_tokens/",
+    ]) {
+      failed(
+        [...assistant, `${name}=https://llm.example.com${path}`],
+        `${name} must stop before /v1`,
+      );
+    }
+    for (const url of [
+      "https://v1",
+      "https://llm.example.com/anthropic",
+      "https://llm.example.com/xv1",
+      "https://gateway.ai.cloudflare.com/v1/account/gateway/anthropic",
+    ]) {
+      rendered([...assistant, `${name}=${url}`]);
+    }
+  },
+
   "env takes the assistant's other settings"() {
     const { app } = containers([
       ...assistant,

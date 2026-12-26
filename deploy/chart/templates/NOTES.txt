@@ -14,6 +14,10 @@ and anyone who can read this pod's log can use it. When it has expired, restart 
 
   kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "aios.name" . }}
 {{- end }}
+{{- if and (not .Values.assistant.enabled) .Values.secrets.assistant }}
+
+The assistant is off. Set assistant.enabled to true to turn it on.
+{{- end }}
 
 An upgrade stops the site while the init container migrates, and it locks every personal space:
 each person unlocks theirs again. A rollback does not undo a migration, so going back across one
