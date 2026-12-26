@@ -53,18 +53,6 @@ leaf() { # name host
 leaf meter aios.aios.svc.cluster.local
 leaf model model.test.svc.cluster.local
 
-# The server without the wait before a turn, to measure what the wait costs. Nothing is checked against it.
-(
-  docker build -q -t aios:no-ready - <<'DOCKERFILE'
-FROM aios:ci
-USER root
-RUN sed -i 's/await sandbox\.ready(signal);//' dist/assistant/pool.js && ! grep -q 'sandbox\.ready' dist/assistant/pool.js
-USER 1000:1000
-DOCKERFILE
-  kind load docker-image aios:no-ready --name aios-ci
-) >"$tmp/no-ready.log" 2>&1 &
-no_ready=$!
-
 k create namespace test
 k -n test create configmap fake --from-file="$here/fake-model/ask.mjs" --from-file="$here/fake-model/front.mjs" \
   --from-file="$root/apps/server/src/testing/model.ts"
@@ -159,9 +147,11 @@ expect() { # name answer text
   if jq -e --arg t "$3" '.ending == "done" and .texts == [$t]' <<<"$2" >/dev/null; then ok "$1"; else bad "$1" "$2"; return 1; fi
 }
 chat_of() { jq -r '.chat // ""' <<<"$1"; }
-server_log() { # since: what it says of the assistant and of its own errors, which name no value
+# What it says of the assistant and of its own errors, which name no value, and each request that ended in 500 with its
+# time. Better Auth's own words are cut out.
+server_log() { # since
   echo "the server's log since $1:"
-  k -n aios logs deployment/aios -c app | grep -E '^(assistant|error|database)' | sed 's/^/  /' || true
+  k -n aios logs deployment/aios -c app | grep -E '^(assistant|error|database|better-auth error)| 500 [0-9]+ms$' | sed -E 's/^(better-auth error: )".*"/\1.../; s/^/  /' || true
 }
 sandboxes() { # how many, or "unknown": a failed count is not none
   local names
@@ -304,6 +294,8 @@ measure() {
     dirs+="$dir "
     names+=("$pod")
   done < <(k "${boundary[@]}" get pods -o json | jq -r '.items[] | "\(.metadata.labels["openshell.ai/boundary-role"]):\(.metadata.name) \(.metadata.uid)"')
+  # A failed kubectl up there is not seen by set -e, and no pod at all would be measured as 0 MiB.
+  [ "${#names[@]}" -gt 0 ] || die "the memory of the sandboxes' pods can be read"
   docker exec "$node" touch /tmp/measuring
   # shellcheck disable=SC2016 # awk's own fields
   docker exec "$node" awk -v dirs="$dirs" 'BEGIN {
@@ -405,18 +397,6 @@ k -n openshell delete quota one-sandbox
 expect "the person whose start failed is answered next time" "$(ask m1 '{"turns":[{"text":"recovered"}]}')" recovered || true
 
 server_log "the crash"
-
-# --- what the wait before each turn costs ---
-ten_turns() {
-  local chat
-  chat="$(chat_of "$(ask owner '{"turns":[{"text":"x"}]}')")"
-  for _ in $(seq 1 10); do ask owner '{"turns":[{"text":"x"}]}' "$chat"; done |
-    jq -sc 'map(select(.ending == "done").firstText) | sort | {answered: length, least: .[0], median: ((.[4] + .[5]) / 2), most: .[-1]}'
-}
-with="$(ten_turns)"
-wait "$no_ready" || die "the server without the wait is built" "$(tail -5 "$tmp/no-ready.log")"
-chart upgrade --set image.tag=no-ready
-note "seconds to the first text of ten warm turns: $with with the wait before each turn, $(ten_turns) without"
 
 # --- the switch ---
 before="$(sandboxes)"

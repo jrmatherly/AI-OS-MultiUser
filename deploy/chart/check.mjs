@@ -1269,6 +1269,8 @@ const checks = {
     const job = ["openshell.sh", "assistant-test.sh"]
       .map((f) => readFileSync(join(chart, "ci", f), "utf8"))
       .join("\n")
+      // A command left in a comment is not run.
+      .replace(/^\s*#.*$/gm, "")
       .replace(/\\\n\s*/g, "")
       .replace(/(^|[\s(])k (?=\S)/gm, "$1kubectl ")
       .replace(/(^|[\s(])h (?=\S)/gm, "$1helm ")
@@ -1286,7 +1288,11 @@ const checks = {
       .replace(/"\$tmp"/g, ".")
       .replace(/\$(tmp|s)\//g, "")
       .replace(/\$root\//g, "$checkout/")
-      .replace(/\$openshell\//g, "$checkout/deploy/assistant/openshell/");
+      .replace(/\$openshell\//g, "$checkout/deploy/assistant/openshell/")
+      // What the scripts put round a command an operator types bare.
+      .replace(/^\s*\(umask 077 && (.*)\)$/gm, "$1")
+      .replace(/^\s*if names="\$\((.*?)\)"; then .*$/gm, "$1")
+      .replace(/ \| sed .*$/gm, "");
     // The same file under the same name, quotes that hold no space, and spacing do not make two commands differ.
     const plain = (text) =>
       text
@@ -1309,9 +1315,26 @@ const checks = {
       .filter((line) => line !== "");
     // Exact, so a block that loses its marker is noticed. Change the number with the guide.
     assert.equal(commands.length, 23, "the guide's marked commands");
-    const scripts = plain(job);
-    const missing = commands.filter((c) => !scripts.includes(plain(c)));
+    // Whole lines: a flag or a key that only one of the two has makes a command another one.
+    const lines = new Set(
+      plain(job)
+        .split("\n")
+        .map((line) => line.trim()),
+    );
+    const missing = commands.filter((c) => !lines.has(plain(c)));
     assert.deepEqual(missing, [], "in the guide and not in the scripts");
+  },
+
+  "the OpenShell the guide installs is the SDK's version"() {
+    // watch.mjs reads the SDK's version as the pin, so a chart left behind would run with nobody watching it.
+    const { dependencies } = JSON.parse(
+      readFileSync(join(root, "apps/server/package.json"), "utf8"),
+    );
+    const [, version] =
+      /charts\/openshell:([^@\s]+)@/.exec(
+        readFileSync(join(chart, "ci/openshell.sh"), "utf8"),
+      ) ?? [];
+    assert.equal(version, dependencies["@ai-openshell/sdk"]);
   },
 
   "the guide's values are the kind job's, and render"() {

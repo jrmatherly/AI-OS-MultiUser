@@ -336,14 +336,21 @@ async function selfTest() {
   // imported here because the workflow runs this file with nothing installed.
   const { parse } = await import("yaml");
   const workflow = new URL(".github/workflows/openshell-watch.yml", root);
-  const script = parse(readFileSync(workflow, "utf8")).jobs.watch.steps.at(
-    -1,
-  ).run;
+  const { on, permissions, jobs } = parse(readFileSync(workflow, "utf8"));
+  const script = jobs.watch.steps.at(-1).run;
+  // Each day, able to open an issue, and red when it fails.
+  assert.match(on.schedule[0].cron, /^\d+ \d+ \* \* \*$/);
+  assert.equal(permissions.issues, "write");
+  for (const part of [jobs.watch, ...jobs.watch.steps])
+    assert.ok(!("if" in part || "continue-on-error" in part));
   const bin = mkdtempSync(join(tmpdir(), "watch-"));
   try {
     const fake = (name, body) =>
       writeFileSync(join(bin, name), `#!/bin/sh\n${body}`, { mode: 0o755 });
-    fake("node", 'printf %s "$FINDINGS"; exit "$WATCH_EXIT"\n');
+    fake(
+      "node",
+      '[ "$1" = deploy/assistant/watch.mjs ] || exit 1\nprintf %s "$FINDINGS"; exit "$WATCH_EXIT"\n',
+    );
     fake(
       "gh",
       `case "$1" in
@@ -357,7 +364,7 @@ api)
   printf %s "$ISSUES" | jq "$pages | $state" | jq -r "$filter" ;;
 issue)
   echo "$4" >>"$CREATED"
-  [ "$4" != "$REFUSED" ] ;;
+  [ "$4" != "$REFUSED" ] && [ "$5" = --body ] && [ -n "$6" ] ;;
 esac
 `,
     );

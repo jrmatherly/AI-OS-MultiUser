@@ -241,7 +241,7 @@ helm -n aios upgrade aios "$checkout/deploy/chart" -f values.yaml -f assistant.y
 
    <!-- kind-job -->
    ```sh
-   kubectl -n aios logs deployment/aios -c app | grep -E '^(assistant|error|database)'
+   kubectl -n aios logs deployment/aios -c app | grep -E '^(assistant|error|database|better-auth error)| 500 [0-9]+ms$'
    ```
 
    It prints nothing when all is well (inferred). It is the job's command, which prints the same lines before it replaces a pod.
