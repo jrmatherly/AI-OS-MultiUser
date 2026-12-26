@@ -19,12 +19,14 @@ assistant:
         podSelector:
           matchLabels:
             openshell.ai/boundary-role: supervisor
-  # From here on, only what the test needs: the fake model, its authority, and its pod in the ingress controller's place.
+  # From here on, only what the test needs: the fake model, its authority, its pod in the ingress controller's place, and
+  # room for scheduled runs.
   modelCa:
     configMapName: model-ca
 
 env:
   ASSISTANT_MODEL_BASE_URL: https://model.test.svc.cluster.local
+  ASSISTANT_BACKGROUND_RUNS: 2
 
 networkPolicy:
   ingressNamespace: test

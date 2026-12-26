@@ -5,6 +5,8 @@
 //   ask.mjs script <turns>          what the fake model answers from now on, as JSON
 //   ask.mjs begun                   waits until the fake model has been asked since the last script
 //   ask.mjs ask <person> <question> [chat id]   asks, and prints how it ended and how long it took, as JSON.
+//   ask.mjs schedule <administrator> <answer>   lets schedules run, makes one, runs it now, and prints how it ended and
+//                                   whether what is stored is that answer, as JSON. Never the prompt or the answer
 // A question is JSON: `turns` is a script to give first, `pad` adds that many bytes to the prompt.
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -118,6 +120,45 @@ const commands = {
     while ((await (await model("GET")).text()) === "0") {
       if (Date.now() > until) throw new Error("the model was not asked");
       await new Promise((r) => setTimeout(r, 200));
+    }
+  },
+  async schedule(answer) {
+    const cookie = as(person);
+    const api = async (what, method, path, body) =>
+      must(what, await call(cookie, method, path, body));
+    await api("the settings", "PUT", "/api/admin/schedules/settings", {
+      stopped: false,
+      monthLimit: 1_000_000,
+      runLimit: 1_000_000,
+      keepDays: 1,
+    });
+    const made = await api("a new schedule", "POST", "/api/schedules", {
+      name: "Trial",
+      prompt: `trial schedule ${crypto.randomUUID()}`,
+      mail: false,
+      // An hour ago, so it is not due again while the test runs.
+      at: new Date(Date.now() - 3_600_000).toISOString().slice(11, 16),
+      days: [1, 2, 3, 4, 5, 6, 7],
+      zone: "UTC",
+    });
+    const { id } = await made.json();
+    await model("POST", JSON.stringify([{ text: answer }]));
+    const started = await api("run now", "POST", `/api/schedules/${id}/run`);
+    const { run } = await started.json();
+    const until = Date.now() + 180_000;
+    for (;;) {
+      const listed = await api("the list", "GET", "/api/schedules");
+      const { outcome, reason } = (await listed.json()).runs.find(
+        (r) => r.id === run,
+      );
+      if (outcome === "done") {
+        const path = `/api/schedules/runs/${run}`;
+        const read = await api("the answer", "GET", path);
+        return { outcome, same: (await read.json()).answer === answer };
+      }
+      if (outcome) return { outcome, reason };
+      if (Date.now() > until) return { outcome: "STILL GOING" };
+      await new Promise((r) => setTimeout(r, 500));
     }
   },
   async ask(question, chat) {

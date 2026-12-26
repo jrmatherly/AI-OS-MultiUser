@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # assistant-test.sh
 # Installs OpenShell and the chart with the assistant on, on the kind cluster the kubernetes workflow makes, as an
-# operator does. Then people ask questions, through a gateway restart, a server crash and a failed start.
+# operator does. Then people ask questions, through a gateway restart, a schedule, a server crash and a failed start.
 # The cluster holds the images aios:ci and aios-assistant:sandbox-test, and no namespace openshell.
 # Run only by that workflow. Its log is public: no set -x, and no secret is ever printed.
 if [ "$(kubectl config current-context 2>/dev/null)" != kind-aios-ci ]; then
@@ -274,6 +274,19 @@ wait "$asked"
 cut="$(cat "$tmp/hung.json")"
 if jq -e '.ending == "MODEL"' <<<"$cut" >/dev/null; then ok "a question under way when the gateway restarts ends with its error"; else bad "a question under way when the gateway restarts ends with its error" "$cut"; fi
 expect "the next question in that conversation is answered" "$(ask owner '{"turns":[{"text":"next"}]}' "$chat")" next || true
+
+# --- a scheduled run beside an open chat ---
+# After the checks of the network record, because a run adds rows of the same person. The fake model gives its turns to
+# whoever asks next, so nobody asks until the run has ended.
+before="$(sandboxes)"
+[[ "$before" =~ ^[1-9] ]] || bad "the chat's sandbox runs before a schedule does" "$before"
+ran="$(person schedule owner scheduled)" || ran='{"outcome":"NOT RUN"}'
+# A run ends a little before its sandbox is gone, and later checks count sandboxes.
+wait_for_sandboxes "$before"
+open="$(ask owner '{"turns":[{"text":"still open"}]}' "$chat")"
+if jq -e '.outcome == "done" and .same' <<<"$ran" >/dev/null && [ "$left" = "$before" ]; then
+  expect "a schedule runs while its owner has a chat open, and the chat goes on" "$open" "still open" || true
+else bad "a schedule runs while its owner has a chat open, and the chat goes on" "$ran" "$before sandboxes before, $left after"; fi
 
 # --- a second start of the server, with nothing changed ---
 server_log "its first start"
