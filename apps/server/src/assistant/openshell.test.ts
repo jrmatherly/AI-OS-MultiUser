@@ -22,7 +22,6 @@ import {
   type ExecStreamEvent,
   OpenShellClient,
   SdkError,
-  type WatchEvent,
 } from "@ai-openshell/sdk";
 import { ProviderReadinessState as State } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
@@ -113,6 +112,12 @@ function fakeSession(signal?: AbortSignal) {
 }
 type FakeSession = ReturnType<typeof fakeSession>;
 
+/** What the log's reader reads of an event of the raw watch. */
+type WatchEvent = {
+  cursor: string;
+  payload: { case: string; value: object };
+};
+
 function fakeApi() {
   const calls: unknown[][] = [];
   const failing = new Map<string, { e: Error; times: number }>();
@@ -130,8 +135,8 @@ function fakeApi() {
       failNow(method);
     };
   const exec = { exitCode: 0, stderr: "" };
-  // What each watch gives, then how it ends. With none left, a watch stays open until its signal aborts.
-  const watches: { events?: WatchEvent[]; error?: Error }[] = [];
+  // What each watch gives, then how it ends. An `open` one, or with none left, stays open until its signal aborts.
+  const watches: { events?: WatchEvent[]; error?: Error; open?: true }[] = [];
   // What the gateway answers, in order; the last one repeats.
   const providerStates = [State.READY];
   const sandbox = {
@@ -157,18 +162,6 @@ function fakeApi() {
       };
     },
     get: record("get"),
-    async *watchLogs(name: string, opts: { signal: AbortSignal }) {
-      calls.push(["watchLogs", name, opts]);
-      const next = watches.shift();
-      yield* next?.events ?? [];
-      if (next?.error) throw next.error;
-      if (next === undefined)
-        await new Promise((_, reject) => {
-          const abort = () => reject(sdkError(1));
-          if (opts.signal.aborted) abort();
-          else opts.signal.addEventListener("abort", abort);
-        });
-    },
   };
   const providers = fakeProviders((method, ...args) => {
     calls.push([method, ...args]);
@@ -224,6 +217,13 @@ function fakeApi() {
       const state =
         providerStates.length > 1 ? providerStates.shift() : providerStates[0];
       return { status: { state } };
+    },
+    async *watchSandbox(req: unknown, opts: { signal: AbortSignal }) {
+      calls.push(["watchSandbox", req, opts]);
+      const next = watches.shift();
+      yield* next?.events ?? [];
+      if (next?.error) throw next.error;
+      if (next === undefined || next.open) await cutOff(opts.signal);
     },
   };
   return {
@@ -292,6 +292,14 @@ const sdkError = (connectCode: number, cause?: Error) =>
   new SdkError(connectCode === 5 ? "not_found" : "rpc", "gateway text", {
     connectCode,
     cause: Object.assign(grpcError(connectCode), cause && { cause }),
+  });
+
+/** Rejects as an open watch does when its signal aborts. */
+const cutOff = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) => {
+    const abort = () => reject(grpcError(1));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort);
   });
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -1722,31 +1730,22 @@ describe("the OpenShell runtime", () => {
       cursor: string,
       source = "sandbox",
       target = "ocsf",
-    ) =>
-      ({
-        kind: "log",
-        cursor,
-        line: {
-          sandboxId: "s",
-          timestampMs: 0,
-          level: "INFO",
-          source,
-          target,
-          message,
-          fields: {},
-        },
-      }) satisfies WatchEvent;
+    ) => ({
+      cursor,
+      payload: { case: "log", value: { source, target, message } },
+    });
     const GET = ["get", NAME, { signal: expect.any(AbortSignal) }];
-    const watchFrom = (resumeAfterCursor?: string) => [
-      "watchLogs",
-      NAME,
+    const watchFrom = (resumeAfterCursor = "") => [
+      "watchSandbox",
       {
+        ...workspace,
+        sandbox: NAME,
         followLogs: true,
         logSources: ["sandbox"],
         logTailLines: 2000,
         resumeAfterCursor,
-        signal: expect.any(AbortSignal),
       },
+      { signal: expect.any(AbortSignal) },
     ];
 
     /** A started sandbox whose log is read into `items`, under fake timers. Every connection is `fake`. */
@@ -1799,29 +1798,28 @@ describe("the OpenShell runtime", () => {
           logLine(NET, "1"),
           logLine(NET, "2", "sandbox", "other"),
           logLine(NET, "3", "gateway"),
+          { cursor: "4", payload: { case: "event", value: { message: NET } } },
+          { cursor: "", payload: { case: "sandbox", value: {} } },
           {
-            kind: "event",
-            cursor: "4",
-            event: {
-              timestampMs: 0,
-              source: "sandbox",
-              type: "Normal",
-              reason: "Started",
-              message: NET,
-              metadata: {},
-            },
+            cursor: "",
+            payload: { case: "warning", value: { message: "dropped 3 lines" } },
           },
-          { kind: "warning", message: "dropped 3 lines" },
         ],
       });
       expect(s.items).toEqual([{ line: NET }, { lost: true }]);
-      expect(s.fake.calls).toEqual([watchFrom()]);
+      expect(s.fake.calls).toEqual([GET, watchFrom()]);
     });
 
     it.each([
       ["ended without an error", undefined, "ended", 0],
-      ["refused", sdkError(7), "refused (gRPC 7)", 0],
-      ["cut off", sdkError(10, new Error("reset")), "reach (gRPC 10)", 1],
+      ["refused", grpcError(7), "refused (gRPC 7)", 0],
+      ["away", grpcError(14), "reach (gRPC 14)", 1],
+      [
+        "cut off",
+        Object.assign(grpcError(10), { cause: new Error("reset") }),
+        "reach (gRPC 10)",
+        1,
+      ],
     ])(
       "a watch cut on the same gateway goes on after its last line: %s",
       async (_, error, why, connected) => {
@@ -1833,9 +1831,9 @@ describe("the OpenShell runtime", () => {
           { events: [logLine("NET:b", "3")], error },
         );
         await vi.advanceTimersByTimeAsync(4_999);
-        expect(s.fake.calls).toEqual([watchFrom()]);
+        expect(s.fake.calls).toEqual([GET, watchFrom()]);
         await vi.advanceTimersByTimeAsync(1);
-        expect(s.fake.calls).toEqual([watchFrom(), GET, watchFrom("2")]);
+        expect(s.fake.calls).toEqual([GET, watchFrom(), GET, watchFrom("2")]);
         expect(s.connected()).toBe(connected);
         await vi.advanceTimersByTimeAsync(5_000);
         expect(s.fake.calls.at(-1)).toEqual(watchFrom("3"));
@@ -1854,7 +1852,7 @@ describe("the OpenShell runtime", () => {
       async (_, code) => {
         const s = await reading(
           { events: [logLine("NET:a", "old")] },
-          { error: sdkError(code) },
+          { error: grpcError(code) },
           { events: [logLine("NET:b", "new")] },
         );
         await vi.advanceTimersByTimeAsync(5_000);
@@ -1866,7 +1864,7 @@ describe("the OpenShell runtime", () => {
           { line: "NET:b" },
         ]);
         await vi.advanceTimersByTimeAsync(5_000);
-        expect(s.fake.calls.filter((c) => c[0] === "watchLogs")).toEqual([
+        expect(s.fake.calls.filter((c) => c[0] === "watchSandbox")).toEqual([
           watchFrom(),
           watchFrom("old"),
           watchFrom(),
@@ -1885,11 +1883,11 @@ describe("the OpenShell runtime", () => {
             logLine("NET:c", ""),
           ],
         },
-        { error: sdkError(11) },
+        { error: grpcError(11) },
         { events: [logLine("NET:d", "1")] },
       );
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(s.fake.calls.filter((c) => c[0] === "watchLogs")).toEqual([
+      expect(s.fake.calls.filter((c) => c[0] === "watchSandbox")).toEqual([
         watchFrom(),
         watchFrom("5"),
         watchFrom(),
@@ -1898,8 +1896,18 @@ describe("the OpenShell runtime", () => {
     });
 
     it("a watch cut before its first line says lines may be lost", async () => {
-      const s = await reading({ error: sdkError(14) });
+      const s = await reading({ error: grpcError(14) });
       expect(s.items).toEqual([{ lost: true }]);
+    });
+
+    it("a snapshot is not a line: a watch cut after one is the same outage", async () => {
+      const events = [{ cursor: "", payload: { case: "sandbox", value: {} } }];
+      const s = await reading(
+        { events, error: grpcError(14) },
+        { events, error: grpcError(14) },
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(s.lines).toHaveLength(1);
     });
 
     it("a long outage is one log line, and a new connection only after no answer", async () => {
@@ -1919,33 +1927,23 @@ describe("the OpenShell runtime", () => {
       expect(s.connected()).toBe(60);
     });
 
-    it("a connection that ready made meanwhile is used, and no other is opened", async () => {
-      let cut = () => {};
-      const s = await reading();
-      // The next watch ends when told, on the connection it began on.
-      s.stop.abort();
-
-      const items: unknown[] = [];
-      const stop = new AbortController();
-      onTestFinished(() => stop.abort());
-      s.first.watchLogs = async function* () {
-        yield logLine("NET:a", "1");
-        await new Promise<void>((r) => (cut = r));
-        throw sdkError(14);
-      } as typeof s.first.watchLogs;
-      void (async () => {
-        for await (const i of s.sandbox.log(stop.signal)) items.push(i);
-      })();
-      await vi.advanceTimersByTimeAsync(0);
+    it("a watch on a connection that ready replaced goes on after its last line on the new one", async () => {
+      const s = await reading(
+        { events: [logLine("NET:a", "1")], open: true },
+        { events: [logLine("NET:b", "2")], open: true },
+      );
       s.fake.fail("exec", sdkError(14), 1);
-      const ready = s.sandbox.ready(stop.signal);
+      const ready = s.sandbox.ready(s.stop.signal);
       await vi.advanceTimersByTimeAsync(1_000);
       await ready;
-      expect(s.connected()).toBe(1);
-      cut();
       await vi.advanceTimersByTimeAsync(5_000);
       expect(s.fake.calls.at(-1)).toEqual(watchFrom("1"));
+      expect(s.items).toEqual([{ line: "NET:a" }, { line: "NET:b" }]);
+      // Not another of the log's own.
       expect(s.connected()).toBe(1);
+      expect(s.lines).toEqual([
+        "assistant: network log cut: reach (gRPC 1); trying again every 5 seconds",
+      ]);
     });
 
     it("a gateway that stays silent is given up for a new connection after 30 seconds", async () => {
@@ -1981,7 +1979,7 @@ describe("the OpenShell runtime", () => {
     it("a watch on a sandbox that is gone ends", async () => {
       const gone = await reading({
         events: [logLine("NET:a", "1")],
-        error: sdkError(5),
+        error: grpcError(5),
       });
       expect(gone.items).toEqual([{ line: "NET:a" }, { lost: true }]);
       expect(gone.ended).toBe(true);
@@ -1992,7 +1990,7 @@ describe("the OpenShell runtime", () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(later.items).toEqual([{ line: "NET:a" }, { lost: true }]);
       expect(later.ended).toBe(true);
-      expect(later.fake.calls).toEqual([watchFrom(), GET]);
+      expect(later.fake.calls).toEqual([GET, watchFrom(), GET]);
     });
 
     it("an aborted watch does not open again", async () => {
@@ -2002,7 +2000,7 @@ describe("the OpenShell runtime", () => {
       expect(open.ended).toBe(true);
       expect(open.items).toEqual([]);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(open.fake.calls).toEqual([watchFrom()]);
+      expect(open.fake.calls).toEqual([GET, watchFrom()]);
       expect(open.lines).toEqual([]);
     });
 
@@ -2015,7 +2013,7 @@ describe("the OpenShell runtime", () => {
       expect(paused.items).toEqual([{ line: "NET:a" }, { lost: true }]);
       expect(vi.getTimerCount()).toBe(0);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(paused.fake.calls).toEqual([watchFrom()]);
+      expect(paused.fake.calls).toEqual([GET, watchFrom()]);
 
       const asking = await reading({ events: [logLine("NET:a", "1")] });
       asking.first.get = (_, o) =>

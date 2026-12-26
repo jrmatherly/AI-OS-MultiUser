@@ -6,6 +6,7 @@ import { ProviderReadinessState } from "@ai-openshell/sdk/raw";
 import type { AssistantConfig } from "@aios/core";
 import {
   deploymentId,
+  grpcCode,
   type ProviderApi,
   registerProvider,
   StepError,
@@ -17,12 +18,7 @@ import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
 export type OpenShellApi = {
   sandbox: Pick<
     OpenShellClient["sandbox"],
-    | "waitReady"
-    | "execInteractive"
-    | "exec"
-    | "get"
-    | "watchLogs"
-    | "waitDeleted"
+    "waitReady" | "execInteractive" | "exec" | "get" | "waitDeleted"
   >;
   raw: Pick<
     OpenShellClient["raw"],
@@ -31,6 +27,7 @@ export type OpenShellApi = {
     | "deleteSandbox"
     | "attachSandboxProvider"
     | "getSandboxProviderStatus"
+    | "watchSandbox"
   > &
     ProviderApi;
 };
@@ -81,10 +78,8 @@ const pause = (ms = PAUSE_MS, signal?: AbortSignal) =>
 const NOT_READY = 9;
 /** gRPC's NotFound: the sandbox is gone. */
 const NOT_FOUND = 5;
-/** gRPC's InvalidArgument and OutOfRange: the gateway does not know the cursor, as after its restart. */
-const CURSOR_REFUSED = [3, 11];
-const connectCode = (e: unknown) =>
-  (e as { connectCode?: number } | undefined)?.connectCode;
+/** gRPC's InvalidArgument and OutOfRange: the gateway does not know the cursor. It restarted, or dropped that line. */
+const CURSOR_REFUSED: unknown[] = [3, 11];
 
 const PROVIDER_READY_MS = 60_000;
 const PROVIDER_POLL_MS = 250;
@@ -346,7 +341,7 @@ export function openShellRuntime(
         // The gateway's text may name its hosts or policy, and this reaches the member.
         throw new SandboxError("The sandbox did not start");
       }
-      return openShellSandbox(api.sandbox, name, {
+      return openShellSandbox(api, name, {
         log,
         ms,
         connect,
@@ -377,7 +372,7 @@ const placeable = (name: string, files: Record<string, string>) =>
   );
 
 function openShellSandbox(
-  first: OpenShellApi["sandbox"],
+  first: OpenShellApi,
   name: string,
   {
     log,
@@ -392,7 +387,14 @@ function openShellSandbox(
   },
 ): Sandbox {
   /** The connection the next command uses. */
-  let sb = first;
+  let api = first;
+  /** Aborts when `api` is replaced. */
+  let replaced = new AbortController();
+  const use = (fresh: OpenShellApi) => {
+    api = fresh;
+    replaced.abort();
+    replaced = new AbortController();
+  };
   let stopped: Promise<void> | undefined;
   /** Runs `true` in the sandbox until it answers, `ms.ready` is over or `signal` aborts. */
   const check = async (signal: AbortSignal) => {
@@ -407,16 +409,16 @@ function openShellSandbox(
       const o = { signal: AbortSignal.any([signal, limit]) };
       try {
         if (round > 1) {
-          sb = (await connect()).sandbox;
-          await sb.waitReady(name, left / 1000, o);
+          use(await connect());
+          await api.sandbox.waitReady(name, left / 1000, o);
         }
         // Not `waitReady` alone: a restarted gateway calls a sandbox Ready that it cannot reach yet.
-        await sb.exec(name, ["true"], { noLoginShell: true, ...o });
+        await api.sandbox.exec(name, ["true"], { noLoginShell: true, ...o });
         return;
       } catch (e) {
         if (signal.aborted) return;
         const again =
-          limit.aborted || unanswered(e) || connectCode(e) === NOT_READY;
+          limit.aborted || unanswered(e) || grpcCode(e) === NOT_READY;
         if (!again || Date.now() + PAUSE_MS >= deadline) {
           const why = limit.aborted
             ? "reach"
@@ -440,7 +442,7 @@ function openShellSandbox(
       const stdin = new PassThrough();
       const stdout = new PassThrough();
       const killer = new AbortController();
-      const exit = sb
+      const exit = api.sandbox
         .execInteractive(name, command, {
           tty: false,
           workdir: "/sandbox",
@@ -471,7 +473,7 @@ function openShellSandbox(
       if (!placeable(folder, files))
         throw new SandboxError("The skills could not be placed");
       const dir = `${SKILLS_ROOT}/${folder}`;
-      const res = await sb
+      const res = await api.sandbox
         .exec(name, ["node", "-e", PLACE, dir], {
           stdin: Buffer.from(JSON.stringify(files)),
           workdir: "/sandbox",
@@ -493,59 +495,65 @@ function openShellSandbox(
       return dir;
     },
     async *log(signal) {
-      let cursor: string | undefined;
+      let cursor = "";
       /** The connection the gateway last gave no answer on. */
-      let dead: OpenShellApi["sandbox"] | undefined;
-      /** From a watch's end to the next event. */
+      let dead: OpenShellApi | undefined;
+      /** From a watch's end to the next line. */
       let cut = false;
-      for (let first = true; ; first = false) {
-        let open = first;
+      for (;;) {
+        let open = false;
         let error: unknown;
-        // `ready` may replace `sb` while this watch is open.
-        let conn = sb;
+        // `ready` may replace `api` meanwhile.
+        let conn = api;
         try {
-          if (!first) {
-            if (conn === dead) conn = sb = (await connect()).sandbox;
-            const limit = AbortSignal.timeout(ms.call);
-            // The watch has no limit of its own, so a silent connection must show here.
-            await conn.get(name, { signal: AbortSignal.any([signal, limit]) });
-            open = true;
+          if (conn === dead) {
+            conn = await connect();
+            use(conn);
           }
-          for await (const ev of conn.watchLogs(name, {
-            followLogs: true,
-            logSources: ["sandbox"],
-            logTailLines: 2000,
-            resumeAfterCursor: cursor,
-            signal,
-          })) {
+          const watched = AbortSignal.any([signal, replaced.signal]);
+          const limit = AbortSignal.timeout(ms.call);
+          // The watch has no limit of its own, so a silent connection must show here.
+          await conn.sandbox.get(name, {
+            signal: AbortSignal.any([watched, limit]),
+          });
+          open = true;
+          // Not the SDK's `watchLogs`: it tries again by itself after a gRPC 14, and tells nobody.
+          for await (const ev of conn.raw.watchSandbox(
+            {
+              ...WORKSPACE,
+              sandbox: name,
+              followLogs: true,
+              logSources: ["sandbox"],
+              logTailLines: 2000,
+              resumeAfterCursor: cursor,
+            },
+            { signal: watched },
+          )) {
+            // The greater, as OpenShell's contract for a cursor says. An empty one is never greater.
+            if (ev.cursor > cursor) cursor = ev.cursor;
+            const { payload } = ev;
+            if (payload.case !== "log" && payload.case !== "warning") continue;
             cut = false;
-            if (ev.kind === "warning") {
-              yield { lost: true as const };
-              continue;
-            }
-            // The greater, as the SDK's contract for a cursor says. An empty one is never greater.
-            if (ev.cursor > (cursor ?? "")) cursor = ev.cursor;
+            if (payload.case === "warning") yield { lost: true as const };
             // OpenShell sets source and target, not the line's text, so a process cannot pass for the supervisor by printing.
-            if (
-              ev.kind === "log" &&
-              ev.line.source === "sandbox" &&
-              ev.line.target === "ocsf"
+            else if (
+              payload.value.source === "sandbox" &&
+              payload.value.target === "ocsf"
             )
-              yield { line: ev.line.message };
+              yield { line: payload.value.message };
           }
         } catch (e) {
           error = e;
         }
         if (!signal.aborted) {
-          if (connectCode(error) === NOT_FOUND) {
+          if (grpcCode(error) === NOT_FOUND) {
             yield { lost: true as const };
             return;
           }
           if (unanswered(error)) dead = conn;
-          if (CURSOR_REFUSED.includes(connectCode(error) ?? 0))
-            cursor = undefined;
+          if (CURSOR_REFUSED.includes(grpcCode(error))) cursor = "";
           // Without a cursor nothing shows whether the gateway is the same one.
-          if (cursor === undefined) yield { lost: true as const };
+          if (cursor === "") yield { lost: true as const };
           if (!cut) {
             const step = error === undefined ? "ended" : "refused";
             const why = new StepError(step, error).message;

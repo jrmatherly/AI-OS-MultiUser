@@ -41,6 +41,9 @@ const rawError = (e: unknown) =>
     cause?: unknown;
   };
 
+/** The gRPC code of `e`, from a raw call or a sandbox call of the SDK. */
+export const grpcCode = (e: unknown) => rawError(e).code;
+
 /**
  * No answer came to a call that threw `e`, or the gateway could not reach the sandbox: codes 4 and 14 say either. Its
  * connection may be dead.
@@ -58,7 +61,7 @@ export function unanswered(e: unknown): boolean {
  */
 export class StepError extends Error {
   constructor(step: string, e: unknown) {
-    const { code } = rawError(e);
+    const code = grpcCode(e);
     const word = unanswered(e) ? "reach" : step;
     super(typeof code === "number" ? `${word} (gRPC ${code})` : word);
   }
