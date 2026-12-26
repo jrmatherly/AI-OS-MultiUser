@@ -54,6 +54,7 @@ jobs:
           tar -xzf kubeconform-linux-amd64.tar.gz kubeconform
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: node deploy/chart/check.mjs
+      - run: node deploy/assistant/watch.mjs --self-test
 
   install:
     needs: render

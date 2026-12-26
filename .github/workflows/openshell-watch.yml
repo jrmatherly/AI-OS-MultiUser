@@ -1,0 +1,51 @@
+name: openshell-watch
+
+# OpenShell's advisories are not in GitHub's reviewed database, so no Dependabot alert shows one.
+# An issue reaches everyone who watches this repository. A red run is mailed to one person: whoever last changed the
+# cron line. GitHub stops the schedule after 60 days with no activity in a public repository.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# One run at a time, on any branch, so two cannot open the same issue.
+concurrency:
+  group: openshell-watch
+
+# Every action is pinned to a commit: a tag can be moved.
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # What was found gets its issue even when part of the check failed. The run is red after that.
+      - name: Open an issue for each finding that has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          code=0
+          findings="$(node deploy/assistant/watch.mjs)" || code=1
+          # Only our own issues count: anyone could open and close one to silence an advisory.
+          titles="$(gh api --paginate "repos/$GH_REPO/issues?state=all&per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and .pull_request == null) | .title')"
+          while IFS=$'\t' read -r title body; do
+            [ -n "$title" ] || continue
+            if grep -qxF -- "$title" <<<"$titles"; then
+              echo "has an issue: $title"
+            else
+              echo "new: $title"
+              gh issue create --title "$title" --body "$body" || code=1
+            fi
+          done <<<"$findings"
+          exit "$code"
