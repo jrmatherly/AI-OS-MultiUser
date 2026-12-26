@@ -523,6 +523,7 @@ forEachServerEngine(
               await new Promise((resolve) =>
                 signal.addEventListener("abort", resolve),
               );
+              await new Promise((r) => setImmediate(r));
               cleaned.push(userId);
               throw new SandboxError("stopped");
             },
@@ -552,6 +553,11 @@ forEachServerEngine(
         const all = await entriesOf(pool, m, chat);
         expect(types(all).slice(0, 3)).toEqual(["prompt", "error", "prompt"]);
         expect(all.at(-1)?.event.type).toBe("done");
+        start(pool, m, "c", chat);
+        expect((await entriesOf(pool, m, chat)).at(-1)?.event.type).toBe(
+          "done",
+        );
+        // The third question is in the second one's sandbox.
         expect(runtime.started).toEqual([m.id]);
         expect(log.lines.slice(from).join("\n")).not.toMatch(/fail/);
       });

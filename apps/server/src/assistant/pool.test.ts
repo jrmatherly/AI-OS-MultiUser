@@ -1734,6 +1734,32 @@ forEachServerEngine(
       expect(events).toEqual(["assistant.network", "stop"]);
     });
 
+    it("after a stopped start, the next sandbox's log is read to its stop", async () => {
+      const { pool, feedOf, runtime } = await fed([{ text: "1" }]);
+      const m = await person();
+      const { start } = runtime;
+      let waits = false;
+      runtime.start = (_, stop) =>
+        new Promise((_resolve, reject) => {
+          runtime.start = start;
+          waits = true;
+          stop?.addEventListener("abort", () =>
+            reject(new SandboxError("stopped")),
+          );
+        });
+      const first = pool.turn(m.actor, { prompt: "a", signal });
+      expect(await soon(() => waits)).toBe(true);
+      pool.stopRun(m.id);
+      await expect(first).rejects.toBeInstanceOf(SandboxError);
+      await collect(await pool.turn(m.actor, { prompt: "b", signal }));
+      const stopped = pool.stopUser(m.id);
+      await new Promise((r) => setImmediate(r));
+      feedOf(m.id).push(lineTo("late.example"));
+      feedOf(m.id).end();
+      await stopped;
+      expect(await netRows(m.id)).toEqual([recordOf("late.example")]);
+    });
+
     it("stopping a live sandbox during a turn ends the run at once and deletes the sandbox five seconds later", async () => {
       const { pool, model, runtime } = await fed([
         { text: "1" },
