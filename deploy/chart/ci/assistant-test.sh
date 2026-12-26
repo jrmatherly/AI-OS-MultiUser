@@ -147,11 +147,11 @@ expect() { # name answer text
   if jq -e --arg t "$3" '.ending == "done" and .texts == [$t]' <<<"$2" >/dev/null; then ok "$1"; else bad "$1" "$2"; return 1; fi
 }
 chat_of() { jq -r '.chat // ""' <<<"$1"; }
-# What it says of the assistant and of its own errors, which name no value, and each request that ended in 500 with its
-# time. Better Auth's own words are cut out.
+# What it says of the assistant, of schedules and of its own errors, which name no value, and each request that ended in
+# 500 with its time. Better Auth's own words are cut out.
 server_log() { # since
   echo "the server's log since $1:"
-  k -n aios logs deployment/aios -c app | grep -E '^(assistant|error|database|better-auth error)| 500 [0-9]+ms$' | sed -E 's/^(better-auth error: )".*"/\1.../; s/^/  /' || true
+  k -n aios logs deployment/aios -c app | grep -E '^(assistant|schedules|error|database|better-auth error)| 500 [0-9]+ms$' | sed -E 's/^(better-auth error: )".*"/\1.../; s/^/  /' || true
 }
 sandboxes() { # how many, or "unknown": a failed count is not none
   local names

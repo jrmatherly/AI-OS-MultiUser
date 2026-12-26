@@ -275,7 +275,7 @@ export function claimNow(trx: Tx, userId: string, scheduleId: string, now: numbe
 export function startRun(trx: Tx, userId: string, runId: string, teamIds: string[], now: number): Promise<void>;
 export function finishRun(trx: Tx, pepper: Buffer, userId: string, runId: string,
   end: { outcome: "done"; answer: string } | { outcome: Exclude<Outcome, "done">; reason: Reason },
-  now: number): Promise<{ paused: boolean; mail: boolean }>;
+  now: number): Promise<{ paused: boolean; mail: boolean } | null>;
 export function listRuns(trx: Tx, userId: string, teamIds: string[]): Promise<RunView[]>; // newest first
 export function openAnswer(trx: Tx, pepper: Buffer, userId: string, runId: string, teamIds: string[], now: number): Promise<string>; // NotFoundError when hidden or absent; marks it opened
 export function unreadAnswers(trx: Tx, userId: string, teamIds: string[]): Promise<number>;
@@ -284,7 +284,7 @@ export function sweepSchedules(trx: Tx, now: number): Promise<number>;
 export function clearSchedules(trx: Tx, userId: string): Promise<number>;
 ```
 
-- `finishRun` changes nothing for a run that has ended already, and resolves `{ paused: false, mail: false }` for one whose schedule was deleted meanwhile. A pause set while the run went on stays.
+- `finishRun` changes nothing and resolves null for a run that has ended already, and for one whose schedule was deleted meanwhile. A pause set while the run went on stays.
 - `openAnswer` also sets the schedule's `last_opened_at`. `listRuns` leaves out runs older than the kept days, and `unreadAnswers` those and the hidden ones.
 - In `finishRun`, `done` sets `failures` to 0. `failed` with any reason but `SANDBOX` adds one, and the third pauses the schedule with `failures`.
 - An answer is hidden when `team_ids` holds a team that is not in `teamIds`.

@@ -510,7 +510,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.5 Budgets | Built 2026-12-06 | `../plans/completed/2026-12-05-phase-5-budgets.md` |
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
-| 6.1 Schedules and the inbox | Built 2026-12-26. No scheduled run on a cluster yet, and none with a real model | `../plans/2026-12-26-phase-6-schedules.md` |
+| 6.1 Schedules and the inbox | Built 2026-12-26. On a cluster, only a run started by hand by a signed-in owner, with a fake model | `../plans/2026-12-26-phase-6-schedules.md` |
 | 6.2 The Automation folder, 6.3 Finish on unlock | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.
@@ -913,7 +913,7 @@ From phase 6's schedules build (2026-12-26):
 
 Not run:
 
-- A scheduled run on a cluster. The kind job has the check, `a schedule runs while its owner has a chat open, and the chat goes on` in `deploy/chart/ci/assistant-test.sh`, and it has not run. A second sandbox beside a person's first did run there, on both Kubernetes versions (run 51965282902).
+- On a cluster: the timer, a schedule that is due, and an owner who is signed out. The server's own tests cover them. The kind job ran a run started by hand, by a signed-in owner, with a fake model, on Kubernetes 1.35.8 and 1.37.0 (run 52006020287: `a schedule runs while its owner has a chat open, and the chat goes on` in `deploy/chart/ci/assistant-test.sh`).
 - A real model, so what a run costs is not known. The $1 limit for one run is a guess until run B in `../research/phase-5/deployment.md`.
 - The lists of time zones in Firefox and Safari. A name that a browser offers and the server does not know is refused with "Choose a time zone from the list."
 - Mail about a run through a real mail server.

@@ -183,7 +183,7 @@ helm -n openshell install openshell openshell*.tgz -f "$checkout/deploy/assistan
 kubectl apply -f "$checkout/deploy/assistant/openshell/policies.yaml"
 ```
 
-- The job's commands. If the install fails, see section 10 before you run it again.
+- The job's commands. If the install fails, see section 11 before you run it again.
 - **OpenShell's chart does not warn of a misspelled value.** With two misspelled keys it rendered the same, with exit 0 and no warning (checked here). If you change `values.yaml`, compare `helm template` before and after. With no cluster it needs `--api-versions agents.x-k8s.io/v1beta1` (checked here).
 - The comments in `values.yaml` say what each value is for. Two matter most. Without `sandboxUid: 1001` a sandbox runs as a user the image does not know (reported). Without `runtime_bootstrap_grace_seconds: 900` OpenShell deletes a sandbox after 5 minutes of pulling, while the server waits 10 (checked by `check.mjs`: `OpenShell gives a sandbox longer to start than the server waits`; such a pull was not run).
 - `policies.yaml` lets only the server and the supervisors reach the gateway (run in the kind job: `a pod labelled as a supervisor reaches the gateway` and `a pod elsewhere does not reach the gateway`). It also gives each supervisor a memory request, so it is not the first evicted (run in the kind job: `every pod in openshell is Burstable`). A cluster that demands a limit on every container refuses the supervisor pod (reported: OpenShell's issue 3930).
@@ -283,11 +283,11 @@ helm -n aios upgrade aios "$checkout/deploy/chart" -f values.yaml -f assistant.y
 
 ## 6. Check that it works
 
-1. This prints nothing when all is well (inferred). A line that begins `assistant` is explained in section 11. Any other is a failure of the server's own, most often its database.
+1. This prints nothing when all is well (inferred). A line that begins `assistant` or `schedules` is explained in section 11. Any other is a failure of the server's own, most often its database.
 
    <!-- kind-job -->
    ```sh
-   kubectl -n aios logs deployment/aios -c app | grep -E '^(assistant|error|database|better-auth error)| 500 [0-9]+ms$'
+   kubectl -n aios logs deployment/aios -c app | grep -E '^(assistant|schedules|error|database|better-auth error)| 500 [0-9]+ms$'
    ```
 
 2. Sign in, open **Assistant** and ask a question about a note. In the kind job the first text came after about 6 seconds, with the image on the node and a model that answers at once (run in the kind job: `once the gateway is back a question is answered`). With a pull, expect minutes. **With a real model: not run.**
@@ -458,7 +458,7 @@ A member can give the assistant a prompt that it answers on a schedule, daily at
 
 **Scheduled runs are off until you turn them on and an administrator sets a limit.**
 
-**No scheduled run has been through this install yet.** The kind job has a check for one, `a schedule runs while its owner has a chat open, and the chat goes on`, and it has not run. What did run on kind is the sandbox under it: a second one for the same person stood beside the first (run in the kind job's first half, run 51965282902: `a second sandbox for the same person stands beside the first, and each stops alone` in `apps/server/src/assistant/openshell.sandbox.ts`).
+**On a cluster, only a run started by hand was seen.** Its owner was signed in and had a chat open, and a fake model answered (run in the kind job, run 52006020287, on Kubernetes 1.35.8 and 1.37.0: `a schedule runs while its owner has a chat open, and the chat goes on`). That run did not show the timer, a schedule that is due, or an owner who is signed out. The server's own tests cover those (checked by `a due schedule runs with nobody signed in, and its answer is there to open` and `a start ends what the last one left going, and ticks each 30 seconds with runs on` in `background.test.ts`).
 
 ### Turn them on
 
@@ -478,7 +478,7 @@ A schedule whose time passed before you set the first limit waits for its next t
 
 ### What they may spend
 
-- **The monthly limit counts inside the member's own.** A member at either limit gets no run, and the run is listed as skipped with its reason. So a default limit of `0` on **Usage** (section 5) stops scheduled runs too (checked by `no sandbox starts for a person at a limit` in `background.test.ts`; what a limit of `0` does is read in `backgroundStanding`, `packages/core/src/budget/budget.ts`).
+- **The monthly limit counts inside the member's own.** A member at either limit gets no run, and the run is listed as skipped with its reason. So a default limit of `0` on **Usage** (section 5) also stops the scheduled runs of each member who has no limit of their own. It does not stop a member who has one: their own limit counts in its place (checked by `no sandbox starts for a person at a limit` in `background.test.ts`; which limit counts, and what `0` does, are read in `standing` and `backgroundStanding`, `packages/core/src/budget/budget.ts`).
 - **Each run has a limit of its own, $1 until you change it.** That number is a guess: no real model has been measured. A run that reaches it is stopped before its next model request and counts as a failure (checked by `a run over its own limit is stopped before its next model request, says so and counts toward the pause` in `background.test.ts`).
 - Three failures in a row pause a schedule. So do 30 days in which its member opened none of its answers. The page says why (checked by `the third failure in a row pauses, a success between starts the count again, and SANDBOX does not count` and `the sweep deletes answers past the kept days, and everything of a person with no member row, and pauses a schedule unread for 30 days` in `runs.test.ts`).
 
@@ -505,7 +505,7 @@ With mail set up, a member gets one when a run finishes, fails or pauses its sch
 
 - **At once, for everyone:** as an administrator open **Scheduled**, then **All schedules**, tick **Stop all schedules** and save. Runs under way end too, and the server does not restart (checked by `stopping all schedules ends the runs that are going` in `apps/server/src/http/routes/schedules.test.ts`). Members keep their schedules and answers. When you take the tick away, each schedule waits for its next time.
 - **For good:** set `ASSISTANT_BACKGROUND_RUNS: 0` and upgrade as in section 5. **Scheduled** is then gone from the page, so nobody can read an old answer until runs are on again (checked by `with background runs off every route is 404, and /api/me says null` in `schedules.test.ts`). The schedules stay in the database. **When you turn runs on again, each schedule whose time passed meanwhile runs once,** or is skipped when its next time is near (read in `packages/core/src/db/migrations/0014_schedules.ts`; checked for a server that was down by `a server that was down for 45 days makes one run, for the latest missed time` in `runs.test.ts`). To prevent that, tick **Stop all schedules** before you set 0, and take it away after you turn runs on.
-- `assistant.enabled: false` (section 7) stops them with the rest of the assistant.
+- **With the rest of the assistant:** `assistant.enabled: false` (section 7) stops them too. **When you turn the assistant on again, as sections 7, 8, 9 and 11 have you do, each schedule whose time passed meanwhile also runs once,** or is skipped when its next time is near (read in `apps/server/src/main.ts` and `0014_schedules.ts`, not run with this switch). To prevent that, tick **Stop all schedules** before you turn the assistant off, and take it away after you turn it on.
 
 ## 11. When something fails
 
@@ -534,17 +534,18 @@ Look in three places: the server's log (the command of section 6), the events of
 | `assistant: anthropic-beta values not forwarded: <n>`                                                       | The sandbox image's Claude Code is newer than the server's list                                                                                          | Build the image from the server's own checkout (section 2)                                                                                                                                                                                                                |
 | A sandbox runs as uid 10001, and questions fail                                                             | `server.sandboxUid` did not reach OpenShell, for example by a misspelled key                                                                             | Compare your `values.yaml` with the repository's                                                                                                                                                                                                                          |
 | A schedule does not run                                                                                     | No limit is set, all schedules are stopped, the member is at a limit, it is paused, or every place is taken. The page names all but the last             | Section 10. A log line that begins `assistant: schedules not claimed` or `schedules:` means that a database call failed (read in `background.ts`)                                                                                                                         |
+| `assistant: sandbox stop failed at delete`, and a sandbox stays                                             | The gateway was away for longer than the 90 seconds the server tries. The line does not say whose sandbox it is (read in `openshell.ts`, not run)        | A chat's goes at that person's next question. A scheduled run's stays until the server next starts: no later start has its name (read in `background.ts`). Restart the server (section 8). Do so too after `assistant: sandbox of a stopped start not deleted`            |
 | Sandboxes are listed after you turned the assistant off                                                     | A crash, or a stop while the gateway was away                                                                                                            | Section 7                                                                                                                                                                                                                                                                 |
 | People lose their conversation when the gateway restarts                                                    | A question sent in the moment the gateway went (seen once on kind, run 51894557003), or a gateway away for more than 90 seconds                          | Restart the gateway when few people are asking                                                                                                                                                                                                                            |
 
-The full list of log lines is in `README.md`, "On your gateway" and under "Spending limits".
+The full list of log lines is in `README.md`, "On your gateway", "Spending limits" and "Scheduled runs in the log".
 
 ## 12. What was not run
 
 What was run is named where it stands above. Beside what this page marks "not run", these were not:
 
 - A real model, on any source.
-- A scheduled run on a cluster (section 10).
+- On a cluster: the timer of scheduled runs, a schedule that is due, and a run whose owner is signed out (section 10).
 - This page followed by hand on a cluster. The job runs its marked commands and its values. The `openssl`, `docker`, `helm template` and `helm upgrade` commands are not among them, and the check cannot see a step the job has that this page lacks.
 - `linux/arm64` under OpenShell, and a sandbox that lives for hours.
 - Another release name, namespace, cluster domain, `assistant.meter.url` or `assistant.meter.port`.

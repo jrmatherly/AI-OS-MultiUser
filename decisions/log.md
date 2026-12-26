@@ -337,4 +337,4 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Letting a deleted schedule's run finish, which costs money and stores nothing. Mail for skipped runs, for which no sentence is approved.
 
-**Consequence:** Turning scheduled runs off by the variable and on again starts one missed run for each schedule, while lifting the administrator's stop starts none. The guide says so. Not shown yet: a scheduled run on a cluster, and what a run costs with a real model. The $1 for one run stays a guess.
+**Consequence:** Turning scheduled runs off by the variable and on again starts one missed run for each schedule, while lifting the administrator's stop starts none. The guide says so. On a cluster, the kind job has shown a run started by hand, by a signed-in owner, with a fake model (run 52006020287). Not shown there: the timer, a due schedule or a signed-out owner, which the server's own tests cover. Not shown anywhere: what a run costs with a real model. The $1 for one run stays a guess.
