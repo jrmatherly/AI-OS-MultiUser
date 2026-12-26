@@ -276,7 +276,7 @@ test("signing out in the app shows the signed-out view", async () => {
   await page.evaluate(() =>
     addEventListener("beforeunload", (e) => e.preventDefault()),
   );
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await clickToClose(page.getByRole("button", { name: "Sign out" }));
   const shell = await windowAt(app, "app://shell");
   await expect(h1(shell, "Sign in")).toBeVisible();
   await expect
@@ -538,7 +538,7 @@ test("a lock the server does not confirm keeps the notes closed, from the dock a
     await shows();
 
     lockStatus = 0;
-    await shell.getByRole("button", { name: "Try again" }).click();
+    await clickToClose(shell.getByRole("button", { name: "Try again" }));
     const page = await windowAt(a, "app://aios");
     await expect(h1(page, "Unlock your personal space")).toBeVisible({
       timeout: 60_000,
