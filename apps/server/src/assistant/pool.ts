@@ -620,28 +620,34 @@ export function createPool(
   return pool;
 }
 
+type Assistant = Pick<ServerDeps, "assistant" | "background">;
+
 /** `onAccessChange` for createAuth: a user whose access changed loses the assistant's work. */
 export const revokeAssistant =
-  (pool: () => AssistantPool | undefined) => (userId: string) =>
-    pool()?.revoke(userId);
+  (deps: () => Assistant) =>
+  (userId: string): void => {
+    const { assistant, background } = deps();
+    assistant?.revoke(userId);
+    background?.accessChanged(userId);
+  };
 
 /**
  * A KeyBus that passes both calls to `bus`, and also stops the person's sandbox
- * on dropUser and their session's run on dropSession. `pool` is read at each
- * call, so the wrapper can be built before the pool is.
+ * on dropUser and their session's run on dropSession. A scheduled run is no
+ * session's, and dropUser ends it only when the person's access is gone. `deps`
+ * is read at each call, so the wrapper can be built before the pool is.
  */
-export function withAssistant(
-  bus: KeyBus,
-  pool: () => AssistantPool | undefined,
-): KeyBus {
+export function withAssistant(bus: KeyBus, deps: () => Assistant): KeyBus {
   return {
     dropSession(sessionId) {
       bus.dropSession(sessionId);
-      pool()?.stopSession(sessionId);
+      deps().assistant?.stopSession(sessionId);
     },
     dropUser(userId) {
       bus.dropUser(userId);
-      void pool()?.stopUser(userId);
+      const { assistant, background } = deps();
+      void assistant?.stopUser(userId);
+      void background?.keysDropped(userId);
     },
   };
 }

@@ -14,6 +14,7 @@ import {
 } from "@aios/core";
 import { shippedSkills } from "@aios/skills";
 import { serve } from "@hono/node-server";
+import { createBackground, startSchedules } from "./assistant/background.js";
 import { BETAS, createMeter } from "./assistant/meter.js";
 import { openShellRuntime } from "./assistant/openshell.js";
 import {
@@ -64,9 +65,7 @@ export function buildDeps(
   const unlock = createUnlockStore({ idleSeconds: config.personalIdleSeconds });
   const mail = config.smtp && createMailer(config.smtp);
   const audit = createAuditSink(db, log);
-  const keyBus = config.assistant
-    ? withAssistant(unlock, () => deps.assistant)
-    : unlock;
+  const keyBus = config.assistant ? withAssistant(unlock, () => deps) : unlock;
   const auth = createAuth({
     config,
     db,
@@ -74,7 +73,7 @@ export function buildDeps(
     audit,
     mail,
     log,
-    onAccessChange: revokeAssistant(() => deps.assistant),
+    onAccessChange: revokeAssistant(() => deps),
   });
   const deps: ServerDeps = {
     config,
@@ -114,6 +113,8 @@ export function buildDeps(
       runtime = openShell;
     }
     deps.assistant = createPool(deps, cfg, runtime, meter);
+    if (cfg.backgroundRuns)
+      deps.background = createBackground(deps, cfg, runtime, meter);
   }
   return deps;
 }
@@ -148,6 +149,7 @@ export async function run(
   }
   await seedClients(deps);
   await syncEscrow(deps);
+  const endSchedules = await startSchedules(deps);
   const port = Number(process.env.PORT ?? 8787);
   const server = serve({ fetch: createApp(deps).fetch, port }, () =>
     log(`listening on port ${port}`),
@@ -163,11 +165,12 @@ export async function run(
   }
   const stop = () => {
     deps.unlock.stop();
+    endSchedules();
     // Ends the runs whose streams the close below would otherwise wait on.
     const assistant =
       deps.assistant &&
       Promise.race([
-        deps.assistant.stopAll(),
+        Promise.all([deps.assistant.stopAll(), deps.background?.stopAll()]),
         new Promise((r) => setTimeout(r, STOP_GRACE_MS)),
       ]);
     // Requests under way may finish. A connection that carries none ends at

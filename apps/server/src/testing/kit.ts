@@ -22,6 +22,7 @@ import {
 import type { User } from "better-auth";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, expect } from "vitest";
+import { createBackground } from "../assistant/background.js";
 import {
   createPool,
   revokeAssistant,
@@ -97,7 +98,7 @@ export type Kit = {
 type Overrides = {
   config?: Partial<Config>;
   withMail?: boolean;
-  /** With `config.assistant`, the kit builds `deps.assistant` and `deps.meter` on it. */
+  /** With `config.assistant`, the kit builds `deps.assistant` and `deps.meter` on it, and `deps.background` when `backgroundRuns` is set. */
   assistantRuntime?: SandboxRuntime;
   /** The address the kit's own meter forwards to. Without it the kit's meter forwards to a closed port, which suits a kit whose pool runs no turn. */
   assistantUpstream?: string;
@@ -246,7 +247,7 @@ export function makeBareDeps(
 
   const audit = createAuditSink(ctx.db, log);
   const withMail = overrides.withMail === true ? { mail } : {};
-  const bus = withAssistant(keyBus, () => deps.assistant);
+  const bus = withAssistant(keyBus, () => deps);
   const auth = createAuth({
     config,
     db: ctx.db,
@@ -255,7 +256,7 @@ export function makeBareDeps(
     log,
     now: clock.now,
     fetchClientMetadata,
-    onAccessChange: revokeAssistant(() => deps.assistant),
+    onAccessChange: revokeAssistant(() => deps),
     ...withMail,
   });
   const deps: ServerDeps = {
@@ -295,12 +296,11 @@ export async function makeKit(
       url: overrides.assistantUpstream ?? "http://127.0.0.1:1",
     });
     bare.deps.meter = meter;
-    bare.deps.assistant = createPool(
-      bare.deps,
-      { ...assistant, meterUrl: meter.url },
-      overrides.assistantRuntime,
-      meter,
-    );
+    const cfg = { ...assistant, meterUrl: meter.url };
+    const runtime = overrides.assistantRuntime;
+    bare.deps.assistant = createPool(bare.deps, cfg, runtime, meter);
+    if (cfg.backgroundRuns)
+      bare.deps.background = createBackground(bare.deps, cfg, runtime, meter);
   }
 
   const names = Object.keys(PASSWORDS) as (keyof typeof PASSWORDS)[];

@@ -108,6 +108,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
       mkdirSync(home);
       mkdirSync(work);
       roots.push({ userId, home, work });
+      const own = new Set<ChildProcess>();
       const exits = new Set<Promise<number>>();
       let stopping: Promise<void> | undefined;
       return {
@@ -131,6 +132,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
             killSignal: "SIGKILL",
           });
           children.add(child);
+          own.add(child);
           child.on("error", () => {}); // a spawn failure or an abort; "close" still follows
           const exit = new Promise<number>((resolve) =>
             child.on("close", (code) => {
@@ -163,7 +165,7 @@ export function localSandbox(model: FakeModel): SandboxRuntime & {
         stop() {
           stopping ??= (async () => {
             stopped.push(userId);
-            for (const child of children) child.kill();
+            for (const child of own) child.kill();
             await Promise.all(exits);
             rmSync(root, { recursive: true, force: true });
           })();

@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import {
   type Actor,
   type AssistantConfig,
+  type BackgroundLimit,
   decide,
   ForbiddenError,
   getNote,
@@ -162,12 +163,28 @@ export async function* runTurn(
     onSkill?(names: string[]): void;
     /** The meter this turn's model requests go through. */
     meter: Meter;
+    /** A scheduled run. */
+    background?: {
+      /** The meter's run id. */
+      runId: string;
+      /** Which limit ends it, just before the `LIMIT`. */
+      onLimit(which: BackgroundLimit): void;
+      /** The texts after the last tool call, just before the `done`. */
+      onAnswer(texts: string[]): void;
+    };
   },
 ): AsyncIterable<AssistantEvent> {
   // Before the meter opens a token: a caller's mistake is no turn's ending.
   if (input.readOnly && (input.personal || input.skills))
     throw new Error("A read-only turn takes no personal notes and no skills");
-  const metered = input.meter.open(actor.userId, () => stop("LIMIT"));
+  const metered = input.meter.open(
+    actor.userId,
+    (which) => {
+      input.background?.onLimit(which);
+      stop("LIMIT");
+    },
+    input.background,
+  );
   const queue: AssistantEvent[] = [];
   let wake = () => {};
   let ended = false;
@@ -395,6 +412,8 @@ export async function* runTurn(
   // A person's own "/name" can load a skill with no Skill call the server sees.
   if (placed && input.prompt.trimStart().startsWith("/"))
     input.onSkill?.(Object.keys(placed.skills));
+  // Told by the results, since a call that is refused as malformed or unknown leaves no `tool` event.
+  let answer: string[] = [];
   let silent: NodeJS.Timeout | undefined;
   void (async () => {
     let started = false;
@@ -477,8 +496,10 @@ export async function* runTurn(
         } else if (m.type === "assistant") {
           for (const block of m.message.content)
             if (block.type === "text") {
-              if (m.error === undefined)
+              if (m.error === undefined) {
                 push({ type: "text", text: block.text });
+                answer.push(block.text);
+              }
             } else if (block.type === "tool_use" && block.name === "Skill") {
               const name = skillOf(block.input);
               skillCalls.set(block.id, name);
@@ -488,6 +509,7 @@ export async function* runTurn(
             }
         } else if (m.type === "user" && Array.isArray(m.message.content)) {
           for (const block of m.message.content) {
+            if (block.type === "tool_result") answer = [];
             if (
               block.type !== "tool_result" ||
               !skillCalls.has(block.tool_use_id)
@@ -508,8 +530,10 @@ export async function* runTurn(
                 .catch(() => deps.log("assistant: audit row not written"));
           }
         } else if (m.type === "result") {
+          const ok = m.subtype === "success" && !m.is_error;
+          if (ok) input.background?.onAnswer(answer);
           end(
-            m.subtype === "success" && !m.is_error
+            ok
               ? { type: "done", conversation: m.session_id, turns: m.num_turns }
               : { type: "error", code: "MODEL" },
           );
