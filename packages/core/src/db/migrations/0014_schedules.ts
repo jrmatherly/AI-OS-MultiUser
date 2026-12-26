@@ -302,10 +302,12 @@ const statements = [
   sql`grant select, update on app.schedule_settings to aios_app`,
   // The last due time not after p_now and the first after it, both null for an
   // unknown zone. Eight days each way hold a weekly schedule's two.
+  // `rows 1` is the truth. At the default of 1000 PostgreSQL compiles the claim
+  // (JIT) each time, which costs more than the claim.
   sql`
     create function app.schedule_near(p_at time, p_days int[], p_zone text, p_now timestamptz)
     returns table (prev timestamptz, next timestamptz)
-    language plpgsql stable set search_path = ''
+    language plpgsql stable rows 1 set search_path = ''
     as $$ begin
       return query
       select max(t.i) filter (where t.i <= p_now), min(t.i) filter (where t.i > p_now)
