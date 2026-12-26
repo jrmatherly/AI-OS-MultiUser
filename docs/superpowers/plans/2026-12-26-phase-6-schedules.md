@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-26 for the owner's approval. Nothing is built.
+**Status:** Approved by the owner on 2026-12-26. Being built on `phase-6-schedules`.
 
 **Goal:** A person schedules a prompt, and its answer, drawn from organization and team notes, waits for them in a private list in the app, written while they are signed out.
 
