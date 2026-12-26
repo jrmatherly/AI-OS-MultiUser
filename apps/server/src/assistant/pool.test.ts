@@ -69,9 +69,9 @@ afterAll(() => kitModel.close());
 // Each test brings its own fake model, so the kit's pool starts sandboxes on the current test's runtime.
 let current: ReturnType<typeof localSandbox> | undefined;
 const runtime: SandboxRuntime = {
-  start: (userId) => {
+  start: (userId, signal) => {
     if (current === undefined) throw new Error("no runtime for this test");
-    return current.start(userId);
+    return current.start(userId, signal);
   },
 };
 
@@ -326,8 +326,8 @@ forEachServerEngine(
         get().deps,
         config,
         {
-          async start(userId) {
-            const s = await runtime.start(userId);
+          async start(userId, signal) {
+            const s = await runtime.start(userId, signal);
             if (runtime.started.length > 1) return s;
             return {
               ...s,
@@ -1627,8 +1627,8 @@ forEachServerEngine(
         },
         s.config,
         {
-          async start(userId) {
-            const sb = await s.runtime.start(userId);
+          async start(userId, signal) {
+            const sb = await s.runtime.start(userId, signal);
             const f = feed();
             feeds.set(userId, f);
             return {
@@ -1926,8 +1926,8 @@ forEachServerEngine(
         get().deps,
         s.config,
         {
-          async start(userId) {
-            const sb = await s.runtime.start(userId);
+          async start(userId, signal) {
+            const sb = await s.runtime.start(userId, signal);
             return {
               ...sb,
               async ready(signal) {

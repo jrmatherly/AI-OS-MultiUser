@@ -115,6 +115,8 @@ type Person = {
   /** The orgRole and sorted teamIds of the actor that started the sandbox. */
   key: string;
   sandbox: Promise<Sandbox>;
+  /** Their run was stopped while the sandbox started, so there is none. The record keeps the chats, and the next turn starts one. */
+  unstarted?: boolean;
   /** The ids of the `done` events this sandbox yielded. */
   conversations: Set<string>;
   usedAt: number;
@@ -396,13 +398,19 @@ export function createPool(
     const c = callerOf(actor);
     if (p?.mark.length && !p.mark.some((m) => m.sessionId === c.sessionId))
       p.mark.push(c);
+    const run: Run = {
+      abort: new AbortController(),
+      sessionId: actor.sessionId,
+      approvals: createApprovals(),
+    };
     // From here to people.set nothing awaits, so a concurrent turn sees this one's slot.
-    if (p === undefined) {
+    if (p === undefined || p.unstarted) {
       let room: Promise<void> | undefined;
-      if (people.size >= cfg.maxSandboxes) {
+      const up = [...people.values()].filter((o) => !o.unstarted).length;
+      if (up >= cfg.maxSandboxes) {
         let victim: [string, Person] | undefined;
         for (const entry of people) {
-          if (entry[1].run) continue;
+          if (entry[1].run || entry[1].unstarted) continue;
           if (victim === undefined || entry[1].usedAt < victim[1].usedAt)
             victim = entry;
         }
@@ -413,18 +421,14 @@ export function createPool(
       const sandbox = wait.then(() => {
         // The wait may be a minute and a half, and the server may have begun to stop.
         if (closed) throw new SandboxError("The assistant is stopped");
-        return runtime.start(userId);
+        // The run that begins a start holds the person until it settles, so no other run waits for it.
+        return runtime.start(userId, run.abort.signal);
       });
       const net = createNetworkLog();
       const netStop = new AbortController();
-      p = {
-        key,
+      const fresh = {
         sandbox,
-        conversations: new Set(),
-        usedAt: deps.now(),
-        mark: [],
-        chats: createChats(deps.now),
-        loaded: new Set(),
+        unstarted: false,
         net,
         netStop,
         // One reader for the sandbox's life, from when it is up.
@@ -452,13 +456,20 @@ export function createPool(
           () => {},
         ),
       };
+      // The same record, as the followers of its chats hold it.
+      p = Object.assign(
+        p ?? {
+          key,
+          conversations: new Set<string>(),
+          usedAt: deps.now(),
+          mark: [],
+          chats: createChats(deps.now),
+          loaded: new Set<string>(),
+        },
+        fresh,
+      );
       people.set(userId, p);
     }
-    const run: Run = {
-      abort: new AbortController(),
-      sessionId: actor.sessionId,
-      approvals: createApprovals(),
-    };
     p.run = run;
     return { p, run, conversation };
   };
@@ -474,8 +485,13 @@ export function createPool(
       sandbox = await p.sandbox;
     } catch (e) {
       if (people.get(actor.userId) === p) {
-        people.delete(actor.userId);
-        p.chats.fail();
+        if (run.abort.signal.aborted) {
+          p.unstarted = true;
+          release(p, run);
+        } else {
+          people.delete(actor.userId);
+          p.chats.fail();
+        }
       }
       throw e;
     }

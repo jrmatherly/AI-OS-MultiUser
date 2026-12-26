@@ -97,9 +97,11 @@ async function waitProviderReady(
   api: OpenShellApi,
   name: string,
   provider: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   const deadline = Date.now() + PROVIDER_READY_MS;
   for (;;) {
+    signal?.throwIfAborted();
     const { status } = await api.raw.getSandboxProviderStatus(
       {
         ...WORKSPACE,
@@ -275,22 +277,26 @@ export function openShellRuntime(
         throw new SandboxError("The gateway is not ready");
       }
     },
-    async start(userId) {
+    async start(userId, signal) {
       const name = sandboxName(deployment, userId);
       let api: OpenShellApi;
       let registration: Promise<void> | undefined;
       let step = "connect";
+      const next = (to: string) => {
+        signal?.throwIfAborted();
+        step = to;
+      };
       try {
         api = await connect();
-        step = "sweep";
+        next("sweep");
         await sweepOnce(api);
-        step = "register";
+        next("register");
         registration = register(api);
         await registration;
-        step = "delete";
+        next("delete");
         await deleteSandbox(api, name);
-        await api.sandbox.waitDeleted(name, 60);
-        step = "create";
+        await api.sandbox.waitDeleted(name, 60, { signal });
+        next("create");
         await api.raw.createSandbox(
           {
             ...WORKSPACE,
@@ -305,23 +311,26 @@ export function openShellRuntime(
           },
           { timeoutMs: ms.create },
         );
-        step = "attach";
+        next("attach");
         await api.raw.attachSandboxProvider(
           { ...WORKSPACE, sandbox: name, provider },
           { timeoutMs: ms.call },
         );
-        step = "ready";
+        next("ready");
         // A node's first sandbox waits for the image's pull.
-        await api.sandbox.waitReady(name, 600);
-        step = "provider";
-        await waitProviderReady(api, name, provider);
+        await api.sandbox.waitReady(name, 600, { signal });
+        next("provider");
+        await waitProviderReady(api, name, provider, signal);
       } catch (e) {
+        const stopped = signal?.aborted === true;
         // Nothing else logs why: the person sees only that the assistant could not start.
         const detail = e instanceof StepError ? `: ${e.message}` : "";
-        log(`assistant: sandbox start failed at ${step}${detail}`);
+        if (!stopped)
+          log(`assistant: sandbox start failed at ${step}${detail}`);
         // The gateway may have lost the provider. Not at any other step: registering
         // again writes over it under other people's turns. Not when another start already has.
         if (
+          !stopped &&
           (step === "attach" || step === "provider") &&
           registered === registration
         )
@@ -329,7 +338,11 @@ export function openShellRuntime(
         // One try, as the person waits for the answer. Their next start deletes it too.
         await connect()
           .then((fresh) => deleteSandbox(fresh, name))
-          .catch(() => log("assistant: sandbox of a failed start not deleted"));
+          .catch(() =>
+            log(
+              `assistant: sandbox of a ${stopped ? "stopped" : "failed"} start not deleted`,
+            ),
+          );
         // The gateway's text may name its hosts or policy, and this reaches the member.
         throw new SandboxError("The sandbox did not start");
       }

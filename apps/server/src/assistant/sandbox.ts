@@ -40,8 +40,11 @@ export type Sandbox = {
 };
 
 export type SandboxRuntime = {
-  /** Resolves when the sandbox can run a command. Rejects with SandboxError. */
-  start(userId: string): Promise<Sandbox>;
+  /**
+   * Resolves when the sandbox can run a command. Rejects with SandboxError. When `signal` aborts first, a start that
+   * waits removes what it made and then rejects. An abort after it resolved changes nothing.
+   */
+  start(userId: string, signal?: AbortSignal): Promise<Sandbox>;
 };
 
 export class SandboxError extends Error {}

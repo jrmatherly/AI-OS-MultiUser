@@ -623,7 +623,7 @@ describe("the OpenShell runtime", () => {
     expect(registrations(fake.calls)).toEqual(FIRST_REGISTRATION);
     expect(fake.calls.slice(1 + FIRST_REGISTRATION.length)).toEqual([
       deletion,
-      ["waitDeleted", name, 60],
+      ["waitDeleted", name, 60, {}],
       [
         "createSandbox",
         {
@@ -639,7 +639,7 @@ describe("the OpenShell runtime", () => {
         { ...workspace, sandbox: name, provider: PROVIDER },
         { timeoutMs: 30_000 },
       ],
-      ["waitReady", name, expect.any(Number)],
+      ["waitReady", name, expect.any(Number), {}],
       // Pending once, then ready: start returns only after the second.
       status,
       status,
@@ -665,6 +665,7 @@ describe("the OpenShell runtime", () => {
       "waitReady",
       sandboxName("https://a.example", "user-1"),
       600,
+      {},
     ]);
   });
 
@@ -1075,6 +1076,85 @@ describe("the OpenShell runtime", () => {
     expect(String((err as Error).message)).not.toContain("upstream text");
     expect((err as Error).cause).toBeUndefined();
     expect(fake.calls.at(-1)).toEqual(deletion);
+  });
+
+  describe("a stopped start", () => {
+    /** A start that `stop` aborts, with what it logged. */
+    const setup = () => {
+      const fake = fakeApi();
+      const lines: string[] = [];
+      const stop = new AbortController();
+      const runtime = runtimeOn(fake.api, { log: (l) => lines.push(l) });
+      return { fake, lines, stop, runtime };
+    };
+
+    it("a wait for the image ends at once, and the sandbox is deleted", async () => {
+      const { fake, lines, stop, runtime } = setup();
+      fake.api.sandbox.waitReady = (_name, _seconds, o) =>
+        new Promise((_resolve, reject) => {
+          o?.signal?.addEventListener("abort", () => reject(sdkError(1)));
+          setImmediate(() => stop.abort());
+        });
+      await expect(runtime.start("user-1", stop.signal)).rejects.toBeInstanceOf(
+        SandboxError,
+      );
+      expect(fake.calls.at(-1)).toEqual(deletion);
+      expect(fake.held.size).toBe(0);
+      expect(lines).toEqual([]);
+    });
+
+    it.each([
+      ["deleteSandbox", "waitDeleted"],
+      ["waitDeleted", "createSandbox"],
+      ["createSandbox", "attachSandboxProvider"],
+      ["attachSandboxProvider", "waitReady"],
+      ["waitReady", "getSandboxProviderStatus"],
+      ["getSandboxProviderStatus", "getSandboxProviderStatus"],
+    ])("a stop during %s goes no further", async (during, after) => {
+      const { fake, lines, stop, runtime } = setup();
+      fake.providerStates.unshift(State.PENDING);
+      const { push } = fake.calls;
+      fake.calls.push = (...c) => {
+        if (c[0]?.[0] === during) stop.abort();
+        return push.apply(fake.calls, c);
+      };
+      await expect(runtime.start("user-1", stop.signal)).rejects.toBeInstanceOf(
+        SandboxError,
+      );
+      const made = fake.calls.map((c) => c[0]);
+      // The wait for an old sandbox is given the signal, and the fake does not read it.
+      const allowed = during === after || after === "waitDeleted" ? 1 : 0;
+      expect(made.filter((c) => c === after)).toHaveLength(allowed);
+      expect(fake.calls.at(-1)).toEqual(deletion);
+      expect(fake.held.size).toBe(0);
+      expect(lines).toEqual([]);
+      // Registering again would write over the provider under other people's turns.
+      fake.calls.length = 0;
+      await runtime.start("user-1");
+      expect(registrations(fake.calls)).toEqual([]);
+    });
+
+    it("the wait for an old sandbox to go gets the signal", async () => {
+      const { fake, stop, runtime } = setup();
+      await runtime.start("user-1", stop.signal);
+      const wait = fake.calls.find(([method]) => method === "waitDeleted");
+      expect(wait?.at(-1)).toEqual({ signal: stop.signal });
+    });
+
+    it("a sandbox it cannot delete is logged, and not as a failed start", async () => {
+      const { fake, lines, stop, runtime } = setup();
+      fake.api.sandbox.waitReady = async () => {
+        fake.fail("deleteSandbox", new Error("gateway text"));
+        stop.abort();
+        throw sdkError(1);
+      };
+      await expect(runtime.start("user-1", stop.signal)).rejects.toBeInstanceOf(
+        SandboxError,
+      );
+      expect(lines).toEqual([
+        "assistant: sandbox of a stopped start not deleted",
+      ]);
+    });
   });
 
   it("a failed create also deletes, and a failed cleanup still rejects with SandboxError", async () => {

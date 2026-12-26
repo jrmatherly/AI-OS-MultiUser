@@ -517,8 +517,8 @@ it("a request refused just before a stop is in the record", async () => {
     kit.deps,
     cfg,
     {
-      async start(userId) {
-        const sandbox = await runtime.start(userId);
+      async start(userId, signal) {
+        const sandbox = await runtime.start(userId, signal);
         started.push(sandbox);
         return sandbox;
       },
