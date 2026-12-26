@@ -132,6 +132,25 @@ async function ask(page: Page, prompt: string) {
   await page.getByRole("button", { name: SEND }).click();
 }
 
+/** The owner's API session beside the page's own, on the test's address. The caller disposes it. */
+const ownerApi = async (f: {
+  playwright: { request: APIRequest };
+  baseURL: string | undefined;
+  extraHTTPHeaders: Record<string, string> | undefined;
+  seedInfo: SeedInfo;
+}) => {
+  const baseURL = f.baseURL ?? "";
+  const api = await f.playwright.request.newContext({
+    baseURL,
+    extraHTTPHeaders: { ...f.extraHTTPHeaders, origin: baseURL },
+  });
+  const r = await api.post("/api/auth/sign-in/email", {
+    data: f.seedInfo.users.owner,
+  });
+  expect(r.status(), "the owner's sign-in").toBe(200);
+  return api;
+};
+
 // Each test's runs and conversations end with it, so the next one finds the assistant idle.
 test.afterEach(async ({ page, baseURL }) => {
   await page.request.delete("/api/assistant/session", {
@@ -2093,24 +2112,6 @@ test.describe("skills", () => {
 });
 
 test.describe("spending limits", () => {
-  /** The owner's API session beside the page's own, on the test's address. The caller disposes it. */
-  const ownerApi = async (f: {
-    playwright: { request: APIRequest };
-    baseURL: string | undefined;
-    extraHTTPHeaders: Record<string, string> | undefined;
-    seedInfo: SeedInfo;
-  }) => {
-    const baseURL = f.baseURL ?? "";
-    const api = await f.playwright.request.newContext({
-      baseURL,
-      extraHTTPHeaders: { ...f.extraHTTPHeaders, origin: baseURL },
-    });
-    const r = await api.post("/api/auth/sign-in/email", {
-      data: f.seedInfo.users.owner,
-    });
-    expect(r.status(), "the owner's sign-in").toBe(200);
-    return api;
-  };
   // A dollar for a million tokens of each kind: 20,000 input tokens cost 2 cents.
   const priceFake = async (api: APIRequestContext) => {
     const dollar = 1_000_000;
@@ -2389,16 +2390,20 @@ test.describe("schedules", () => {
     });
     expect(r.status()).toBe(204);
   };
+  /** The time in Asia/Kolkata twelve hours from now. A schedule that came due while a later test has lifted the stop would take its scripted turn. */
+  const far = () =>
+    new Date(Date.now() + 17.5 * 3_600_000).toISOString().slice(11, 16);
   /** A schedule of the person signed in on the page. Resolves with its id. */
-  const make = async ({ page, baseURL }: Request, name: string) => {
+  const make = async ({ page, baseURL }: Request, name: string, more = {}) => {
     const r = await page.request.post("/api/schedules", {
       data: {
         name,
         prompt: "the prompt of a schedule",
         mail: true,
-        at: "07:00",
+        at: far(),
         days: [1, 2, 3, 4, 5],
         zone: "Asia/Kolkata",
+        ...more,
       },
       headers: { origin: baseURL ?? "" },
     });
@@ -2437,7 +2442,8 @@ test.describe("schedules", () => {
     await page
       .getByLabel(SCHEDULE_PROMPT)
       .fill("Sum up what is new in the notes.");
-    await page.getByLabel(SCHEDULE_TIME, { exact: true }).fill("06:30");
+    const at = far();
+    await page.getByLabel(SCHEDULE_TIME, { exact: true }).fill(at);
     await page.getByRole("button", { name: EVERY_DAY }).click();
     await page
       .getByRole("combobox", { name: SCHEDULE_ZONE, exact: true })
@@ -2445,7 +2451,7 @@ test.describe("schedules", () => {
     await page.getByRole("button", { name: SAVE }).click();
 
     const mine = page.getByRole("region", { name: "Morning brief" });
-    await expect(mine).toContainText("06:30, every day · Asia/Kolkata");
+    await expect(mine).toContainText(`${at}, every day · Asia/Kolkata`);
     await expect(mine.getByRole("status")).toContainText("Next: ");
     await mine.getByRole("button", { name: RUN_NOW }).click();
     await expect(mine.getByRole("status")).toContainText(RUN_RUNNING);
@@ -2550,6 +2556,82 @@ test.describe("schedules", () => {
       const { violations } = await new AxeBuilder({ page }).analyze();
       expect([path, violations]).toEqual([path, []]);
     }
+  });
+
+  // Last in the group: if it fails early, no later test lifts the stop before its schedule is due.
+  test("a schedule started by the clock is answered while its owner is signed out @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    script,
+    offered,
+    // New, so the session that signs out below is their only one.
+    personalUser,
+  }) => {
+    // Up to 70 seconds to the due time, 30 to the server's tick, then the turn.
+    test.setTimeout(150_000);
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    const set = await owner.put("/api/admin/schedules/settings", {
+      data: settings,
+    });
+    expect(set.status()).toBe(204);
+    await script([{ text: "Written by the clock." }]);
+
+    await page.goto("/");
+    const minute = 60_000;
+    const due = new Date(
+      Math.ceil((Date.now() + 10_000) / minute) * minute,
+    ).toISOString();
+    await make({ page, baseURL }, "Minute brief", {
+      at: due.slice(11, 16),
+      days: [1, 2, 3, 4, 5, 6, 7],
+      zone: "UTC",
+    });
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+    expect((await page.request.get("/api/me")).status()).toBe(401);
+    expect(Date.now()).toBeLessThan(Date.parse(due));
+
+    // Only the administrator looks, so the person stays signed out until the run has ended.
+    const outcome = async () => {
+      const r = await owner.get("/api/admin/schedules");
+      const { schedules } = (await r.json()) as {
+        schedules: { userId: string; lastOutcome: string | null }[];
+      };
+      return schedules.find((s) => s.userId === personalUser.id)?.lastOutcome;
+    };
+    await expect
+      .poll(outcome, { timeout: 120_000, intervals: [1_000] })
+      .toBe("done");
+    await owner.dispose();
+
+    const back = Date.now();
+    const signedIn = await page.request.post("/api/auth/sign-in/email", {
+      data: { email: personalUser.email, password: "personal-secret-1" },
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(signedIn.status()).toBe(200);
+    const { runs } = (await (
+      await page.request.get("/api/schedules")
+    ).json()) as { runs: { kind: string; dueAt: string; endedAt: string }[] };
+    // `due` is the clock's: Run now makes one of kind `now`.
+    expect(runs).toMatchObject([{ kind: "due", dueAt: due, outcome: "done" }]);
+    expect(Date.parse(runs[0]?.endedAt ?? "")).toBeLessThan(back);
+    expect(await offered(), "one run took the one turn").toHaveLength(1);
+
+    await page.goto("/scheduled");
+    await page
+      .getByRole("region", { name: ANSWERS })
+      .getByRole("link", { name: "Minute brief" })
+      .click();
+    await expect(page.getByText("Written by the clock.")).toBeVisible();
   });
 });
 

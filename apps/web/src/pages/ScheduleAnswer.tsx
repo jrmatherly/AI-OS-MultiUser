@@ -19,7 +19,7 @@ import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
 import { inZone, useListing } from "./Schedules";
 
-/** `/scheduled/answers/:run`: one answer, which reading it marks as opened. */
+/** `/scheduled/answers/:run`: one answer. Reading it marks it as opened. */
 export function ScheduleAnswer() {
   const { run: id } = useParams();
   const { listing, missing, error: loadError } = useListing();

@@ -185,7 +185,8 @@ it("after a save the fields show what was stored, and the keyboard keeps its pla
   const save = container.querySelector('[type="submit"]') as HTMLElement;
   save.focus();
   await press(SAVE);
-  // A save that failed leaves what was typed.
+  // A save that failed says so, and leaves what was typed.
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
   expect(input.value).toBe("0.0000004");
   status = 204;
   save.focus();

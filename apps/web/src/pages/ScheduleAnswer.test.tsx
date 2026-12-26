@@ -1,5 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { ANSWER_HIDDEN, answersKept, RUN_OUTCOME, RUN_REASON } from "../copy";
+import * as drawing from "../assistant/answer";
+import {
+  ANSWER_HIDDEN,
+  ANSWER_NOT_SHOWN,
+  answersKept,
+  RUN_OUTCOME,
+  RUN_REASON,
+} from "../copy";
 import { listing, open, run } from "./test-schedules";
 
 afterEach(() => {
@@ -27,6 +34,25 @@ it("an answer's image and foreign link are text, and a note link opens the note"
   expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
     ["Vacation policy", `/notes/${NOTE}`],
   ]);
+  expect(text()).toContain(answersKept(7));
+});
+
+function Throws(): never {
+  throw new Error("no");
+}
+
+it("an answer that throws while it is drawn shows a sentence, and the page stays", async () => {
+  const draw = vi.spyOn(drawing, "renderAnswer").mockReturnValue(<Throws />);
+  // React reports the caught error on the console.
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { container, text } = await open("/scheduled/answers/r1", {
+    "GET /api/schedules": listing({ runs: [run()], keepDays: 7 }),
+    [ANSWER]: { answer: "One" },
+  });
+  draw.mockRestore();
+  quiet.mockRestore();
+  expect(container.querySelector("h1")?.textContent).toBe("Morning brief");
+  expect(text()).toContain(ANSWER_NOT_SHOWN);
   expect(text()).toContain(answersKept(7));
 });
 

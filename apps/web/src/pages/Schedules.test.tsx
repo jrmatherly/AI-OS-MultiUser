@@ -411,6 +411,19 @@ it("deleting asks first", async () => {
   expect(text()).toContain(NO_SCHEDULES);
 });
 
+it("a refused delete shows the error and keeps the schedule in the list", async () => {
+  const { press, container } = await open("/scheduled", {
+    [LIST]: listing(),
+    "DELETE /api/schedules/s1": refusal(500, { code: "INTERNAL" }),
+  });
+  await press(DELETE);
+  await press(DELETE);
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  expect(container.querySelector("section h2")?.textContent).toBe(
+    "Morning brief",
+  );
+});
+
 it("with scheduled runs off each page is the not-found page", async () => {
   for (const path of ["", "/new", "/s1", "/answers/r1", "/all"]) {
     const { container } = await open(`/scheduled${path}`, {}, "owner");
