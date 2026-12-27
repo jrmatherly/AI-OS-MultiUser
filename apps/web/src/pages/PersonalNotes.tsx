@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { api, post } from "../api/client";
-import { AUTOMATION_FOLDER } from "../copy";
+import { AUTOMATION_FOLDER, TRY_AGAIN } from "../copy";
 import {
   type Folder,
   FolderContext,
@@ -116,7 +116,15 @@ export function PersonalNotes() {
         <PersonalSetup onDone={load} />
       ) : !status.unlocked ? (
         <PersonalUnlock status={status} reload={load} />
-      ) : folder === null ? null : (
+      ) : folder === null ? (
+        error !== null && (
+          <main className="wide">
+            <button type="button" onClick={() => void loadFolder()}>
+              {TRY_AGAIN}
+            </button>
+          </main>
+        )
+      ) : (
         <Relock.Provider value={load}>
           <FolderContext.Provider value={{ folder, reload: loadFolder }}>
             <Outlet context={me} />

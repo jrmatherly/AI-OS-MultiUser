@@ -34,19 +34,19 @@ const folderNotice = ({ config }: Pick<ServerDeps, "config">) =>
 /**
  * `unavailable` with scheduled runs or personal notes switched off, `off`
  * without the server's copy of the key, and `agree` until the person has
- * agreed to the notice of now.
+ * agreed to the notice of now. `key` is whether the server has that copy.
  */
 export async function folderStateOf(
   deps: Pick<ServerDeps, "config">,
   trx: Tx,
   userId: string,
-): Promise<{ state: FolderState; empty: boolean }> {
+): Promise<{ state: FolderState; key: boolean; empty: boolean }> {
   const notice = folderNotice(deps);
   const { key, empty } = await folderStored(trx, userId);
-  if (notice === null) return { state: "unavailable", empty };
-  if (!key) return { state: "off", empty };
+  if (notice === null) return { state: "unavailable", key, empty };
+  if (!key) return { state: "off", key, empty };
   const told = await wasTold(trx, userId, notice.version);
-  return { state: told ? "on" : "agree", empty };
+  return { state: told ? "on" : "agree", key, empty };
 }
 
 /** Refuses a note into the folder in every state but `on`. Core refuses it without the key, and does not know the notice. */

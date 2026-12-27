@@ -41,6 +41,8 @@ export type Status = {
 /** `GET /api/personal/automation`: the Automation folder. A scheduled run reads it only in `on`. */
 export type Folder = {
   state: "unavailable" | "off" | "agree" | "on";
+  /** Whether the server has a copy of the folder's key. */
+  key: boolean;
   empty: boolean;
   notice: AssistantInfo["notice"];
 };
@@ -59,7 +61,7 @@ export const FolderContext = createContext<{
   folder: Folder;
   reload(): Promise<Folder | null>;
 }>({
-  folder: { state: "unavailable", empty: true, notice: null },
+  folder: { state: "unavailable", key: false, empty: true, notice: null },
   reload: async () => null,
 });
 

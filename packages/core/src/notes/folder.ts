@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { sql, type Tx } from "../db/tx.js";
-import { ownFolderKey, saveFolderKey } from "../keys/folder-key.js";
+import { folderIsOn, ownFolderKey, saveFolderKey } from "../keys/folder-key.js";
 import { confirmKey, lockPersonalSpace } from "../keys/user-keys.js";
 
 /**
@@ -15,7 +15,7 @@ export async function turnFolderOn(
   dek: Buffer,
 ): Promise<boolean> {
   await confirmKey(trx, userId, dek);
-  if ((await folderStored(trx, userId)).key) return false;
+  if (await folderIsOn(trx, userId)) return false;
   const key = (await ownFolderKey(trx, userId, dek)) ?? randomBytes(32);
   try {
     await saveFolderKey(trx, pepper, userId, dek, key, true);

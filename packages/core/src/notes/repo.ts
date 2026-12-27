@@ -153,7 +153,8 @@ function targetOf(row: NoteRow): Target {
 }
 
 type OwnSource = Buffer | (() => Buffer | undefined);
-type HeldKey = Buffer | { folder: Buffer };
+/** The person's own key, or the Automation folder's alone. */
+export type HeldKey = Buffer | { folder: Buffer };
 
 /**
  * The person's key, or a getter called only when a personal note needs it,

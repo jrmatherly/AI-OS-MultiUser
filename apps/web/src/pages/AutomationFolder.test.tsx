@@ -28,6 +28,7 @@ import {
   NOTICE_CHANGED,
   NOTICE_HEADING,
   noticeHost,
+  TRY_AGAIN,
 } from "../copy";
 import type { Note } from "../notes";
 import type { Folder } from "../personal";
@@ -58,6 +59,8 @@ const inFolder = note({ id: "f1", title: "About me", automation: true });
 function server(state: Folder["state"], notes: Note[] = []) {
   const w = {
     state,
+    /** Whether the server has a copy of the folder's key. */
+    key: state !== "off",
     notes,
     version: "v1",
     unlocked: true,
@@ -67,6 +70,7 @@ function server(state: Folder["state"], notes: Note[] = []) {
   const of = (id: string) => w.notes.find((n) => n.id === id);
   const folder = () => ({
     state: w.state,
+    key: w.key,
     empty: !w.notes.some((n) => n.automation),
     notice: {
       host: `${w.version}.example.com`,
@@ -87,10 +91,12 @@ function server(state: Folder["state"], notes: Note[] = []) {
       if ((body as { version: string }).version !== w.version)
         return refusal(409, { code: "NOTICE_CHANGED" });
       w.state = "on";
+      w.key = true;
       return NO_CONTENT();
     },
     "DELETE /api/personal/automation": () => {
       if (w.state !== "unavailable") w.state = "off";
+      w.key = false;
       return NO_CONTENT();
     },
     "GET /api/schedules": () => Response.json(listing({ folder: folder() })),
@@ -289,6 +295,36 @@ it("each state of the folder has its page, and a note in it says whether runs re
       expect(mark?.querySelector("svg")).not.toBeNull();
       document.body.replaceChildren();
     }
+});
+
+it("where the folder is not available, turning it off takes the button away and leaves the notes", async () => {
+  const w = server("unavailable", [inFolder]);
+  const { container, text, press } = await open(FOLDER, w.answers);
+  await press(FOLDER_TURN_OFF);
+  await press(FOLDER_TURN_OFF);
+  expect(buttons(container)).toEqual([]);
+  expect(document.activeElement).toBe(h1(container));
+  expect(text()).toContain(FOLDER_UNAVAILABLE);
+  expect(links(container)).toContain("About me");
+});
+
+it("when the first read of the folder fails, the page says why and reads it again when asked", async () => {
+  const w = server("on", [note(), inFolder]);
+  const works = w.answers["GET /api/personal/automation"];
+  w.answers["GET /api/personal/automation"] = refusal(500, {
+    code: "INTERNAL",
+  });
+  const { container, text, press } = await open(FOLDER, w.answers);
+  expect(text()).toContain("The server's words");
+  expect(text()).not.toContain("Automation");
+  expect(buttons(container)).toEqual([TRY_AGAIN]);
+  await press(TRY_AGAIN);
+  expect(buttons(container)).toEqual([TRY_AGAIN]);
+  w.answers["GET /api/personal/automation"] = works as object;
+  await press(TRY_AGAIN);
+  expect(text()).not.toContain("The server's words");
+  expect(document.activeElement).toBe(h1(container));
+  expect(links(container)).toContain("About me");
 });
 
 it("the new-note address of a folder that is not there is the not-found page", async () => {

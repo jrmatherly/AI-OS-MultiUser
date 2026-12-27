@@ -706,14 +706,15 @@ export async function storedAuditRows(kit: Pick<Kit, "deps">, type: string) {
   }));
 }
 
-/** A schedule of the person's with one stored answer. */
+/** A schedule of the person's with one stored answer. Resolves with its run's id. */
 export async function seedSchedule(
   { deps }: Pick<Kit, "deps">,
   { id: userId }: Pick<TestUser, "id">,
-): Promise<void> {
+  readFolder = false,
+): Promise<string> {
   const pepper = deps.config.personalKeyPepper;
   const now = deps.now();
-  await withUser(deps.db, userId, async (trx) => {
+  return withUser(deps.db, userId, async (trx) => {
     const s = await createSchedule(
       trx,
       pepper,
@@ -729,8 +730,9 @@ export async function seedSchedule(
       now,
     );
     const { runId } = await claimNow(trx, userId, s.id, now, randomUUID());
-    const end = { outcome: "done", answer: "Nothing." } as const;
+    const end = { outcome: "done", answer: "Nothing.", readFolder } as const;
     await finishRun(trx, pepper, userId, runId, end, now);
+    return runId;
   });
 }
 

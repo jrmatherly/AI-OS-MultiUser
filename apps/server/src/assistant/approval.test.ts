@@ -17,11 +17,10 @@ afterEach(() => {
 });
 
 it.each([
-  [{ shared: true, update: false, automation: false }, true],
-  [{ shared: true, update: true, automation: false }, true],
-  [{ shared: false, update: true, automation: false }, true], // a change to an existing personal note
-  [{ shared: false, update: false, automation: true }, true], // the Automation rule, with no writer yet
-  [{ shared: false, update: false, automation: false }, false], // a new personal note
+  [{ shared: true, update: false }, true],
+  [{ shared: true, update: true }, true],
+  [{ shared: false, update: true }, true], // a change to an existing personal note
+  [{ shared: false, update: false }, false], // a new personal note
 ])("needsApproval(%o) is %s", (write, expected) => {
   expect(needsApproval(write)).toBe(expected);
 });

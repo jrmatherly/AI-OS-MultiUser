@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import * as drawing from "../assistant/answer";
 import {
   ANSWER_HIDDEN,
@@ -8,7 +8,8 @@ import {
   RUN_OUTCOME,
   RUN_REASON,
 } from "../copy";
-import { listing, open, refusal, run } from "./test-schedules";
+import * as personal from "../personal";
+import { listing, NO_CONTENT, open, refusal, run } from "./test-schedules";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -87,6 +88,56 @@ it("an answer behind the unlock shows its sentence and no text", async () => {
   expect(container.querySelector("h1")?.textContent).toBe(
     "Unlock your personal space",
   );
+});
+
+it("an answer that fails to open after the unlock says why, and opens on the next try", async () => {
+  vi.spyOn(personal, "openWithPassphrase").mockImplementation(
+    async () => new Uint8Array(32),
+  );
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const answers: Parameters<typeof open>[1] = {
+    "GET /api/schedules": listing({ runs: [run()] }),
+    [ANSWER]: refusal(423, { code: "PERSONAL_LOCKED" }),
+    "GET /api/personal/status": {
+      configured: true,
+      unlocked: false,
+      recoveryCodesLeft: 8,
+      idleSeconds: 600,
+    },
+    "GET /api/personal/escrow": {
+      mode: "codes",
+      threshold: 0,
+      active: false,
+      custodians: [],
+      keys: [],
+      listHash: null,
+      me: {
+        decision: null,
+        current: false,
+        shares: 0,
+        usable: 0,
+        threshold: null,
+        ended: null,
+        rotationDue: false,
+      },
+      requests: [],
+    },
+    "POST /api/personal/unlock": NO_CONTENT,
+  };
+  const { text, press, field } = await open("/scheduled/answers/r1", answers);
+  const unlock = async () => {
+    field("passphrase").value = "a passphrase of mine";
+    await press("Unlock");
+  };
+  answers[ANSWER] = refusal(500, { code: "INTERNAL" });
+  await unlock();
+  expect(text()).toContain("The server's words");
+  answers[ANSWER] = { answer: "Lead with the budget." };
+  await unlock();
+  expect(text()).toContain("Lead with the budget.");
+  expect(text()).not.toContain("The server's words");
 });
 
 it("an answer whose lock cannot be read says why, and shows no text", async () => {

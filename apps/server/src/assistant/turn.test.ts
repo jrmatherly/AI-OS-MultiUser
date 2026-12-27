@@ -72,7 +72,7 @@ vi.mock("./tools.js", async (importOriginal) => {
       const used = {
         ...opts,
         ...(seen.wrapAdmit && { admit: seen.wrapAdmit(opts.admit) }),
-        ...(seen.registerAll && { readOnly: false }),
+        ...(seen.registerAll && { readOnly: false, personal: true }),
       };
       seen.servers.push([deps, actor, used]);
       return real.noteServer(deps, actor, used);
@@ -1488,6 +1488,63 @@ forEachServerEngine("one assistant turn", (get) => {
       { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
     ]);
     expect(await t1Paths()).not.toContain("gate-only.md");
+  });
+
+  it("the gate alone refuses a read-only turn without the folder a personal note when the server has the tool", async () => {
+    seen.registerAll = true;
+    onTestFinished(() => {
+      seen.registerAll = false;
+    });
+    const { events, model } = await turn(
+      [
+        {
+          tool: "mcp__notes__read_personal_note",
+          input: { id: alicePersonal },
+        },
+        { text: "ok" },
+      ],
+      { readOnly: true },
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "read_personal_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(JSON.stringify(model.requests)).not.toContain("canarypersonal");
+  });
+
+  it("the gate alone refuses a read-only turn with the folder a change to a note when the server has the tool", async () => {
+    const { users } = get();
+    const id = await folderNote(get(), users.alice, aliceDek, {
+      path: "gate-only.md",
+      title: "gatetitle",
+      body: "gatebefore",
+    });
+    seen.registerAll = true;
+    onTestFinished(() => {
+      seen.registerAll = false;
+    });
+    const { events, model } = await runWith(
+      [
+        {
+          tool: "mcp__notes__update_personal_note",
+          input: { id, baseRevision: 1, body: "gateafter" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+      { readOnly: true, personal: true },
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "update_personal_note", ok: false },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 2 },
+    ]);
+    expect(await readAs(users.alice, id, aliceDek)).toMatchObject({
+      revision: 1,
+      body: "gatebefore",
+    });
+    expect(JSON.stringify(model.requests)).not.toMatch(/gatetitle|gatebefore/);
   });
 
   it("a read-only turn with the folder reads a folder note, and a standard note's id is not found", async () => {

@@ -218,7 +218,7 @@ export function Schedules() {
           {NEW_SCHEDULE}
         </Link>
         {admin && <Link to="/scheduled/all">{ALL_SCHEDULES}</Link>}
-        {(folder?.state === "on" || folder?.state === "agree") && (
+        {folder?.key && folder.state !== "unavailable" && (
           <TurnOff empty={folder.empty} reload={reload} />
         )}
       </div>

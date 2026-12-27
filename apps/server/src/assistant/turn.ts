@@ -113,7 +113,6 @@ const asks = (name: ToolName): name is Asking => {
     needsApproval({
       shared: kind.startsWith("shared"),
       update: name.startsWith("update_"),
-      automation: false,
     })
   );
 };

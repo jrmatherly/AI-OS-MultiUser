@@ -125,7 +125,7 @@ it("the page says whether runs read the Automation folder, and turns it off only
   for (const state of ["unavailable", "off", "agree", "on"] as const)
     for (const empty of [true, false]) {
       const { text } = await open("/scheduled", {
-        [LIST]: listing({ folder: { state, empty } }),
+        [LIST]: listing({ folder: { state, key: state !== "off", empty } }),
       });
       seen.push([
         state,
@@ -151,10 +151,13 @@ it("the offer shows with one schedule and an empty folder, also with no personal
   const one = [schedule()];
   const offered = async (
     schedules: ReturnType<typeof schedule>[],
-    folder: ReturnType<typeof listing>["folder"],
+    folder: Omit<ReturnType<typeof listing>["folder"], "key">,
   ) => {
     const { container, text } = await open("/scheduled", {
-      [LIST]: listing({ schedules, folder }),
+      [LIST]: listing({
+        schedules,
+        folder: { ...folder, key: folder.state !== "off" },
+      }),
     });
     const link = [...container.querySelectorAll("a")].find(
       (a) => a.textContent === CARD_LINK,

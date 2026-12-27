@@ -2,6 +2,7 @@ import {
   type Actor,
   createNote,
   getNote,
+  type HeldKey,
   LockedError,
   listNotes,
   lockPersonalSpace,
@@ -98,9 +99,10 @@ export function personalTools(
     ? "Notes the person put in their Automation folder."
     : "The person's own private notes.";
   const target: Target = { scope: "personal", ownerId: actor.userId };
-  type Key = Buffer | { folder: Buffer } | undefined;
   /** Under the person's lock, or a change of keys could commit between the key and the text. */
-  const withFolderKey = <T>(fn: (trx: Tx, dek: Key) => Promise<T>) =>
+  const withFolderKey = <T>(
+    fn: (trx: Tx, dek: HeldKey | undefined) => Promise<T>,
+  ) =>
     withUser(deps.db, actor.userId, async (trx) => {
       const { userId } = actor;
       await lockPersonalSpace(trx, userId);
@@ -115,7 +117,7 @@ export function personalTools(
     });
   // A copy of the session's key, zero-filled once the call is done.
   const withKey = async <T>(
-    fn: (trx: Tx, dek: Key) => Promise<T>,
+    fn: (trx: Tx, dek: HeldKey | undefined) => Promise<T>,
   ): Promise<T> => {
     if (folder) return withFolderKey(fn);
     const dek = deps.unlock.get(callerOf(actor));
@@ -126,7 +128,11 @@ export function personalTools(
     }
   };
   // A shared note's id answers as an unknown one does.
-  const personalNote = async (trx: Tx, id: string, dek: Key) => {
+  const personalNote = async (
+    trx: Tx,
+    id: string,
+    dek: HeldKey | undefined,
+  ) => {
     if (!UUID.test(id)) throw new NotFoundError();
     const note = await getNote(trx, actor, id, dek);
     if (note.scope !== "personal") throw new NotFoundError();

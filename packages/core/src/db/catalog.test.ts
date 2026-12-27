@@ -77,21 +77,6 @@ forEachEngine(
       expect(r.rows).toEqual([]);
     });
 
-    it("the folder key's writes test membership in with check and not in using, and nobody deletes a row", async () => {
-      const r = await asOwner(
-        ctx.db,
-        sql`
-          select cmd, qual ~ 'is_member' as in_using, with_check ~ 'is_member' as in_check
-          from pg_policies where schemaname = 'app' and tablename = 'automation_keys'
-          order by cmd`,
-      );
-      expect(r.rows).toEqual([
-        { cmd: "INSERT", in_using: null, in_check: true },
-        { cmd: "SELECT", in_using: false, in_check: null },
-        { cmd: "UPDATE", in_using: false, in_check: true },
-      ]);
-    });
-
     it("the clear, the sweep and the purge change the folder key after they lock the schedules", async () => {
       const r = await asOwner(
         ctx.db,

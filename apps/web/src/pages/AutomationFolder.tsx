@@ -228,7 +228,7 @@ export function AutomationFolder() {
       ) : (
         <Notes notes={(notes ?? []).filter((n) => n.automation)} />
       )}
-      {state !== "off" && <TurnOff empty={empty} reload={reload} />}
+      {folder.key && <TurnOff empty={empty} reload={reload} />}
     </main>
   );
 }

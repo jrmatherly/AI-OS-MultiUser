@@ -2,9 +2,6 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   type AssistantConfig,
-  claimNow,
-  createSchedule,
-  finishRun,
   lockPersonalSpace,
   noticeFacts,
   recordTold,
@@ -16,6 +13,7 @@ import {
   folderNote,
   forEachServerEngine,
   newMember,
+  seedSchedule,
   setupFolder,
   setupPersonal,
   signIn,
@@ -134,36 +132,14 @@ forEachServerEngine(
       ).rows;
 
     /** The stored answer of a run of `m`'s that read the folder. */
-    const folderAnswer = (m: TestUser) => {
-      const { deps, clock } = get();
-      const pepper = deps.config.personalKeyPepper;
-      clock.advance(1);
-      const now = clock.now();
-      return withUser(deps.db, m.id, async (trx) => {
-        const input = {
-          name: "Morning brief",
-          prompt: "What changed?",
-          mail: false,
-          at: "07:00",
-          days: [1],
-          zone: "UTC",
-        };
-        const s = await createSchedule(trx, pepper, m.id, input, now);
-        const { runId } = await claimNow(trx, m.id, s.id, now, randomUUID());
-        const end = {
-          outcome: "done",
-          answer: "Lead.",
-          readFolder: true,
-        } as const;
-        await finishRun(trx, pepper, m.id, runId, end, now);
-        return `/api/schedules/runs/${runId}`;
-      });
-    };
+    const folderAnswer = async (m: TestUser) =>
+      `/api/schedules/runs/${await seedSchedule(get(), m, true)}`;
 
     it("the folder is turned on, holds a note, and is turned off", async () => {
       const m = await person();
       expect(await state(m)).toEqual({
         state: "off",
+        key: false,
         empty: true,
         notice: NOTICE,
       });
@@ -201,11 +177,12 @@ forEachServerEngine(
         const { id } = await made(m);
         expect(await on(m)).toEqual([204]);
         configure(c);
-        expect(await state(m)).toEqual({
+        const unavailable = {
           state: "unavailable",
           empty: true,
           notice: c.personalNotes ? NOTICE : null,
-        });
+        };
+        expect(await state(m)).toEqual({ ...unavailable, key: true });
         const gone = [404, "NOT_FOUND"];
         expect(await on(m)).toEqual(gone);
         expect(await move(m, id, "automation")).toEqual(gone);
@@ -214,6 +191,7 @@ forEachServerEngine(
         expect((await copies(m))[0]?.server).toBe(true);
         expect(await off(m)).toEqual([204]);
         expect((await copies(m))[0]?.server).toBe(false);
+        expect(await state(m)).toEqual({ ...unavailable, key: false });
         configure(cfg);
       }
     });
@@ -288,7 +266,12 @@ forEachServerEngine(
       const before = await copies(m);
       configure(OTHER);
       const notice = factsOf(OTHER);
-      expect(await state(m)).toEqual({ state: "agree", empty: true, notice });
+      expect(await state(m)).toEqual({
+        state: "agree",
+        key: true,
+        empty: true,
+        notice,
+      });
       const refused = [409, "FOLDER_OFF"];
       expect(await move(m, id, "automation")).toEqual(refused);
       expect(await said(await write(m, { automation: true }))).toEqual(refused);
@@ -332,6 +315,7 @@ forEachServerEngine(
       // What it learns is this and no more.
       expect(await state(other)).toEqual({
         state: "on",
+        key: true,
         empty: false,
         notice: NOTICE,
       });
@@ -588,14 +572,22 @@ forEachServerEngine(
         expect(r.status).toBe(200);
         return ((await r.json()) as { folder: object }).folder;
       };
-      expect(await folder()).toEqual({ state: "off", empty: true });
+      expect(await folder()).toEqual({ state: "off", key: false, empty: true });
       const dek = await setupFolder(kit, m);
-      expect(await folder()).toEqual({ state: "agree", empty: true });
+      expect(await folder()).toEqual({
+        state: "agree",
+        key: true,
+        empty: true,
+      });
       await withUser(kit.deps.db, m.id, (trx) => recordTold(trx, m.id, NOTICE));
       await folderNote(kit, m, dek, { path: "a.md", title: "A", body: "a" });
-      expect(await folder()).toEqual({ state: "on", empty: false });
+      expect(await folder()).toEqual({ state: "on", key: true, empty: false });
       configure({ ...cfg, personalNotes: false });
-      expect(await folder()).toEqual({ state: "unavailable", empty: false });
+      expect(await folder()).toEqual({
+        state: "unavailable",
+        key: true,
+        empty: false,
+      });
     });
   },
   {

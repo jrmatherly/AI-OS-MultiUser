@@ -1,7 +1,7 @@
 import { sql, type Tx } from "../db/tx.js";
 import type { Actor } from "../policy/actor.js";
 import { matcherOf, plain, queryOf, START, STOP, snippetOf } from "./match.js";
-import { personalHeads, SEARCH_CHARS, withKeys } from "./repo.js";
+import { type HeldKey, personalHeads, SEARCH_CHARS, withKeys } from "./repo.js";
 
 /** `snippet` is plain text. U+0002 and U+0003 mark the start and end of each match. */
 export type SearchHit = {
@@ -87,7 +87,7 @@ const PERSONAL_SCAN = 2_000;
 export async function searchPersonal(
   trx: Tx,
   actor: Actor,
-  dek: Buffer | { folder: Buffer },
+  dek: HeldKey,
   query: string,
 ): Promise<SearchHit[]> {
   const match = matcherOf(query);

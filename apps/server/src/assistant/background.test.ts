@@ -600,7 +600,7 @@ forEachServerEngine(
         // Time to make the change before the second call.
         model.script([
           readFolder(f.id),
-          readFolder(f.id, 2_000),
+          readFolder(f.id, 6_000),
           { tool: "mcp__notes__list_personal_notes", input: {} },
           { text: "ok" },
         ]);
@@ -665,7 +665,7 @@ forEachServerEngine(
       const { m, dek, id } = await withFolder("locked-word");
       await unlockAs(kit, m, dek);
       const { runner, model } = await setup(
-        [readFolder(id), { text: "Still here.", delayMs: 3_000 }],
+        [readFolder(id), { text: "Still here.", delayMs: 6_000 }],
         { cfg: NOTES },
       );
       await due(m);

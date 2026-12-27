@@ -39,6 +39,7 @@ export function ScheduleAnswer() {
       const r = await api<{ answer: string }>(`/api/schedules/runs/${id}`);
       setAnswer(r.answer);
       setLocked(null);
+      setError(null);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setGone(true);
       else if (e instanceof ApiError && e.status === 423)
@@ -61,6 +62,7 @@ export function ScheduleAnswer() {
         <aside className="notice unseen">
           <p role="alert">{ANSWER_LOCKED}</p>
         </aside>
+        <Alerts errors={[error]} />
         <PersonalUnlock status={locked} reload={read} />
       </>
     );
