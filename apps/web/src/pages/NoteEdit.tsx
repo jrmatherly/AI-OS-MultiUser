@@ -6,12 +6,19 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { ApiError, api, errorMessage, post } from "../api/client";
+import { CARD_DRAFT } from "../copy";
 import { Markdown } from "../markdown/Markdown";
 import { canWrite, type Note, notePath, type Scope, useScope } from "../notes";
 import { useOpen } from "../open";
-import { lockedOut, Relock, type Status, unlock } from "../personal";
+import {
+  FolderContext,
+  lockedOut,
+  Relock,
+  type Status,
+  unlock,
+} from "../personal";
 import {
   findUnsaved,
   forgetUnsaved,
@@ -19,6 +26,12 @@ import {
   retypeUnsaved,
   type Unsaved,
 } from "../unsaved";
+import {
+  AutomationFolder,
+  FolderMark,
+  folderClosed,
+  TurnOn,
+} from "./AutomationFolder";
 import { NoteViewLoading, useNote } from "./NoteView";
 import { NotFound } from "./NotFound";
 import { focusOnMount, KeyForm, PassphraseField } from "./PersonalUnlock";
@@ -80,6 +93,24 @@ export function NoteNew() {
   return <Editor scope={scope} />;
 }
 
+/** `/personal/automation/new`. Until the folder is on, its own page stands here. */
+export function FolderNoteNew() {
+  const { folder } = useContext(FolderContext);
+  const [params] = useSearchParams();
+  const returned = useReturned();
+  // Once open the editor stays, since it holds what was typed.
+  const [open, setOpen] = useState(folder.state === "on");
+  if (!open && folder.state === "on") setOpen(true);
+  if (returned) return <Returned key={returned.id} returned={returned} />;
+  if (!open) return <AutomationFolder />;
+  return (
+    <Editor
+      scope={{ scope: "personal", automation: true }}
+      draft={params.get("draft") === "card" ? CARD_DRAFT : undefined}
+    />
+  );
+}
+
 /** `/notes/:id/edit`. */
 export function NoteEdit() {
   const me = useMe();
@@ -99,19 +130,33 @@ export function NoteEdit() {
  * personal save refused as locked keeps it too, asks for the passphrase, and
  * then sends the same save once more. A save that fails after the person left
  * keeps the text for them to return to, and `returned` is that text. It is
- * kept until a save of it succeeds.
+ * kept until a save of it succeeds. A new note for the Automation folder shows
+ * how to open it when it has closed.
  */
 function Editor(
-  props: ({ scope: Scope } | { note: Note }) & { returned?: Unsaved },
+  props: ({ scope: Scope } | { note: Note }) & {
+    returned?: Unsaved;
+    /** What a new note starts with. */
+    draft?: Pick<Note, "path" | "title" | "body">;
+  },
 ) {
-  const { returned } = props;
+  const { returned, draft } = props;
   const note = "note" in props ? props.note : undefined;
+  const { folder, reload } = useContext(FolderContext);
+  const intoFolder = "scope" in props && "automation" in props.scope;
+  const closed = intoFolder ? folderClosed(folder) : null;
   const me = useMe();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const [path, setPath] = useState(returned?.path ?? note?.path ?? "");
-  const [title, setTitle] = useState(returned?.title ?? note?.title ?? "");
-  const [body, setBody] = useState(returned?.body ?? note?.body ?? "");
+  const [path, setPath] = useState(
+    returned?.path ?? note?.path ?? draft?.path ?? "",
+  );
+  const [title, setTitle] = useState(
+    returned?.title ?? note?.title ?? draft?.title ?? "",
+  );
+  const [body, setBody] = useState(
+    returned?.body ?? note?.body ?? draft?.body ?? "",
+  );
   const [newer, setNewer] = useState<Note | null>(returned?.newer ?? null);
   const [showNewer, setShowNewer] = useState(false);
   const [error, setError] = useState<string | null>(returned?.error ?? null);
@@ -179,10 +224,16 @@ function Editor(
         // The personal area asks for the passphrase before the editor opens again.
         keep({});
         setLocked(true);
+      } else if (e instanceof ApiError && e.code === "FOLDER_OFF") {
+        // `closed` says it, and stops once the folder is open.
+        keep({});
+        if (folderClosed(await reload()) === null) setError(errorMessage(e));
       } else {
         // Signed out: by the time the editor opens again they have signed in.
         const signedOut = e instanceof ApiError && e.code === "UNAUTHENTICATED";
         keep(signedOut ? {} : { error: errorMessage(e) });
+        // It may be a folder that is not there any more.
+        if (intoFolder) void reload();
         setError(errorMessage(e));
       }
     } finally {
@@ -197,9 +248,11 @@ function Editor(
 
   return (
     <main className="wide">
+      {/* By `closed`, so the focus is here when the button that opened the folder has gone. */}
       <h1
-        tabIndex={returned && -1}
-        ref={returned === undefined ? undefined : focusOnMount}
+        key={closed}
+        tabIndex={returned || intoFolder ? -1 : undefined}
+        ref={returned || intoFolder ? focusOnMount : undefined}
       >
         {note === undefined ? "New note" : `Edit ${note.title}`}
       </h1>
@@ -207,6 +260,17 @@ function Editor(
         <p role="alert" className="error">
           {error}
         </p>
+      )}
+      {(note?.automation || (intoFolder && folder.state === "on")) && (
+        <FolderMark />
+      )}
+      {closed !== null && (
+        <>
+          <p role="alert" className="error">
+            {closed}
+          </p>
+          <TurnOn onLocked={() => setLocked(true)} />
+        </>
       )}
       {locked && (
         <div className="notice">

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { Chat } from "./assistant/Chat";
 import { Audit } from "./pages/Audit";
+import { AutomationFolder } from "./pages/AutomationFolder";
 import { ChangePassword } from "./pages/ChangePassword";
 import { Connections } from "./pages/Connections";
 import { Consent } from "./pages/Consent";
@@ -11,7 +12,7 @@ import { DesktopApprove } from "./pages/DesktopApprove";
 import { Identity } from "./pages/Identity";
 import { Invite } from "./pages/Invite";
 import { Members } from "./pages/Members";
-import { NoteEdit, NoteNew } from "./pages/NoteEdit";
+import { FolderNoteNew, NoteEdit, NoteNew } from "./pages/NoteEdit";
 import { NoteList } from "./pages/NoteList";
 import { NoteView } from "./pages/NoteView";
 import { Crashed, NotFound } from "./pages/NotFound";
@@ -85,6 +86,8 @@ const router = createBrowserRouter([
         children: [
           { index: true, element: <NoteList /> },
           { path: "new", element: <NoteNew /> },
+          { path: "automation", element: <AutomationFolder /> },
+          { path: "automation/new", element: <FolderNoteNew /> },
           { path: "transfer", element: <Transfer /> },
           { path: "settings", element: <PersonalSettings /> },
           { path: "notes/:id", element: <NoteView /> },

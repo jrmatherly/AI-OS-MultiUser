@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, NavLink, Outlet } from "react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { api, post } from "../api/client";
+import { AUTOMATION_FOLDER } from "../copy";
 import {
+  type Folder,
+  FolderContext,
   personalError,
   Relock,
   type Status,
@@ -18,7 +21,9 @@ import { useMe } from "./Shell";
 export function PersonalNotes() {
   const me = useMe();
   const unseen = useUnseenCodes(me.user.id);
+  const { key } = useLocation();
   const [status, setStatus] = useState<Status | null>(null);
+  const [folder, setFolder] = useState<Folder | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -41,6 +46,26 @@ export function PersonalNotes() {
   }
 
   const unlocked = status?.configured === true && status.unlocked;
+  const reads = useRef(0);
+  const loadFolder = useCallback(async () => {
+    const read = ++reads.current;
+    try {
+      const f = await api<Folder>("/api/personal/automation");
+      // A later read may have answered first.
+      if (read === reads.current) setFolder(f);
+      setError(null);
+      return f;
+    } catch (e) {
+      setError(personalError(e));
+      return null;
+    }
+  }, []);
+  // On every navigation, since another tab may have changed it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key is the trigger, not an input
+  useEffect(() => {
+    if (unlocked) void loadFolder();
+  }, [unlocked, loadFolder, key]);
+
   return (
     <>
       <nav aria-label="Personal space" className="personal">
@@ -55,6 +80,14 @@ export function PersonalNotes() {
                   Notes
                 </NavLink>
               </li>
+              {folder !== null &&
+                (folder.state !== "unavailable" || !folder.empty) && (
+                  <li>
+                    <NavLink to="/personal/automation">
+                      {AUTOMATION_FOLDER}
+                    </NavLink>
+                  </li>
+                )}
               <li>
                 <NavLink to="/personal/settings">Settings</NavLink>
               </li>
@@ -83,9 +116,11 @@ export function PersonalNotes() {
         <PersonalSetup onDone={load} />
       ) : !status.unlocked ? (
         <PersonalUnlock status={status} reload={load} />
-      ) : (
+      ) : folder === null ? null : (
         <Relock.Provider value={load}>
-          <Outlet context={me} />
+          <FolderContext.Provider value={{ folder, reload: loadFolder }}>
+            <Outlet context={me} />
+          </FolderContext.Provider>
         </Relock.Provider>
       )}
     </>

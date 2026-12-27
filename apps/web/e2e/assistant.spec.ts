@@ -12,29 +12,43 @@ import {
   ALL_SCHEDULES,
   ALLOW,
   ANSWER_ENDED,
+  ANSWER_LOCKED,
   ANSWERS,
   APPROVAL_READ_PERSONAL,
   APPROVAL_REGION,
   APPROVAL_SETTLED,
   APPROVE_SKILL,
   ASK_LABEL,
+  AUTOMATION_FOLDER,
   approvalWhitespace,
   BUSY_ELSEWHERE,
   CANCEL,
+  CARD_DRAFT,
+  CARD_HEADING,
+  CARD_LINK,
   CONNECTION_LOST,
   CONVERSATION,
   CONVERSATIONS,
   DONT_ALLOW,
   dollars,
+  EDIT,
   END_CONVERSATION,
   EVERY_DAY,
+  FOLDER_NOTE_READ,
+  FOLDER_TURN_OFF,
+  FOLDER_TURN_ON,
   FORGOTTEN,
   fewerKeepDays,
   LIMIT_REACHED,
   limitReached,
   MAYBE_NOT_SENT,
   MORE_TIME,
+  MOVE,
+  MOVE_IN,
+  MOVE_OUT,
   moreTimeGiven,
+  moveInQuestion,
+  moveOutQuestion,
   NEW_CONVERSATION,
   NEW_SCHEDULE,
   NO_LIMIT,
@@ -153,6 +167,28 @@ const ownerApi = async (f: {
   });
   expect(r.status(), "the owner's sign-in").toBe(200);
   return api;
+};
+
+const PASSPHRASE = "violet harbour lantern 42";
+
+/** Sets up the personal space from its form, which leaves it unlocked. */
+async function setUpSpace(page: Page) {
+  await page.getByLabel("New passphrase").fill(PASSPHRASE);
+  await page.getByLabel("Type it again").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Set up" }).click();
+  const shown = page
+    .getByRole("list", { name: "Recovery codes" })
+    .getByRole("listitem");
+  await expect(shown).toHaveCount(8);
+  await page
+    .getByLabel("Type one of the codes")
+    .fill((await shown.first().textContent()) ?? "");
+  await page.getByRole("button", { name: "Continue" }).click();
+}
+
+const noViolations = async (page: Page, where: string) => {
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect([where, violations]).toEqual([where, []]);
 };
 
 // Each test's runs and conversations end with it, so the next one finds the assistant idle.
@@ -1374,7 +1410,6 @@ test.describe("the chat page", () => {
 });
 
 test.describe("personal notes and the assistant", () => {
-  const PASSPHRASE = "violet harbour lantern 42";
   const OPERATOR = "Example Operator, e2e";
 
   /** Sets up the personal space, which leaves it unlocked, and writes one personal note. Returns its id. */
@@ -1384,17 +1419,7 @@ test.describe("personal notes and the assistant", () => {
     body = "A private heron sighting.",
   ): Promise<string> {
     await page.goto("/personal");
-    await page.getByLabel("New passphrase").fill(PASSPHRASE);
-    await page.getByLabel("Type it again").fill(PASSPHRASE);
-    await page.getByRole("button", { name: "Set up" }).click();
-    const shown = page
-      .getByRole("list", { name: "Recovery codes" })
-      .getByRole("listitem");
-    await expect(shown).toHaveCount(8);
-    await page
-      .getByLabel("Type one of the codes")
-      .fill((await shown.first().textContent()) ?? "");
-    await page.getByRole("button", { name: "Continue" }).click();
+    await setUpSpace(page);
     await expect(
       page.getByRole("heading", { level: 1, name: "Personal", exact: true }),
     ).toBeVisible();
@@ -1855,6 +1880,123 @@ test.describe("personal notes and the assistant", () => {
     await agree(page);
     await expect(held).toHaveCount(0);
     await expect(offeredNow).toContainText("grill-me");
+  });
+});
+
+test.describe("the Automation folder", () => {
+  const h1 = (page: Page, name: string) =>
+    page.getByRole("heading", { level: 1, name, exact: true });
+  const personal = (page: Page) =>
+    page.getByRole("navigation", { name: "Personal space" });
+  const mark = (page: Page) => page.getByText(FOLDER_NOTE_READ);
+
+  /** Sets the space up, turns the folder on and writes a personal note outside it. Resolves with its id. */
+  async function folderOn(page: Page, origin: string) {
+    await page.goto("/personal/automation");
+    await setUpSpace(page);
+    await page.getByRole("button", { name: FOLDER_TURN_ON }).click();
+    await expect(
+      page.getByRole("button", { name: FOLDER_TURN_OFF }),
+    ).toBeVisible();
+    await expect(h1(page, AUTOMATION_FOLDER)).toBeFocused();
+    const r = await page.request.post("/api/notes", {
+      data: { scope: "personal", path: "plan.md", title: "My plan", body: "b" },
+      headers: { origin },
+    });
+    expect(r.status()).toBe(201);
+    return ((await r.json()) as { id: string }).id;
+  }
+
+  test("a note moves in and out, and is marked while it is in @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+  }) => {
+    const id = await folderOn(page, baseURL ?? "");
+    await page.goto(`/personal/notes/${id}`);
+    await expect(h1(page, "My plan")).toBeVisible();
+    await expect(mark(page)).toHaveCount(0);
+
+    // By keyboard alone from here to the end of the move.
+    await page.getByRole("button", { name: MOVE_IN }).focus();
+    await page.keyboard.press("Enter");
+    const question = page.getByRole("heading", {
+      name: moveInQuestion("My plan"),
+    });
+    await expect(question).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: CANCEL })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: MOVE_IN })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(question).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(mark(page)).toBeVisible();
+    await expect(h1(page, "My plan")).toBeFocused();
+
+    await page.getByRole("link", { name: "Edit", exact: true }).click();
+    await expect(page.getByLabel("Path")).toHaveValue("plan.md");
+    await expect(mark(page)).toBeVisible();
+    const list = page.getByRole("list", { name: "Notes" });
+    await personal(page).getByRole("link", { name: "Notes" }).click();
+    await expect(page.getByText("No notes yet.")).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await personal(page).getByRole("link", { name: AUTOMATION_FOLDER }).click();
+    await list.getByRole("link", { name: "My plan" }).click();
+
+    await page.getByRole("button", { name: MOVE_OUT }).click();
+    await expect(
+      page.getByRole("heading", { name: moveOutQuestion("My plan") }),
+    ).toBeFocused();
+    await page.getByRole("button", { name: MOVE, exact: true }).click();
+    await expect(page.getByRole("button", { name: MOVE_IN })).toBeVisible();
+    await expect(mark(page)).toHaveCount(0);
+    await personal(page).getByRole("link", { name: "Notes" }).click();
+    await expect(list.getByRole("link", { name: "My plan" })).toBeVisible();
+  });
+
+  test("the folder's pages have no accessibility violations @assistant", async ({
+    page,
+    baseURL,
+    personalUser: _,
+  }) => {
+    /** On a phone the page does not scroll sideways. */
+    const sound = async (where: string) => {
+      await noViolations(page, where);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect([
+        where,
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ]).toEqual([where, 390]);
+      await page.setViewportSize({ width: 1366, height: 768 });
+    };
+    const id = await folderOn(page, baseURL ?? "");
+    const off = page.getByRole("button", { name: FOLDER_TURN_OFF });
+    await sound("on and empty");
+    await page.goto("/personal/automation/new?draft=card");
+    await expect(page.getByLabel("Path")).toHaveValue(CARD_DRAFT.path);
+    await sound("the card");
+    await page.goto(`/personal/notes/${id}`);
+    await page.getByRole("button", { name: MOVE_IN }).click();
+    await sound("the question");
+    await page.getByRole("button", { name: MOVE, exact: true }).click();
+    await expect(mark(page)).toBeVisible();
+    await sound("a folder note");
+    await page.goto("/scheduled");
+    await expect(off).toBeVisible();
+    await sound("Scheduled");
+    await page.goto("/personal/automation");
+    await expect(page.getByRole("link", { name: "My plan" })).toBeVisible();
+    await sound("on, with a note");
+    await off.click();
+    await sound("turning it off");
+    await off.click();
+    await expect(
+      page.getByRole("button", { name: FOLDER_TURN_ON }),
+    ).toBeVisible();
+    await sound("off, with a note");
   });
 });
 
@@ -2586,7 +2728,37 @@ test.describe("schedules", () => {
     }
   });
 
-  // Last in the group: if it fails early, no later test lifts the stop before its schedule is due.
+  /** The next whole minute that is at least `ms` away. */
+  const wholeMinute = (ms: number) =>
+    new Date(Math.ceil((Date.now() + ms) / 60_000) * 60_000).toISOString();
+  /** Waits for the person's run to end. Only the administrator looks, so the person stays signed out meanwhile. */
+  const runEnds = (owner: APIRequestContext, userId: string) =>
+    expect
+      .poll(
+        async () => {
+          const r = await owner.get("/api/admin/schedules");
+          const { schedules } = (await r.json()) as {
+            schedules: { userId: string; lastOutcome: string | null }[];
+          };
+          return schedules.find((s) => s.userId === userId)?.lastOutcome;
+        },
+        { timeout: 120_000, intervals: [1_000] },
+      )
+      .toBe("done");
+  const signOut = async (page: Page) => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+    expect((await page.request.get("/api/me")).status()).toBe(401);
+  };
+  const signBackIn = async ({ page, baseURL }: Request, email: string) => {
+    const r = await page.request.post("/api/auth/sign-in/email", {
+      data: { email, password: "personal-secret-1" },
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(200);
+  };
+
+  // The two that wait for the clock come last: if one fails early, no test but the other lifts the stop before its schedule is due.
   test("a schedule started by the clock is answered while its owner is signed out @assistant", async ({
     page,
     playwright,
@@ -2610,39 +2782,19 @@ test.describe("schedules", () => {
     await script([{ text: "Written by the clock." }]);
 
     await page.goto("/");
-    const minute = 60_000;
-    const due = new Date(
-      Math.ceil((Date.now() + 10_000) / minute) * minute,
-    ).toISOString();
+    const due = wholeMinute(10_000);
     await make({ page, baseURL }, "Minute brief", {
       at: due.slice(11, 16),
       days: [1, 2, 3, 4, 5, 6, 7],
       zone: "UTC",
     });
-    await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page).toHaveURL(/\/sign-in$/);
-    expect((await page.request.get("/api/me")).status()).toBe(401);
+    await signOut(page);
     expect(Date.now()).toBeLessThan(Date.parse(due));
-
-    // Only the administrator looks, so the person stays signed out until the run has ended.
-    const outcome = async () => {
-      const r = await owner.get("/api/admin/schedules");
-      const { schedules } = (await r.json()) as {
-        schedules: { userId: string; lastOutcome: string | null }[];
-      };
-      return schedules.find((s) => s.userId === personalUser.id)?.lastOutcome;
-    };
-    await expect
-      .poll(outcome, { timeout: 120_000, intervals: [1_000] })
-      .toBe("done");
+    await runEnds(owner, personalUser.id);
     await owner.dispose();
 
     const back = Date.now();
-    const signedIn = await page.request.post("/api/auth/sign-in/email", {
-      data: { email: personalUser.email, password: "personal-secret-1" },
-      headers: { origin: baseURL ?? "" },
-    });
-    expect(signedIn.status()).toBe(200);
+    await signBackIn({ page, baseURL }, personalUser.email);
     const { runs } = (await (
       await page.request.get("/api/schedules")
     ).json()) as { runs: { kind: string; dueAt: string; endedAt: string }[] };
@@ -2657,6 +2809,99 @@ test.describe("schedules", () => {
       .getByRole("link", { name: "Minute brief" })
       .click();
     await expect(page.getByText("Written by the clock.")).toBeVisible();
+  });
+
+  test("a person makes a schedule, writes the card, signs out, and reads an answer that used it after they unlock @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    script,
+    offered,
+    personalUser,
+  }) => {
+    // The set-up, up to 70 seconds to the due time, 30 to the server's tick, then the turn.
+    test.setTimeout(180_000);
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    await putSettings(owner, settings);
+
+    await page.goto("/scheduled/new");
+    await page.getByLabel(SCHEDULE_NAME, { exact: true }).fill("My brief");
+    await page.getByLabel(SCHEDULE_PROMPT).fill("What matters to me?");
+    await page.getByLabel(SCHEDULE_TIME, { exact: true }).fill(far());
+    await page.getByRole("button", { name: EVERY_DAY }).click();
+    await page
+      .getByRole("combobox", { name: SCHEDULE_ZONE, exact: true })
+      .selectOption("Asia/Kolkata");
+    await page.getByRole("button", { name: SAVE }).click();
+
+    // The offer leads through the personal space's set-up and the folder's notice to the card.
+    await page
+      .getByRole("region", { name: CARD_HEADING })
+      .getByRole("link", { name: CARD_LINK })
+      .click();
+    await setUpSpace(page);
+    await page.getByRole("button", { name: FOLDER_TURN_ON }).click();
+    await expect(page.getByLabel("Title")).toHaveValue(CARD_DRAFT.title);
+    await page.getByLabel("Body").fill("I run the bakery on the corner.");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page).toHaveURL(/\/personal\/notes\/[\da-f-]{36}$/);
+    await expect(page.getByText(FOLDER_NOTE_READ)).toBeVisible();
+    const card = page.url().split("/").at(-1) ?? "";
+    await script([
+      { tool: "mcp__notes__read_personal_note", input: { id: card } },
+      { text: "The bakery opens at six." },
+    ]);
+
+    // Now it is due at the next whole minute.
+    await page.goto("/scheduled");
+    await expect(page.getByRole("region", { name: "My brief" })).toBeVisible();
+    await expect(page.getByRole("region", { name: CARD_HEADING })).toHaveCount(
+      0,
+    );
+    await page.getByRole("link", { name: EDIT, exact: true }).click();
+    await page
+      .getByRole("combobox", { name: SCHEDULE_ZONE, exact: true })
+      .selectOption("UTC");
+    const due = wholeMinute(10_000);
+    await page
+      .getByLabel(SCHEDULE_TIME, { exact: true })
+      .fill(due.slice(11, 16));
+    await page.getByRole("button", { name: SAVE }).click();
+    await expect(page.getByRole("region", { name: "My brief" })).toContainText(
+      `${due.slice(11, 16)}, every day · UTC`,
+    );
+    await signOut(page);
+    expect(Date.now()).toBeLessThan(Date.parse(due));
+    await runEnds(owner, personalUser.id);
+    await owner.dispose();
+    expect((await offered())[0]).toContain("mcp__notes__read_personal_note");
+
+    await signBackIn({ page, baseURL }, personalUser.email);
+    await page.goto("/scheduled");
+    await page
+      .getByRole("region", { name: ANSWERS })
+      .getByRole("link", { name: "My brief" })
+      .click();
+    await expect(page.getByText(ANSWER_LOCKED)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Unlock your personal space" }),
+    ).toBeFocused();
+    expect(await page.content()).not.toContain("The bakery opens");
+    await noViolations(page, "an answer behind the unlock");
+    await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expect(page.getByText("The bakery opens at six.")).toBeVisible();
+    await expect(page.getByText(ANSWER_LOCKED)).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "My brief" }),
+    ).toBeFocused();
   });
 });
 

@@ -340,6 +340,11 @@ section + section {
   margin-top: 2rem;
 }
 
+/* A question in a button's place has a line of its own. */
+.actions > section {
+  flex: 1 1 100%;
+}
+
 .markdown input {
   width: auto;
 }
@@ -347,6 +352,10 @@ section + section {
 .notice,
 main > .panel {
   margin-bottom: 1.5rem;
+}
+
+.notice > .actions {
+  margin-bottom: 1rem;
 }
 
 nav.personal {
@@ -381,7 +390,8 @@ nav.personal a.active {
   font-weight: 700;
 }
 
-svg.lock {
+svg.lock,
+svg.folder {
   width: 1em;
   height: 1em;
   vertical-align: -0.125em;

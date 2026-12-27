@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   ALLOW,
   APPROVAL_ADDRESSES,
+  APPROVAL_AUTOMATION,
   APPROVAL_CREATE,
   APPROVAL_MARKUP,
   APPROVAL_NOT_COMPARED,
@@ -40,6 +41,7 @@ const event = (over: Partial<ApprovalEvent> = {}): ApprovalEvent => ({
   after: "x",
   links: [],
   personal: false,
+  automation: false,
   seconds: 240,
   ...over,
 });
@@ -186,6 +188,14 @@ it("says nothing about personal notes when personal is false", () => {
   expect(show().textContent).not.toContain(APPROVAL_READ_PERSONAL);
   expect(show({ personal: true }).textContent).toContain(
     APPROVAL_READ_PERSONAL,
+  );
+});
+
+it("an approval for a folder note says who may read it", () => {
+  const personal = { tool: "update_personal_note", scope: "personal" } as const;
+  expect(show(personal).textContent).not.toContain(APPROVAL_AUTOMATION);
+  expect(show({ ...personal, automation: true }).textContent).toContain(
+    APPROVAL_AUTOMATION,
   );
 });
 

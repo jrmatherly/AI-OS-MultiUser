@@ -1,7 +1,12 @@
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { vi } from "vitest";
 import { renderInto } from "../assistant/test-render";
+import { AutomationFolder } from "./AutomationFolder";
+import { FolderNoteNew, NoteEdit, NoteNew } from "./NoteEdit";
+import { NoteList } from "./NoteList";
+import { NoteView } from "./NoteView";
+import { PersonalNotes } from "./PersonalNotes";
 import { ScheduleAdmin } from "./ScheduleAdmin";
 import { ScheduleAnswer } from "./ScheduleAnswer";
 import { ScheduleEdit } from "./ScheduleEdit";
@@ -49,21 +54,18 @@ export const refusal = (status: number, error: object) =>
     { status },
   );
 
-type Answer = object | Response | (() => Response | Promise<Response>);
+type Answer =
+  | object
+  | Response
+  | ((body: unknown) => Response | Promise<Response>);
 
-/** The schedule pages at `path`. A request is answered by its "METHOD /path", and any other with 404. */
+/** The schedule and personal pages at `path`. A request is answered by its "METHOD /path", and any other with 404. */
 export async function open(
   path: string,
   answers: Record<string, Answer>,
   orgRole: Me["orgRole"] = "member",
+  frame?: ReactNode,
 ) {
-  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    const a = answers[`${init?.method ?? "GET"} ${url}`];
-    if (a === undefined) return new Response(null, { status: 404 });
-    if (typeof a === "function") return a();
-    return a instanceof Response ? a.clone() : Response.json(a);
-  });
-  vi.stubGlobal("fetch", fetch);
   const me: Me = {
     user: { id: "me", email: "me@example.com", name: "Me" },
     orgRole,
@@ -74,11 +76,34 @@ export async function open(
     escrowNotice: false,
     newAnswers: 0,
   };
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const a = answers[`${init?.method ?? "GET"} ${url}`];
+    if (a === undefined && url === "/api/me") return Response.json(me);
+    if (a === undefined) return new Response(null, { status: 404 });
+    if (typeof a === "function")
+      return a(init?.body && JSON.parse(String(init.body)));
+    return a instanceof Response ? a.clone() : Response.json(a);
+  });
+  vi.stubGlobal("fetch", fetch);
   const router = createMemoryRouter(
     [
       {
-        element: <Outlet context={me} />,
+        element: frame ?? <Outlet context={me} />,
         children: [
+          { path: "/notes/:id", element: <NoteView /> },
+          { path: "/notes/:id/edit", element: <NoteEdit /> },
+          {
+            path: "/personal",
+            element: <PersonalNotes />,
+            children: [
+              { index: true, element: <NoteList /> },
+              { path: "new", element: <NoteNew /> },
+              { path: "automation", element: <AutomationFolder /> },
+              { path: "automation/new", element: <FolderNoteNew /> },
+              { path: "notes/:id", element: <NoteView /> },
+              { path: "notes/:id/edit", element: <NoteEdit /> },
+            ],
+          },
           { path: "/scheduled", element: <Schedules /> },
           { path: "/scheduled/new", element: <ScheduleEdit /> },
           { path: "/scheduled/all", element: <ScheduleAdmin /> },
@@ -111,6 +136,17 @@ export async function open(
         (b) => b.textContent === name,
       )[nth];
       if (found === undefined) throw new Error(`no button ${name}`);
+      await act(async () => {
+        // `click()` alone does not, and a real press does.
+        found.focus();
+        found.click();
+      });
+    },
+    async follow(name: string) {
+      const found = [...container.querySelectorAll("a")].find(
+        (a) => a.textContent === name,
+      );
+      if (found === undefined) throw new Error(`no link ${name}`);
       await act(async () => found.click());
     },
     /** The field named `name`, as the browser finds it. */

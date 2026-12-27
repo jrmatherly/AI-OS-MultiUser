@@ -8,9 +8,14 @@ import {
   ANSWERS,
   answersKept,
   CANCEL,
+  CARD_HEADING,
+  CARD_LINK,
+  CARD_OFFER,
   DELETE,
   DELETE_SCHEDULE,
   EDIT,
+  FOLDER_AGREE,
+  FOLDER_READ_CHANGE,
   NEW_SCHEDULE,
   NO_SCHEDULES,
   nextRun,
@@ -24,12 +29,15 @@ import {
   SCHEDULE_PAUSED,
   SCHEDULE_REFUSALS,
   SCHEDULED_INTRO,
+  SCHEDULED_INTRO_FOLDER,
   SCHEDULES_NO_LIMIT,
   SCHEDULES_NO_LIMIT_ADMIN,
   SCHEDULES_STOPPED,
   scheduled,
   scheduleTiming,
 } from "../copy";
+import type { Folder } from "../personal";
+import { TurnOff } from "./AutomationFolder";
 import { Alerts } from "./Members";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
@@ -52,8 +60,7 @@ export type Listing = {
   state: "on" | "stopped" | "no-limit";
   keepDays: number;
   mail: boolean;
-  /** The Automation folder. A scheduled run reads it only in `on`. */
-  folder: { state: "unavailable" | "off" | "agree" | "on"; empty: boolean };
+  folder: Omit<Folder, "notice">;
 };
 
 /** The person's schedules and runs. `missing`: scheduled runs are off. */
@@ -188,23 +195,33 @@ export function Schedules() {
   }
   const schedules = listing?.schedules ?? [];
   const runs = listing?.runs ?? [];
+  const folder = listing?.folder;
   return (
     <main className="wide" key="list">
       <h1 tabIndex={-1} ref={focusOnMount}>
         {scheduled(runs.filter(isNew).length)}
       </h1>
-      <p>{SCHEDULED_INTRO}</p>
+      <p>{folder?.state === "on" ? SCHEDULED_INTRO_FOLDER : SCHEDULED_INTRO}</p>
       <Alerts errors={[loadError, error]} />
       {listing?.state === "stopped" && <p>{SCHEDULES_STOPPED}</p>}
       {listing?.state === "no-limit" && (
         <p>{admin ? SCHEDULES_NO_LIMIT_ADMIN : SCHEDULES_NO_LIMIT}</p>
       )}
-      <p className="actions">
+      {folder?.state === "agree" && (
+        <p>
+          {FOLDER_AGREE}{" "}
+          <Link to="/personal/automation">{FOLDER_READ_CHANGE}</Link>
+        </p>
+      )}
+      <div className="actions">
         <Link className="button" to="/scheduled/new">
           {NEW_SCHEDULE}
         </Link>
         {admin && <Link to="/scheduled/all">{ALL_SCHEDULES}</Link>}
-      </p>
+        {(folder?.state === "on" || folder?.state === "agree") && (
+          <TurnOff empty={folder.empty} reload={reload} />
+        )}
+      </div>
       {listing !== null && schedules.length === 0 && <p>{NO_SCHEDULES}</p>}
       {schedules.map((s) => {
         const id = `schedule-${s.id}`;
@@ -253,6 +270,17 @@ export function Schedules() {
           </section>
         );
       })}
+      {folder?.empty &&
+        folder.state !== "unavailable" &&
+        schedules.length === 1 && (
+          <section aria-labelledby="card">
+            <h2 id="card">{CARD_HEADING}</h2>
+            <p>{CARD_OFFER}</p>
+            <p>
+              <Link to="/personal/automation/new?draft=card">{CARD_LINK}</Link>
+            </p>
+          </section>
+        )}
       {listing !== null && runs.length > 0 && (
         <section aria-labelledby="answers">
           <h2 id="answers">{ANSWERS}</h2>

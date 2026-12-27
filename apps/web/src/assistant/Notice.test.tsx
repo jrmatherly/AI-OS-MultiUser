@@ -78,6 +78,16 @@ it("agreeing sends the version it was given", () => {
   expect(onAgree).toHaveBeenCalledWith("v-7");
 });
 
+it("agreeing can have its own words, and stand without Not now", () => {
+  const onAgree = vi.fn();
+  const el = show({ onAgree, onNotNow: undefined, agree: "Turn it on" });
+  expect([...el.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
+    "Turn it on",
+  ]);
+  act(() => button(el, "Turn it on")?.click());
+  expect(onAgree).toHaveBeenCalledWith("v-7");
+});
+
 it("read again has no buttons", () => {
   const el = show({ onAgree: undefined, onNotNow: undefined });
   expect(el.querySelectorAll("button")).toHaveLength(0);

@@ -6,8 +6,12 @@ import {
   ANSWER_HIDDEN,
   answersKept,
   CANCEL,
+  CARD_HEADING,
+  CARD_LINK,
   DELETE,
   DELETE_SCHEDULE,
+  FOLDER_AGREE,
+  FOLDER_TURN_OFF,
   NO_SCHEDULES,
   PAUSE,
   RESUME,
@@ -18,6 +22,8 @@ import {
   RUN_RUNNING,
   SCHEDULE_PAUSED,
   SCHEDULE_REFUSALS,
+  SCHEDULED_INTRO,
+  SCHEDULED_INTRO_FOLDER,
   SCHEDULES_NO_LIMIT,
   SCHEDULES_NO_LIMIT_ADMIN,
   SCHEDULES_STOPPED,
@@ -112,6 +118,63 @@ it("each state, outcome and reason has its sentence", async () => {
   why.forEach((r, i) => {
     expect(said[6 + i]).toContain(reasons[r]);
   });
+});
+
+it("the page says whether runs read the Automation folder, and turns it off only where there is something to turn off", async () => {
+  const seen: unknown[] = [];
+  for (const state of ["unavailable", "off", "agree", "on"] as const)
+    for (const empty of [true, false]) {
+      const { text } = await open("/scheduled", {
+        [LIST]: listing({ folder: { state, empty } }),
+      });
+      seen.push([
+        state,
+        ...[
+          SCHEDULED_INTRO,
+          SCHEDULED_INTRO_FOLDER,
+          FOLDER_AGREE,
+          FOLDER_TURN_OFF,
+        ].map((s) => text().includes(s)),
+      ]);
+      document.body.replaceChildren();
+    }
+  const twice = (row: unknown[]) => [row, row];
+  expect(seen).toEqual([
+    ...twice(["unavailable", true, false, false, false]),
+    ...twice(["off", true, false, false, false]),
+    ...twice(["agree", true, false, true, true]),
+    ...twice(["on", false, true, false, true]),
+  ]);
+});
+
+it("the offer shows with one schedule and an empty folder, also with no personal space, and not with two, with a note, or in `unavailable`", async () => {
+  const one = [schedule()];
+  const offered = async (
+    schedules: ReturnType<typeof schedule>[],
+    folder: ReturnType<typeof listing>["folder"],
+  ) => {
+    const { container, text } = await open("/scheduled", {
+      [LIST]: listing({ schedules, folder }),
+    });
+    const link = [...container.querySelectorAll("a")].find(
+      (a) => a.textContent === CARD_LINK,
+    );
+    expect(text().includes(CARD_HEADING)).toBe(link !== undefined);
+    document.body.replaceChildren();
+    return link?.getAttribute("href");
+  };
+  const to = "/personal/automation/new?draft=card";
+  // Someone with no personal space reads `off` and empty too.
+  for (const state of ["off", "agree", "on"] as const) {
+    expect(await offered(one, { state, empty: true })).toBe(to);
+    expect(await offered(one, { state, empty: false })).toBeUndefined();
+  }
+  const on = { state: "on", empty: true } as const;
+  expect(await offered([], on)).toBeUndefined();
+  expect(await offered([...one, schedule({ id: "s2" })], on)).toBeUndefined();
+  expect(
+    await offered(one, { state: "unavailable", empty: true }),
+  ).toBeUndefined();
 });
 
 it("a schedule shows its days, its zone and its next time in that zone", async () => {

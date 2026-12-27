@@ -38,6 +38,8 @@ export type ApprovalEvent = {
   after: string;
   links: string[];
   personal: boolean;
+  /** The note is in the person's Automation folder. */
+  automation: boolean;
   seconds: number;
   settled?: ApprovalOutcome;
   extended?: boolean;

@@ -17,11 +17,8 @@ import { focusOnMount } from "./PersonalUnlock";
 import { useMe } from "./Shell";
 import { TeamActivity } from "./Teams";
 
-/** The notes of the space the route names. */
-export function NoteList() {
-  const me = useMe();
-  const scope = useScope();
-  const query = scopeQuery(scope);
+/** The notes `GET /api/notes` answers for `query`. `missing`: there is no such space. */
+export function useNotes(query: string) {
   const [notes, setNotes] = useState<NoteSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -41,6 +38,28 @@ export function NoteList() {
             : setError(errorMessage(e)),
     );
   }, [query, relock]);
+  return { notes, error, missing };
+}
+
+export function Notes({ notes }: { notes: NoteSummary[] }) {
+  return (
+    <ul className="notes" aria-label="Notes">
+      {notes.map((n) => (
+        <li key={n.id}>
+          <Link to={notePath(n)}>{n.title}</Link>
+          <span className="path">{n.path}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The notes of the space the route names. Those of the Automation folder are on its own page. */
+export function NoteList() {
+  const me = useMe();
+  const scope = useScope();
+  const { notes: all, error, missing } = useNotes(scopeQuery(scope));
+  const notes = all?.filter((n) => !n.automation) ?? null;
 
   // Only the personal list is a screen the unlock page gives way to.
   const personal = scope.scope === "personal";
@@ -84,16 +103,7 @@ export function NoteList() {
         </p>
       )}
       {notes !== null && notes.length === 0 && <p>No notes yet.</p>}
-      {notes !== null && notes.length > 0 && (
-        <ul className="notes" aria-label="Notes">
-          {notes.map((n) => (
-            <li key={n.id}>
-              <Link to={notePath(n)}>{n.title}</Link>
-              <span className="path">{n.path}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {notes !== null && notes.length > 0 && <Notes notes={notes} />}
       {vault !== null && <p>{vault}</p>}
       {scope.scope === "team" && <TeamActivity teamId={scope.teamId} />}
     </main>
