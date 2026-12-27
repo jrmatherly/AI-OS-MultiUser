@@ -4,6 +4,7 @@ import {
   createSchedule,
   type ScheduleInput,
   type ScheduleSettings,
+  scheduleSettings,
   setScheduleSettings,
   withUser,
 } from "@aios/core";
@@ -71,7 +72,7 @@ const personal = (id: string, run: string) =>
   ] as const;
 const ADMIN = [
   ["GET", "/api/admin/schedules", undefined],
-  ["PUT", "/api/admin/schedules/settings", LIMITS],
+  ["PUT", "/api/admin/schedules/settings", { ...LIMITS, was: LIMITS }],
 ] as const;
 
 type User = Pick<TestUser, "headers"> | null;
@@ -104,9 +105,12 @@ forEachServerEngine(
     const req = (user: User, method: string, path: string, body?: unknown) =>
       get().request(user, method, path, body);
 
-    const settings = (over: Partial<ScheduleSettings> = {}) =>
+    const stored = () =>
+      withUser(get().deps.db, get().users.admin.id, scheduleSettings);
+    const settings = async (over: Partial<ScheduleSettings> = {}) =>
       req(get().users.admin, "PUT", "/api/admin/schedules/settings", {
         ...LIMITS,
+        was: await stored(),
         ...over,
       });
 
@@ -130,8 +134,14 @@ forEachServerEngine(
         await model.close();
         await asOwner(deps.db, ownerSql`delete from app.schedules`);
       });
-      await withUser(deps.db, users.admin.id, (trx) =>
-        setScheduleSettings(trx, users.admin.actor, LIMITS, clock.now()),
+      await withUser(deps.db, users.admin.id, async (trx) =>
+        setScheduleSettings(
+          trx,
+          users.admin.actor,
+          LIMITS,
+          await scheduleSettings(trx),
+          clock.now(),
+        ),
       );
       return { model, rt, runner };
     };
@@ -454,7 +464,7 @@ forEachServerEngine(
         ["POST", `${path}/pause`, undefined],
         ["POST", `${path}/resume`, undefined],
         ["DELETE", path, undefined],
-        ["PUT", "/api/admin/schedules/settings", stop],
+        ["PUT", "/api/admin/schedules/settings", { ...stop, was: LIMITS }],
       ] as const) {
         expect((await req(a, method, to, body)).status).toBe(204);
       }
@@ -631,6 +641,31 @@ forEachServerEngine(
       await until(() => expect(rt.live()).toBe(0));
     });
 
+    it("a stale settings page is answered 409, writes no audit row and stops no run", async () => {
+      const { model } = await setup([HANG]);
+      const kit = get();
+      const m = await newMember(kit, "member");
+      const id = await started(m, await create(m));
+      await until(() => expect(model.requests).toHaveLength(1));
+      expect((await settings({ keepDays: 7 })).status).toBe(204);
+      const audited = await storedAuditRows(kit, "schedule.settings");
+      const stale = await req(
+        kit.users.admin,
+        "PUT",
+        "/api/admin/schedules/settings",
+        { ...LIMITS, stopped: true, was: LIMITS },
+      );
+      expect(await errorOf(stale)).toMatchObject({
+        status: 409,
+        code: "SETTINGS_CHANGED",
+      });
+      expect(await stored()).toEqual({ ...LIMITS, keepDays: 7 });
+      expect(await storedAuditRows(kit, "schedule.settings")).toEqual(audited);
+      await new Promise((r) => setTimeout(r, 1_000));
+      expect(model.open()).toBe(1);
+      expect((await list(m)).runs.find((r) => r.id === id)?.outcome).toBeNull();
+    });
+
     it("an administrator's list names owner, time, state and cost, and no prompt", async () => {
       await setup([{ text: "answer-canary" }]);
       const kit = get();
@@ -678,6 +713,8 @@ forEachServerEngine(
         { runLimit: null },
         { stopped: "yes" },
         { more: 1 },
+        { was: undefined },
+        { was: { ...LIMITS, more: 1 } },
       ]) {
         const res = await settings(bad as Partial<ScheduleSettings>);
         expect([bad, (await errorOf(res)).code]).toEqual([

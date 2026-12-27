@@ -569,6 +569,8 @@ export const BAD_KEEP_DAYS = "Choose from 1 to 30 days.";
 export const fewerKeepDays = (days: number) =>
   `Saving deletes answers older than ${units(days, "day")}. This cannot be undone.`;
 export const SETTINGS_SAVED = "Settings saved.";
+export const SETTINGS_CHANGED =
+  "Someone changed these settings while this page was open. Yours were not saved. The settings below are the ones in use now.";
 export const ALL_SCHEDULES_COLUMNS = [
   "Person",
   "When",

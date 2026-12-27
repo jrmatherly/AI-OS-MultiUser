@@ -246,6 +246,7 @@ export {
 export {
   type OverviewRow,
   type ScheduleSettings,
+  StaleSettingsError,
   scheduleSettings,
   schedulesOverview,
   setScheduleSettings,

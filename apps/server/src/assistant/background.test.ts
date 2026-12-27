@@ -13,6 +13,7 @@ import {
   ScheduleBusyError,
   type ScheduleInput,
   type ScheduleSettings,
+  scheduleSettings,
   setLimit,
   setScheduleSettings,
   startRun,
@@ -102,7 +103,7 @@ forEachServerEngine(
 
     const settings = (over: Partial<ScheduleSettings> = {}) => {
       const { deps, users, clock } = get();
-      return withUser(deps.db, users.admin.id, (trx) =>
+      return withUser(deps.db, users.admin.id, async (trx) =>
         setScheduleSettings(
           trx,
           users.admin.actor,
@@ -113,6 +114,7 @@ forEachServerEngine(
             keepDays: 30,
             ...over,
           },
+          await scheduleSettings(trx),
           clock.now(),
         ),
       );

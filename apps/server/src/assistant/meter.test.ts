@@ -34,6 +34,7 @@ import {
   recordUsage,
   type ScheduleSettings,
   type Served,
+  scheduleSettings,
   setLimit,
   setScheduleSettings,
   withSystem,
@@ -343,14 +344,19 @@ const limitFor = (kit: Kit, userId: string, micros: number) =>
   );
 
 const scheduleLimits = (kit: Kit, over: Partial<ScheduleSettings>) =>
-  withUser(kit.deps.db, kit.users.admin.id, (trx) =>
-    setScheduleSettings(trx, kit.users.admin.actor, {
-      stopped: false,
-      monthLimit: 1_000_000_000,
-      runLimit: 1_000_000_000,
-      keepDays: 30,
-      ...over,
-    }),
+  withUser(kit.deps.db, kit.users.admin.id, async (trx) =>
+    setScheduleSettings(
+      trx,
+      kit.users.admin.actor,
+      {
+        stopped: false,
+        monthLimit: 1_000_000_000,
+        runLimit: 1_000_000_000,
+        keepDays: 30,
+        ...over,
+      },
+      await scheduleSettings(trx),
+    ),
   );
 
 // ---- one meter per test

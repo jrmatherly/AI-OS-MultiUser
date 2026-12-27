@@ -24,6 +24,7 @@ import {
   ScheduleInputError,
   SkillInputError,
   StaleRevisionError,
+  StaleSettingsError,
   StillAMemberError,
   TooLargeError,
   TooManySchedulesError,
@@ -177,6 +178,7 @@ const NOTE_ERRORS: [
   [BudgetInputError, 400, "INVALID_INPUT"],
   [TooManySchedulesError, 409, "TOO_MANY_SCHEDULES"],
   [ScheduleBusyError, 409, "SCHEDULE_BUSY"],
+  [StaleSettingsError, 409, "SETTINGS_CHANGED"],
 ];
 
 // Answered as an unknown route is, so a refusal says nothing of why.

@@ -37,7 +37,11 @@ import {
   pauseSchedule,
   type ScheduleInput,
 } from "./schedules.js";
-import { type ScheduleSettings, setScheduleSettings } from "./settings.js";
+import {
+  type ScheduleSettings,
+  scheduleSettings,
+  setScheduleSettings,
+} from "./settings.js";
 
 const pepper = Buffer.alloc(32, 7);
 /** A Friday, 07:00 in New York. */
@@ -110,8 +114,14 @@ forEachEngine(
     const get = (userId: string, id: string) =>
       as(userId, (trx) => getSchedule(trx, pepper, userId, id));
     const set = (over: Partial<ScheduleSettings>, now = NOW) =>
-      as("own", (trx) =>
-        setScheduleSettings(trx, own, { ...LIMIT, ...over }, now),
+      as("own", async (trx) =>
+        setScheduleSettings(
+          trx,
+          own,
+          { ...LIMIT, ...over },
+          await scheduleSettings(trx),
+          now,
+        ),
       );
 
     const claim = (now = NOW, slots = 50, boot = BOOT) =>

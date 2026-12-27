@@ -10,10 +10,11 @@ import {
   SCHEDULE_PAUSED,
   SCHEDULES_NO_LIMIT_ADMIN,
   SCHEDULES_STOPPED,
+  SETTINGS_CHANGED,
   UNKNOWN_USER,
 } from "../copy";
 import type { Overview } from "./ScheduleAdmin";
-import { NO_CONTENT, open } from "./test-schedules";
+import { NO_CONTENT, open, refusal } from "./test-schedules";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -94,8 +95,18 @@ it("the administrators' page sends micro-dollars, and someone else gets the not-
   await press(SAVE);
   const path = "/api/admin/schedules/settings";
   expect(writes()).toEqual([
-    ["PUT", path, first],
-    ["PUT", path, { ...both, stopped: false, monthLimit: null, keepDays: 8 }],
+    ["PUT", path, { ...first, was: settings }],
+    [
+      "PUT",
+      path,
+      {
+        ...both,
+        stopped: false,
+        monthLimit: null,
+        keepDays: 8,
+        was: first,
+      },
+    ],
   ]);
   document.body.replaceChildren();
 
@@ -279,6 +290,82 @@ it("after a save whose reload fails, the question goes by what was saved", async
     ["PUT", expect.any(String), { keepDays: 7 }],
     ["PUT", expect.any(String), { keepDays: 20 }],
   ]);
+});
+
+it("each save sends the settings the page last read", async () => {
+  // The server rounds, so what it stored is not what was sent.
+  const rounded = { ...settings, runLimit: 3_000_000 };
+  let stored = settings;
+  const { field, press, writes } = await open(
+    "/scheduled/all",
+    {
+      ...answers(),
+      "GET /api/admin/schedules": () =>
+        Response.json({ settings: stored, schedules: [] }),
+      "PUT /api/admin/schedules/settings": () => {
+        stored = rounded;
+        return NO_CONTENT();
+      },
+    },
+    "admin",
+  );
+  field("runLimit").value = "2.5";
+  await press(SAVE);
+  await press(SAVE);
+  expect(writes()).toMatchObject([
+    ["PUT", expect.any(String), { runLimit: 2_500_000, was: settings }],
+    ["PUT", expect.any(String), { was: rounded }],
+  ]);
+});
+
+it("settings that changed meanwhile are shown, with a sentence, and nothing typed is sent again", async () => {
+  let reads = 0;
+  const { container, field, press, text, writes } = await open(
+    "/scheduled/all",
+    {
+      ...answers(),
+      "GET /api/admin/schedules": () =>
+        Response.json({
+          settings: { ...settings, keepDays: reads++ === 0 ? 7 : 30 },
+          schedules: [],
+        }),
+      "PUT /api/admin/schedules/settings": refusal(409, {
+        code: "SETTINGS_CHANGED",
+      }),
+    },
+    "admin",
+  );
+  field("keepDays").value = "10";
+  await press(SAVE);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    SETTINGS_CHANGED,
+  );
+  expect(field("keepDays").value).toBe("30");
+  expect(text()).not.toContain("Settings saved.");
+  expect(writes()).toHaveLength(1);
+});
+
+it("a refused save whose reload fails does not say that the settings below are in use", async () => {
+  let reads = 0;
+  const { container, press, writes } = await open(
+    "/scheduled/all",
+    {
+      ...answers(),
+      "GET /api/admin/schedules": () =>
+        reads++ === 0
+          ? Response.json({ settings, schedules: [] })
+          : refusal(500, { code: "INTERNAL" }),
+      "PUT /api/admin/schedules/settings": refusal(409, {
+        code: "SETTINGS_CHANGED",
+      }),
+    },
+    "admin",
+  );
+  await press(SAVE);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "The server's words",
+  );
+  expect(writes()).toHaveLength(1);
 });
 
 it("an unset limit shows its sentence above the list", async () => {

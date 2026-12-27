@@ -2364,6 +2364,20 @@ test.describe("schedules", () => {
     runLimit: 1_000_000,
     keepDays: 30,
   };
+  const putSettings = async (
+    api: APIRequestContext,
+    next: object,
+    headers?: Record<string, string>,
+  ) => {
+    const read = await api.get("/api/admin/schedules");
+    expect(read.status()).toBe(200);
+    const { settings: was } = (await read.json()) as { settings: object };
+    const r = await api.put("/api/admin/schedules/settings", {
+      data: { ...next, was },
+      headers,
+    });
+    expect(r.status()).toBe(204);
+  };
   let cleaned = 0;
   // The server's own tick would start what these leave behind, and that run would take another test's scripted turn.
   test.afterEach(async ({ playwright, baseURL, seedInfo }, testInfo) => {
@@ -2380,20 +2394,16 @@ test.describe("schedules", () => {
       data: seedInfo.users.owner,
     });
     expect(signedIn.status(), "the owner's sign-in").toBe(200);
-    const stopped = await api.put("/api/admin/schedules/settings", {
-      data: { ...settings, stopped: true, monthLimit: null },
-    });
-    expect(stopped.status()).toBe(204);
+    await putSettings(api, { ...settings, stopped: true, monthLimit: null });
     await api.dispose();
   });
   /** As the administrator signed in on the page. The settings are the whole server's. */
-  const setSettings = async ({ page, baseURL }: Request, more = {}) => {
-    const r = await page.request.put("/api/admin/schedules/settings", {
-      data: { ...settings, ...more },
-      headers: { origin: baseURL ?? "" },
-    });
-    expect(r.status()).toBe(204);
-  };
+  const setSettings = ({ page, baseURL }: Request, more = {}) =>
+    putSettings(
+      page.request,
+      { ...settings, ...more },
+      { origin: baseURL ?? "" },
+    );
   /** The time in Asia/Kolkata twelve hours from now. A schedule that came due while a later test has lifted the stop would take its scripted turn. */
   const far = () =>
     new Date(Date.now() + 17.5 * 3_600_000).toISOString().slice(11, 16);
@@ -2596,10 +2606,7 @@ test.describe("schedules", () => {
       extraHTTPHeaders,
       seedInfo,
     });
-    const set = await owner.put("/api/admin/schedules/settings", {
-      data: settings,
-    });
-    expect(set.status()).toBe(204);
+    await putSettings(owner, settings);
     await script([{ text: "Written by the clock." }]);
 
     await page.goto("/");

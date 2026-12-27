@@ -41,6 +41,8 @@ const settingsBody = z.strictObject({
   runLimit: z.number(),
   keepDays: z.number(),
 });
+/** `was` is what the page last read. */
+const settingsChange = settingsBody.extend({ was: settingsBody });
 
 /** An id of the path. PostgreSQL raises on one that is no UUID. */
 const idOf = (c: Context<AppEnv>, name: "id" | "run") => {
@@ -183,13 +185,13 @@ export function scheduleRoutes(deps: ServerDeps) {
       })
       .put("/api/admin/schedules/settings", async (c) => {
         const background = on();
-        const after = await readBody(c, settingsBody);
+        const { was, ...after } = await readBody(c, settingsChange);
         const actor = c.get("actor");
         await audited(
           deps,
           actor,
           "schedule.settings",
-          (trx) => setScheduleSettings(trx, actor, after, deps.now()),
+          (trx) => setScheduleSettings(trx, actor, after, was, deps.now()),
           ({ before }) => ({ before, after }),
           () => null,
         );
