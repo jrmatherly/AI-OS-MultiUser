@@ -72,7 +72,7 @@ export class PathTakenError extends Error {
   }
 }
 
-/** A personal list or create without the key, by a user who has set the space up. */
+/** What was asked needs a key of the personal space that the caller does not hold. */
 export class LockedError extends Error {
   constructor() {
     super("The personal space is locked");
@@ -86,7 +86,7 @@ export class NotConfiguredError extends Error {
   }
 }
 
-/** The server has no copy of the folder's key, so no run would read what goes in. */
+/** No run would read the folder now: the server has no copy of its key, or the person has not agreed to the notice of now. */
 export class FolderOffError extends Error {
   constructor() {
     super("The Automation folder is off. Turn it on first.");

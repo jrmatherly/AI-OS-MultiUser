@@ -338,10 +338,11 @@ forEachServerEngine(
       }
     });
 
-    it("over plain HTTP the folder's routes are refused, and a note does not move", async () => {
+    it("over plain HTTP the folder's routes are refused, a note does not move, and an answer that used it stays shut", async () => {
       const m = await person();
       expect(await on(m)).toEqual([204]);
       const { id } = await made(m);
+      const run = await folderAnswer(m);
       const { config } = get().deps;
       const { publicUrl } = config;
       config.publicUrl = "http://aios.example.com";
@@ -369,6 +370,7 @@ forEachServerEngine(
       expect(
         await plain("POST", `/api/notes/${id}/move`, { to: "automation" }),
       ).toEqual([404, "NOT_FOUND"]);
+      expect(await plain("GET", run)).toEqual([423, "PERSONAL_LOCKED"]);
     });
 
     it("a revoked session that the cookie cache still accepts reaches none of them", async () => {

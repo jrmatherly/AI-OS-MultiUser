@@ -2,6 +2,7 @@ import {
   type Actor,
   createNote,
   decide,
+  FolderOffError,
   ForbiddenError,
   getNote,
   InvalidPathError,
@@ -51,6 +52,7 @@ const REFUSALS: [new (...args: never[]) => Error, string][] = [
   [InvalidPathError, "The path is not valid."],
   [TooLargeError, "A note is at most 1 MiB."],
   [LockedError, "The personal space is locked."],
+  [FolderOffError, "The Automation folder is off."],
   [NotConfiguredError, "The personal space is not set up."],
   [PersonalBusyError, "Your notes are busy. Try again."],
 ];

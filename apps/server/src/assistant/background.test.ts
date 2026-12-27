@@ -532,6 +532,35 @@ forEachServerEngine(
       expect(await answerOf(m, run.id, true)).toBe("You lead the team.");
     });
 
+    it("a list or a search alone marks the answer as having used the folder, and a run that reads nothing does not", async () => {
+      for (const [calls, folder] of [
+        [[{ tool: "mcp__notes__list_personal_notes", input: {} }], true],
+        [
+          [
+            {
+              tool: "mcp__notes__search_personal_notes",
+              input: { query: "matchesnothing" },
+            },
+          ],
+          true,
+        ],
+        [[], false],
+      ] as const) {
+        const { m } = await withFolder("marked-word");
+        const { runner } = await setup([...calls, { text: "Done." }], {
+          cfg: NOTES,
+        });
+        await due(m);
+        await runner.tick();
+        const run = await ended(m.id);
+        expect(run).toMatchObject({ outcome: "done", folder });
+        if (folder)
+          await expect(answerOf(m, run.id)).rejects.toBeInstanceOf(LockedError);
+        expect(await answerOf(m, run.id, folder)).toBe("Done.");
+        await runner.stopAll();
+      }
+    });
+
     it("a run with an empty folder, one that is off, or personal notes off is offered no personal tool", async () => {
       const kit = get();
       const empty = await person();
@@ -619,7 +648,7 @@ forEachServerEngine(
       for (const refused of await change(({ m }) =>
         withUser(kit.deps.db, m.id, (trx) => turnFolderOff(trx, m.id)),
       ))
-        expect(refused).toContain("The personal space is locked.");
+        expect(refused).toContain("The Automation folder is off.");
 
       const [read, list] = await change(({ m, dek, id }) =>
         withUser(kit.deps.db, m.id, (trx) =>

@@ -471,6 +471,80 @@ it("a move refused because another tab closed the folder says how it is now", as
   }
 });
 
+it("a move whose answer was lost shows where the note is now", async () => {
+  for (const [id, act_, after, marked] of [
+    ["n1", MOVE_IN, MOVE_OUT, true],
+    ["f1", MOVE_OUT, MOVE_IN, false],
+  ] as const) {
+    const w = server("on", [note(), inFolder]);
+    const route = `POST /api/notes/${id}/move`;
+    const moves = w.answers[route] as (body: unknown) => Response;
+    w.answers[route] = (body) => {
+      moves(body);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    };
+    const { container, press } = await open(`/personal/notes/${id}`, w.answers);
+    await press(act_);
+    await press(MOVE);
+    expect(buttons(container)).toEqual([after]);
+    expect(container.querySelector("main .notice") !== null).toBe(marked);
+    expect(container.querySelector("main [role=alert]")).toBeNull();
+    document.body.replaceChildren();
+  }
+});
+
+it("a move that failed says so, and the note stays as it was", async () => {
+  const w = server("on", [note()]);
+  w.answers["POST /api/notes/n1/move"] = refusal(500, { code: "INTERNAL" });
+  const { container, press } = await open("/personal/notes/n1", w.answers);
+  await press(MOVE_IN);
+  await press(MOVE);
+  expect(focused()).toBe("The server's words");
+  expect(buttons(container)).toEqual([MOVE_IN]);
+});
+
+it("Cancel does nothing once a move is sent, and its late answer does not replace another note", async () => {
+  const w = server("on", [note(), inFolder]);
+  const route = "POST /api/notes/n1/move";
+  const moves = w.answers[route] as (body: unknown) => Response;
+  let arrive = () => {};
+  w.answers[route] = (body) =>
+    new Promise<Response>((resolve) => {
+      arrive = () => resolve(moves(body));
+    });
+  const { container, press, router } = await open(
+    "/personal/notes/n1",
+    w.answers,
+  );
+  await press(MOVE_IN);
+  await press(MOVE);
+  await press(CANCEL);
+  expect(buttons(container)).toEqual([MOVE, CANCEL]);
+  await act(() => router.navigate("/personal/notes/f1"));
+  expect(h1(container)?.textContent).toBe("About me");
+  await act(async () => arrive());
+  expect(h1(container)?.textContent).toBe("About me");
+});
+
+it("an older read of the folder that answers late does not hide why a newer one failed", async () => {
+  const w = server("on", [note()]);
+  const read = w.answers["GET /api/personal/automation"] as () => Response;
+  let arrive = () => {};
+  w.answers["GET /api/personal/automation"] = () =>
+    new Promise<Response>((resolve) => {
+      arrive = () => resolve(read());
+    });
+  const { container, text, router } = await open("/personal", w.answers);
+  w.answers["GET /api/personal/automation"] = refusal(500, {
+    code: "INTERNAL",
+  });
+  await act(() => router.navigate("/personal/settings"));
+  expect(buttons(container)).toEqual([TRY_AGAIN]);
+  await act(async () => arrive());
+  expect(text()).toContain("The server's words");
+  expect(buttons(container)).toEqual([TRY_AGAIN]);
+});
+
 it("a move in a space that locked meanwhile shows the unlock page", async () => {
   const w = server("on", [note()]);
   const { container, press } = await open("/personal/notes/n1", w.answers);

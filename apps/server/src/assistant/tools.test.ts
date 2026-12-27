@@ -312,7 +312,7 @@ forEachServerEngine("the assistant's note tools", (get) => {
       await call("search_personal_notes", { query: "folderword" }),
     ]) {
       expect(refused.isError).toBe(true);
-      expect(textOf(refused)).toBe("The personal space is locked.");
+      expect(textOf(refused)).toBe("The Automation folder is off.");
     }
   });
 
@@ -331,7 +331,8 @@ forEachServerEngine("the assistant's note tools", (get) => {
       );
     });
     expect(kit.log.lines.slice(from)).toEqual([]);
-  });
+    // The wait alone is 3 s.
+  }, 10_000);
 
   it("read_personal_note serves alice her own note and refuses bob's and a team note's id", async () => {
     const read = handlerOf(get().users.alice, "read_personal_note");

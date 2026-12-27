@@ -52,11 +52,13 @@ export function PersonalNotes() {
     try {
       const f = await api<Folder>("/api/personal/automation");
       // A later read may have answered first.
-      if (read === reads.current) setFolder(f);
-      setError(null);
+      if (read === reads.current) {
+        setFolder(f);
+        setError(null);
+      }
       return f;
     } catch (e) {
-      setError(personalError(e));
+      if (read === reads.current) setError(personalError(e));
       return null;
     }
   }, []);

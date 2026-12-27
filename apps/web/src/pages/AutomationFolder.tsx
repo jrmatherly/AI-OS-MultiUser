@@ -123,7 +123,14 @@ export function Ask(props: {
         >
           {props.yes}
         </button>
-        <button type="button" className="secondary" onClick={close}>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            // Too late to take back what was sent.
+            if (!busy.current) close();
+          }}
+        >
           {CANCEL}
         </button>
       </p>

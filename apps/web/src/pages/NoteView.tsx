@@ -65,7 +65,12 @@ export function useNote(): [
       left = true;
     };
   }, [id, relock, personal, pathname, navigate]);
-  return [note, error, setNote];
+  // A move may answer once another note is on the page.
+  const moved = (n: Note) =>
+    setNote((now) =>
+      now !== null && now !== "missing" && now.id === n.id ? n : now,
+    );
+  return [note, error, moved];
 }
 
 /** Blank while the note loads, or the reason it did not. */
@@ -133,6 +138,10 @@ function MoveNote(props: { note: Note; onMoved(note: Note): void }) {
     } catch (e) {
       if (await lockedOut(e, true)) return relock();
       const now = await reload();
+      // The server may have moved it and the answer been lost.
+      const note = await api<Note>(`/api/notes/${id}`).catch(() => null);
+      if (note !== null) props.onMoved(note);
+      if (note !== null && note.automation !== automation) return;
       setError(
         (e instanceof ApiError &&
           e.code === "FOLDER_OFF" &&

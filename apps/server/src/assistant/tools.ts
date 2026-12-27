@@ -1,6 +1,7 @@
 import {
   type Actor,
   createNote,
+  FolderOffError,
   getNote,
   type HeldKey,
   LockedError,
@@ -108,7 +109,7 @@ export function personalTools(
       await lockPersonalSpace(trx, userId);
       const pepper = deps.config.personalKeyPepper;
       const key = await serverFolderKey(trx, pepper, userId);
-      if (key === undefined) throw new LockedError();
+      if (key === undefined) throw new FolderOffError();
       try {
         return await fn(trx, { folder: key });
       } finally {
