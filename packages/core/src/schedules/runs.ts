@@ -300,7 +300,7 @@ export async function sweepSchedules(trx: Tx, now: number): Promise<number> {
   return r.rows[0]?.n ?? 0;
 }
 
-/** Deletes the schedules, answers and schedule key of someone who has left, and resolves with how many schedules went. Error AIO03 for a member. */
+/** Deletes the schedules, answers and schedule key of someone who has left, and the server's copy of their folder key, and resolves with how many schedules went. Error AIO03 for a member. */
 export async function clearSchedules(trx: Tx, userId: string): Promise<number> {
   const r = await sql<{ n: number }>`
     select app.schedules_clear(${userId}) as n`.execute(trx);

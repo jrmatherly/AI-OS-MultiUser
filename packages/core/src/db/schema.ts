@@ -201,6 +201,8 @@ export type ScheduleRunsTable = {
   sealed: Uint8Array | null;
   nonce: Uint8Array | null;
   opened_at: NullableTimestamp;
+  /** Set when the run read the person's Automation folder. */
+  read_folder: Generated<boolean>;
 };
 
 /** One row. Nothing runs while `month_micros` is null. */
@@ -214,12 +216,22 @@ export type ScheduleSettingsTable = {
   set_at: Timestamp;
 };
 
+/** The Automation folder's key, twice. `own` is sealed under the person's own key, `server` wrapped under the pepper and null while the folder is off. */
+export type AutomationKeysTable = {
+  user_id: string;
+  own: Uint8Array;
+  own_nonce: Uint8Array;
+  server: Uint8Array | null;
+  created_at: CreatedAt;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type AppSchema = {
   "app.assistant_limits": AssistantLimitsTable;
   "app.assistant_notices": AssistantNoticesTable;
   "app.assistant_usage": AssistantUsageTable;
   "app.attempt_counts": AttemptCountsTable;
+  "app.automation_keys": AutomationKeysTable;
   "app.model_prices": ModelPricesTable;
   "app.notes": NotesTable;
   "app.note_revisions": NoteRevisionsTable;

@@ -18,6 +18,8 @@ const AUDIT_TYPES = [
   "personal.recovery-used",
   "personal.recovery-replaced",
   "personal.purged",
+  "personal.folder-on",
+  "personal.folder-off",
   "import",
   "export",
   "admin.password-reset",

@@ -1,8 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DecryptError } from "../crypto/aead.js";
 import { openDatabase } from "../db/connect.js";
 import { type RawBuilder, type Tx, withSystem, withUser } from "../db/tx.js";
+import { saveFolderKey } from "../keys/folder-key.js";
+import { purgePersonalSpace } from "../keys/user-keys.js";
 import { NotFoundError } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import {
@@ -169,6 +171,24 @@ forEachEngine(
     const unread = (userId: string, teams: string[] = [], now = NOW) =>
       as(userId, (trx) => unreadAnswers(trx, userId, teams, now));
     const sweep = (now: number) => system((trx) => sweepSchedules(trx, now));
+    /** Turns the person's Automation folder on, with keys nobody keeps. */
+    const folder = (userId: string) =>
+      as(userId, (trx) =>
+        saveFolderKey(
+          trx,
+          pepper,
+          userId,
+          randomBytes(32),
+          randomBytes(32),
+          true,
+        ),
+      );
+    /** What is left of the person's folder key: no row is []. */
+    const folderKey = (userId: string) =>
+      rows(sql`select own is not null as own, server is not null as server
+        from app.automation_keys where user_id = ${userId}`);
+    const purge = (userId: string) =>
+      as("own", (trx) => purgePersonalSpace(trx, userId));
 
     /** `people` members, each with `mine` schedules due at NOW. */
     const crowd = async (people: number, mine: number) => {
@@ -1002,6 +1022,83 @@ forEachEngine(
       expect(await left()).toEqual([bob, bob, bob]);
       expect(await clear()).toBe(0);
     });
+
+    it("a clear and a sweep delete the server's copy of a leaver's folder key and leave their own", async () => {
+      const [ann, bob, gone, never] = [
+        await person(),
+        await person(),
+        await person(),
+        await person(),
+      ];
+      for (const who of [ann, bob, gone, never]) await folder(who);
+      await make(gone);
+      for (const who of [bob, gone, never]) await leave(who);
+      const both = [{ own: true, server: true }];
+      const ownOnly = [{ own: true, server: false }];
+
+      expect(await system((trx) => clearSchedules(trx, gone))).toBe(1);
+      expect(await folderKey(gone)).toEqual(ownOnly);
+      expect(await folderKey(never)).toEqual(both);
+      // Someone who never had a schedule.
+      expect(await system((trx) => clearSchedules(trx, never))).toBe(0);
+      expect(await folderKey(never)).toEqual(ownOnly);
+      expect(await folderKey(bob)).toEqual(both);
+
+      await sweep(NOW);
+      expect(await folderKey(bob)).toEqual(ownOnly);
+      expect(await folderKey(ann)).toEqual(both);
+    });
+
+    it("a purge deletes the row", async () => {
+      const [ann, gone] = [await person(), await person()];
+      for (const who of [ann, gone]) await folder(who);
+      await leave(gone);
+      await purge(gone);
+      expect(await folderKey(gone)).toEqual([]);
+      expect(await folderKey(ann)).toEqual([{ own: true, server: true }]);
+    });
+
+    for (const act of ["purge", "clear"] as const) {
+      it(`a ${act} and a sweep at once do not deadlock`, async () => {
+        const [gone, ann] = [await person(), await person()];
+        await folder(gone);
+        const [first, last] = [await make(gone), await make(ann)];
+        // The sweep locks by id, so it holds the leaver's when it comes to the held one.
+        const [low, high] = [`0${first.id.slice(1)}`, `f${last.id.slice(1)}`];
+        for (const [from, to] of [
+          [first.id, low],
+          [last.id, high],
+        ]) {
+          await asOwner(
+            ctx.db,
+            sql`update app.schedules set id = ${to} where id = ${from}`,
+          );
+        }
+        await leave(gone);
+        const hold = await held((wait) =>
+          withOwnerTx(ctx.db, async (trx) => {
+            await sql`select 1 from app.schedules where id = ${high}
+              for update`.execute(trx);
+            await wait(trx);
+          }),
+        );
+        const sweeping = sweep(NOW);
+        await waiting(1);
+        // It comes to the leaver's schedule, which the sweep has. With the key
+        // changed before that, the sweep would then wait for the key.
+        const acting =
+          act === "purge"
+            ? purge(gone)
+            : system((trx) => clearSchedules(trx, gone));
+        await waiting(2);
+        hold.release();
+        const ends = await Promise.allSettled([hold.over, sweeping, acting]);
+        expect(ends.filter((e) => e.status === "rejected")).toEqual([]);
+        expect(await folderKey(gone)).toEqual(
+          act === "purge" ? [] : [{ own: true, server: false }],
+        );
+      });
+    }
   },
   { authMigrations: seedMembers },
 );

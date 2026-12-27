@@ -116,6 +116,7 @@ export {
   sweepEscrow,
   usableShares,
 } from "./keys/escrow.js";
+export { serverFolderKey } from "./keys/folder-key.js";
 export type { KdfParams } from "./keys/kdf-params.js";
 export {
   type Caller,
@@ -146,6 +147,7 @@ export {
   takeRecoveryWrap,
   WrongKeyError,
 } from "./keys/user-keys.js";
+export { folderStored, turnFolderOff, turnFolderOn } from "./notes/folder.js";
 export {
   createNote,
   deleteNote,

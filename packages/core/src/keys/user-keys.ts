@@ -415,8 +415,8 @@ export async function takeRecoveryWrap(
 
 /**
  * Deletes a departed member's personal notes, their revisions, the key row and
- * the recovery codes, and their schedules, answers and schedule key, through
- * app.purge_personal, and returns how many notes went. The caller must be an
+ * the recovery codes, and their schedules, answers, schedule key and folder key,
+ * through app.purge_personal, and returns how many notes went. The caller must be an
  * owner or admin and `userId` no longer a member.
  */
 export async function purgePersonalSpace(
