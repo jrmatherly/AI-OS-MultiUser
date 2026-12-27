@@ -87,14 +87,15 @@ it("the administrators' page sends micro-dollars, and someone else gets the not-
   await press(SAVE);
   // The kept days are fewer, so it asks.
   await press(SAVE);
-  // An empty monthly limit is no limit set, so nothing runs.
+  // An empty monthly limit is no limit set, so nothing runs. More kept days ask nothing.
   field("monthLimit").value = " ";
+  field("keepDays").value = "8";
   await act(async () => field("stopped").click());
   await press(SAVE);
   const path = "/api/admin/schedules/settings";
   expect(writes()).toEqual([
     ["PUT", path, first],
-    ["PUT", path, { stopped: false, monthLimit: null, ...both }],
+    ["PUT", path, { ...both, stopped: false, monthLimit: null, keepDays: 8 }],
   ]);
   document.body.replaceChildren();
 
@@ -222,7 +223,7 @@ it("a save says so, and a later one that fails does not", async () => {
 });
 
 it("fewer kept days ask first, and Cancel sends nothing", async () => {
-  const { field, press, text, writes } = await open(
+  const { container, field, press, text, writes } = await open(
     "/scheduled/all",
     answers(),
     "admin",
@@ -247,8 +248,36 @@ it("fewer kept days ask first, and Cancel sends nothing", async () => {
   await press(SAVE);
   await press(SAVE);
   expect(text()).not.toContain(asks);
+  expect(document.activeElement).toBe(
+    container.querySelector('[type="submit"]'),
+  );
   expect(writes()).toMatchObject([
     ["PUT", expect.any(String), { keepDays: 1, runLimit: 2_000_000 }],
+  ]);
+});
+
+it("after a save whose reload fails, the question goes by what was saved", async () => {
+  let reads = 0;
+  const { field, press, text, writes } = await open(
+    "/scheduled/all",
+    {
+      ...answers(),
+      "GET /api/admin/schedules": () =>
+        reads++ === 0
+          ? Response.json({ settings, schedules: [] })
+          : new Response(null, { status: 500 }),
+    },
+    "admin",
+  );
+  field("keepDays").value = "7";
+  await press(SAVE);
+  await press(SAVE);
+  field("keepDays").value = "20";
+  await press(SAVE);
+  expect(text()).not.toContain("Saving deletes answers");
+  expect(writes()).toMatchObject([
+    ["PUT", expect.any(String), { keepDays: 7 }],
+    ["PUT", expect.any(String), { keepDays: 20 }],
   ]);
 });
 

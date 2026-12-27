@@ -80,13 +80,16 @@ export function ScheduleAdmin() {
   // Not `disabled`, which would take the focus from Save.
   const busy = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (stored?: ScheduleSettings) => {
     try {
       setOverview(await api<Overview>("/api/admin/schedules"));
       setError(null);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setGone(true);
       else setError(errorMessage(e));
+      // The next question goes by what was saved, not by what was last read.
+      if (stored !== undefined)
+        setOverview((o) => o && { ...o, settings: stored });
     }
   }, []);
   useEffect(() => {
@@ -143,7 +146,7 @@ export function ScheduleAdmin() {
         body: JSON.stringify(next),
       });
       setSaved(true);
-      await load();
+      await load(next);
     } catch (err) {
       setError(errorMessage(err));
     }

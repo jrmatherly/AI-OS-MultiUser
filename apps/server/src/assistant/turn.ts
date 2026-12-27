@@ -480,6 +480,7 @@ export async function* runTurn(
           canUseTool: gate,
           resume: input.conversation,
           abortController: abort,
+          // RUN_REASON.TURNS in apps/web/src/copy.ts says this number.
           maxTurns: 20,
         },
       })) {

@@ -928,7 +928,7 @@ Open:
 - A hidden answer stays stored until the kept days are over.
 - A standing that cannot be read after a run ends is shown as "Your access changed." No approved sentence fits better (from review).
 - Someone who leaves in the moment they make a schedule keeps its row, which never runs, until the hourly sweep (from review).
-- On the page: a time in the list of answers names no time zone, a saved setting shows no message, and fewer kept days are saved without a question first (from review).
+- A save on All schedules sends all four settings as that page last read them. One left open can undo a newer change by another administrator, and shorten the kept days without its question (from review, read and not run).
 
 ## Left to the builder
 
