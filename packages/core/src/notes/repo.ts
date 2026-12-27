@@ -6,6 +6,8 @@ import {
   sealNote,
 } from "../crypto/aead.js";
 import { type RawBuilder, sql, type Tx } from "../db/tx.js";
+import { folderIsOn, ownFolderKey } from "../keys/folder-key.js";
+import { resealRevisions } from "../keys/reseal.js";
 import { checkDek, hasUserKey, lockPersonalSpace } from "../keys/user-keys.js";
 import type { Actor } from "../policy/actor.js";
 import { decide, type Target } from "../policy/policy.js";
@@ -23,6 +25,8 @@ export type NoteView = {
   body: string;
   revision: number;
   updatedAt: string;
+  /** In the Automation folder. */
+  automation?: true;
 };
 
 export type NoteSummary = Omit<NoteView, "body">;
@@ -82,6 +86,13 @@ export class NotConfiguredError extends Error {
   }
 }
 
+/** The server has no copy of the folder's key, so no run would read what goes in. */
+export class FolderOffError extends Error {
+  constructor() {
+    super("The Automation folder is off. Turn it on first.");
+  }
+}
+
 export const MAX_BODY_BYTES = 1_048_576;
 
 const NOTE_COLUMNS = [
@@ -99,7 +110,7 @@ const NOTE_COLUMNS = [
 const REVISION_COLUMNS = [
   "revision",
   "author_id",
-  "created_at",
+  "app.note_revisions.created_at",
   "size",
   "via_client",
 ] as const;
@@ -141,23 +152,78 @@ function targetOf(row: NoteRow): Target {
   return { scope: "org" };
 }
 
-/**
- * The key, or a getter called only when a personal note needs it, since
- * reading the key refreshes its idle time.
- */
-export type DekSource = Buffer | (() => Buffer | undefined);
+type OwnSource = Buffer | (() => Buffer | undefined);
+type HeldKey = Buffer | { folder: Buffer };
 
-const keyOf = (dek: DekSource | undefined) =>
-  typeof dek === "function" ? dek() : dek;
+/**
+ * The person's key, or a getter called only when a personal note needs it,
+ * since reading the key refreshes its idle time. It opens both tiers. `folder`
+ * alone opens the Automation folder's notes and writes nothing.
+ */
+export type DekSource = OwnSource | { folder: Buffer };
+
+/** The keys a caller holds, by tier. A reader leaves out a tier without one. No key here opens the vault. */
+export type TierKeys = { standard?: Buffer; automation?: Buffer };
+
+function keyOf(dek: OwnSource | undefined): Buffer | undefined;
+function keyOf(dek: DekSource | undefined): HeldKey | undefined;
+function keyOf(dek: DekSource | undefined) {
+  return typeof dek === "function" ? dek() : dek;
+}
+
+/** Refuses every write with the folder's key, to a shared note too. */
+function assertOwnKey(
+  dek: DekSource | undefined,
+): asserts dek is OwnSource | undefined {
+  if (typeof dek === "object" && !Buffer.isBuffer(dek)) throw new LockedError();
+}
 
 /** The key a personal note needs. Without one its id answers as a hidden note's does. */
 function requireKey(
   row: NoteRow,
+  dek: OwnSource | undefined,
+): Buffer | undefined;
+function requireKey(
+  row: NoteRow,
   dek: DekSource | undefined,
-): Buffer | undefined {
+): HeldKey | undefined;
+function requireKey(row: NoteRow, dek: DekSource | undefined) {
   if (row.scope !== "personal") return undefined;
-  if (row.tier !== "standard") throw new NotFoundError();
+  if (row.tier !== "standard" && row.tier !== "automation") {
+    throw new NotFoundError();
+  }
   const key = keyOf(dek);
+  if (key === undefined || (row.tier === "standard" && !Buffer.isBuffer(key))) {
+    throw new NotFoundError();
+  }
+  return key;
+}
+
+/** Runs `fn` with the key of each tier that `dek` opens. The folder's key, when opened here, is zero-filled after. */
+export async function withKeys<T>(
+  trx: Tx,
+  ownerId: string,
+  dek: HeldKey,
+  fn: (keys: TierKeys) => Promise<T>,
+): Promise<T> {
+  if (!Buffer.isBuffer(dek)) return fn({ automation: dek.folder });
+  const automation = await ownFolderKey(trx, ownerId, dek);
+  try {
+    return await fn({ standard: dek, ...(automation && { automation }) });
+  } finally {
+    automation?.fill(0);
+  }
+}
+
+const tiersOf = (keys: TierKeys) =>
+  (["standard", "automation"] as const).filter((t) => keys[t] !== undefined);
+
+/** The key of the tier `row` was read with. */
+function keyFor(row: NoteRow, keys: TierKeys): Buffer {
+  const key =
+    row.tier === "standard" || row.tier === "automation"
+      ? keys[row.tier]
+      : undefined;
   if (key === undefined) throw new NotFoundError();
   return key;
 }
@@ -173,6 +239,7 @@ const summary = (row: NoteRow, f: Fields): NoteSummary => ({
   tags: f.tags,
   revision: row.head_revision,
   updatedAt: row.updated_at.toISOString(),
+  ...(row.tier === "automation" && { automation: true as const }),
 });
 
 const view = (row: NoteRow, p: PersonalPayload): NoteView => ({
@@ -196,18 +263,18 @@ const aadOf = (row: NoteRow, revision: number) => ({
 
 /**
  * A revision's text. The database holds a personal revision as ciphertext
- * only, opened here under the key, and a shared one as a body only.
+ * only, opened here under its tier's key, and a shared one as a body only.
  */
 function textOf(
   row: NoteRow,
   revision: number,
   r: StoredText,
-  dek: Buffer | undefined,
+  keys: TierKeys,
 ): Promise<PersonalPayload> | PersonalPayload {
   if (row.scope === "personal") {
-    if (dek === undefined) throw new NotFoundError();
+    const key = keyFor(row, keys);
     if (r.ciphertext === null || r.nonce === null) throw new DecryptError();
-    return openNote(dek, aadOf(row, revision), {
+    return openNote(key, aadOf(row, revision), {
       ciphertext: Buffer.from(r.ciphertext),
       nonce: Buffer.from(r.nonce),
     });
@@ -216,19 +283,54 @@ function textOf(
   return { ...sharedFields(row), body: r.body };
 }
 
-async function readText(
+/**
+ * The live note and one revision's text, its head's unless `revision` says
+ * another, in one statement: a move between two would part the tier from the
+ * text. It does not decide: every caller does.
+ */
+function loadText(trx: Tx, id: string, revision?: number) {
+  return trx
+    .selectFrom("app.notes")
+    .innerJoin(
+      "app.note_revisions",
+      "app.note_revisions.note_id",
+      "app.notes.id",
+    )
+    .select([
+      ...NOTE_COLUMNS,
+      ...REVISION_COLUMNS,
+      "body",
+      "ciphertext",
+      "nonce",
+    ])
+    .where("id", "=", id)
+    .where("revision", "=", revision ?? sql.ref<number>("head_revision"))
+    .where((eb) =>
+      eb.or([
+        eb("tier", "is", null),
+        eb("tier", "in", ["standard", "automation"]),
+      ]),
+    )
+    .where("deleted_at", "is", null)
+    .executeTakeFirst();
+}
+
+/** Opens what loadText read. */
+async function openText(
   trx: Tx,
-  row: NoteRow,
+  row: NoteRow & StoredText,
   revision: number,
-  dek: Buffer | undefined,
+  dek: DekSource | undefined,
 ): Promise<PersonalPayload> {
-  const r = await trx
-    .selectFrom("app.note_revisions")
-    .select(["body", "ciphertext", "nonce"])
-    .where("note_id", "=", row.id)
-    .where("revision", "=", revision)
-    .executeTakeFirstOrThrow();
-  return textOf(row, revision, r, dek);
+  const key = requireKey(row, dek);
+  if (key === undefined) return textOf(row, revision, row, {});
+  // A standard note needs no folder key, which a change of keys may just have replaced.
+  if (row.tier === "standard" && Buffer.isBuffer(key)) {
+    return textOf(row, revision, row, { standard: key });
+  }
+  return withKeys(trx, String(row.owner_id), key, async (keys) =>
+    textOf(row, revision, row, keys),
+  );
 }
 
 const revisionView = (r: {
@@ -328,13 +430,14 @@ async function keyMissing(trx: Tx, ownerId: string): Promise<never> {
 const PAGE = 20;
 
 /**
- * The owner's live notes with their head revision opened, newest first, at
- * most `limit`, a page at a time. It does not decide: every caller does.
+ * The owner's live notes of each tier in `keys`, with their head revision
+ * opened, newest first, at most `limit`, a page at a time. It does not decide:
+ * every caller does.
  */
 export async function* personalHeads(
   trx: Tx,
   ownerId: string,
-  dek: Buffer,
+  keys: TierKeys,
   limit?: number,
 ): AsyncGenerator<{ row: NoteRow; text: PersonalPayload }> {
   let ids = trx
@@ -342,7 +445,7 @@ export async function* personalHeads(
     .select("id")
     .where("scope", "=", "personal")
     .where("owner_id", "=", ownerId)
-    .where("tier", "=", "standard")
+    .where("tier", "in", tiersOf(keys))
     .where("deleted_at", "is", null)
     .orderBy("updated_at", "desc")
     .orderBy("id");
@@ -350,7 +453,7 @@ export async function* personalHeads(
   yield* openHeads(
     trx,
     (await ids.execute()).map((r) => r.id),
-    dek,
+    keys,
   );
 }
 
@@ -358,7 +461,7 @@ export async function* personalHeads(
 async function* openHeads(
   trx: Tx,
   order: string[],
-  dek: Buffer,
+  keys: TierKeys,
 ): AsyncGenerator<{ row: NoteRow; text: PersonalPayload }> {
   for (let i = 0; i < order.length; i += PAGE) {
     const page = order.slice(i, i + PAGE);
@@ -371,7 +474,7 @@ async function* openHeads(
       )
       .select([...NOTE_COLUMNS, "body", "ciphertext", "nonce"])
       .where("id", "in", page)
-      .where("tier", "=", "standard")
+      .where("tier", "in", tiersOf(keys))
       .where("deleted_at", "is", null)
       .execute();
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -379,7 +482,7 @@ async function* openHeads(
       const r = byId.get(id);
       // Deleted, or saved without its revision yet, since the ids were read.
       if (r === undefined) continue;
-      yield { row: r, text: await textOf(r, r.head_revision, r, dek) };
+      yield { row: r, text: await textOf(r, r.head_revision, r, keys) };
     }
   }
 }
@@ -405,11 +508,11 @@ async function lockWithKey(
 async function claimPath(
   trx: Tx,
   ownerId: string,
-  dek: Buffer,
+  keys: TierKeys,
   path: string,
   self?: string,
 ): Promise<void> {
-  for await (const { row, text } of personalHeads(trx, ownerId, dek)) {
+  for await (const { row, text } of personalHeads(trx, ownerId, keys)) {
     if (text.path === path && row.id !== self) throw new PathTakenError();
   }
 }
@@ -424,11 +527,14 @@ export async function listNotes(
   if (target.scope === "personal") {
     const key = keyOf(dek);
     if (key === undefined) return keyMissing(trx, target.ownerId);
-    const notes: NoteSummary[] = [];
-    for await (const { row, text } of personalHeads(trx, target.ownerId, key)) {
-      notes.push(summary(row, text));
-    }
-    return notes.sort((a, b) => (a.path < b.path ? -1 : 1));
+    const { ownerId } = target;
+    return withKeys(trx, ownerId, key, async (keys) => {
+      const notes: NoteSummary[] = [];
+      for await (const { row, text } of personalHeads(trx, ownerId, keys)) {
+        notes.push(summary(row, text));
+      }
+      return notes.sort((a, b) => (a.path < b.path ? -1 : 1));
+    });
   }
   const rows = await trx
     .selectFrom("app.notes")
@@ -451,21 +557,30 @@ export async function getNote(
   id: string,
   dek?: DekSource,
 ): Promise<NoteView> {
-  const row = await load(trx, id);
+  const row = await loadText(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
   }
-  const key = requireKey(row, dek);
-  return view(row, await readText(trx, row, row.head_revision, key));
+  return view(row, await openText(trx, row, row.head_revision, dek));
 }
+
+type PersonalInput = {
+  path: string;
+  title: string;
+  body: string;
+  tags?: string[];
+  /** Puts a personal note in the Automation folder. FolderOffError while it is off. */
+  automation?: true;
+};
 
 export async function createNote(
   trx: Tx,
   actor: Actor,
   target: Target,
-  input: { path: string; title: string; body: string; tags?: string[] },
+  input: PersonalInput,
   dek?: DekSource,
 ): Promise<NoteView> {
+  assertOwnKey(dek);
   if (!decide(actor, "read", target)) throw new NotFoundError();
   if (!decide(actor, "write", target)) throw new ForbiddenError();
   if (target.scope === "personal") {
@@ -498,7 +613,7 @@ async function createPersonal(
   actor: Actor,
   ownerId: string,
   dek: Buffer,
-  input: { path: string; title: string; body: string; tags?: string[] },
+  input: PersonalInput,
 ): Promise<NoteView> {
   const text = {
     path: normalizePath(input.path),
@@ -508,8 +623,29 @@ async function createPersonal(
   };
   sizeOf(text.body);
   await lockWithKey(trx, ownerId, dek);
-  await claimPath(trx, ownerId, dek, text.path);
-  return insertPersonal(trx, actor, ownerId, dek, text);
+  return withKeys(trx, ownerId, dek, async (keys) => {
+    const tier = input.automation ? "automation" : "standard";
+    const key = await keyInto(trx, ownerId, tier, keys);
+    await claimPath(trx, ownerId, keys, text.path);
+    return insertPersonal(trx, actor, ownerId, tier, key, text);
+  });
+}
+
+/** The key a note is sealed under when it goes into `tier`. The caller holds the personal lock. */
+async function keyInto(
+  trx: Tx,
+  ownerId: string,
+  tier: keyof TierKeys,
+  keys: TierKeys,
+): Promise<Buffer> {
+  const key = keys[tier];
+  if (
+    key === undefined ||
+    (tier === "automation" && !(await folderIsOn(trx, ownerId)))
+  ) {
+    throw new FolderOffError();
+  }
+  return key;
 }
 
 /** The caller holds the personal lock and has claimed the path. */
@@ -517,7 +653,8 @@ async function insertPersonal(
   trx: Tx,
   actor: Actor,
   ownerId: string,
-  dek: Buffer,
+  tier: keyof TierKeys,
+  key: Buffer,
   text: PersonalPayload,
 ): Promise<NoteView> {
   const row = await trx
@@ -526,12 +663,12 @@ async function insertPersonal(
       id: randomUUID(),
       scope: "personal",
       owner_id: ownerId,
-      tier: "standard",
+      tier,
       head_revision: 1,
     })
     .returning(NOTE_COLUMNS)
     .executeTakeFirstOrThrow();
-  await insertSealed(trx, actor, row, 1, dek, text);
+  await insertSealed(trx, actor, row, 1, key, text);
   return view(row, text);
 }
 
@@ -553,6 +690,7 @@ export async function updateNote(
   },
   dek?: DekSource,
 ): Promise<NoteView> {
+  assertOwnKey(dek);
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
@@ -588,36 +726,100 @@ export async function updateNote(
     await insertRevision(trx, actor, id, revision, input.body, size);
     return view(moved, { ...sharedFields(moved), body: input.body });
   }
-  // Omitted fields are the base revision's, which the head was until the update above.
-  const base = await readText(trx, moved, input.baseRevision, key);
-  const text = {
-    path: path ?? base.path,
-    title: input.title ?? base.title,
-    tags: input.tags ?? base.tags,
-    body: input.body,
-  };
-  if (text.path !== base.path) {
-    await claimPath(trx, String(moved.owner_id), key, text.path, id);
-  }
-  await insertSealed(trx, actor, moved, revision, key, text);
-  return view(moved, text);
+  const ownerId = String(moved.owner_id);
+  // By the tier the update returned: the note may have moved while this waited for the lock.
+  return withKeys(trx, ownerId, key, async (keys) => {
+    const stored = await trx
+      .selectFrom("app.note_revisions")
+      .select(["body", "ciphertext", "nonce"])
+      .where("note_id", "=", id)
+      .where("revision", "=", input.baseRevision)
+      .executeTakeFirstOrThrow();
+    // Omitted fields are the base revision's, which the head was until the update above.
+    const base = await textOf(moved, input.baseRevision, stored, keys);
+    const text = {
+      path: path ?? base.path,
+      title: input.title ?? base.title,
+      tags: input.tags ?? base.tags,
+      body: input.body,
+    };
+    if (text.path !== base.path) {
+      await claimPath(trx, ownerId, keys, text.path, id);
+    }
+    await insertSealed(trx, actor, moved, revision, keyFor(moved, keys), text);
+    return view(moved, text);
+  });
 }
 
 /**
- * Each of an owner's personal notes, by id, with its path at the head revision
- * and nonce it was read at. One import keeps it across its batches, and only while
- * every batch that filled it has committed.
+ * Moves the actor's own personal note into the Automation folder or out of it:
+ * every revision is sealed again under the other key. It adds no revision and
+ * leaves the note's time. A note that is there already does not change.
+ */
+export async function moveNote(
+  trx: Tx,
+  actor: Actor,
+  id: string,
+  to: "automation" | "standard",
+  dek: DekSource | undefined,
+): Promise<NoteView> {
+  assertOwnKey(dek);
+  const key = keyOf(dek);
+  if (key === undefined) throw new NotFoundError();
+  const ownerId = actor.userId;
+  // Before the note is read, so its tier stays what it is here.
+  await lockWithKey(trx, ownerId, key);
+  const row = await load(trx, id);
+  if (
+    row?.scope !== "personal" ||
+    row.tier === "vault" ||
+    !decide(actor, "read", targetOf(row))
+  ) {
+    throw new NotFoundError();
+  }
+  if (!decide(actor, "write", targetOf(row))) throw new ForbiddenError();
+  if (row.tier !== to) {
+    await withKeys(trx, ownerId, key, async (keys) => {
+      const into = await keyInto(trx, ownerId, to, keys);
+      await resealRevisions(
+        trx,
+        ownerId,
+        { noteId: id },
+        keyFor(row, keys),
+        into,
+      );
+    });
+    await trx
+      .updateTable("app.notes")
+      .set({ tier: to })
+      .where("id", "=", id)
+      .execute();
+  }
+  return getNote(trx, actor, id, key);
+}
+
+/**
+ * Each of an owner's personal notes, by id, with its tier, and its path at the
+ * head revision and nonce it was read at. A move gives a new nonce. One import
+ * keeps it across its batches, and only while every batch that filled it has
+ * committed.
  */
 export type PathCache = Map<
   string,
-  { path: string; revision: number; nonce: Uint8Array | null }
+  {
+    path: string;
+    tier: NoteRow["tier"];
+    revision: number;
+    nonce: Uint8Array | null;
+  }
 >;
 
 /**
- * Live notes with their head revision's nonce. A batch that rolled back can
- * leave a revision number another writer then reuses, but not its nonce.
+ * Live notes of each tier in `keys` with their head revision's nonce. A batch
+ * that rolled back can leave a revision number another writer then reuses, but
+ * not its nonce.
  */
-const headNonces = (trx: Tx) =>
+const headNonces = (trx: Tx, keys: TierKeys) =>
   trx
     .selectFrom("app.notes")
     .innerJoin("app.note_revisions", (j) =>
@@ -626,7 +828,7 @@ const headNonces = (trx: Tx) =>
         .onRef("app.note_revisions.revision", "=", "app.notes.head_revision"),
     )
     .select(["id", "head_revision", "nonce"])
-    .where("tier", "=", "standard")
+    .where("tier", "in", tiersOf(keys))
     .where("deleted_at", "is", null);
 
 const sameNonce = (a: Uint8Array | null, b: Uint8Array | null | undefined) =>
@@ -640,10 +842,10 @@ const sameNonce = (a: Uint8Array | null, b: Uint8Array | null | undefined) =>
 async function refreshPaths(
   trx: Tx,
   ownerId: string,
-  dek: Buffer,
+  keys: TierKeys,
   paths: PathCache,
 ): Promise<void> {
-  const live = await headNonces(trx)
+  const live = await headNonces(trx, keys)
     .where("scope", "=", "personal")
     .where("owner_id", "=", ownerId)
     .execute();
@@ -655,9 +857,10 @@ async function refreshPaths(
     }
   }
   const missing = live.filter((r) => !paths.has(r.id)).map((r) => r.id);
-  for await (const { row, text } of openHeads(trx, missing, dek)) {
+  for await (const { row, text } of openHeads(trx, missing, keys)) {
     paths.set(row.id, {
       path: text.path,
+      tier: row.tier,
       revision: row.head_revision,
       nonce: heads.get(row.id)?.nonce ?? null,
     });
@@ -668,7 +871,8 @@ async function refreshPaths(
  * Saves each note at its path: a revision on the live note there, else a new
  * note, so a deleted note's path is not revived. A personal batch takes the
  * owner's lock first and checks every path in it against `paths`, which opens
- * only the heads that are new or moved since an earlier batch filled it.
+ * only the heads that are new or moved since an earlier batch filled it. A
+ * path that a note in the Automation folder has is not saved: `refused` holds it.
  */
 export async function saveByPath(
   trx: Tx,
@@ -677,21 +881,25 @@ export async function saveByPath(
   notes: { path: string; title: string; body: string }[],
   dek?: DekSource,
   paths: PathCache = new Map(),
-): Promise<{ created: number; revised: number }> {
+): Promise<{ created: number; revised: number; refused: string[] }> {
+  assertOwnKey(dek);
   if (!decide(actor, "read", target)) throw new NotFoundError();
   if (!decide(actor, "write", target)) throw new ForbiddenError();
-  const counts = { created: 0, revised: 0 };
+  const counts = { created: 0, revised: 0, refused: [] as string[] };
   if (notes.length === 0) return counts;
-  const heads = new Map<string, { id: string; revision: number }>();
+  const heads = new Map<
+    string,
+    { id: string; revision: number; tier?: NoteRow["tier"] }
+  >();
   let key: Buffer | undefined;
   if (target.scope === "personal") {
     key = keyOf(dek);
     if (key === undefined) return keyMissing(trx, target.ownerId);
     await lockWithKey(trx, target.ownerId, key);
-    await refreshPaths(trx, target.ownerId, key, paths);
-    for (const [id, p] of paths) {
-      heads.set(p.path, { id, revision: p.revision });
-    }
+    await withKeys(trx, target.ownerId, key, (keys) =>
+      refreshPaths(trx, target.ownerId, keys, paths),
+    );
+    for (const [id, p] of paths) heads.set(p.path, { id, ...p });
   } else {
     const live = await trx
       .selectFrom("app.notes")
@@ -717,6 +925,10 @@ export async function saveByPath(
   for (const n of notes) {
     const path = normalizePath(n.path);
     const head = heads.get(path);
+    if (head?.tier === "automation") {
+      counts.refused.push(path);
+      continue;
+    }
     let saved: NoteView;
     if (head !== undefined) {
       saved = await updateNote(
@@ -729,12 +941,9 @@ export async function saveByPath(
       counts.revised += 1;
     } else if (target.scope === "personal" && key !== undefined) {
       sizeOf(n.body);
-      saved = await insertPersonal(trx, actor, target.ownerId, key, {
-        path,
-        title: n.title,
-        tags: [],
-        body: n.body,
-      });
+      const text = { path, title: n.title, tags: [], body: n.body };
+      const { ownerId } = target;
+      saved = await insertPersonal(trx, actor, ownerId, "standard", key, text);
       counts.created += 1;
     } else {
       saved = await createNote(trx, actor, target, { ...n, path });
@@ -743,12 +952,13 @@ export async function saveByPath(
     heads.set(path, { id: saved.id, revision: saved.revision });
     written.set(saved.id, path);
   }
-  if (key !== undefined) {
-    for (const r of await headNonces(trx)
+  if (key !== undefined && written.size > 0) {
+    for (const r of await headNonces(trx, { standard: key })
       .where("id", "in", [...written.keys()])
       .execute()) {
       paths.set(r.id, {
         path: written.get(r.id) as string,
+        tier: "standard",
         revision: r.head_revision,
         nonce: r.nonce,
       });
@@ -757,21 +967,30 @@ export async function saveByPath(
   return counts;
 }
 
-/** Sets deleted_at. The revisions stay, and the database refuses a restore. */
+/**
+ * Sets deleted_at. The revisions stay, and the database refuses a restore. A
+ * folder note is moved out first: once deleted it cannot be, and would stay
+ * open to the server.
+ */
 export async function deleteNote(
   trx: Tx,
   actor: Actor,
   id: string,
   dek?: DekSource,
 ): Promise<void> {
+  assertOwnKey(dek);
   const row = await load(trx, id);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
   }
-  requireKey(row, dek);
+  const key = requireKey(row, dek);
   if (!decide(actor, "write", targetOf(row))) throw new ForbiddenError();
-  if (row.scope === "personal") {
+  if (key !== undefined) {
     await lockPersonalSpace(trx, String(row.owner_id));
+    // Read again: it may have moved while this waited for the lock.
+    if ((await load(trx, id))?.tier === "automation") {
+      await moveNote(trx, actor, id, "standard", key);
+    }
   }
   await trx
     .updateTable("app.notes")
@@ -808,20 +1027,10 @@ export async function getRevision(
   revision: number,
   dek?: DekSource,
 ): Promise<RevisionView & { body: string }> {
-  const row = await load(trx, id);
+  const row = await loadText(trx, id, revision);
   if (row === undefined || !decide(actor, "read", targetOf(row))) {
     throw new NotFoundError();
   }
-  const key = requireKey(row, dek);
-  const r = await trx
-    .selectFrom("app.note_revisions")
-    .select([...REVISION_COLUMNS, "body", "ciphertext", "nonce"])
-    .where("note_id", "=", id)
-    .where("revision", "=", revision)
-    .executeTakeFirst();
-  if (r === undefined) throw new NotFoundError();
-  return {
-    ...revisionView(r),
-    body: (await textOf(row, revision, r, key)).body,
-  };
+  const { body } = await openText(trx, row, revision, dek);
+  return { ...revisionView(row), body };
 }

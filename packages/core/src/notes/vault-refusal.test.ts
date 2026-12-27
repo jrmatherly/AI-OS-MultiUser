@@ -11,12 +11,14 @@ import {
 import type { Actor } from "../policy/actor.js";
 import type { Target } from "../policy/policy.js";
 import {
+  asAuthOwner,
   asOwner,
   forEachEngine,
   sql,
   stubAuthTables,
 } from "../testing/index.js";
 import { exportScope } from "../transfer/export.js";
+import { turnFolderOn } from "./folder.js";
 import {
   createNote,
   deleteNote,
@@ -24,13 +26,14 @@ import {
   getRevision,
   listNotes,
   listRevisions,
+  moveNote,
   NotFoundError,
   saveByPath,
   updateNote,
 } from "./repo.js";
 import { searchPersonal } from "./search.js";
 
-// adm is an admin, so may purge; the people with notes are not members.
+// adm is an admin, so may purge.
 const seedAuth = async () => [
   ...(await stubAuthTables()),
   `insert into auth."user" (id, email) values ('adm', 'adm@example.com')`,
@@ -59,7 +62,7 @@ forEachEngine(
     const as = <T>(userId: string, fn: (trx: Tx) => Promise<T>) =>
       withUser(ctx.db, userId, fn);
 
-    /** A person with a key row, two Standard notes and one vault note sealed under a key the server never has. */
+    /** A member with a key row, two Standard notes, one in the Automation folder and one vault note sealed under a key the server never has. */
     const space = async () => {
       const owner = `u-${randomUUID()}`;
       const actor: Actor = {
@@ -71,6 +74,12 @@ forEachEngine(
       const mine: Target = { scope: "personal", ownerId: owner };
       const dek = randomBytes(32);
       const input = await keyInput(dek);
+      // The folder's key needs a member.
+      await asAuthOwner(
+        ctx.db,
+        sql`insert into auth.member (id, "organizationId", "userId", role)
+          values (${`m-${owner}`}, 'o1', ${owner}, 'member')`,
+      );
       await as(owner, (trx) => saveUserKey(trx, pepper, owner, input));
       const standard = (path: string, body: string) =>
         as(owner, (trx) =>
@@ -78,6 +87,11 @@ forEachEngine(
         );
       const a = await standard("a.md", "the quarter plan");
       const b = await standard("b.md", "groceries");
+      await as(owner, (trx) => turnFolderOn(trx, pepper, owner, dek));
+      const inside = { path: "f.md", title: "f.md", body: "the standing plan" };
+      const f = await as(owner, (trx) =>
+        createNote(trx, actor, mine, { ...inside, automation: true }, dek),
+      );
       const vault = randomUUID();
       const { ciphertext, nonce } = await sealNote(
         randomBytes(32),
@@ -97,7 +111,7 @@ forEachEngine(
           trx,
         );
       });
-      return { owner, actor, mine, dek, input, a, b, vault };
+      return { owner, actor, mine, dek, input, a, b, f, vault };
     };
 
     const vaultRows = async (id: string) => ({
@@ -112,12 +126,16 @@ forEachEngine(
       ).rows,
     });
 
-    it("the personal list shows the two Standard notes", async () => {
+    it("the personal list shows the two Standard notes and the folder's, which it marks", async () => {
       const s = await space();
       const list = await as(s.owner, (trx) =>
         listNotes(trx, s.actor, s.mine, s.dek),
       );
-      expect(list.map((n) => n.id)).toEqual([s.a.id, s.b.id]);
+      expect(list.map((n) => [n.id, "automation" in n])).toEqual([
+        [s.a.id, false],
+        [s.b.id, false],
+        [s.f.id, true],
+      ]);
     });
 
     it("a personal search that matches the vault note's text finds nothing in it", async () => {
@@ -125,15 +143,15 @@ forEachEngine(
       const hits = await as(s.owner, (trx) =>
         searchPersonal(trx, s.actor, s.dek, "plan"),
       );
-      expect(hits.map((h) => h.id)).toEqual([s.a.id]);
+      expect(hits.map((h) => h.id)).toEqual([s.f.id, s.a.id]);
     });
 
-    it("a personal export holds two files", async () => {
+    it("a personal export holds the three files that are not the vault's", async () => {
       const s = await space();
       const { count } = await as(s.owner, (trx) =>
         exportScope(trx, s.actor, s.mine, s.dek),
       );
-      expect(count).toBe(2);
+      expect(count).toBe(3);
     });
 
     it("an import of a path the vault note uses makes a new Standard note", async () => {
@@ -148,7 +166,7 @@ forEachEngine(
           s.dek,
         ),
       );
-      expect(counts).toEqual({ created: 1, revised: 0 });
+      expect(counts).toEqual({ created: 1, revised: 0, refused: [] });
       expect(await vaultRows(s.vault)).toEqual(before);
     });
 
@@ -163,7 +181,7 @@ forEachEngine(
           s.dek,
         ),
       );
-      expect(counts).toEqual({ created: 0, revised: 1 });
+      expect(counts).toEqual({ created: 0, revised: 1, refused: [] });
     });
 
     it("reading the vault note by id is not found", async () => {
@@ -181,9 +199,59 @@ forEachEngine(
         (trx: Tx) => deleteNote(trx, s.actor, s.vault, s.dek),
         (trx: Tx) => listRevisions(trx, s.actor, s.vault, s.dek),
         (trx: Tx) => getRevision(trx, s.actor, s.vault, 1, s.dek),
+        (trx: Tx) => moveNote(trx, s.actor, s.vault, "automation", s.dek),
+        (trx: Tx) => moveNote(trx, s.actor, s.vault, "standard", s.dek),
       ]) {
         await expect(as(s.owner, call)).rejects.toBeInstanceOf(NotFoundError);
       }
+    });
+
+    it("the person's list, search, read, save, delete, history and export cover the folder, and the vault stays out", async () => {
+      const s = await space();
+      const before = await vaultRows(s.vault);
+      const run = <T>(fn: (trx: Tx) => Promise<T>) => as(s.owner, fn);
+      const { id } = s.f;
+      const ids = async () =>
+        (await run((trx) => listNotes(trx, s.actor, s.mine, s.dek))).map(
+          (n) => n.id,
+        );
+      const found = async (q: string) =>
+        (await run((trx) => searchPersonal(trx, s.actor, s.dek, q))).map(
+          (h) => h.id,
+        );
+      const exported = async () =>
+        (await run((trx) => exportScope(trx, s.actor, s.mine, s.dek))).count;
+
+      expect(
+        await run((trx) => getNote(trx, s.actor, id, s.dek)),
+      ).toMatchObject({ body: "the standing plan", automation: true });
+      const saved = await run((trx) =>
+        updateNote(
+          trx,
+          s.actor,
+          id,
+          { baseRevision: 1, body: "a newer aim" },
+          s.dek,
+        ),
+      );
+      expect(saved).toMatchObject({ revision: 2, automation: true });
+      expect(await found("newer aim")).toEqual([id]);
+      expect(
+        (await run((trx) => listRevisions(trx, s.actor, id, s.dek))).map(
+          (r) => r.revision,
+        ),
+      ).toEqual([1, 2]);
+      expect(
+        (await run((trx) => getRevision(trx, s.actor, id, 1, s.dek))).body,
+      ).toBe("the standing plan");
+      expect(await ids()).toEqual([s.a.id, s.b.id, id]);
+      expect(await exported()).toBe(3);
+
+      await run((trx) => deleteNote(trx, s.actor, id, s.dek));
+      expect(await ids()).toEqual([s.a.id, s.b.id]);
+      expect(await found("newer aim")).toEqual([]);
+      expect(await exported()).toBe(2);
+      expect(await vaultRows(s.vault)).toEqual(before);
     });
 
     it("a key rotation succeeds and leaves the vault revision byte for byte", async () => {
@@ -201,7 +269,7 @@ forEachEngine(
       const list = await as(s.owner, (trx) =>
         listNotes(trx, s.actor, s.mine, newDek),
       );
-      expect(list.map((n) => n.id)).toEqual([s.a.id, s.b.id]);
+      expect(list.map((n) => n.id)).toEqual([s.a.id, s.b.id, s.f.id]);
     });
 
     const setTier = (owner: string, id: string, tier: string) =>
@@ -235,8 +303,12 @@ forEachEngine(
 
     it("a purge deletes the vault note too", async () => {
       const s = await space();
+      await asAuthOwner(
+        ctx.db,
+        sql`delete from auth.member where "userId" = ${s.owner}`,
+      );
       expect(await as("adm", (trx) => purgePersonalSpace(trx, s.owner))).toBe(
-        3,
+        4,
       );
       expect(await vaultRows(s.vault)).toEqual({ note: [], revisions: [] });
     });

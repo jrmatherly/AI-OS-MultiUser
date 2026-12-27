@@ -35,7 +35,9 @@ export type ImportPlan = {
       | "not-utf8"
       | "duplicate"
       | "invalid-path"
-      | "invalid-text";
+      | "invalid-text"
+      // Found on saving, not by planImport: a note in the Automation folder has the path.
+      | "automation";
   }[];
 };
 
@@ -279,6 +281,6 @@ export function runImport(
   plan: ImportPlan,
   dek?: DekSource,
   paths?: PathCache,
-): Promise<{ created: number; revised: number }> {
+): Promise<{ created: number; revised: number; refused: string[] }> {
   return saveByPath(trx, actor, target, plan.accepted, dek, paths);
 }

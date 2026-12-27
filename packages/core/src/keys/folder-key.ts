@@ -42,6 +42,17 @@ export async function serverFolderKey(
   return pepperUnwrap(pepper, serverContext(userId), Buffer.from(row.server));
 }
 
+/** Whether the server has its copy, which is what "on" means. */
+export async function folderIsOn(trx: Tx, userId: string): Promise<boolean> {
+  const row = await trx
+    .selectFrom("app.automation_keys")
+    .select("user_id")
+    .where("user_id", "=", userId)
+    .where("server", "is not", null)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 /** Stores `key` in both copies, or in the person's alone unless `on`. Call it under their personal lock. */
 export async function saveFolderKey(
   trx: Tx,

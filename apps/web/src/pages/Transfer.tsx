@@ -20,7 +20,8 @@ type Reason =
   | "not-utf8"
   | "duplicate"
   | "invalid-path"
-  | "invalid-text";
+  | "invalid-text"
+  | "automation";
 
 type ImportResult = {
   created: number;
@@ -39,6 +40,7 @@ const REASONS: Record<Reason, string> = {
   duplicate: "another file in the archive has the same path",
   "invalid-path": "its path holds a name this server does not allow",
   "invalid-text": "its title is too long or its text holds a NUL character",
+  automation: "Your Automation folder has a note at this path",
 };
 
 // The server's other import refusals already say what happened in words.

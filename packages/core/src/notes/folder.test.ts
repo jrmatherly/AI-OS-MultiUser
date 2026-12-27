@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { Config } from "../config/config.js";
-import { DecryptError } from "../crypto/aead.js";
+import { DecryptError, openNote } from "../crypto/aead.js";
 import { openDatabase } from "../db/connect.js";
 import { migrate } from "../db/migrate.js";
 import { type RawBuilder, type Tx, withSystem, withUser } from "../db/tx.js";
@@ -14,10 +14,13 @@ import {
 import {
   lockPersonalSpace,
   NoUserKeyError,
+  rotateUserKey,
   saveUserKey,
   sealVerifier,
   WrongKeyError,
 } from "../keys/user-keys.js";
+import type { Actor } from "../policy/actor.js";
+import type { Target } from "../policy/policy.js";
 import {
   asAuthOwner,
   asOwner,
@@ -26,8 +29,45 @@ import {
   sql,
   stubAuthTables,
   testEnv,
+  withOwnerTx,
 } from "../testing/index.js";
+import { exportScope } from "../transfer/export.js";
 import { folderStored, turnFolderOff, turnFolderOn } from "./folder.js";
+import {
+  createNote,
+  type DekSource,
+  deleteNote,
+  FolderOffError,
+  getNote,
+  getRevision,
+  LockedError,
+  listNotes,
+  listRevisions,
+  moveNote,
+  NotFoundError,
+  PathTakenError,
+  saveByPath,
+  updateNote,
+} from "./repo.js";
+import { searchPersonal } from "./search.js";
+
+// Every folder key a call opens or stores, so a test can see whether it was zero-filled.
+const held = vi.hoisted(() => [] as Buffer[]);
+vi.mock("../keys/folder-key.js", async (original) => {
+  const real = await original<typeof import("../keys/folder-key.js")>();
+  return {
+    ...real,
+    ownFolderKey: async (...args: Parameters<typeof real.ownFolderKey>) => {
+      const key = await real.ownFolderKey(...args);
+      if (key !== undefined) held.push(key);
+      return key;
+    },
+    saveFolderKey: (...args: Parameters<typeof real.saveFolderKey>) => {
+      held.push(args[4]);
+      return real.saveFolderKey(...args);
+    },
+  };
+});
 
 const pepper = randomBytes(32);
 const code = (c: string) => expect.objectContaining({ code: c });
@@ -39,6 +79,18 @@ const seedMembers = async () => [
      ('m-own', 'o1', 'own', 'owner'), ('m-adm', 'o1', 'adm', 'admin')
      on conflict do nothing`,
 ];
+
+/** A key row's input for `dek`, with eight recovery codes. */
+const keyInput = async (dek: Buffer) => ({
+  clientWrappedDek: randomBytes(60),
+  kdfSalt: randomBytes(16),
+  kdfParams: { memoryKiB: 65_536, iterations: 3, parallelism: 1 },
+  ...(await sealVerifier(dek)),
+  recovery: Array.from({ length: 8 }, () => ({
+    wrappedDek: randomBytes(60),
+    proofHash: randomBytes(32),
+  })),
+});
 
 forEachEngine(
   "the Automation folder",
@@ -55,16 +107,7 @@ forEachEngine(
           values (${`m-${id}`}, 'o1', ${id}, 'member')`,
       );
       const dek = randomBytes(32);
-      const input = {
-        clientWrappedDek: randomBytes(60),
-        kdfSalt: randomBytes(16),
-        kdfParams: { memoryKiB: 65_536, iterations: 3, parallelism: 1 },
-        ...(await sealVerifier(dek)),
-        recovery: Array.from({ length: 8 }, () => ({
-          wrappedDek: randomBytes(60),
-          proofHash: randomBytes(32),
-        })),
-      };
+      const input = await keyInput(dek);
       await as(id, (trx) => saveUserKey(trx, pepper, id, input));
       return { id, dek };
     };
@@ -80,6 +123,80 @@ forEachEngine(
     const serverKey = ({ id }: Person, secret = pepper) =>
       as(id, (trx) => serverFolderKey(trx, secret, id));
     const stored = ({ id }: Person) => as(id, (trx) => folderStored(trx, id));
+
+    const actorOf = ({ id }: Person): Actor => ({
+      userId: id,
+      sessionId: `s-${id}`,
+      orgRole: "member",
+      teamIds: [],
+    });
+    const mineOf = ({ id }: Person): Target => ({
+      scope: "personal",
+      ownerId: id,
+    });
+    const make = (p: Person, path: string, body: string, automation?: true) =>
+      as(p.id, (trx) =>
+        createNote(
+          trx,
+          actorOf(p),
+          mineOf(p),
+          { path, title: path, body, ...(automation && { automation }) },
+          p.dek,
+        ),
+      );
+    const read = (p: Person, id: string, dek: DekSource = p.dek) =>
+      as(p.id, (trx) => getNote(trx, actorOf(p), id, dek));
+    const list = (p: Person, dek: DekSource = p.dek) =>
+      as(p.id, (trx) => listNotes(trx, actorOf(p), mineOf(p), dek));
+    const move = (p: Person, id: string, to: "automation" | "standard") =>
+      as(p.id, (trx) => moveNote(trx, actorOf(p), id, to, p.dek));
+    const save = (p: Person, id: string, baseRevision: number, body: string) =>
+      as(p.id, (trx) =>
+        updateNote(trx, actorOf(p), id, { baseRevision, body }, p.dek),
+      );
+    const remove = (p: Person, id: string) =>
+      as(p.id, (trx) => deleteNote(trx, actorOf(p), id, p.dek));
+
+    /** The note and its revisions as they are stored. */
+    const rowsOf = async (id: string) => ({
+      note: (
+        await asOwner(
+          ctx.db,
+          sql<{ tier: string; updated_at: Date; head_revision: number }>`
+            select * from app.notes where id = ${id}`,
+        )
+      ).rows[0],
+      revisions: (
+        await asOwner(
+          ctx.db,
+          sql<{ revision: number; ciphertext: Uint8Array; nonce: Uint8Array }>`
+            select * from app.note_revisions where note_id = ${id} order by revision`,
+        )
+      ).rows,
+    });
+    /** The body of each stored revision under `key`, or "closed". */
+    const bodies = async (p: Person, id: string, key: Buffer) =>
+      Promise.all(
+        (await rowsOf(id)).revisions.map((r) =>
+          openNote(
+            key,
+            { ownerId: p.id, noteId: id, revision: r.revision },
+            {
+              ciphertext: Buffer.from(r.ciphertext),
+              nonce: Buffer.from(r.nonce),
+            },
+          ).then(
+            (t) => t.body,
+            (e) => (e instanceof DecryptError ? "closed" : Promise.reject(e)),
+          ),
+        ),
+      );
+    /** The folder's key, which has to be there. */
+    const folderKey = async (p: Person) => {
+      const key = await ownKey(p);
+      if (key === undefined) throw new Error("no folder key");
+      return key;
+    };
 
     it("turning the folder on needs the person's key, and makes one key however often it is pressed", async () => {
       const ann = await person();
@@ -263,6 +380,367 @@ forEachEngine(
       expect(await stored(never)).toMatchObject({ key: false });
       expect(await stored(wasOff)).toMatchObject({ key: false });
       expect(await stored(wasOn)).toMatchObject({ key: true });
+    });
+
+    it("a note moves in and out with every revision, and opens under one key alone", async () => {
+      const ann = await person();
+      await on(ann);
+      const key = await folderKey(ann);
+      const { id } = await make(ann, "a.md", "one");
+      await save(ann, id, 1, "two");
+      await save(ann, id, 2, "three");
+      const all = ["one", "two", "three"];
+      const closed = all.map(() => "closed");
+      const before = await rowsOf(id);
+      expect(await bodies(ann, id, ann.dek)).toEqual(all);
+
+      expect(await move(ann, id, "automation")).toMatchObject({
+        id,
+        path: "a.md",
+        body: "three",
+        revision: 3,
+        automation: true,
+      });
+      const inside = await rowsOf(id);
+      expect(inside.note).toEqual({ ...before.note, tier: "automation" });
+      expect(await bodies(ann, id, key)).toEqual(all);
+      expect(await bodies(ann, id, ann.dek)).toEqual(closed);
+      await move(ann, id, "automation");
+      expect(await rowsOf(id)).toEqual(inside);
+
+      expect(await move(ann, id, "standard")).not.toHaveProperty("automation");
+      const outside = await rowsOf(id);
+      expect(outside.note).toEqual(before.note);
+      expect(await bodies(ann, id, ann.dek)).toEqual(all);
+      expect(await bodies(ann, id, key)).toEqual(closed);
+      await move(ann, id, "standard");
+      expect(await rowsOf(id)).toEqual(outside);
+    });
+
+    it("a history longer than a page moves whole", async () => {
+      const ann = await person();
+      await on(ann);
+      const { id } = await make(ann, "a.md", "1");
+      for (let i = 1; i < 25; i++) await save(ann, id, i, String(i + 1));
+      await move(ann, id, "automation");
+      expect(await bodies(ann, id, await folderKey(ann))).toEqual(
+        Array.from({ length: 25 }, (_, i) => String(i + 1)),
+      );
+    });
+
+    it("a deleted, shared, vault or other person's note does not move", async () => {
+      const [ann, bob] = [await person(), await person()];
+      for (const p of [ann, bob]) await on(p);
+      const gone = await make(ann, "gone.md", "gone");
+      await remove(ann, gone.id);
+      const theirs = await make(bob, "b.md", "bob's");
+      const theirsIn = await make(bob, "in.md", "bob's", true);
+      const insert = async (columns: RawBuilder<unknown>) => {
+        const { rows } = await asOwner(
+          ctx.db,
+          sql<{ id: string }>`
+            with n as (${columns} returning id, scope)
+            , r as (insert into app.note_revisions
+                (note_id, revision, author_id, body, ciphertext, nonce, size)
+              select id, 1, ${ann.id},
+                case scope when 'org' then 'text' end,
+                case scope when 'personal' then decode(repeat('00', 20), 'hex') end,
+                case scope when 'personal' then decode(repeat('00', 12), 'hex') end, 4
+              from n)
+            select id from n`,
+        );
+        return String(rows[0]?.id);
+      };
+      const shared = await insert(
+        sql`insert into app.notes (scope, path, title, head_revision)
+          values ('org', ${`${ann.id}.md`}, 'Shared', 1)`,
+      );
+      await asOwner(
+        ctx.db,
+        sql`insert into app.vault_keys (user_id, check_value)
+          values (${ann.id}, ${randomBytes(32)})`,
+      );
+      const vault = await insert(
+        sql`insert into app.notes (scope, owner_id, tier, head_revision)
+          values ('personal', ${ann.id}, 'vault', 1)`,
+      );
+      const ids = [gone.id, theirs.id, theirsIn.id, shared, vault];
+      const before = await Promise.all(ids.map(rowsOf));
+      const refused = async () => {
+        for (const id of [...ids, randomUUID()]) {
+          for (const to of ["automation", "standard"] as const) {
+            await expect(move(ann, id, to)).rejects.toBeInstanceOf(
+              NotFoundError,
+            );
+          }
+        }
+      };
+      await refused();
+      // And not that the folder is off, which would say the note is there.
+      await off(ann);
+      await refused();
+      expect(await Promise.all(ids.map(rowsOf))).toEqual(before);
+    });
+
+    it("nothing moves in while the folder is off, and a note moves out", async () => {
+      const ann = await person();
+      const a = await make(ann, "a.md", "a");
+      const make2 = () => make(ann, "new.md", "new", true);
+      // Never on, so there is no key at all.
+      await expect(move(ann, a.id, "automation")).rejects.toBeInstanceOf(
+        FolderOffError,
+      );
+      await expect(make2()).rejects.toBeInstanceOf(FolderOffError);
+      await on(ann);
+      const b = await make(ann, "b.md", "b", true);
+      expect(b.automation).toBe(true);
+      expect((await rowsOf(b.id)).note?.tier).toBe("automation");
+      await off(ann);
+      await expect(move(ann, a.id, "automation")).rejects.toBeInstanceOf(
+        FolderOffError,
+      );
+      await expect(make2()).rejects.toBeInstanceOf(FolderOffError);
+      expect((await read(ann, b.id)).body).toBe("b");
+      await save(ann, b.id, 1, "b2");
+      await move(ann, b.id, "standard");
+      expect(await bodies(ann, b.id, ann.dek)).toEqual(["b", "b2"]);
+      expect((await list(ann)).map((n) => [n.path, n.automation])).toEqual([
+        ["a.md", undefined],
+        ["b.md", undefined],
+      ]);
+    });
+
+    it("a move without the person's current key is refused", async () => {
+      const ann = await person();
+      await on(ann);
+      const { id } = await make(ann, "a.md", "a");
+      const before = await rowsOf(id);
+      const moveWith = (dek: DekSource | undefined) =>
+        as(ann.id, (trx) => moveNote(trx, actorOf(ann), id, "automation", dek));
+      await expect(moveWith(undefined)).rejects.toBeInstanceOf(NotFoundError);
+      await expect(moveWith(randomBytes(32))).rejects.toBeInstanceOf(
+        LockedError,
+      );
+      expect(await rowsOf(id)).toEqual(before);
+    });
+
+    it("the folder's key opens the folder and nothing else, and writes nothing", async () => {
+      const ann = await person();
+      await on(ann);
+      const inside = await make(ann, "in.md", "the plan", true);
+      const outside = await make(ann, "out.md", "the plan");
+      const server = await serverKey(ann);
+      if (server === undefined) throw new Error("off");
+      const folder = { folder: server };
+      const [actor, mine] = [actorOf(ann), mineOf(ann)];
+      const run = <T>(fn: (trx: Tx) => Promise<T>) => as(ann.id, fn);
+
+      expect((await list(ann, folder)).map((n) => n.id)).toEqual([inside.id]);
+      expect(
+        (await run((trx) => searchPersonal(trx, actor, folder, "plan"))).map(
+          (h) => h.id,
+        ),
+      ).toEqual([inside.id]);
+      expect(await read(ann, inside.id, folder)).toMatchObject({
+        body: "the plan",
+        automation: true,
+      });
+      for (const id of [inside.id, outside.id]) {
+        const reads = [
+          (trx: Tx): Promise<unknown> => getNote(trx, actor, id, folder),
+          (trx: Tx) => getRevision(trx, actor, id, 1, folder),
+          (trx: Tx) => listRevisions(trx, actor, id, folder),
+        ];
+        for (const call of reads) {
+          if (id === inside.id) await expect(run(call)).resolves.toBeDefined();
+          else await expect(run(call)).rejects.toBeInstanceOf(NotFoundError);
+        }
+      }
+
+      const before = await Promise.all([inside.id, outside.id].map(rowsOf));
+      const note = { path: "new.md", title: "New", body: "x" };
+      const org: Target = { scope: "org" };
+      for (const write of [
+        (trx: Tx): Promise<unknown> =>
+          createNote(trx, actor, mine, note, folder),
+        (trx: Tx) =>
+          createNote(trx, actor, mine, { ...note, automation: true }, folder),
+        (trx: Tx) =>
+          createNote(trx, { ...actor, orgRole: "editor" }, org, note, folder),
+        (trx: Tx) => saveByPath(trx, actor, mine, [note], folder),
+        ...[inside.id, outside.id].flatMap((id) => [
+          (trx: Tx) =>
+            updateNote(trx, actor, id, { baseRevision: 1, body: "x" }, folder),
+          (trx: Tx) => deleteNote(trx, actor, id, folder),
+          (trx: Tx) => moveNote(trx, actor, id, "standard", folder),
+          (trx: Tx) => moveNote(trx, actor, id, "automation", folder),
+        ]),
+      ]) {
+        await expect(run(write)).rejects.toBeInstanceOf(LockedError);
+      }
+      expect(await Promise.all([inside.id, outside.id].map(rowsOf))).toEqual(
+        before,
+      );
+      expect(await list(ann)).toHaveLength(2);
+    });
+
+    it("a path is one note's over both", async () => {
+      const ann = await person();
+      await on(ann);
+      const inside = await make(ann, "in.md", "in", true);
+      const outside = await make(ann, "out.md", "out");
+      const rename = (id: string, path: string) =>
+        as(ann.id, (trx) =>
+          updateNote(
+            trx,
+            actorOf(ann),
+            id,
+            { baseRevision: 1, path, body: "x" },
+            ann.dek,
+          ),
+        );
+      for (const taken of [
+        () => make(ann, "in.md", "x"),
+        () => make(ann, "out.md", "x", true),
+        () => rename(outside.id, "in.md"),
+        () => rename(inside.id, "out.md"),
+      ]) {
+        await expect(taken()).rejects.toBeInstanceOf(PathTakenError);
+      }
+      expect((await list(ann)).map((n) => n.path)).toEqual(["in.md", "out.md"]);
+    });
+
+    it("a deleted folder note opens under the person's key alone", async () => {
+      const ann = await person();
+      await on(ann);
+      const key = await folderKey(ann);
+      const { id } = await make(ann, "a.md", "one", true);
+      await save(ann, id, 1, "two");
+      await remove(ann, id);
+      const { note } = await rowsOf(id);
+      expect(note).toMatchObject({
+        tier: "standard",
+        deleted_at: expect.any(Date),
+      });
+      expect(await bodies(ann, id, ann.dek)).toEqual(["one", "two"]);
+      expect(await bodies(ann, id, key)).toEqual(["closed", "closed"]);
+    });
+
+    // These three can fail only on PostgreSQL: PGlite runs one transaction at a time.
+    it("a save that waited for a move lands under the new key", async () => {
+      const ann = await person();
+      await on(ann);
+      const key = await folderKey(ann);
+      const { id } = await make(ann, "a.md", "one");
+      let saving: ReturnType<typeof save> | undefined;
+      await as(ann.id, async (trx) => {
+        await moveNote(trx, actorOf(ann), id, "automation", ann.dek);
+        saving = save(ann, id, 1, "two");
+        await delay(300);
+      });
+      expect(await saving).toMatchObject({ revision: 2, automation: true });
+      expect(await bodies(ann, id, key)).toEqual(["one", "two"]);
+      expect(await bodies(ann, id, ann.dek)).toEqual(["closed", "closed"]);
+    });
+
+    it("a delete that waited for a move leaves nothing under the folder's key", async () => {
+      const ann = await person();
+      await on(ann);
+      const { id } = await make(ann, "a.md", "one");
+      let removing: Promise<void> | undefined;
+      await as(ann.id, async (trx) => {
+        await moveNote(trx, actorOf(ann), id, "automation", ann.dek);
+        removing = remove(ann, id);
+        await delay(300);
+      });
+      await removing;
+      expect((await rowsOf(id)).note?.tier).toBe("standard");
+      expect(await bodies(ann, id, ann.dek)).toEqual(["one"]);
+    });
+
+    it("a read that meets a move takes the tier and the text together", async () => {
+      const ann = await person();
+      await on(ann);
+      const { id } = await make(ann, "a.md", "one");
+      const reads = [
+        () => read(ann, id),
+        () =>
+          as(ann.id, (trx) => getRevision(trx, actorOf(ann), id, 1, ann.dek)),
+      ];
+      for (const [i, start] of reads.entries()) {
+        let reading: Promise<{ body: string }> | undefined;
+        await withOwnerTx(ctx.db, async (trx) => {
+          // Holds back a read of the text and not one of the note's row.
+          await sql`lock table app.note_revisions in access exclusive mode`.execute(
+            trx,
+          );
+          reading = start();
+          await delay(300);
+          const to = i === 0 ? "automation" : "standard";
+          await moveNote(trx, actorOf(ann), id, to, ann.dek);
+        });
+        expect((await reading)?.body).toBe("one");
+      }
+    });
+
+    it("no folder key that a call opens outlives it", async () => {
+      const ann = await person();
+      const [actor, mine] = [actorOf(ann), mineOf(ann)];
+      await on(ann);
+      const { id } = await make(ann, "in.md", "in", true);
+      const other = await make(ann, "out.md", "out");
+      const next = randomBytes(32);
+      const note = (path: string) => ({ path, title: path, body: "x" });
+      const calls: [string, (trx: Tx) => Promise<unknown>][] = [
+        ["on", (trx) => turnFolderOn(trx, pepper, ann.id, ann.dek)],
+        ["list", (trx) => listNotes(trx, actor, mine, ann.dek)],
+        ["search", (trx) => searchPersonal(trx, actor, ann.dek, "in")],
+        ["read", (trx) => getNote(trx, actor, id, ann.dek)],
+        ["revision", (trx) => getRevision(trx, actor, id, 1, ann.dek)],
+        ["export", (trx) => exportScope(trx, actor, mine, ann.dek)],
+        [
+          "create",
+          (trx) => createNote(trx, actor, mine, note("n.md"), ann.dek),
+        ],
+        [
+          "taken",
+          (trx) => createNote(trx, actor, mine, note("in.md"), ann.dek),
+        ],
+        [
+          "import",
+          (trx) => saveByPath(trx, actor, mine, [note("in.md")], ann.dek),
+        ],
+        [
+          "save",
+          (trx) =>
+            updateNote(trx, actor, id, { baseRevision: 1, body: "x" }, ann.dek),
+        ],
+        ["in", (trx) => moveNote(trx, actor, other.id, "automation", ann.dek)],
+        ["delete", (trx) => deleteNote(trx, actor, other.id, ann.dek)],
+        [
+          "rotate",
+          async (trx) =>
+            rotateUserKey(trx, pepper, ann.id, {
+              ...(await keyInput(next)),
+              dek: ann.dek,
+              newDek: next,
+            }),
+        ],
+      ];
+      await off(ann);
+      for (const [name, call] of calls) {
+        held.length = 0;
+        const failed = await as(ann.id, call).then(
+          () => false,
+          (e) => e instanceof PathTakenError,
+        );
+        expect([name, failed]).toEqual([name, name === "taken"]);
+        expect([name, held.length > 0]).toEqual([name, true]);
+        expect([name, held.every((k) => k.equals(Buffer.alloc(32)))]).toEqual([
+          name,
+          true,
+        ]);
+      }
     });
 
     it("a database at 0014 that holds runs takes 0015, and none of them reads as having used the folder", async () => {

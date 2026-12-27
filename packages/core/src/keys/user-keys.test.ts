@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { DecryptError } from "../crypto/aead.js";
+import { DecryptError, openNote } from "../crypto/aead.js";
 import { type Tx, withSystem, withUser } from "../db/tx.js";
+import { folderStored, turnFolderOff, turnFolderOn } from "../notes/folder.js";
+import { createNote, getNote } from "../notes/repo.js";
+import type { Actor } from "../policy/actor.js";
 import { claimNow, finishRun } from "../schedules/runs.js";
 import { createSchedule } from "../schedules/schedules.js";
 import {
@@ -11,6 +14,7 @@ import {
   sql,
   stubAuthTables,
 } from "../testing/index.js";
+import { ownFolderKey, serverFolderKey } from "./folder-key.js";
 import {
   checkDek,
   loadKeyMaterial,
@@ -468,6 +472,117 @@ forEachEngine(
         }),
       );
       expect(await changedAt()).toBeInstanceOf(Date);
+    });
+
+    it("a new personal key makes a new folder key, and both the person and the server open every folder note", async () => {
+      for (const [id, isOn] of [
+        ["uri", true],
+        ["val", false],
+      ] as const) {
+        await asAuthOwner(
+          ctx.db,
+          sql`insert into auth.member (id, "organizationId", "userId", role)
+            values (${id}, 'o1', ${id}, 'member')`,
+        );
+        const { dek } = await saved(id);
+        const run = <T>(fn: (trx: Tx) => Promise<T>) => as(id, fn);
+        const actor: Actor = {
+          userId: id,
+          sessionId: `s-${id}`,
+          orgRole: "member",
+          teamIds: [],
+        };
+        await run((trx) => turnFolderOn(trx, pepper, id, dek));
+        const make = async (path: string, automation?: true) =>
+          (
+            await run((trx) =>
+              createNote(
+                trx,
+                actor,
+                { scope: "personal", ownerId: id },
+                {
+                  path,
+                  title: path,
+                  body: path,
+                  ...(automation && { automation }),
+                },
+                dek,
+              ),
+            )
+          ).id;
+        const inside = [await make("a.md", true), await make("b.md", true)];
+        const gone = await make("gone.md", true);
+        const outside = await make("out.md");
+        // As no code of ours leaves one: deleted and still in the folder.
+        await asOwner(
+          ctx.db,
+          sql`update app.notes set deleted_at = now() where id = ${gone}`,
+        );
+        const old = await run((trx) => ownFolderKey(trx, id, dek));
+        if (old === undefined) throw new Error("no folder key");
+        if (!isOn) await run((trx) => turnFolderOff(trx, id));
+
+        const newDek = randomBytes(32);
+        const next = await material();
+        const verifier = await sealVerifier(newDek);
+        await run((trx) =>
+          rotateUserKey(trx, pepper, id, {
+            ...next.input,
+            ...verifier,
+            dek,
+            newDek,
+          }),
+        );
+
+        expect(await run((trx) => folderStored(trx, id))).toEqual({
+          key: isOn,
+          empty: false,
+        });
+        const own = await run((trx) => ownFolderKey(trx, id, newDek));
+        if (own === undefined) throw new Error("no folder key");
+        expect(own).not.toEqual(old);
+        const server = await run((trx) => serverFolderKey(trx, pepper, id));
+        expect(server).toEqual(isOn ? own : undefined);
+        for (const [i, note] of inside.entries()) {
+          for (const key of [newDek, { folder: own }]) {
+            expect(
+              (await run((trx) => getNote(trx, actor, note, key))).body,
+            ).toBe(["a.md", "b.md"][i]);
+          }
+        }
+        expect(
+          (await run((trx) => getNote(trx, actor, outside, newDek))).body,
+        ).toBe("out.md");
+
+        const opens = async (key: Buffer) => {
+          const { rows } = await asOwner(
+            ctx.db,
+            sql<{ note_id: string; ciphertext: Uint8Array; nonce: Uint8Array }>`
+              select r.note_id, r.ciphertext, r.nonce from app.note_revisions r
+              join app.notes n on n.id = r.note_id
+              where n.owner_id = ${id} and n.tier = 'automation'`,
+          );
+          return Promise.all(
+            rows.map((r) =>
+              openNote(
+                key,
+                { ownerId: id, noteId: r.note_id, revision: 1 },
+                {
+                  ciphertext: Buffer.from(r.ciphertext),
+                  nonce: Buffer.from(r.nonce),
+                },
+              ).then(
+                () => true,
+                () => false,
+              ),
+            ),
+          );
+        };
+        expect(await opens(own)).toEqual([true, true, true]);
+        for (const key of [old, dek, newDek]) {
+          expect(await opens(key)).toEqual([false, false, false]);
+        }
+      }
     });
 
     it("a code already used releases nothing and zero-fills what it unwrapped", async () => {

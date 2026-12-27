@@ -72,7 +72,7 @@ export function transferRoutes(deps: ServerDeps) {
           throw configured ? new LockedError() : new NotConfiguredError();
         }
         const plan = planImport(await readZip(file.stream()));
-        const rejected = plan.rejected.length;
+        const { rejected } = plan;
         const done = { created: 0, revised: 0 };
         // At least one, so an import with nothing to save is still decided and audited.
         const batches = Array.from(
@@ -91,11 +91,14 @@ export function transferRoutes(deps: ServerDeps) {
                     auditData(t, {
                       created: done.created + r.created,
                       revised: done.revised + r.revised,
-                      rejected,
+                      rejected: rejected.length + r.refused.length,
                     }),
                   );
             done.created += r.created;
             done.revised += r.revised;
+            for (const path of r.refused) {
+              rejected.push({ path, reason: "automation" });
+            }
           } catch (e) {
             const cause =
               e instanceof PathTakenError || e instanceof StaleRevisionError
@@ -109,12 +112,12 @@ export function transferRoutes(deps: ServerDeps) {
               actor,
               "import",
               async () => undefined,
-              () => auditData(t, { ...done, rejected }),
+              () => auditData(t, { ...done, rejected: rejected.length }),
             );
             throw new PartialImportError(cause, committed);
           }
         }
-        return { ...done, rejected: plan.rejected };
+        return { ...done, rejected };
       });
       return c.json(result);
     })

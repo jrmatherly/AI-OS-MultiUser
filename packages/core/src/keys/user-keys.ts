@@ -1,8 +1,10 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { DecryptError, open, resealNote, seal } from "../crypto/aead.js";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { DecryptError, open, seal } from "../crypto/aead.js";
 import { pepperUnwrap, pepperWrap } from "../crypto/pepper.js";
 import { sql, type Tx } from "../db/tx.js";
+import { folderIsOn, ownFolderKey, saveFolderKey } from "./folder-key.js";
 import type { KdfParams } from "./kdf-params.js";
+import { resealRevisions } from "./reseal.js";
 
 /** The proof does not match, or there is no such code: the two look the same. */
 export class RecoveryProofError extends Error {
@@ -232,15 +234,14 @@ async function writeRecovery(
   }
 }
 
-const REVISION_PAGE = 20;
-const NIL_UUID = "00000000-0000-0000-0000-000000000000";
-
 /**
  * For the current `dek` only (see confirmKey): re-seals every revision of
  * every one of the owner's personal notes, deleted notes and history
- * included, under `newDek`, then replaces the key row's wrap and verifier and
- * all 8 recovery codes. A revision that does not open under `dek` throws
- * DecryptError, and the caller's transaction rolls back.
+ * included, under `newDek`, and those of the Automation folder under a new
+ * folder key, since the old one opens with the old `dek`. Then replaces the
+ * key row's wrap and verifier and all 8 recovery codes. A revision that does
+ * not open under its key throws DecryptError, and the caller's transaction
+ * rolls back.
  */
 export async function rotateUserKey(
   trx: Tx,
@@ -256,47 +257,41 @@ export async function rotateUserKey(
     throw new RangeError("The verifier must open under the new key");
   }
   await confirmKey(trx, userId, input.dek);
-  // A page at a time, so memory stays bounded: one revision can be 1 MiB.
-  const pageAfter = async (noteId: string, revision: number) =>
-    (
-      await sql<{
-        note_id: string;
-        revision: number;
-        ciphertext: Uint8Array | null;
-        nonce: Uint8Array | null;
-      }>`
-        select r.note_id, r.revision, r.ciphertext, r.nonce
-        from app.note_revisions r join app.notes n on n.id = r.note_id
-        where n.scope = 'personal' and n.owner_id = ${userId} and n.tier = 'standard'
-          and (r.note_id, r.revision) > (${noteId}::uuid, ${revision}::int)
-        order by r.note_id, r.revision limit ${REVISION_PAGE}`.execute(trx)
-    ).rows;
-  for (let page = await pageAfter(NIL_UUID, 0); page.length > 0; ) {
-    for (const r of page) {
-      if (r.ciphertext === null || r.nonce === null) throw new DecryptError();
-      const { ciphertext, nonce } = await resealNote(
-        input.dek,
-        input.newDek,
-        { ownerId: userId, noteId: r.note_id, revision: r.revision },
-        { ciphertext: Buffer.from(r.ciphertext), nonce: Buffer.from(r.nonce) },
-      );
-      const updated = await sql`
-        update app.note_revisions set ciphertext = ${ciphertext}, nonce = ${nonce}
-        where note_id = ${r.note_id} and revision = ${r.revision}
-        returning revision`.execute(trx);
-      if (updated.rows.length === 0) {
-        throw new Error("A revision was not re-sealed");
-      }
-    }
-    const last = page[page.length - 1] as (typeof page)[number];
-    page = await pageAfter(last.note_id, last.revision);
-  }
+  await resealRevisions(
+    trx,
+    userId,
+    { tier: "standard" },
+    input.dek,
+    input.newDek,
+  );
+  await replaceFolderKey(trx, pepper, userId, input.dek, input.newDek);
   await writeWrap(trx, pepper, userId, input);
   await sql`
     update app.user_keys set verifier = ${input.verifier}, verifier_nonce = ${input.verifierNonce},
       dek_changed_at = now()
     where user_id = ${userId}`.execute(trx);
   await writeRecovery(trx, pepper, userId, input.recovery);
+}
+
+/** Does nothing for someone who never turned the folder on. */
+async function replaceFolderKey(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  dek: Buffer,
+  newDek: Buffer,
+): Promise<void> {
+  const old = await ownFolderKey(trx, userId, dek);
+  if (old === undefined) return;
+  const key = randomBytes(32);
+  try {
+    await resealRevisions(trx, userId, { tier: "automation" }, old, key);
+    const on = await folderIsOn(trx, userId);
+    await saveFolderKey(trx, pepper, userId, newDek, key, on);
+  } finally {
+    old.fill(0);
+    key.fill(0);
+  }
 }
 
 /**

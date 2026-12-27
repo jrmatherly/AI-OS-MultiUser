@@ -150,7 +150,9 @@ export {
 export { folderStored, turnFolderOff, turnFolderOn } from "./notes/folder.js";
 export {
   createNote,
+  type DekSource,
   deleteNote,
+  FolderOffError,
   ForbiddenError,
   getNote,
   getRevision,
@@ -159,6 +161,7 @@ export {
   listNotes,
   listRevisions,
   MAX_BODY_BYTES,
+  moveNote,
   NotConfiguredError,
   type NoteSummary,
   type NoteView,
