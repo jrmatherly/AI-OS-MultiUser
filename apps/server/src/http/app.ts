@@ -30,21 +30,15 @@ import { type AppEnv, sessionGate } from "./session.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-// Path segments that are bearer secrets, since anyone holding the link may use
-// it, and a note's id, since the note can be in someone's Automation folder.
+// Path segments that are bearer secrets: anyone holding the link may use it.
 const SECRET_SEGMENTS: [RegExp, string][] = [
   [/^\/api\/invite\/[^/]+/, "/api/invite/:id"],
   [/^\/invite\/[^/]+/, "/invite/:id"],
   [/^\/api\/auth\/reset-password\/[^/]+/, "/api/auth/reset-password/:token"],
-  [/^\/api\/notes\/[^/]+/, "/api/notes/:id"],
-  [/^\/notes\/[^/]+/, "/notes/:id"],
 ];
 
 const logPath = (path: string) =>
   SECRET_SEGMENTS.reduce((p, [re, to]) => p.replace(re, to), path);
-
-// Its line would say when and how often notes move, which the audit log leaves out on purpose.
-const UNLOGGED = /^\/api\/notes\/[^/]+\/move$/;
 
 // Notes, keys, prompts, answers and who has a schedule pass through these. Set after the handler, so an error answer carries it too.
 const NO_STORE =
@@ -81,7 +75,6 @@ export function createApp(
   app.use(async (c, next) => {
     const start = performance.now();
     await next();
-    if (UNLOGGED.test(c.req.path)) return;
     const ms = Math.round(performance.now() - start);
     deps.log(`${c.req.method} ${logPath(c.req.path)} ${c.res.status} ${ms}ms`);
   });

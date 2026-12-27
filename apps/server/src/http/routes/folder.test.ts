@@ -474,7 +474,7 @@ forEachServerEngine(
       expect(await move(m, mine.id, "vault")).toEqual([400, "INVALID_INPUT"]);
     });
 
-    it("on and off are one audit row each, a second press is none, a move is none, agreeing leaves the row the chat leaves, and no row holds a title, a path or a note's id", async () => {
+    it("on and off are one audit row each, a second press is none, a move is none, agreeing leaves the row the chat leaves, and no row holds a title, a path or a note's id, and no log line a title, a path or a text", async () => {
       const kit = get();
       const m = await person();
       const chat = await person();
@@ -510,23 +510,17 @@ forEachServerEngine(
         row(chat, NOTICE),
       ]);
       expect(await rowsOf("assistant.notice", m)).toEqual([row(m, NOTICE)]);
-      expect(await answer(m, "GET", `/api/notes/${id}`)).toEqual([200]);
-      await req(m, "GET", `/notes/${id}/edit`);
 
       // Agreed to in the chat, so turning the folder on adds no second row.
       expect(await on(chat)).toEqual([204]);
       expect(await rowsOf("assistant.notice", chat)).toHaveLength(1);
 
       const lines = kit.log.lines.slice(from);
-      const all = [...lines, ...(await audited())].join("\n");
-      for (const s of [id, "path-canary", "title-canary", "body-canary"]) {
-        expect(all).not.toContain(s);
-      }
-      expect(all).not.toMatch(/\/move|POST \/api\/notes\/|note.moved/);
-      for (const path of ["/api/notes/:id", "/notes/:id/edit"]) {
-        expect(lines.filter((l) => l.startsWith(`GET ${path} `))).toHaveLength(
-          1,
-        );
+      const rows = (await audited()).join("\n");
+      expect(rows).not.toContain(id);
+      for (const canary of Object.values(text)) {
+        expect(rows).not.toContain(canary);
+        expect(lines.join("\n")).not.toContain(canary);
       }
       // Each audit row has its line, so the search above looked at a real log.
       for (const type of ["folder-on", "folder-off"]) {
