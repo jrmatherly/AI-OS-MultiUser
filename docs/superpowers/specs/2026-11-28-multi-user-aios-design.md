@@ -529,7 +529,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
 | 6.1 Schedules and the inbox | Built 2026-12-26. On a cluster, only a run started by hand by a signed-in owner, with a fake model | `../plans/completed/2026-12-26-phase-6-schedules.md` |
-| 6.2 The Automation folder | Built 2026-12-27. Not run on a cluster: the kind job's schedule has no folder | `../plans/2026-12-26-phase-6-automation-folder.md` |
+| 6.2 The Automation folder | Built 2026-12-27. Not run on a cluster: the kind job's schedule has no folder | `../plans/completed/2026-12-26-phase-6-automation-folder.md` |
 | 6.3 Finish on unlock | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.
