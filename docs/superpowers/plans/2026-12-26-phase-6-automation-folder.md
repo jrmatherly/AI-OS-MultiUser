@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Approved by the owner on 2026-12-26, with the six points and the sentences below. Nothing is built. The build uses superpowers:subagent-driven-development. Reviewed twice against the code on 2026-12-26, for privacy and for whether it can be built, and changed for what held up.
+**Status:** Approved by the owner on 2026-12-26, with the six points and the sentences below. Built on 2026-12-27 with superpowers:subagent-driven-development. Reviewed twice against the code on 2026-12-26, for privacy and for whether it can be built, and changed for what held up.
 
 **Goal:** A person puts chosen personal notes in a folder that their scheduled runs can read while they are signed out, and is told who else can then read them.
 
@@ -291,7 +291,7 @@ export function moveNote(trx: Tx, actor: Actor, id: string, to: "automation" | "
 **Interfaces:**
 - Consumes: `serverFolderKey`, `folderStored`, `lockPersonalSpace`, `noticeFacts`, `wasTold`, `DekSource`.
 - Produces:
-  - `type FolderState = "unavailable" | "off" | "agree" | "on"` and `folderStateOf(deps, trx, userId): Promise<{ state: FolderState; empty: boolean }>` (call 1).
+  - `type FolderState = "unavailable" | "off" | "agree" | "on"` and `folderStateOf(deps, trx, userId): Promise<{ state: FolderState; key: boolean; empty: boolean }>` (call 1).
   - `toolNames(personal: boolean, readOnly = false)`: with both, the three shared read tools and `list_personal_notes`, `read_personal_note`, `search_personal_notes`.
   - `runTurn` accepts `readOnly` with `personal`, and still throws for `readOnly` with `skills`. With both, the personal tools take the folder's key and not the session's: each call opens one transaction, takes `lockPersonalSpace`, reads `serverFolderKey` afresh, passes `{ folder }` and zero-fills the key. No key: `LockedError`, which the model reads as a refusal. `REFUSALS` gains `PersonalBusyError`, "Your notes are busy. Try again.", for a read that waited too long for the lock. Their descriptions say "Notes the person put in their Automation folder." in place of "The person's own private notes."
   - `ApprovalAsked` gains `automation: boolean`, and `approvalOf` sets it for a folder note.
@@ -362,7 +362,7 @@ export function moveNote(trx: Tx, actor: Actor, id: string, to: "automation" | "
 - The folder's page sits inside `PersonalNotes`, so setup and unlock come first. The Scheduled page needs neither, so "Turn off the Automation folder" is there too, in `on` and `agree`.
 - `PersonalNotes` reads `GET /api/personal/automation` once it is unlocked and hands the state to its pages, so the folder's page, a note and the editor say the same.
 - In `off` and `agree` the folder's page shows `Notice`, and agreeing sends the one POST. `Notice` gains an optional `agree` label for `off`. In `agree` its sentence stands above.
-- The personal list shows the other notes, and the folder's page shows the folder's. The link, and the page, are there unless the folder is `unavailable` and empty. Then the page is the not-found page. In `unavailable` with notes, "Turn off" stays.
+- The personal list shows the other notes, and the folder's page shows the folder's. The link, and the page, are there unless the folder is `unavailable` and empty. Then the page is the not-found page. In `unavailable` with notes, "Turn off" stays until the server's copy of the key is gone.
 - "Move to the Automation folder" shows in `on` alone. "Move out" always shows on a folder note. `FOLDER_OFF`, which a second tab can still bring, has its sentence.
 - A folder note, its editor and the folder's page carry the sentence in a `notice` box with a border and an icon, so the mark is not by colour alone.
 - Moving asks in the page, as fewer kept days do on All schedules: the heading takes the focus, and Cancel gives it back.
