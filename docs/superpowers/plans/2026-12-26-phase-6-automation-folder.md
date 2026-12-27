@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Waits for the owner's approval. Nothing is built. Reviewed twice against the code on 2026-12-26, for privacy and for whether it can be built, and changed for what held up.
+**Status:** Approved by the owner on 2026-12-26, with the six points and the sentences below. Nothing is built. The build uses superpowers:subagent-driven-development. Reviewed twice against the code on 2026-12-26, for privacy and for whether it can be built, and changed for what held up.
 
 **Goal:** A person puts chosen personal notes in a folder that their scheduled runs can read while they are signed out, and is told who else can then read them.
 
@@ -18,7 +18,7 @@
 
 ## For the owner: what this plan decides
 
-Your decisions of 2026-12-26 and the design leave six points open. Approving the plan approves these.
+Your decisions of 2026-12-26 and the design left six points open. The owner approved these with the plan on 2026-12-26.
 
 1. **What "follows the recovery setting" means.** The folder opens on the person's pages only while their personal space is unlocked, and comes back with that space, by recovery codes or custodians. No extra share is made. The setting cannot protect the folder from whoever holds the database and the server's secret, and the page says so.
 2. **An answer that used the folder opens only while the personal space is unlocked.** Otherwise someone with only a session, such as an administrator who reset the password, could schedule "print my Automation folder" and read the answer. The cost is a passphrase before such an answer. The other way is to open it like any other answer. The unlock hides the text and not how a run ended, how long it took or what it cost. Whoever writes the prompt could steer those, a few bits for each run, and each run leaves an audit row.
@@ -27,7 +27,7 @@ Your decisions of 2026-12-26 and the design leave six points open. Approving the
 5. **When someone leaves, the server's copy of the key is deleted at once.** The notes stay sealed until an administrator purges them, as other personal notes do. The design says that leaving "destroys the Automation key". Destroying both copies would lose the notes of someone who comes back.
 6. **An import never writes into the folder.** A file whose path a folder note has is refused, with the reason in the import's list. The design asks for a confirmation before text goes into the folder, and an import has none.
 
-The sentences under "Sentences for the owner" also need your word.
+The owner approved the sentences under "Sentences for the owner" too.
 
 ## What this plan leaves out, on purpose
 

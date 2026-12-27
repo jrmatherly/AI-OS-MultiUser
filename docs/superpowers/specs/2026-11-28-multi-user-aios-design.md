@@ -143,6 +143,10 @@ Each is verified at the source named, unless marked.
 | Spending by scheduled runs (phase 6, 2026-12-26) | None starts until an administrator has set a monthly limit for them, which counts inside the person's own. Each run has a limit of its own, $1 until measured |
 | Finish on next unlock (phase 6, 2026-12-26) | Unlocking makes the waiting part ready, and one click starts it. This narrows "Background runs" above |
 | The defaults for scheduled runs (phase 6, 2026-12-26) | Off by a deploy-time switch, five active schedules for each member, read-only, one catch-up, pauses after three failures or 30 days unread, answers kept 30 days. The list is in `../research/phase-6/cadence.md`, "Defaults the plans would use" |
+| The Automation folder and the recovery setting (phase 6, 2026-12-26) | The folder's key has two copies: one the server's secret wraps, for runs, and one sealed under the person's own key, for their pages. The folder opens for them only while their space is unlocked, and comes back with it by recovery codes or custodians |
+| An answer that used the Automation folder (phase 6, 2026-12-26) | Opens only while the personal space is unlocked |
+| Notes in and out of the Automation folder (phase 6, 2026-12-26) | A note moves with its earlier versions, after a question. A deleted one goes back under the person's own key. An import never writes into the folder |
+| Turning the Automation folder off, and leaving (phase 6, 2026-12-26) | Either deletes the server's copy of the key at once. Turning it off needs no passphrase. The notes stay the person's, and a leaver's until an administrator purges them |
 
 ## Calls made in this design
 
@@ -511,7 +515,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
 | 6.1 Schedules and the inbox | Built 2026-12-26. On a cluster, only a run started by hand by a signed-in owner, with a fake model | `../plans/completed/2026-12-26-phase-6-schedules.md` |
-| 6.2 The Automation folder | Planned 2026-12-26, waits for approval | `../plans/2026-12-26-phase-6-automation-folder.md` |
+| 6.2 The Automation folder | Plan approved 2026-12-26, not built | `../plans/2026-12-26-phase-6-automation-folder.md` |
 | 6.3 Finish on unlock | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.

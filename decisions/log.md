@@ -350,3 +350,20 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 - "Answers" as the list's heading, and "after 1 day" for one kept day, stay.
 
 **Why:** "The model did not answer." was untrue for a prompt that asked for too much, and told nobody what to change. The rest told a person or an administrator less than they needed.
+
+## 2026-12-26 - Phase 6, plan 2 approved: the Automation folder
+
+**Decision:** The owner approved the plan (`docs/superpowers/plans/2026-12-26-phase-6-automation-folder.md`), its six points and its sentences, and a build with a fresh agent for each task.
+
+- The folder's key has two copies: one that the server's secret wraps, for runs, and one sealed under the person's own key. So "follows the recovery setting" means that the folder comes back with the personal space.
+- An answer that used the folder opens only while the personal space is unlocked.
+- A note moves with its earlier versions, and a deleted one goes back under the person's own key.
+- The folder can be turned off without the passphrase.
+- When someone leaves, the server's copy of the key is deleted, and the notes stay until a purge.
+- An import never writes into the folder.
+
+**Why:** Someone with a session and no passphrase, such as an administrator who reset a password, must not read the folder through a schedule. Someone who comes back must not find their notes lost.
+
+**Alternatives considered:** Opening such an answer like any other, which saves a passphrase each time. Destroying both copies of the key when someone leaves, as the design's words suggest. A schedule that reads the folder only if its prompt was saved while unlocked, which would close a leak of a few bits for each run.
+
+**Consequence:** Whoever holds the database and the server's secret can read the folder, and a backup made while it was on opens later changes too, until a note is moved out or the person replaces their key. The pages say so. The plan also carries the fix for a settings page left open, as its Task 1.
