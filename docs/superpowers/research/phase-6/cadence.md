@@ -48,6 +48,15 @@ A run row holds the schedule, the person, when it was due, claimed, started and 
 
 - `postgres:18` lacks 18 old zone names that Node lists, such as `Asia/Calcutta` and `Europe/Kiev`. Map those when a schedule is saved, then refuse any name that is not in `pg_timezone_names`. `at time zone` also accepts nonsense such as `Foo5`.
 
+## Plan 2: moving a note between two keys
+
+`node automation-move.mjs` (11 s, PostgreSQL only) uses the repo's own `updateNote` and `resealNote`.
+
+- Sealing a note of 500 revisions of 4 kB again, as `aios_app` under its row policies, took 879 ms into the folder and 1,085 ms out. One run, on a Mac with a container for the database.
+- **A save that waits for a move fails and corrupts nothing.** `updateNote` picks its key before it takes the lock, then cannot open the base text, and its transaction rolls back with a `DecryptError`. Plan 2 has it pick the key after.
+- **A run that reads the folder's key and then the text can lose to a key replacement** that commits between the two. The text then does not open. With the personal lock held around both it opens, and the replacement goes on afterwards.
+- The folder's key, sealed under the person's own key, opens under that key alone. So the folder comes back with the personal space, whichever way that is recovered, and nothing is added to the custodians' shares.
+
 ## What other products do
 
 Read on 2026-12-26 from the vendors' pages. "Checked" means the lead session read it too. The rest is reported.
@@ -78,7 +87,7 @@ A schedule's prompt has to be readable while the person is away. An answer has t
 
 An answer that has read the person's other private notes is sealed under their own key, and shows only while they are unlocked. A key rotation re-seals note revisions only (read: `user-keys.ts:260`), so plan 3 adds these answers to it.
 
-Whether the Automation folder can follow the deployment's recovery setting, which is decided, with a key the server holds is for plan 2.
+How the Automation folder follows the deployment's recovery setting, with a key the server holds, is in "Plan 2: moving a note between two keys".
 
 ## Finish on next unlock
 
