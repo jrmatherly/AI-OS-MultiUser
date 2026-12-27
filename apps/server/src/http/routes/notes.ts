@@ -6,6 +6,7 @@ import {
   getRevision,
   listNotes,
   listRevisions,
+  moveNote,
   NotFoundError,
   type Target,
   type Tx,
@@ -17,6 +18,7 @@ import { z } from "zod";
 import type { ServerDeps } from "../../deps.js";
 import { HttpError, readBody } from "../errors.js";
 import { type AppEnv, requireFreshSession } from "../session.js";
+import { requireFolderOn } from "./folder.js";
 import { requireSecure, withKey } from "./personal.js";
 
 export const UUID =
@@ -41,7 +43,18 @@ const noteFields = {
   tags: z.array(z.string().max(200)).max(100).optional(),
 };
 
-const createBody = z.object({ path: z.string(), ...noteFields }).and(target);
+const createBody = z
+  .object({
+    path: z.string(),
+    ...noteFields,
+    automation: z.literal(true).optional(),
+  })
+  .and(target)
+  .refine((n) => !n.automation || n.scope === "personal", {
+    path: ["automation"],
+  });
+
+const moveBody = z.object({ to: z.enum(["automation", "standard"]) });
 
 export const updateBody = z.object({
   // One below int's maximum, since the save stores baseRevision + 1.
@@ -113,9 +126,13 @@ export function noteRoutes(deps: ServerDeps) {
     .post("/api/notes", member, async (c) => {
       const input = await readBody(c, createBody);
       const t = targetOf(deps, c, input);
-      const note = await as(c, (trx, actor, dek) =>
-        createNote(trx, actor, t, input, dek),
-      );
+      const note = await as(c, async (trx, actor, dek) => {
+        // A locked space is core's to refuse, here and in a move, as it is for any note.
+        if (input.automation && dek() !== undefined) {
+          await requireFolderOn(deps, trx, actor.userId);
+        }
+        return createNote(trx, actor, t, input, dek);
+      });
       return c.json(note, 201);
     })
     .get("/api/notes/:id", member, async (c) => {
@@ -137,6 +154,18 @@ export function noteRoutes(deps: ServerDeps) {
       const id = noteId(c);
       await as(c, (trx, actor, dek) => deleteNote(trx, actor, id, dek));
       return c.body(null, 204);
+    })
+    .post("/api/notes/:id/move", member, async (c) => {
+      const id = noteId(c);
+      const { to } = await readBody(c, moveBody);
+      return c.json(
+        await as(c, async (trx, actor, dek) => {
+          if (to === "automation" && dek() !== undefined) {
+            await requireFolderOn(deps, trx, actor.userId);
+          }
+          return moveNote(trx, actor, id, to, dek);
+        }),
+      );
     })
     .get("/api/notes/:id/revisions", member, async (c) => {
       const id = noteId(c);

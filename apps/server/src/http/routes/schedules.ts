@@ -24,6 +24,7 @@ import {
 import type { ServerDeps } from "../../deps.js";
 import { type ErrorBody, HttpError, readBody } from "../errors.js";
 import { type AppEnv, requireFreshSession, requireMember } from "../session.js";
+import { folderStateOf } from "./folder.js";
 import { audited, withKey } from "./personal.js";
 
 // Shapes only: core checks what is in them, and names the field.
@@ -101,6 +102,7 @@ export function scheduleRoutes(deps: ServerDeps) {
                   : ("on" as const),
               keepDays,
               mail: deps.mail !== undefined,
+              folder: await folderStateOf(deps, trx, userId),
             };
           }),
         );

@@ -749,6 +749,19 @@ export async function scheduleRows(
   return r.rows.flatMap(({ s, r, k }) => [s, r, k]);
 }
 
+/** Whether the server has its copy of the person's folder key. Undefined with no key row. */
+export async function serverHasFolderKey(
+  kit: Pick<Kit, "deps">,
+  userId: string,
+): Promise<boolean | undefined> {
+  const r = await asOwner(
+    kit.deps.db,
+    ownerSql<{ held: boolean }>`select server is not null as held
+      from app.automation_keys where user_id = ${userId}`,
+  );
+  return r.rows[0]?.held;
+}
+
 /** Better Auth checks expiry against the real clock, so the kit's clock cannot. */
 export async function expireInvitation(kit: Kit, id: string): Promise<void> {
   const updated = await (await adapterOf(kit.auth)).update({

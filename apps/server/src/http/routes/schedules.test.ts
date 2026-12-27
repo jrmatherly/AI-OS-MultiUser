@@ -94,6 +94,7 @@ type Listed = {
   state: string;
   keepDays: number;
   mail: boolean;
+  folder: { state: string; empty: boolean };
 };
 
 const until = <T>(check: () => T | Promise<T>) =>
@@ -209,6 +210,7 @@ forEachServerEngine(
         state: "on",
         keepDays: 30,
         mail: true,
+        folder: { state: "unavailable", empty: true },
       });
       const put = await req(
         m,

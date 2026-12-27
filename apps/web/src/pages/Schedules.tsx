@@ -52,6 +52,8 @@ export type Listing = {
   state: "on" | "stopped" | "no-limit";
   keepDays: number;
   mail: boolean;
+  /** The Automation folder. A scheduled run reads it only in `on`. */
+  folder: { state: "unavailable" | "off" | "agree" | "on"; empty: boolean };
 };
 
 /** The person's schedules and runs. `missing`: scheduled runs are off. */

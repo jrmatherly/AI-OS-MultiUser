@@ -588,6 +588,9 @@ export async function createNote(
     if (key === undefined) return keyMissing(trx, target.ownerId);
     return createPersonal(trx, actor, target.ownerId, key, input);
   }
+  if (input.automation) {
+    throw new Error("Only a personal note goes in the Automation folder");
+  }
   const path = normalizePath(input.path);
   const size = sizeOf(input.body);
   const row = await trx

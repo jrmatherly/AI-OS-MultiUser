@@ -18,6 +18,7 @@ import { SandboxError } from "../../assistant/sandbox.js";
 import type { ServerDeps } from "../../deps.js";
 import { HttpError, readBody } from "../errors.js";
 import { type AppEnv, requireMember } from "../session.js";
+import { agreedNotice } from "./folder.js";
 import { audited, isSecure } from "./personal.js";
 
 const KEEP_ALIVE_MS = 15_000;
@@ -31,8 +32,6 @@ const turnBody = z.object({
 });
 
 const answerBody = z.object({ allow: z.boolean() });
-
-const noticeBody = z.object({ version: z.string() });
 
 const notFound = () => new HttpError(404, "NOT_FOUND", "Not found");
 
@@ -101,12 +100,7 @@ export function assistantRoutes(deps: ServerDeps) {
       });
     })
     .post("/api/assistant/notice", requireMember(deps), async (c) => {
-      const facts = noticeFacts(on().cfg);
-      if (facts === null) throw notFound();
-      const { version } = await readBody(c, noticeBody);
-      if (version !== facts.version) {
-        throw new HttpError(409, "NOTICE_CHANGED", "The notice has changed");
-      }
+      const facts = await agreedNotice(c, noticeFacts(on().cfg));
       const actor = c.get("actor");
       await audited(
         deps,

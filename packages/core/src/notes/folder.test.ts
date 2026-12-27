@@ -510,6 +510,27 @@ forEachEngine(
       ]);
     });
 
+    it("a shared note never goes into the folder", async () => {
+      const own = { userId: "own", sessionId: "s", orgRole: "owner" } as const;
+      const title = `shared-${randomUUID()}`;
+      const input = { path: `${title}.md`, title, body: "b" };
+      await expect(
+        as("own", (trx) =>
+          createNote(
+            trx,
+            { ...own, teamIds: [] },
+            { scope: "org" },
+            { ...input, automation: true },
+          ),
+        ),
+      ).rejects.toThrow("Only a personal note");
+      const stored = await asOwner(
+        ctx.db,
+        sql`select 1 from app.notes where title = ${title}`,
+      );
+      expect(stored.rows).toEqual([]);
+    });
+
     it("a move without the person's current key is refused", async () => {
       const ann = await person();
       await on(ann);
