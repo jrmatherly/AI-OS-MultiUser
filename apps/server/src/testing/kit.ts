@@ -5,6 +5,7 @@ import {
   type Config,
   claimNow,
   createAuditSink,
+  createNote,
   createSchedule,
   createUnlockStore,
   finishRun,
@@ -13,6 +14,7 @@ import {
   openDatabase,
   sealVerifier,
   sql,
+  turnFolderOn,
   type UnlockStore,
   withSystem,
   withUser,
@@ -551,6 +553,33 @@ export async function unlockAs(
     dek: dek.toString("base64"),
   });
   if (r.status !== 204) throw new Error(`kit: unlock failed: ${r.status}`);
+}
+
+/** Sets up `user`'s personal space with its Automation folder on, and unlocks nothing. Resolves with their data key. */
+export async function setupFolder(
+  kit: Kit,
+  user: Pick<TestUser, "id" | "headers">,
+): Promise<Buffer> {
+  const { dek } = await setupPersonal(kit, user);
+  const { db, config } = kit.deps;
+  await withUser(db, user.id, (trx) =>
+    turnFolderOn(trx, config.personalKeyPepper, user.id, dek),
+  );
+  return dek;
+}
+
+/** A note in `user`'s Automation folder. Resolves with its id. */
+export async function folderNote(
+  { deps }: Pick<Kit, "deps">,
+  user: Pick<TestUser, "id" | "actor">,
+  dek: Buffer,
+  fields: { path: string; title: string; body: string },
+): Promise<string> {
+  const target = { scope: "personal", ownerId: user.id } as const;
+  const note = await withUser(deps.db, user.id, (trx) =>
+    createNote(trx, user.actor, target, { ...fields, automation: true }, dek),
+  );
+  return note.id;
 }
 
 function parseOrgRole(role: string): Actor["orgRole"] {

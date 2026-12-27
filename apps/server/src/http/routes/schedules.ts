@@ -23,8 +23,8 @@ import {
 } from "../../assistant/background.js";
 import type { ServerDeps } from "../../deps.js";
 import { type ErrorBody, HttpError, readBody } from "../errors.js";
-import { type AppEnv, requireMember } from "../session.js";
-import { audited } from "./personal.js";
+import { type AppEnv, requireFreshSession, requireMember } from "../session.js";
+import { audited, withKey } from "./personal.js";
 
 // Shapes only: core checks what is in them, and names the field.
 const scheduleBody = z.object({
@@ -165,12 +165,22 @@ export function scheduleRoutes(deps: ServerDeps) {
           return c.json(body, 409);
         }
       })
-      .get("/api/schedules/runs/:run", requireMember(deps), async (c) => {
+      .get("/api/schedules/runs/:run", requireFreshSession(deps), async (c) => {
         on();
         const { userId, teamIds } = c.get("actor");
         const run = idOf(c, "run");
-        const answer = await withUser(deps.db, userId, (trx) =>
-          openAnswer(trx, pepper, userId, run, teamIds, deps.now()),
+        const answer = await withKey(deps, c, (dek) =>
+          withUser(deps.db, userId, (trx) =>
+            openAnswer(
+              trx,
+              pepper,
+              userId,
+              run,
+              teamIds,
+              deps.now(),
+              () => dek() !== undefined,
+            ),
+          ),
         );
         return c.json({ answer });
       })

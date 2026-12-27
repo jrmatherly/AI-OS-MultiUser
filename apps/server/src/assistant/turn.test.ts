@@ -32,9 +32,10 @@ import {
   testMeter,
 } from "../testing/assistant.js";
 import {
+  folderNote,
   forEachServerEngine,
   newMember,
-  setupPersonal,
+  setupFolder,
   storedAuditRows,
   type TestUser,
   unlockAs,
@@ -157,7 +158,7 @@ forEachServerEngine("one assistant turn", (get) => {
       { scope: "team", teamId: teams.t1 },
       { path: "plan.md", title: "Plan", body: "planbody" },
     );
-    ({ dek: aliceDek } = await setupPersonal(kit, users.alice));
+    aliceDek = await setupFolder(kit, users.alice);
     await unlockAs(kit, users.alice, aliceDek);
     alicePersonal = await personalNote("mine.md", "canarypersonal");
   });
@@ -816,6 +817,7 @@ forEachServerEngine("one assistant turn", (get) => {
         after: "approvedbody",
         links: [],
         personal: false,
+        automation: false,
         seconds: 300,
       },
       { type: "settled", id: expect.any(String), outcome: "allowed" },
@@ -1488,17 +1490,69 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(await t1Paths()).not.toContain("gate-only.md");
   });
 
-  it("a read-only turn with personal notes or skills throws at the first read, before it opens a token or a process", async () => {
+  it("a read-only turn with the folder reads a folder note, and a standard note's id is not found", async () => {
+    const id = await folderNote(get(), get().users.alice, aliceDek, {
+      path: "folder.md",
+      title: "Folder",
+      body: "folderbody",
+    });
+    const read = (id: string): FakeTurn => ({
+      tool: "mcp__notes__read_personal_note",
+      input: { id },
+    });
+    const onPersonal = vi.fn();
+    const { events, model } = await turn(
+      [read(alicePersonal), read(id), { text: "ok" }],
+      { readOnly: true, personal: true, onPersonal },
+    );
+    expect(events.slice(0, 2)).toEqual([
+      { type: "tool", name: "read_personal_note", ok: false },
+      { type: "tool", name: "read_personal_note", ok: true },
+    ]);
+    // The refused one gave the model nothing of the folder.
+    expect(onPersonal).toHaveBeenCalledTimes(1);
+    const sent = JSON.stringify(model.requests.at(-1)?.body.messages);
+    expect(sent).toContain("Not found.");
+    expect(sent).toContain("folderbody");
+    expect(sent).not.toContain("canarypersonal");
+    const offered = ["DeferredToolPlaceholder", ...toolNames(true, true)];
+    expect(offered).toHaveLength(7);
+    expect(offeredIn(model)).toEqual(Array(3).fill(offered.sort()));
+  });
+
+  it("a change to a folder note says in its approval that it is one", async () => {
+    const { users } = get();
+    const id = await folderNote(get(), users.alice, aliceDek, {
+      path: "folder-change.md",
+      title: "Folder",
+      body: "before",
+    });
+    const plain = await personalNote("plain-change.md", "before");
+    const change = (id: string): FakeTurn => ({
+      tool: "mcp__notes__update_personal_note",
+      input: { id, baseRevision: 1, body: "after" },
+    });
+    const { events } = await runWith(
+      [change(id), change(plain), { text: "ok" }],
+      answer(false),
+      { personal: true },
+    );
+    expect(approvalsIn(events).map((e) => [e.noteId, e.automation])).toEqual([
+      [id, true],
+      [plain, false],
+    ]);
+  });
+
+  it("a read-only turn with skills throws at the first read, before it opens a token or a process", async () => {
     const { meter, runtime, sandbox } = await start([{ text: "never" }]);
     const open = vi.fn(meter.open);
     meters.set(sandbox, { ...meter, open });
-    for (const opts of [
-      { personal: true },
-      { skills: { dir: "/nowhere", skills: {} } },
-    ])
-      await expect(run(sandbox, { ...opts, readOnly: true })).rejects.toThrow(
-        "A read-only turn takes no personal notes and no skills",
-      );
+    await expect(
+      run(sandbox, {
+        skills: { dir: "/nowhere", skills: {} },
+        readOnly: true,
+      }),
+    ).rejects.toThrow("A read-only turn takes no skills");
     expect(open).not.toHaveBeenCalled();
     expect(runtime.spawns).toEqual([]);
   });

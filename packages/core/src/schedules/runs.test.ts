@@ -5,7 +5,7 @@ import { openDatabase } from "../db/connect.js";
 import { type RawBuilder, type Tx, withSystem, withUser } from "../db/tx.js";
 import { saveFolderKey } from "../keys/folder-key.js";
 import { purgePersonalSpace } from "../keys/user-keys.js";
-import { NotFoundError } from "../notes/repo.js";
+import { LockedError, NotFoundError } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import {
   asAuthOwner,
@@ -161,13 +161,19 @@ forEachEngine(
     };
     const list = (userId: string, teams: string[] = [], now = NOW) =>
       as(userId, (trx) => listRuns(trx, userId, teams, now));
+    /** Fails when it asks for an unlock that the test did not expect. */
     const read = (
       userId: string,
       runId: string,
       teams: string[] = [],
       now = NOW,
+      unlocked = (): boolean => {
+        throw new Error("asked for an unlock");
+      },
     ) =>
-      as(userId, (trx) => openAnswer(trx, pepper, userId, runId, teams, now));
+      as(userId, (trx) =>
+        openAnswer(trx, pepper, userId, runId, teams, now, unlocked),
+      );
     const unread = (userId: string, teams: string[] = [], now = NOW) =>
       as(userId, (trx) => unreadAnswers(trx, userId, teams, now));
     const sweep = (now: number) => system((trx) => sweepSchedules(trx, now));
@@ -867,6 +873,39 @@ forEachEngine(
         [older, "done", false],
       ]);
       expect(await unread(ann)).toBe(1);
+    });
+
+    it("an answer that used the folder opens only while unlocked, and a refusal leaves it unread", async () => {
+      const ann = await person();
+      const s = await make(ann);
+      const { runId } = await byHand(ann, s.id);
+      await start(ann, runId, ["t1"]);
+      await as(ann, (trx) =>
+        finishRun(
+          trx,
+          pepper,
+          ann,
+          runId,
+          { outcome: "done", answer: "From the folder.", readFolder: true },
+          NOW,
+        ),
+      );
+      const openedAt = () =>
+        rows(sql`select r.opened_at, s.last_opened_at from app.schedule_runs r
+          join app.schedules s on s.id = r.schedule_id where r.id = ${runId}`);
+      const open = (unlocked: boolean) =>
+        read(ann, runId, ["t1"], NOW + HOUR, () => unlocked);
+      const before = await openedAt();
+
+      await expect(open(false)).rejects.toBeInstanceOf(LockedError);
+      expect(await openedAt()).toEqual(before);
+      expect(await unread(ann, ["t1"])).toBe(1);
+      // A hidden one is not there, whatever is unlocked.
+      await expect(read(ann, runId)).rejects.toBeInstanceOf(NotFoundError);
+
+      expect(await open(true)).toBe("From the folder.");
+      expect(await unread(ann, ["t1"])).toBe(0);
+      await expect(open(false)).rejects.toBeInstanceOf(LockedError);
     });
 
     it("leaving a team hides the answers of runs made in it, and joining another hides none", async () => {

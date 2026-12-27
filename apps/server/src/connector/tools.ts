@@ -11,6 +11,7 @@ import {
   type NoteView,
   NotFoundError,
   PathTakenError,
+  PersonalBusyError,
   StaleRevisionError,
   searchShared,
   type Target,
@@ -51,6 +52,7 @@ const REFUSALS: [new (...args: never[]) => Error, string][] = [
   [TooLargeError, "A note is at most 1 MiB."],
   [LockedError, "The personal space is locked."],
   [NotConfiguredError, "The personal space is not set up."],
+  [PersonalBusyError, "Your notes are busy. Try again."],
 ];
 
 /** The fixed text a known repository error answers with, or undefined. */

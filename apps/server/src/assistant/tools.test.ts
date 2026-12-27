@@ -3,9 +3,12 @@ import {
   getNote,
   listNotes,
   listRevisions,
+  lockPersonalSpace,
   NotFoundError,
+  turnFolderOff,
   withUser,
 } from "@aios/core";
+import { withOwnerTx } from "@aios/core/testing";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -18,7 +21,10 @@ import {
 } from "../connector/tools.js";
 import { callerOf } from "../http/routes/personal.js";
 import {
+  folderNote,
   forEachServerEngine,
+  newMember,
+  setupFolder,
   setupPersonal,
   type TestUser,
   unlockAs,
@@ -40,6 +46,22 @@ vi.mock("../connector/tools.js", async (importOriginal) => {
     readTools: (...[deps, actor]: Parameters<typeof real.readTools>) => {
       built.push(actor.scopes);
       return real.readTools(deps, actor);
+    },
+  };
+});
+
+// Each folder key the tools were handed.
+const folderKeys = vi.hoisted(() => [] as (Buffer | undefined)[]);
+vi.mock("@aios/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@aios/core")>();
+  return {
+    ...real,
+    serverFolderKey: async (
+      ...args: Parameters<typeof real.serverFolderKey>
+    ) => {
+      const key = await real.serverFolderKey(...args);
+      folderKeys.push(key);
+      return key;
     },
   };
 });
@@ -210,30 +232,105 @@ forEachServerEngine("the assistant's note tools", (get) => {
     );
   });
 
-  it("the read set is the three shared read tools, and its server registers no other", async () => {
+  /** A read-only server of `user`'s, as a scheduled run has it. */
+  const readOnly = async (user: TestUser, personal: boolean) => {
+    const client = await connect(
+      noteServer(get().deps, user.actor, {
+        personal,
+        readOnly: true,
+        onCall: () => {},
+      }),
+    );
+    expect(built.at(-1)).toEqual(["notes:org:read", "notes:team:read"]);
+    const { tools } = await client.listTools();
+    return {
+      tools,
+      names: tools.map((t) => `mcp__notes__${t.name}`).sort(),
+      call: (name: ToolName, args: Record<string, unknown> = {}) =>
+        client.callTool({ name, arguments: args }),
+    };
+  };
+
+  it("the read set without the folder is the three shared read tools, and its server registers no other", async () => {
     const reads = [
       "mcp__notes__list_notes",
       "mcp__notes__read_note",
       "mcp__notes__search_notes",
     ];
-    for (const personal of [false, true]) {
-      expect(toolNames(personal, true)).toEqual(reads);
-      const client = await connect(
-        noteServer(get().deps, get().users.alice.actor, {
-          personal,
-          readOnly: true,
-          onCall: () => {},
-        }),
+    expect(toolNames(false, true)).toEqual(reads);
+    const { names, call } = await readOnly(get().users.alice, false);
+    expect(names).toEqual(reads);
+    const read = await call("read_note", { id: t1Note });
+    expect(read.structuredContent).toMatchObject({ body: "aliceteamword" });
+  });
+
+  it("a read-only server with the folder registers six read tools and no other", async () => {
+    const reads = [
+      "mcp__notes__list_notes",
+      "mcp__notes__list_personal_notes",
+      "mcp__notes__read_note",
+      "mcp__notes__read_personal_note",
+      "mcp__notes__search_notes",
+      "mcp__notes__search_personal_notes",
+    ];
+    expect(toolNames(true, true)).toEqual(reads);
+    const { names, tools } = await readOnly(get().users.alice, true);
+    expect(names).toEqual(reads);
+    for (const t of tools.filter((t) => t.name.includes("personal"))) {
+      expect(t.description).toMatch(
+        /^Notes the person put in their Automation folder\. /,
       );
-      expect(built.at(-1)).toEqual(["notes:org:read", "notes:team:read"]);
-      const { tools } = await client.listTools();
-      expect(tools.map((t) => `mcp__notes__${t.name}`).sort()).toEqual(reads);
-      const read = await client.callTool({
-        name: "read_note",
-        arguments: { id: t1Note },
-      });
-      expect(read.structuredContent).toMatchObject({ body: "aliceteamword" });
+      expect(t.description).not.toContain("own private notes");
     }
+  });
+
+  it("each read of the folder takes its key afresh and leaves none behind, and with none it is refused", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const dek = await setupFolder(kit, m);
+    // Unlocked, and the session's key is still not the one that is used.
+    await unlockAs(kit, m, dek);
+    const fields = { path: "f.md", title: "F", body: "folderword" };
+    const id = await folderNote(kit, m, dek, fields);
+    const { call } = await readOnly(m, true);
+    folderKeys.length = 0;
+
+    const listed = await call("list_personal_notes");
+    expect(listed.structuredContent).toMatchObject({ notes: [{ id }] });
+    const read = await call("read_personal_note", { id });
+    expect(read.structuredContent).toMatchObject({ body: "folderword" });
+    const found = await call("search_personal_notes", { query: "folderword" });
+    expect(found.structuredContent).toMatchObject({ hits: [{ id }] });
+    const other = await call("read_personal_note", { id: alicePersonal });
+    expect(textOf(other)).toBe("Not found.");
+    expect(folderKeys).toEqual(Array(4).fill(Buffer.alloc(32)));
+
+    await withUser(kit.deps.db, m.id, (trx) => turnFolderOff(trx, m.id));
+    for (const refused of [
+      await call("list_personal_notes"),
+      await call("read_personal_note", { id }),
+      await call("search_personal_notes", { query: "folderword" }),
+    ]) {
+      expect(refused.isError).toBe(true);
+      expect(textOf(refused)).toBe("The personal space is locked.");
+    }
+  });
+
+  it("a read of the folder that waits too long for the person's lock says so", async () => {
+    const kit = get();
+    // PGlite runs one transaction at a time, so there nothing holds the lock.
+    if (kit.deps.db.engine === "pglite") return;
+    const m = await newMember(kit, "member");
+    await setupFolder(kit, m);
+    const { call } = await readOnly(m, true);
+    const from = kit.log.lines.length;
+    await withOwnerTx(kit.deps.db, async (trx) => {
+      await lockPersonalSpace(trx, m.id);
+      expect(textOf(await call("list_personal_notes"))).toBe(
+        "Your notes are busy. Try again.",
+      );
+    });
+    expect(kit.log.lines.slice(from)).toEqual([]);
   });
 
   it("read_personal_note serves alice her own note and refuses bob's and a team note's id", async () => {

@@ -21,6 +21,7 @@ import {
 } from "@aios/core";
 import { standingOf } from "../connector/standing.js";
 import type { ServerDeps } from "../deps.js";
+import { folderStateOf } from "../http/routes/folder.js";
 import { kind, type Meter } from "./meter.js";
 import { LOG_DRAIN_MS } from "./network.js";
 import { recordNetwork } from "./network-record.js";
@@ -106,13 +107,16 @@ const MAILS: Partial<
   },
 };
 
-/** The line before the person's prompt, which the model alone reads. */
-function preamble(now: number, zone: string): string {
+/** The line before the person's prompt, which the model alone reads. `folder`: the run may read their Automation folder. */
+function preamble(now: number, zone: string, folder: boolean): string {
   const at = (o: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat("en-US", { timeZone: zone, ...o }).format(now);
   const day = `${at({ weekday: "long" })}, ${at({ dateStyle: "long" })}`;
   const time = at({ timeStyle: "short", hourCycle: "h23" });
-  return `It is ${day}, ${time} in ${zone}. This is a scheduled run. Nobody can answer a question. You can read notes and cannot change them. Give the finished answer in your last message.`;
+  const line = `It is ${day}, ${time} in ${zone}. This is a scheduled run. Nobody can answer a question. You can read notes and cannot change them. Give the finished answer in your last message.`;
+  return folder
+    ? `${line} You can also read the notes this person put in their Automation folder, with the personal note tools.`
+    : line;
 }
 
 /** Runs what is scheduled, each run in a sandbox of its own beside the person's chat. */
@@ -161,11 +165,17 @@ export function createBackground(
       backgroundStanding(trx, userId, runId, deps.now()),
     );
     if (reached !== null) return AT_LIMIT[reached];
-    const { prompt, zone } = await withUser(deps.db, userId, async (trx) => {
-      await startRun(trx, userId, runId, standing.teamIds, deps.now());
-      return getSchedule(trx, pepper, userId, scheduleId);
-    });
-    const asked = `${preamble(deps.now(), zone)}\n\n${prompt}`;
+    const { prompt, zone, folder } = await withUser(
+      deps.db,
+      userId,
+      async (trx) => {
+        await startRun(trx, userId, runId, standing.teamIds, deps.now());
+        const { state, empty } = await folderStateOf(deps, trx, userId);
+        const schedule = await getSchedule(trx, pepper, userId, scheduleId);
+        return { ...schedule, folder: state === "on" && !empty };
+      },
+    );
+    const asked = `${preamble(deps.now(), zone, folder)}\n\n${prompt}`;
 
     // For an aborted run, here and below: `carryOut` puts the real cause in its place.
     if (signal.aborted) return interrupted("stopped");
@@ -178,6 +188,7 @@ export function createBackground(
     await sandbox.ready(signal);
     if (signal.aborted) return interrupted("stopped");
 
+    let readFolder = false;
     let texts: string[] = [];
     let limit: BackgroundLimit = "stopped";
     let end: Ending | undefined;
@@ -190,6 +201,10 @@ export function createBackground(
         prompt: asked,
         signal,
         readOnly: true,
+        personal: folder,
+        onPersonal() {
+          readFolder = true;
+        },
         meter,
         background: {
           runId,
@@ -214,7 +229,7 @@ export function createBackground(
     const text = texts.join("\n\n");
     if (text.trim() === "") return failed("EMPTY");
     if (Buffer.byteLength(text) > MAX_ANSWER_BYTES) return failed("TOO_LONG");
-    return { outcome: "done", answer: text };
+    return { outcome: "done", answer: text, readFolder };
   };
 
   /** Writes the audit row and sends the mail. Never rejects. */

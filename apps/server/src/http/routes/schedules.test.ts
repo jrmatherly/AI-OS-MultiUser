@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   type AssistantConfig,
+  claimNow,
   createSchedule,
+  finishRun,
   type ScheduleInput,
   type ScheduleSettings,
   scheduleSettings,
@@ -15,8 +17,11 @@ import { localSandbox, testMeter } from "../../testing/assistant.js";
 import {
   forEachServerEngine,
   newMember,
+  setupPersonal,
+  signIn,
   storedAuditRows,
   type TestUser,
+  unlockAs,
 } from "../../testing/kit.js";
 import { callTool } from "../../testing/mcp.js";
 import { type FakeTurn, startFakeModel } from "../../testing/model.js";
@@ -550,6 +555,62 @@ forEachServerEngine(
       expect(await newAnswers(m)).toBe(0);
       expect((await ended(m, second)).hidden).toBe(true);
       expect((await answer(m, second)).status).toBe(404);
+    });
+
+    it("an answer that used the folder is 423 while locked and opens after an unlock, and another answer opens either way", async () => {
+      await setup();
+      const kit = get();
+      const { deps, clock } = kit;
+      const m = await newMember(kit, "member");
+      const { dek } = await setupPersonal(kit, m);
+      const id = await create(m);
+      const pepper = deps.config.personalKeyPepper;
+      /** A stored answer, of a run that read the folder or did not. */
+      const stored = (readFolder: boolean) =>
+        withUser(deps.db, m.id, async (trx) => {
+          clock.advance(1);
+          const { runId } = await claimNow(
+            trx,
+            m.id,
+            id,
+            clock.now(),
+            randomUUID(),
+          );
+          const end = { outcome: "done", answer: "Lead.", readFolder } as const;
+          await finishRun(trx, pepper, m.id, runId, end, clock.now());
+          return runId;
+        });
+      const [folder, plain] = [await stored(true), await stored(false)];
+      const refused = { status: 423, code: "PERSONAL_LOCKED" };
+
+      expect((await answer(m, plain)).status).toBe(200);
+      expect(await errorOf(await answer(m, folder))).toMatchObject(refused);
+      expect(await newAnswers(m)).toBe(1);
+
+      await unlockAs(kit, m, dek);
+      const opened = await answer(m, folder);
+      expect(opened.status).toBe(200);
+      expect(await opened.json()).toEqual({ answer: "Lead." });
+      expect((await answer(m, plain)).status).toBe(200);
+      expect(await newAnswers(m)).toBe(0);
+
+      // Another session of the same person has not unlocked it.
+      const other = { headers: await signIn(kit, m.email, m.password) };
+      expect(await errorOf(await answer(other, folder))).toMatchObject(refused);
+      expect((await answer(other, plain)).status).toBe(200);
+    });
+
+    it("an answer is refused to a revoked session that the cookie cache still accepts", async () => {
+      await setup();
+      const kit = get();
+      const m = await newMember(kit, "member");
+      await list(m);
+      await kit.auth.api.revokeUserSessions({
+        body: { userId: m.id },
+        headers: kit.users.admin.headers,
+      });
+      expect((await req(m, "GET", "/api/schedules")).status).toBe(200);
+      expect((await answer(m, randomUUID())).status).toBe(401);
     });
 
     it("run now works on a paused schedule and counts against the limits, and a second at once is refused", async () => {
