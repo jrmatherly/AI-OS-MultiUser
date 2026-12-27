@@ -16,6 +16,8 @@ export function Notice(props: {
   notice: NonNullable<AssistantInfo["notice"]>;
   changed?: boolean;
   onAgree?: (version: string) => void;
+  /** The button's words, when agreeing does more. */
+  agree?: string;
   onNotNow?: () => void;
 }) {
   const heading = useId();
@@ -31,11 +33,13 @@ export function Notice(props: {
       {onAgree && (
         <div className="actions">
           <button type="button" onClick={() => onAgree(notice.version)}>
-            {NOTICE_AGREE}
+            {props.agree ?? NOTICE_AGREE}
           </button>
-          <button type="button" className="secondary" onClick={onNotNow}>
-            {NOTICE_NOT_NOW}
-          </button>
+          {onNotNow && (
+            <button type="button" className="secondary" onClick={onNotNow}>
+              {NOTICE_NOT_NOW}
+            </button>
+          )}
         </div>
       )}
     </section>

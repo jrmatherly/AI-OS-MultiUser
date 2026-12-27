@@ -14,6 +14,7 @@ import {
 import { createSchedule, getSchedule, pauseSchedule } from "./schedules.js";
 import {
   type ScheduleSettings,
+  StaleSettingsError,
   scheduleSettings,
   schedulesOverview,
   setScheduleSettings,
@@ -57,7 +58,15 @@ forEachEngine(
     const as = <T>(a: Actor, fn: (trx: Tx) => Promise<T>) =>
       withUser(ctx.db, a.userId, fn);
     const set = (a: Actor, over: Partial<ScheduleSettings>, now = NOW) =>
-      as(a, (trx) => setScheduleSettings(trx, a, { ...SHIPPED, ...over }, now));
+      as(a, async (trx) =>
+        setScheduleSettings(
+          trx,
+          a,
+          { ...SHIPPED, ...over },
+          await scheduleSettings(trx),
+          now,
+        ),
+      );
     const make = (name: string, now = NOW) =>
       as(alice, (trx) =>
         createSchedule(
@@ -103,6 +112,25 @@ forEachEngine(
       expect(by.rows).toEqual([{ set_by: "own" }]);
     });
 
+    it("a save on settings that have changed is refused and changes nothing", async () => {
+      const save = (next: ScheduleSettings, was: ScheduleSettings) =>
+        as(adm, (trx) => setScheduleSettings(trx, adm, next, was, NOW));
+      for (const change of [
+        { stopped: true },
+        { monthLimit: 5 },
+        { runLimit: 5 },
+        { keepDays: 7 },
+      ]) {
+        const first = { ...SHIPPED, ...change };
+        await save(first, SHIPPED);
+        await expect(
+          save({ ...SHIPPED, monthLimit: 9 }, SHIPPED),
+        ).rejects.toBeInstanceOf(StaleSettingsError);
+        expect(await as(alice, scheduleSettings)).toEqual(first);
+        await save(SHIPPED, first);
+      }
+    });
+
     it("a member and an editor cannot change the settings or read the overview, and the overview holds no sealed column", async () => {
       await make("Brief");
       for (const a of [alice, ed]) {
@@ -116,6 +144,7 @@ forEachEngine(
               trx,
               { ...a, orgRole: "owner" },
               { ...SHIPPED, stopped: true },
+              SHIPPED,
               NOW,
             ),
           ),
@@ -320,12 +349,26 @@ forEachEngine(
         cleared = r;
       });
       const first = as(own, async (trx) => {
-        await setScheduleSettings(trx, own, SHIPPED, NOW);
+        await setScheduleSettings(
+          trx,
+          own,
+          SHIPPED,
+          await scheduleSettings(trx),
+          NOW,
+        );
         cleared();
         await gate;
       });
       await firstIn;
-      const second = set(adm, { monthLimit: 6 });
+      const second = as(adm, (trx) =>
+        setScheduleSettings(
+          trx,
+          adm,
+          { ...SHIPPED, monthLimit: 6 },
+          SHIPPED,
+          NOW,
+        ),
+      );
       await delay(200);
       release();
       await first;

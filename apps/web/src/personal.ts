@@ -1,6 +1,7 @@
 import type { KdfParams } from "@aios/core/kdf-params";
 import { createContext, useSyncExternalStore } from "react";
 import { ApiError, api, errorMessage, post } from "./api/client";
+import type { AssistantInfo } from "./assistant/api";
 import { TOO_FEW, UNSUPPORTED } from "./copy";
 import { EscrowUnsupportedError } from "./crypto/escrow";
 import {
@@ -37,6 +38,15 @@ export type Status = {
   idleSeconds: number;
 };
 
+/** `GET /api/personal/automation`: the Automation folder. A scheduled run reads it only in `on`. */
+export type Folder = {
+  state: "unavailable" | "off" | "agree" | "on";
+  /** Whether the server has a copy of the folder's key. */
+  key: boolean;
+  empty: boolean;
+  notice: AssistantInfo["notice"];
+};
+
 type KeyMaterial = {
   clientWrappedDek: string;
   kdfSalt: string;
@@ -45,6 +55,15 @@ type KeyMaterial = {
 
 /** Inside the personal pages, shows the unlock page again after the server answered 423. Elsewhere it does nothing. */
 export const Relock = createContext<() => void>(() => {});
+
+/** Inside the personal pages, the folder as last read, and what reads it again. That resolves with null when it fails. */
+export const FolderContext = createContext<{
+  folder: Folder;
+  reload(): Promise<Folder | null>;
+}>({
+  folder: { state: "unavailable", key: false, empty: true, notice: null },
+  reload: async () => null,
+});
 
 /**
  * Whether `e` means the personal space is locked: a 423, or for a personal

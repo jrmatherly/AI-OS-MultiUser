@@ -5,6 +5,7 @@ import {
   type Config,
   claimNow,
   createAuditSink,
+  createNote,
   createSchedule,
   createUnlockStore,
   finishRun,
@@ -13,6 +14,7 @@ import {
   openDatabase,
   sealVerifier,
   sql,
+  turnFolderOn,
   type UnlockStore,
   withSystem,
   withUser,
@@ -553,6 +555,33 @@ export async function unlockAs(
   if (r.status !== 204) throw new Error(`kit: unlock failed: ${r.status}`);
 }
 
+/** Sets up `user`'s personal space with its Automation folder on, and unlocks nothing. Resolves with their data key. */
+export async function setupFolder(
+  kit: Kit,
+  user: Pick<TestUser, "id" | "headers">,
+): Promise<Buffer> {
+  const { dek } = await setupPersonal(kit, user);
+  const { db, config } = kit.deps;
+  await withUser(db, user.id, (trx) =>
+    turnFolderOn(trx, config.personalKeyPepper, user.id, dek),
+  );
+  return dek;
+}
+
+/** A note in `user`'s Automation folder. Resolves with its id. */
+export async function folderNote(
+  { deps }: Pick<Kit, "deps">,
+  user: Pick<TestUser, "id" | "actor">,
+  dek: Buffer,
+  fields: { path: string; title: string; body: string },
+): Promise<string> {
+  const target = { scope: "personal", ownerId: user.id } as const;
+  const note = await withUser(deps.db, user.id, (trx) =>
+    createNote(trx, user.actor, target, { ...fields, automation: true }, dek),
+  );
+  return note.id;
+}
+
 function parseOrgRole(role: string): Actor["orgRole"] {
   const found = ORG_ROLES.find((r) => r === role);
   if (found === undefined) throw new Error(`kit: unexpected org role ${role}`);
@@ -677,14 +706,15 @@ export async function storedAuditRows(kit: Pick<Kit, "deps">, type: string) {
   }));
 }
 
-/** A schedule of the person's with one stored answer. */
+/** A schedule of the person's with one stored answer. Resolves with its run's id. */
 export async function seedSchedule(
   { deps }: Pick<Kit, "deps">,
   { id: userId }: Pick<TestUser, "id">,
-): Promise<void> {
+  readFolder = false,
+): Promise<string> {
   const pepper = deps.config.personalKeyPepper;
   const now = deps.now();
-  await withUser(deps.db, userId, async (trx) => {
+  return withUser(deps.db, userId, async (trx) => {
     const s = await createSchedule(
       trx,
       pepper,
@@ -700,8 +730,9 @@ export async function seedSchedule(
       now,
     );
     const { runId } = await claimNow(trx, userId, s.id, now, randomUUID());
-    const end = { outcome: "done", answer: "Nothing." } as const;
+    const end = { outcome: "done", answer: "Nothing.", readFolder } as const;
     await finishRun(trx, pepper, userId, runId, end, now);
+    return runId;
   });
 }
 
@@ -718,6 +749,19 @@ export async function scheduleRows(
       (select count(*)::int from app.schedule_keys where user_id = ${userId}) as k`,
   );
   return r.rows.flatMap(({ s, r, k }) => [s, r, k]);
+}
+
+/** Whether the server has its copy of the person's folder key. Undefined with no key row. */
+export async function serverHasFolderKey(
+  kit: Pick<Kit, "deps">,
+  userId: string,
+): Promise<boolean | undefined> {
+  const r = await asOwner(
+    kit.deps.db,
+    ownerSql<{ held: boolean }>`select server is not null as held
+      from app.automation_keys where user_id = ${userId}`,
+  );
+  return r.rows[0]?.held;
 }
 
 /** Better Auth checks expiry against the real clock, so the kit's clock cannot. */

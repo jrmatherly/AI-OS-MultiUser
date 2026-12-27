@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   type AssistantConfig,
+  claimNow,
   createSchedule,
+  finishRun,
   type ScheduleInput,
   type ScheduleSettings,
+  scheduleSettings,
   setScheduleSettings,
   withUser,
 } from "@aios/core";
@@ -14,8 +17,11 @@ import { localSandbox, testMeter } from "../../testing/assistant.js";
 import {
   forEachServerEngine,
   newMember,
+  setupPersonal,
+  signIn,
   storedAuditRows,
   type TestUser,
+  unlockAs,
 } from "../../testing/kit.js";
 import { callTool } from "../../testing/mcp.js";
 import { type FakeTurn, startFakeModel } from "../../testing/model.js";
@@ -71,7 +77,7 @@ const personal = (id: string, run: string) =>
   ] as const;
 const ADMIN = [
   ["GET", "/api/admin/schedules", undefined],
-  ["PUT", "/api/admin/schedules/settings", LIMITS],
+  ["PUT", "/api/admin/schedules/settings", { ...LIMITS, was: LIMITS }],
 ] as const;
 
 type User = Pick<TestUser, "headers"> | null;
@@ -88,6 +94,7 @@ type Listed = {
   state: string;
   keepDays: number;
   mail: boolean;
+  folder: { state: string; key: boolean; empty: boolean };
 };
 
 const until = <T>(check: () => T | Promise<T>) =>
@@ -104,9 +111,12 @@ forEachServerEngine(
     const req = (user: User, method: string, path: string, body?: unknown) =>
       get().request(user, method, path, body);
 
-    const settings = (over: Partial<ScheduleSettings> = {}) =>
+    const stored = () =>
+      withUser(get().deps.db, get().users.admin.id, scheduleSettings);
+    const settings = async (over: Partial<ScheduleSettings> = {}) =>
       req(get().users.admin, "PUT", "/api/admin/schedules/settings", {
         ...LIMITS,
+        was: await stored(),
         ...over,
       });
 
@@ -130,8 +140,14 @@ forEachServerEngine(
         await model.close();
         await asOwner(deps.db, ownerSql`delete from app.schedules`);
       });
-      await withUser(deps.db, users.admin.id, (trx) =>
-        setScheduleSettings(trx, users.admin.actor, LIMITS, clock.now()),
+      await withUser(deps.db, users.admin.id, async (trx) =>
+        setScheduleSettings(
+          trx,
+          users.admin.actor,
+          LIMITS,
+          await scheduleSettings(trx),
+          clock.now(),
+        ),
       );
       return { model, rt, runner };
     };
@@ -194,6 +210,7 @@ forEachServerEngine(
         state: "on",
         keepDays: 30,
         mail: true,
+        folder: { state: "unavailable", key: false, empty: true },
       });
       const put = await req(
         m,
@@ -454,7 +471,7 @@ forEachServerEngine(
         ["POST", `${path}/pause`, undefined],
         ["POST", `${path}/resume`, undefined],
         ["DELETE", path, undefined],
-        ["PUT", "/api/admin/schedules/settings", stop],
+        ["PUT", "/api/admin/schedules/settings", { ...stop, was: LIMITS }],
       ] as const) {
         expect((await req(a, method, to, body)).status).toBe(204);
       }
@@ -540,6 +557,62 @@ forEachServerEngine(
       expect(await newAnswers(m)).toBe(0);
       expect((await ended(m, second)).hidden).toBe(true);
       expect((await answer(m, second)).status).toBe(404);
+    });
+
+    it("an answer that used the folder is 423 while locked and opens after an unlock, and another answer opens either way", async () => {
+      await setup();
+      const kit = get();
+      const { deps, clock } = kit;
+      const m = await newMember(kit, "member");
+      const { dek } = await setupPersonal(kit, m);
+      const id = await create(m);
+      const pepper = deps.config.personalKeyPepper;
+      /** A stored answer, of a run that read the folder or did not. */
+      const stored = (readFolder: boolean) =>
+        withUser(deps.db, m.id, async (trx) => {
+          clock.advance(1);
+          const { runId } = await claimNow(
+            trx,
+            m.id,
+            id,
+            clock.now(),
+            randomUUID(),
+          );
+          const end = { outcome: "done", answer: "Lead.", readFolder } as const;
+          await finishRun(trx, pepper, m.id, runId, end, clock.now());
+          return runId;
+        });
+      const [folder, plain] = [await stored(true), await stored(false)];
+      const refused = { status: 423, code: "PERSONAL_LOCKED" };
+
+      expect((await answer(m, plain)).status).toBe(200);
+      expect(await errorOf(await answer(m, folder))).toMatchObject(refused);
+      expect(await newAnswers(m)).toBe(1);
+
+      await unlockAs(kit, m, dek);
+      const opened = await answer(m, folder);
+      expect(opened.status).toBe(200);
+      expect(await opened.json()).toEqual({ answer: "Lead." });
+      expect((await answer(m, plain)).status).toBe(200);
+      expect(await newAnswers(m)).toBe(0);
+
+      // Another session of the same person has not unlocked it.
+      const other = { headers: await signIn(kit, m.email, m.password) };
+      expect(await errorOf(await answer(other, folder))).toMatchObject(refused);
+      expect((await answer(other, plain)).status).toBe(200);
+    });
+
+    it("an answer is refused to a revoked session that the cookie cache still accepts", async () => {
+      await setup();
+      const kit = get();
+      const m = await newMember(kit, "member");
+      await list(m);
+      await kit.auth.api.revokeUserSessions({
+        body: { userId: m.id },
+        headers: kit.users.admin.headers,
+      });
+      expect((await req(m, "GET", "/api/schedules")).status).toBe(200);
+      expect((await answer(m, randomUUID())).status).toBe(401);
     });
 
     it("run now works on a paused schedule and counts against the limits, and a second at once is refused", async () => {
@@ -631,6 +704,31 @@ forEachServerEngine(
       await until(() => expect(rt.live()).toBe(0));
     });
 
+    it("a stale settings page is answered 409, writes no audit row and stops no run", async () => {
+      const { model } = await setup([HANG]);
+      const kit = get();
+      const m = await newMember(kit, "member");
+      const id = await started(m, await create(m));
+      await until(() => expect(model.requests).toHaveLength(1));
+      expect((await settings({ keepDays: 7 })).status).toBe(204);
+      const audited = await storedAuditRows(kit, "schedule.settings");
+      const stale = await req(
+        kit.users.admin,
+        "PUT",
+        "/api/admin/schedules/settings",
+        { ...LIMITS, stopped: true, was: LIMITS },
+      );
+      expect(await errorOf(stale)).toMatchObject({
+        status: 409,
+        code: "SETTINGS_CHANGED",
+      });
+      expect(await stored()).toEqual({ ...LIMITS, keepDays: 7 });
+      expect(await storedAuditRows(kit, "schedule.settings")).toEqual(audited);
+      await new Promise((r) => setTimeout(r, 1_000));
+      expect(model.open()).toBe(1);
+      expect((await list(m)).runs.find((r) => r.id === id)?.outcome).toBeNull();
+    });
+
     it("an administrator's list names owner, time, state and cost, and no prompt", async () => {
       await setup([{ text: "answer-canary" }]);
       const kit = get();
@@ -678,6 +776,8 @@ forEachServerEngine(
         { runLimit: null },
         { stopped: "yes" },
         { more: 1 },
+        { was: undefined },
+        { was: { ...LIMITS, more: 1 } },
       ]) {
         const res = await settings(bad as Partial<ScheduleSettings>);
         expect([bad, (await errorOf(res)).code]).toEqual([

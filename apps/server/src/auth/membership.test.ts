@@ -11,6 +11,8 @@ import {
   orgRoleOf,
   scheduleRows,
   seedSchedule,
+  serverHasFolderKey,
+  setupFolder,
   signIn,
 } from "../testing/kit.js";
 import { connect, refresh, testClient } from "../testing/oauth.js";
@@ -217,6 +219,19 @@ forEachServerEngine("member removal and administrator reset", (get) => {
     await removeMember(kit.deps, kit.users.admin, m.id);
     expect(await scheduleRows(kit, m.id)).toEqual([0, 0, 0]);
     expect(await scheduleRows(kit, stays.id)).toEqual([1, 1, 1]);
+  });
+
+  it("removing a member, by an administrator, deletes the server's copy of their folder key", async () => {
+    const kit = get();
+    const [m, stays] = [
+      await newMember(kit, "member"),
+      await newMember(kit, "member"),
+    ];
+    for (const who of [m, stays]) await setupFolder(kit, who);
+    expect(await serverHasFolderKey(kit, m.id)).toBe(true);
+    await removeMember(kit.deps, kit.users.admin, m.id);
+    expect(await serverHasFolderKey(kit, m.id)).toBe(false);
+    expect(await serverHasFolderKey(kit, stays.id)).toBe(true);
   });
 
   it("a failed clear is made good by the next sweep", async () => {

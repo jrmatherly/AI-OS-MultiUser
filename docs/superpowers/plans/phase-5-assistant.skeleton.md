@@ -27,7 +27,7 @@ Staff open the web UI or desktop app and work with a built-in assistant that run
 - Everything in plan 6's skeleton.
 - The kit's audit and level-up skills in the assistant. The owner put them later, and link and 3d-brain are not shipped (2026-12-05).
 - A shell for skills, with the rule that a skill's shell command gets no network: `later-not-yet-scheduled.skeleton.md`.
-- The confirmation for a write into the Automation folder. The folder is phase 6's.
+- The confirmation for a write into the Automation folder. Phase 6's plan 2 builds it with the folder: the assistant has no tool that puts a note in, and its change to a note already there asks and says where the note is (`a change to a folder note says in its approval that it is one` in `apps/server/src/assistant/turn.test.ts`).
 
 ## Done when
 

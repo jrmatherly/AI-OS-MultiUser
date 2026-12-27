@@ -3,6 +3,7 @@ import { strToU8, unzipSync } from "fflate";
 import { beforeAll, expect, it, vi } from "vitest";
 import { type Tx, withUser } from "../db/tx.js";
 import { sealVerifier, WrongKeyError } from "../keys/user-keys.js";
+import { turnFolderOn } from "../notes/folder.js";
 import {
   createNote,
   deleteNote,
@@ -10,6 +11,7 @@ import {
   getNote,
   LockedError,
   listNotes,
+  moveNote,
   NotFoundError,
   type PathCache,
   updateNote,
@@ -126,7 +128,7 @@ forEachEngine(
           team("t1"),
           paths.map((p) => file(p, "# A")),
         ),
-      ).toEqual({ created: 2, revised: 0 });
+      ).toEqual({ created: 2, revised: 0, refused: [] });
       const rows = await asOwner(
         ctx.db,
         sql<{ scope: string; team_id: string | null }>`
@@ -142,7 +144,7 @@ forEachEngine(
       await importInto(alice, team("t1"), [file("again.md", "one")]);
       expect(
         await importInto(alice, team("t1"), [file("again.md", "two")]),
-      ).toEqual({ created: 0, revised: 1 });
+      ).toEqual({ created: 0, revised: 1, refused: [] });
       const note = (await contents(team("t1"))).find(
         (n) => n.path === "again.md",
       );
@@ -160,7 +162,7 @@ forEachEngine(
       await as(alice, (trx) => deleteNote(trx, alice, old.id));
       expect(
         await importInto(alice, team("t1"), [file("gone.md", "new")]),
-      ).toEqual({ created: 1, revised: 0 });
+      ).toEqual({ created: 1, revised: 0, refused: [] });
       await expect(
         as(alice, (trx) => getNote(trx, alice, old.id)),
       ).rejects.toThrow(NotFoundError);
@@ -177,6 +179,7 @@ forEachEngine(
       expect(await importInto(alice, team("t3"), entries)).toEqual({
         created: 4,
         revised: 0,
+        refused: [],
       });
     });
 
@@ -291,7 +294,7 @@ forEachEngine(
         ),
         dek,
       );
-      expect(result).toEqual({ created: 2, revised: 2 });
+      expect(result).toEqual({ created: 2, revised: 2, refused: [] });
       // Every head listed once, then the base of each of the two revised notes.
       expect(opened.count).toBe(heads + 2);
     });
@@ -314,6 +317,7 @@ forEachEngine(
       expect(await batch(["q/a.md", "q/d.md"])).toEqual({
         created: 1,
         revised: 1,
+        refused: [],
       });
       // q/a.md's base for its revision. No head was opened again.
       expect(opened.count).toBe(1);
@@ -341,6 +345,7 @@ forEachEngine(
       expect(await batch(["q/b.md", "q/b2.md", "q/c.md"])).toEqual({
         created: 2,
         revised: 1,
+        refused: [],
       });
       // q/b.md's moved head, then its base for the revision at q/b2.md.
       expect(opened.count).toBe(2);
@@ -383,13 +388,76 @@ forEachEngine(
       );
       expect(
         await as(alice, (trx) => batch(trx, ["r/p.md", "r/q.md"])),
-      ).toEqual({ created: 1, revised: 1 });
+      ).toEqual({ created: 1, revised: 1, refused: [] });
       const live = (
         await as(alice, (trx) => listNotes(trx, alice, mine, dek))
       ).filter((n) => n.path.startsWith("r/"));
       expect(live.map((n) => n.path).sort()).toEqual(["r/p.md", "r/q.md"]);
       const moved = await as(alice, (trx) => getNote(trx, alice, x.id, dek));
       expect([moved.path, moved.body]).toEqual(["r/q.md", "at r/q.md"]);
+    });
+
+    it("an import refuses a folder note's path, saves the rest and changes no folder note", async () => {
+      const names = ["s/in.md", "s/later.md", "s/out.md"];
+      await as(alice, (trx) =>
+        turnFolderOn(trx, randomBytes(32), "alice", dek),
+      );
+      const made = new Map<string, string>();
+      for (const path of names) {
+        const { id } = await as(alice, (trx) =>
+          createNote(trx, alice, mine, { path, title: path, body: "old" }, dek),
+        );
+        made.set(path, id);
+      }
+      const idOf = (path: string) => String(made.get(path));
+      const moveIn = (path: string) =>
+        as(alice, (trx) => moveNote(trx, alice, idOf(path), "automation", dek));
+      const read = (path: string) =>
+        as(alice, (trx) => getNote(trx, alice, idOf(path), dek));
+      const paths: PathCache = new Map();
+      const batch = (files: string[]) =>
+        as(alice, (trx) =>
+          runImport(
+            trx,
+            alice,
+            mine,
+            planImport(files.map((p) => file(p, "new"))),
+            dek,
+            paths,
+          ),
+        );
+      await moveIn("s/in.md");
+      const inside = await read("s/in.md");
+      expect(await batch([...names, "s/new.md"])).toEqual({
+        created: 1,
+        revised: 2,
+        refused: ["s/in.md"],
+      });
+      expect(await read("s/in.md")).toEqual(inside);
+
+      // Moved between two batches of one import.
+      await moveIn("s/later.md");
+      const later = await read("s/later.md");
+      expect(await batch(["s/in.md", "s/later.md"])).toEqual({
+        created: 0,
+        revised: 0,
+        refused: ["s/in.md", "s/later.md"],
+      });
+      expect(await read("s/later.md")).toEqual(later);
+      const live = (
+        await as(alice, (trx) => listNotes(trx, alice, mine, dek))
+      ).filter((n) => n.path.startsWith("s/"));
+      expect(live.map((n) => n.path)).toEqual([
+        "s/in.md",
+        "s/later.md",
+        "s/new.md",
+        "s/out.md",
+      ]);
+      const files = filesOf((await exportOf(alice, mine, dek)).zip);
+      expect([files["s/in.md"], files["s/out.md"]]).toEqual([
+        '---\ntitle: "s/in.md"\n---\nold',
+        "new",
+      ]);
     });
 
     it("an export of a scope holding a 1 MiB heading built to backtrack is quick", async () => {

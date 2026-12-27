@@ -1,7 +1,7 @@
 import { zipSync } from "fflate";
 import { sql, type Tx } from "../db/tx.js";
 import { confirmKey } from "../keys/user-keys.js";
-import { NotFoundError, personalHeads } from "../notes/repo.js";
+import { NotFoundError, personalHeads, withKeys } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import { decide, type Target } from "../policy/policy.js";
 import { fileOf } from "./file.js";
@@ -40,10 +40,13 @@ export async function exportScope(
   };
   if (target.scope === "personal") {
     const key = dek ?? Buffer.alloc(0);
-    await confirmKey(trx, target.ownerId, key);
-    for await (const { text } of personalHeads(trx, target.ownerId, key)) {
-      add(text.path, text.title, text.body);
-    }
+    const { ownerId } = target;
+    await confirmKey(trx, ownerId, key);
+    await withKeys(trx, ownerId, key, async (keys) => {
+      for await (const { text } of personalHeads(trx, ownerId, keys)) {
+        add(text.path, text.title, text.body);
+      }
+    });
   } else {
     const heads = sql`
       from app.notes n

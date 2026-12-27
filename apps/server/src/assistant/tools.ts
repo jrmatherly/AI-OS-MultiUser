@@ -1,11 +1,15 @@
 import {
   type Actor,
   createNote,
+  FolderOffError,
   getNote,
+  type HeldKey,
   LockedError,
   listNotes,
+  lockPersonalSpace,
   NotFoundError,
   searchPersonal,
+  serverFolderKey,
   type Target,
   type Tx,
   updateNote,
@@ -59,13 +63,13 @@ export const TOOLS = {
 
 export type ToolName = keyof typeof TOOLS;
 
-/** `mcp__notes__<name>` for each tool a run with or without personal notes is given, sorted. With `readOnly`, the shared read tools alone. */
+/** `mcp__notes__<name>` for each tool a run with or without personal notes is given, sorted. With `readOnly`, those that read alone. */
 export function toolNames(personal: boolean, readOnly = false): string[] {
   return Object.entries(TOOLS)
-    .filter(([, kind]) =>
-      readOnly
-        ? kind === "shared-read"
-        : personal || !kind.startsWith("personal"),
+    .filter(
+      ([, kind]) =>
+        (personal || !kind.startsWith("personal")) &&
+        (!readOnly || kind.endsWith("-read")),
     )
     .map(([name]) => `mcp__notes__${name}`)
     .sort();
@@ -81,16 +85,42 @@ export function assistantActor(actor: Actor): Actor {
   };
 }
 
-const PERSONAL = "The person's own private notes.";
-
-/** The five personal tools as NoteTools, built with the connector's `tool()`. */
-export function personalTools(deps: ServerDeps, actor: Actor): NoteTool[] {
+/**
+ * The five personal tools as NoteTools, built with the connector's `tool()`.
+ * With `folder`, the three that read, on the Automation folder alone and with
+ * its key, so they need no session.
+ */
+export function personalTools(
+  deps: ServerDeps,
+  actor: Actor,
+  folder = false,
+): NoteTool[] {
   const entry = noteTool(deps);
+  const PERSONAL = folder
+    ? "Notes the person put in their Automation folder."
+    : "The person's own private notes.";
   const target: Target = { scope: "personal", ownerId: actor.userId };
+  /** Under the person's lock, or a change of keys could commit between the key and the text. */
+  const withFolderKey = <T>(
+    fn: (trx: Tx, dek: HeldKey | undefined) => Promise<T>,
+  ) =>
+    withUser(deps.db, actor.userId, async (trx) => {
+      const { userId } = actor;
+      await lockPersonalSpace(trx, userId);
+      const pepper = deps.config.personalKeyPepper;
+      const key = await serverFolderKey(trx, pepper, userId);
+      if (key === undefined) throw new FolderOffError();
+      try {
+        return await fn(trx, { folder: key });
+      } finally {
+        key.fill(0);
+      }
+    });
   // A copy of the session's key, zero-filled once the call is done.
   const withKey = async <T>(
-    fn: (trx: Tx, dek: Buffer | undefined) => Promise<T>,
+    fn: (trx: Tx, dek: HeldKey | undefined) => Promise<T>,
   ): Promise<T> => {
+    if (folder) return withFolderKey(fn);
     const dek = deps.unlock.get(callerOf(actor));
     try {
       return await withUser(deps.db, actor.userId, (trx) => fn(trx, dek));
@@ -99,14 +129,18 @@ export function personalTools(deps: ServerDeps, actor: Actor): NoteTool[] {
     }
   };
   // A shared note's id answers as an unknown one does.
-  const personalNote = async (trx: Tx, id: string, dek: Buffer | undefined) => {
+  const personalNote = async (
+    trx: Tx,
+    id: string,
+    dek: HeldKey | undefined,
+  ) => {
     if (!UUID.test(id)) throw new NotFoundError();
     const note = await getNote(trx, actor, id, dek);
     if (note.scope !== "personal") throw new NotFoundError();
     return note;
   };
 
-  return [
+  const tools = [
     entry(
       "list_personal_notes",
       `${PERSONAL} Lists them by path: at most ${MAX_LIST}. ${UNTRUSTED_NOTE}`,
@@ -185,6 +219,9 @@ export function personalTools(deps: ServerDeps, actor: Actor): NoteTool[] {
         }),
     ),
   ];
+  return folder
+    ? tools.filter((t) => TOOLS[t.name] === "personal-read")
+    : tools;
 }
 
 const NOT_APPROVED: SdkCallToolResult = {
@@ -204,7 +241,7 @@ export function noteServer(
   actor: Actor,
   opts: {
     personal: boolean;
-    /** Only the shared read tools are registered, whatever `personal` says, for an actor without WRITE_SCOPE. */
+    /** Only tools that read are registered, for an actor without WRITE_SCOPE. The personal ones read the Automation folder alone. */
     readOnly?: boolean;
     onCall(name: ToolName, outcome: "ok" | "refused"): void;
     /** Called before a tool's handler. False refuses the call with "The person did not approve this change." and writes nothing. Absent: every call runs. */
@@ -212,13 +249,12 @@ export function noteServer(
   },
 ): McpSdkServerConfigWithInstance {
   const as = assistantActor(actor);
-  const tools = opts.readOnly
-    ? readTools(deps, { ...as, scopes: Object.values(READ_SCOPE) })
-    : [
-        ...readTools(deps, as),
-        ...writeTools(deps, as),
-        ...(opts.personal ? personalTools(deps, as) : []),
-      ];
+  if (opts.readOnly) as.scopes = Object.values(READ_SCOPE);
+  const tools = [
+    ...readTools(deps, as),
+    ...(opts.readOnly ? [] : writeTools(deps, as)),
+    ...(opts.personal ? personalTools(deps, as, opts.readOnly) : []),
+  ];
   return createSdkMcpServer({
     name: "notes",
     version: "0.0.0",

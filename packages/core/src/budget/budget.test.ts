@@ -14,6 +14,7 @@ import {
 import type { Actor } from "../policy/actor.js";
 import {
   type ScheduleSettings,
+  scheduleSettings,
   setScheduleSettings,
 } from "../schedules/settings.js";
 import {
@@ -474,7 +475,7 @@ forEachEngine(
       const p = await person();
       const runId = randomUUID();
       const set = (over: Partial<ScheduleSettings> = {}) =>
-        as(own, (trx) =>
+        as(own, async (trx) =>
           setScheduleSettings(
             trx,
             own,
@@ -485,6 +486,7 @@ forEachEngine(
               keepDays: 30,
               ...over,
             },
+            await scheduleSettings(trx),
             NOW,
           ),
         );

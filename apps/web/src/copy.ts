@@ -275,6 +275,8 @@ export const moreTimeGiven = (minutes: number) =>
 export const APPROVAL_REGION = "The assistant is waiting for your answer";
 export const APPROVAL_READ_PERSONAL =
   "The assistant has read your personal notes in this conversation. Check that this change holds nothing you want kept private.";
+export const APPROVAL_AUTOMATION =
+  "This note is in your Automation folder. Your scheduled runs and whoever runs the server may read it.";
 /** Only the kinds the change holds are named. */
 export function approvalWhitespace(tabs: number, gaps: number): string {
   const parts = [
@@ -462,6 +464,9 @@ export const scheduled = (unread: number) =>
   unread === 0 ? "Scheduled" : `Scheduled (${unread} new)`;
 export const SCHEDULED_INTRO =
   "The assistant can answer a prompt on a schedule while you are away. It reads organization notes and your teams' notes, and changes nothing.";
+/** The same, with the Automation folder on. */
+export const SCHEDULED_INTRO_FOLDER =
+  "The assistant can answer a prompt on a schedule while you are away. It reads organization notes, your teams' notes and your Automation folder, and changes nothing.";
 export const NO_SCHEDULES = "You have no schedules.";
 export const SCHEDULES_NO_LIMIT =
   "Schedules do not run yet. An administrator has to set a spending limit for them first.";
@@ -555,6 +560,8 @@ export const RUN_REASON = {
 } as const;
 export const ANSWER_HIDDEN =
   "You have left a team you were in when this was written, so it is hidden.";
+export const ANSWER_LOCKED =
+  "This answer used your Automation folder. Unlock your personal space to read it.";
 export const answersKept = (days: number) =>
   `Answers are deleted after ${units(days, "day")}.`;
 export const ALL_SCHEDULES = "All schedules";
@@ -569,6 +576,8 @@ export const BAD_KEEP_DAYS = "Choose from 1 to 30 days.";
 export const fewerKeepDays = (days: number) =>
   `Saving deletes answers older than ${units(days, "day")}. This cannot be undone.`;
 export const SETTINGS_SAVED = "Settings saved.";
+export const SETTINGS_CHANGED =
+  "Someone changed these settings while this page was open. Yours were not saved. The settings below are the ones in use now.";
 export const ALL_SCHEDULES_COLUMNS = [
   "Person",
   "When",
@@ -576,3 +585,70 @@ export const ALL_SCHEDULES_COLUMNS = [
   "Last run",
   "This month",
 ] as const;
+
+// The Automation folder. These sentences change only with the owner's word.
+/** The entry in the navigation and the page's heading. */
+export const AUTOMATION_FOLDER = "Automation folder";
+export const FOLDER_INTRO =
+  "This folder is for notes that your scheduled runs may read while you are away. Whoever runs the server can read them too. Your other personal notes stay closed to both.";
+export const FOLDER_TURN_ON = "Turn on the Automation folder";
+/** Under that button. */
+export const FOLDER_STARTS_EMPTY = "Nothing is in it until you put it there.";
+export const FOLDER_TURN_OFF = "Turn off the Automation folder";
+export const FOLDER_TURNING_OFF =
+  "Scheduled runs will stop reading these notes. The notes stay here. Backups made while it was on can still open them, and what you change in them later. Move a note out to end that.";
+/** Off, with notes in it. */
+export const FOLDER_OFF =
+  "Scheduled runs do not read these notes now. Backups made while the folder was on can still open them. Move a note out to end that.";
+/** Not available, with notes in it. */
+export const FOLDER_UNAVAILABLE =
+  "Your organization has turned this off, and scheduled runs do not read these notes now. Backups made while the folder was on can still open them. Move a note out to end that.";
+export const FOLDER_AGREE =
+  "Scheduled runs do not read your Automation folder now, because where your personal notes go has changed.";
+export const FOLDER_READ_CHANGE = "Read what changed";
+/** A note put in while it is off. */
+export const FOLDER_REFUSED = "The Automation folder is off. Turn it on first.";
+export const FOLDER_EMPTY = "No notes in the folder yet.";
+export const MOVE_IN = "Move to the Automation folder";
+export const MOVE_OUT = "Move out of the Automation folder";
+export const moveInQuestion = (title: string) =>
+  `Move "${title}" to the Automation folder?`;
+export const MOVING_IN =
+  "Your scheduled runs will read it while you are away. Whoever runs the server will be able to read it and its earlier versions.";
+export const moveOutQuestion = (title: string) =>
+  `Move "${title}" out of the Automation folder?`;
+export const MOVING_OUT =
+  "Only you will be able to read it, while your personal space is unlocked. Backups made while it was in the folder still hold a copy that the server can open.";
+export const MOVE = "Move";
+/** On a folder note and its editor, while runs read the folder. */
+export const FOLDER_NOTE_READ =
+  "In the Automation folder. Your scheduled runs and whoever runs the server can read this note.";
+/** The same, while they do not. */
+export const FOLDER_NOTE_UNREAD =
+  "In the Automation folder. Scheduled runs do not read this note now. Whoever runs the server may still be able to.";
+/** In the personal settings, while the server has a copy of the folder's key. */
+export const FOLDER_SERVER_OPENS =
+  "Notes in your Automation folder can also be opened by whoever runs the server.";
+/** To a person with one schedule and an empty folder. */
+export const CARD_HEADING = "Tell your schedules about you";
+export const CARD_OFFER =
+  "A short note about your role and priorities makes answers fit you better. We have a draft for you to change.";
+export const CARD_LINK = "Write the note";
+export const CARD_DRAFT = {
+  path: "about-me.md",
+  title: "About me and my priorities",
+  body: `## My role
+
+What I do, and who I do it for.
+
+## This quarter
+
+1. The most important thing.
+2. The next one.
+
+## What I want from a summary
+
+- What needs a decision from me, first.
+- Short sentences.
+`,
+} as const;

@@ -1,7 +1,7 @@
 import { open, seal } from "../crypto/aead.js";
 import type { ScheduleRunsTable } from "../db/schema.js";
 import { sql, type Tx } from "../db/tx.js";
-import { NotFoundError } from "../notes/repo.js";
+import { LockedError, NotFoundError } from "../notes/repo.js";
 import { scheduleKey } from "./key.js";
 
 // Lock order: the schedule's row before its run's, as 0014 has it. The other way
@@ -147,20 +147,28 @@ export async function finishRun(
   userId: string,
   runId: string,
   end:
-    | { outcome: "done"; answer: string }
+    | {
+        outcome: "done";
+        answer: string;
+        /** It read the person's Automation folder. */
+        readFolder?: boolean;
+      }
     | { outcome: Exclude<Outcome, "done">; reason: Reason },
   now: number,
 ): Promise<{ paused: boolean; mail: boolean } | null> {
   const schedule = await lockScheduleOf(trx, userId, runId);
   if (schedule === undefined) return null;
-  let result: { reason: Reason } | { sealed: Buffer; nonce: Buffer };
+  let result:
+    | { reason: Reason }
+    | { sealed: Buffer; nonce: Buffer; read_folder: boolean };
   if (end.outcome === "done") {
     const { ciphertext, nonce } = await seal(
       await scheduleKey(trx, pepper, userId),
       Buffer.from(end.answer, "utf8"),
       aad(userId, runId),
     );
-    result = { sealed: ciphertext, nonce };
+    const read_folder = end.readFolder ?? false;
+    result = { sealed: ciphertext, nonce, read_folder };
   } else result = { reason: end.reason };
   const r = await trx
     .updateTable("app.schedule_runs")
@@ -230,7 +238,12 @@ export function listRuns(
     .execute();
 }
 
-/** NotFoundError for a run with no answer, or one that is hidden or past the kept days. */
+/**
+ * NotFoundError for a run with no answer, or one that is hidden or past the
+ * kept days. LockedError for one that read the Automation folder, unless
+ * `unlocked`. It is called for those alone, since reading the key refreshes its
+ * idle time.
+ */
 export async function openAnswer(
   trx: Tx,
   pepper: Buffer,
@@ -238,15 +251,17 @@ export async function openAnswer(
   runId: string,
   teamIds: string[],
   now: number,
+  unlocked: () => boolean,
 ): Promise<string> {
   const schedule = await lockScheduleOf(trx, userId, runId);
   const run =
     schedule &&
     (await shown(trx, userId, teamIds, now)
-      .select(["sealed", "nonce"])
+      .select(["sealed", "nonce", "read_folder"])
       .where("id", "=", runId)
       .executeTakeFirst());
   if (!run?.sealed || !run.nonce || run.hidden) throw new NotFoundError();
+  if (run.read_folder && !unlocked()) throw new LockedError();
   const text = await open(
     await scheduleKey(trx, pepper, userId),
     { ciphertext: Buffer.from(run.sealed), nonce: Buffer.from(run.nonce) },
@@ -300,7 +315,7 @@ export async function sweepSchedules(trx: Tx, now: number): Promise<number> {
   return r.rows[0]?.n ?? 0;
 }
 
-/** Deletes the schedules, answers and schedule key of someone who has left, and resolves with how many schedules went. Error AIO03 for a member. */
+/** Deletes the schedules, answers and schedule key of someone who has left, and the server's copy of their folder key, and resolves with how many schedules went. Error AIO03 for a member. */
 export async function clearSchedules(trx: Tx, userId: string): Promise<number> {
   const r = await sql<{ n: number }>`
     select app.schedules_clear(${userId}) as n`.execute(trx);

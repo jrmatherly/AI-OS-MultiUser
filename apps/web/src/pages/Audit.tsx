@@ -23,6 +23,8 @@ const LABELS: Record<string, string> = {
   "personal.recovery-used": "Used a recovery code",
   "personal.recovery-replaced": "Made new recovery codes",
   "personal.purged": "Deleted a removed member's personal notes",
+  "personal.folder-on": "Turned on their Automation folder",
+  "personal.folder-off": "Turned off their Automation folder",
   import: "Imported notes",
   export: "Exported notes",
   "admin.password-reset": "Reset a password",

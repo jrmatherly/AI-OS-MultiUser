@@ -1,9 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DecryptError } from "../crypto/aead.js";
 import { openDatabase } from "../db/connect.js";
 import { type RawBuilder, type Tx, withSystem, withUser } from "../db/tx.js";
-import { NotFoundError } from "../notes/repo.js";
+import { saveFolderKey } from "../keys/folder-key.js";
+import { purgePersonalSpace } from "../keys/user-keys.js";
+import { LockedError, NotFoundError } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import {
   asAuthOwner,
@@ -37,7 +39,11 @@ import {
   pauseSchedule,
   type ScheduleInput,
 } from "./schedules.js";
-import { type ScheduleSettings, setScheduleSettings } from "./settings.js";
+import {
+  type ScheduleSettings,
+  scheduleSettings,
+  setScheduleSettings,
+} from "./settings.js";
 
 const pepper = Buffer.alloc(32, 7);
 /** A Friday, 07:00 in New York. */
@@ -110,8 +116,14 @@ forEachEngine(
     const get = (userId: string, id: string) =>
       as(userId, (trx) => getSchedule(trx, pepper, userId, id));
     const set = (over: Partial<ScheduleSettings>, now = NOW) =>
-      as("own", (trx) =>
-        setScheduleSettings(trx, own, { ...LIMIT, ...over }, now),
+      as("own", async (trx) =>
+        setScheduleSettings(
+          trx,
+          own,
+          { ...LIMIT, ...over },
+          await scheduleSettings(trx),
+          now,
+        ),
       );
 
     const claim = (now = NOW, slots = 50, boot = BOOT) =>
@@ -149,16 +161,40 @@ forEachEngine(
     };
     const list = (userId: string, teams: string[] = [], now = NOW) =>
       as(userId, (trx) => listRuns(trx, userId, teams, now));
+    /** Fails when it asks for an unlock that the test did not expect. */
     const read = (
       userId: string,
       runId: string,
       teams: string[] = [],
       now = NOW,
+      unlocked = (): boolean => {
+        throw new Error("asked for an unlock");
+      },
     ) =>
-      as(userId, (trx) => openAnswer(trx, pepper, userId, runId, teams, now));
+      as(userId, (trx) =>
+        openAnswer(trx, pepper, userId, runId, teams, now, unlocked),
+      );
     const unread = (userId: string, teams: string[] = [], now = NOW) =>
       as(userId, (trx) => unreadAnswers(trx, userId, teams, now));
     const sweep = (now: number) => system((trx) => sweepSchedules(trx, now));
+    /** Turns the person's Automation folder on, with keys nobody keeps. */
+    const folder = (userId: string) =>
+      as(userId, (trx) =>
+        saveFolderKey(
+          trx,
+          pepper,
+          userId,
+          randomBytes(32),
+          randomBytes(32),
+          true,
+        ),
+      );
+    /** What is left of the person's folder key: no row is []. */
+    const folderKey = (userId: string) =>
+      rows(sql`select own is not null as own, server is not null as server
+        from app.automation_keys where user_id = ${userId}`);
+    const purge = (userId: string) =>
+      as("own", (trx) => purgePersonalSpace(trx, userId));
 
     /** `people` members, each with `mine` schedules due at NOW. */
     const crowd = async (people: number, mine: number) => {
@@ -839,6 +875,39 @@ forEachEngine(
       expect(await unread(ann)).toBe(1);
     });
 
+    it("an answer that used the folder opens only while unlocked, and a refusal leaves it unread", async () => {
+      const ann = await person();
+      const s = await make(ann);
+      const { runId } = await byHand(ann, s.id);
+      await start(ann, runId, ["t1"]);
+      await as(ann, (trx) =>
+        finishRun(
+          trx,
+          pepper,
+          ann,
+          runId,
+          { outcome: "done", answer: "From the folder.", readFolder: true },
+          NOW,
+        ),
+      );
+      const openedAt = () =>
+        rows(sql`select r.opened_at, s.last_opened_at from app.schedule_runs r
+          join app.schedules s on s.id = r.schedule_id where r.id = ${runId}`);
+      const open = (unlocked: boolean) =>
+        read(ann, runId, ["t1"], NOW + HOUR, () => unlocked);
+      const before = await openedAt();
+
+      await expect(open(false)).rejects.toBeInstanceOf(LockedError);
+      expect(await openedAt()).toEqual(before);
+      expect(await unread(ann, ["t1"])).toBe(1);
+      // A hidden one is not there, whatever is unlocked.
+      await expect(read(ann, runId)).rejects.toBeInstanceOf(NotFoundError);
+
+      expect(await open(true)).toBe("From the folder.");
+      expect(await unread(ann, ["t1"])).toBe(0);
+      await expect(open(false)).rejects.toBeInstanceOf(LockedError);
+    });
+
     it("leaving a team hides the answers of runs made in it, and joining another hides none", async () => {
       const ann = await person();
       const s = await make(ann);
@@ -992,6 +1061,83 @@ forEachEngine(
       expect(await left()).toEqual([bob, bob, bob]);
       expect(await clear()).toBe(0);
     });
+
+    it("a clear and a sweep delete the server's copy of a leaver's folder key and leave their own", async () => {
+      const [ann, bob, gone, never] = [
+        await person(),
+        await person(),
+        await person(),
+        await person(),
+      ];
+      for (const who of [ann, bob, gone, never]) await folder(who);
+      await make(gone);
+      for (const who of [bob, gone, never]) await leave(who);
+      const both = [{ own: true, server: true }];
+      const ownOnly = [{ own: true, server: false }];
+
+      expect(await system((trx) => clearSchedules(trx, gone))).toBe(1);
+      expect(await folderKey(gone)).toEqual(ownOnly);
+      expect(await folderKey(never)).toEqual(both);
+      // Someone who never had a schedule.
+      expect(await system((trx) => clearSchedules(trx, never))).toBe(0);
+      expect(await folderKey(never)).toEqual(ownOnly);
+      expect(await folderKey(bob)).toEqual(both);
+
+      await sweep(NOW);
+      expect(await folderKey(bob)).toEqual(ownOnly);
+      expect(await folderKey(ann)).toEqual(both);
+    });
+
+    it("a purge deletes the row", async () => {
+      const [ann, gone] = [await person(), await person()];
+      for (const who of [ann, gone]) await folder(who);
+      await leave(gone);
+      await purge(gone);
+      expect(await folderKey(gone)).toEqual([]);
+      expect(await folderKey(ann)).toEqual([{ own: true, server: true }]);
+    });
+
+    for (const act of ["purge", "clear"] as const) {
+      it(`a ${act} and a sweep at once do not deadlock`, async () => {
+        const [gone, ann] = [await person(), await person()];
+        await folder(gone);
+        const [first, last] = [await make(gone), await make(ann)];
+        // The sweep locks by id, so it holds the leaver's when it comes to the held one.
+        const [low, high] = [`0${first.id.slice(1)}`, `f${last.id.slice(1)}`];
+        for (const [from, to] of [
+          [first.id, low],
+          [last.id, high],
+        ]) {
+          await asOwner(
+            ctx.db,
+            sql`update app.schedules set id = ${to} where id = ${from}`,
+          );
+        }
+        await leave(gone);
+        const hold = await held((wait) =>
+          withOwnerTx(ctx.db, async (trx) => {
+            await sql`select 1 from app.schedules where id = ${high}
+              for update`.execute(trx);
+            await wait(trx);
+          }),
+        );
+        const sweeping = sweep(NOW);
+        await waiting(1);
+        // It comes to the leaver's schedule, which the sweep has. With the key
+        // changed before that, the sweep would then wait for the key.
+        const acting =
+          act === "purge"
+            ? purge(gone)
+            : system((trx) => clearSchedules(trx, gone));
+        await waiting(2);
+        hold.release();
+        const ends = await Promise.allSettled([hold.over, sweeping, acting]);
+        expect(ends.filter((e) => e.status === "rejected")).toEqual([]);
+        expect(await folderKey(gone)).toEqual(
+          act === "purge" ? [] : [{ own: true, server: false }],
+        );
+      });
+    }
   },
   { authMigrations: seedMembers },
 );

@@ -1,4 +1,9 @@
-import type { Actor, SamlProvider } from "@aios/core";
+import {
+  type Actor,
+  type SamlProvider,
+  turnFolderOn,
+  withUser,
+} from "@aios/core";
 import { asOwner, sql } from "@aios/core/testing";
 import { expect, it, vi } from "vitest";
 import { teamIdsOf } from "../connector/standing.js";
@@ -13,6 +18,7 @@ import {
   orgRoleOf,
   scheduleRows,
   seedSchedule,
+  serverHasFolderKey,
   setupPersonal,
   storedAuditRows,
   type TestUser,
@@ -389,6 +395,19 @@ forEachServerEngine(
       expect(await scheduleRows(kit, p.id)).toEqual([1, 1, 1]);
       expect((await deactivate(kit, p)).status).toBe(200);
       expect(await scheduleRows(kit, p.id)).toEqual([0, 0, 0]);
+    });
+
+    it("removing a member, by the directory, deletes the server's copy of their folder key", async () => {
+      const kit = get();
+      const p = await linkedPerson(kit);
+      const { db, config } = kit.deps;
+      const dek = kit.unlock.get(callerOf(p)) as Buffer;
+      await withUser(db, p.id, (trx) =>
+        turnFolderOn(trx, config.personalKeyPepper, p.id, dek),
+      );
+      expect(await serverHasFolderKey(kit, p.id)).toBe(true);
+      expect((await deactivate(kit, p)).status).toBe(200);
+      expect(await serverHasFolderKey(kit, p.id)).toBe(false);
     });
 
     it("a deactivation that fails changes nothing", async () => {

@@ -2,6 +2,7 @@ import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import {
   ALLOW,
   APPROVAL_ADDRESSES,
+  APPROVAL_AUTOMATION,
   APPROVAL_CREATE,
   APPROVAL_MARKUP,
   APPROVAL_NOT_CLICKABLE,
@@ -140,6 +141,7 @@ export function Approval(props: {
         {heading}
       </h3>
       <p dir="ltr">{where}</p>
+      {event.automation && <p>{APPROVAL_AUTOMATION}</p>}
       <p>{approvalNumber(props.index)}</p>
       {n.tabs + n.runs > 0 && <p>{approvalWhitespace(n.tabs, n.runs)}</p>}
       {n.breaks > 0 && <p>{approvalLineBreaks(n.breaks)}</p>}

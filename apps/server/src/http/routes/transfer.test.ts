@@ -1,5 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { lockPersonalSpace, readZip } from "@aios/core";
+import {
+  createNote,
+  lockPersonalSpace,
+  readZip,
+  turnFolderOn,
+  withUser,
+} from "@aios/core";
 import {
   asOwner,
   sql,
@@ -254,6 +260,51 @@ forEachServerEngine("transfer routes", (get) => {
     );
     expect(locked.status).toBe(423);
   });
+
+  it("a file at a folder note's path is refused, counted and named to the person alone", async () => {
+    const kit = get();
+    const { carol } = kit.users;
+    const pepper = kit.deps.config.personalKeyPepper;
+    const inside = await withUser(kit.deps.db, carol.id, async (trx) => {
+      await turnFolderOn(trx, pepper, carol.id, carolDek);
+      return createNote(
+        trx,
+        carol.actor,
+        { scope: "personal", ownerId: carol.id },
+        { path: "z/in.md", title: "In", body: "kept", automation: true },
+        carolDek,
+      );
+    });
+    // Refused in the last of two batches, and in the first.
+    for (const files of [
+      { ...numbered("fill", 50), "z/in.md": "# New" },
+      { "z/in.md": "# New", ...numbered("fill", 50) },
+    ]) {
+      const r = await upload(
+        kit,
+        carol,
+        { scope: "personal" },
+        zipOf({ "img.png": "png", ...files }),
+      );
+      const counts = (await r.json()) as { created: number; revised: number };
+      expect(counts).toMatchObject({
+        rejected: [
+          { path: "img.png", reason: "not-markdown" },
+          { path: "z/in.md", reason: "automation" },
+        ],
+      });
+      expect(counts.created + counts.revised).toBe(50);
+      expect((await storedAuditRows(kit, "import")).at(-1)?.data).toEqual({
+        scope: "personal",
+        created: counts.created,
+        revised: counts.revised,
+        rejected: 2,
+      });
+    }
+    const note = await kit.request(carol, "GET", `/api/notes/${inside.id}`);
+    expect(await note.json()).toEqual(inside);
+    expect(kit.log.text()).not.toContain("z/in.md");
+  }, 30_000);
 
   it("an import is audited with its counts and no path or title", async () => {
     const kit = get();

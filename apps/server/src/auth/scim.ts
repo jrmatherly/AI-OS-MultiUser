@@ -252,9 +252,9 @@ export function buildScim(
 
 /**
  * Deletes the shares of a person who is no longer a member and cancels their
- * request, and deletes their schedules, answers and schedule key. A failure is
- * logged only: the release refuses a non-member, and the next start sweeps the
- * shares, the hourly sweep the schedules.
+ * request, and deletes their schedules, answers, schedule key and the server's
+ * copy of their folder key. A failure is logged only: the release refuses a
+ * non-member, and the next start sweeps the shares, the hourly sweep the rest.
  */
 export async function clearLeaver(
   deps: Pick<ServerDeps, "db" | "log">,

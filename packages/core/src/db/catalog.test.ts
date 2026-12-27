@@ -60,6 +60,7 @@ forEachEngine(
         schedules: ["SELECT", "INSERT", "UPDATE", "DELETE"],
         schedule_runs: write,
         schedule_settings: ["SELECT", "UPDATE"],
+        automation_keys: write,
       },
     });
 
@@ -74,6 +75,22 @@ forEachEngine(
             and a.grantee is distinct from 'aios_app'::regrole::oid`,
       );
       expect(r.rows).toEqual([]);
+    });
+
+    it("the clear, the sweep and the purge change the folder key after they lock the schedules", async () => {
+      const r = await asOwner(
+        ctx.db,
+        sql`
+          select proname, strpos(prosrc, 'app.automation_keys') >
+            strpos(prosrc, 'for update') and strpos(prosrc, 'for update') > 0 as after
+          from pg_proc where pronamespace = 'app'::regnamespace
+            and prosrc ~ 'automation_keys' order by 1`,
+      );
+      expect(r.rows).toEqual(
+        ["purge_personal", "schedules_clear", "schedules_sweep"].map(
+          (proname) => ({ proname, after: true }),
+        ),
+      );
     });
   },
   { authMigrations: stubAuthTables },

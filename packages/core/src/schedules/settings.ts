@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { isMicros, monthOf } from "../budget/budget.js";
 import type { ScheduleRunsTable } from "../db/schema.js";
 import { sql, type Tx } from "../db/tx.js";
@@ -14,6 +15,13 @@ export type ScheduleSettings = {
   runLimit: number;
   keepDays: number;
 };
+
+/** The settings have changed since the caller read them, and nothing was saved. */
+export class StaleSettingsError extends Error {
+  constructor() {
+    super("The settings have changed since they were read");
+  }
+}
 
 /** A schedule as an administrator sees it. `spent` is this month's micro-dollars. */
 export type OverviewRow = Timing & {
@@ -50,11 +58,12 @@ export async function scheduleSettings(trx: Tx): Promise<ScheduleSettings> {
   };
 }
 
-/** Setting the first limit, or lifting the stop, starts nothing that was missed before `now`. Resolves with what was there. */
+/** Saves over `was`, what the caller last read, or throws StaleSettingsError. Setting the first limit, or lifting the stop, starts nothing that was missed before `now`. Resolves with what was there. */
 export async function setScheduleSettings(
   trx: Tx,
   actor: Actor,
   next: ScheduleSettings,
+  was: ScheduleSettings,
   now = Date.now(),
 ): Promise<{ before: ScheduleSettings }> {
   const { stopped, monthLimit, runLimit, keepDays } = next;
@@ -71,6 +80,7 @@ export async function setScheduleSettings(
   // Two saves take turns, so `before` is what this one replaces.
   await sql`select 1 from app.schedule_settings for update`.execute(trx);
   const before = await scheduleSettings(trx);
+  if (!isDeepStrictEqual(before, was)) throw new StaleSettingsError();
   const r = await trx
     .updateTable("app.schedule_settings")
     .set({

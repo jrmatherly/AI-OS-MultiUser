@@ -116,6 +116,7 @@ export {
   sweepEscrow,
   usableShares,
 } from "./keys/escrow.js";
+export { serverFolderKey } from "./keys/folder-key.js";
 export type { KdfParams } from "./keys/kdf-params.js";
 export {
   type Caller,
@@ -146,17 +147,21 @@ export {
   takeRecoveryWrap,
   WrongKeyError,
 } from "./keys/user-keys.js";
+export { folderStored, turnFolderOff, turnFolderOn } from "./notes/folder.js";
 export {
   createNote,
   deleteNote,
+  FolderOffError,
   ForbiddenError,
   getNote,
   getRevision,
+  type HeldKey,
   InvalidPathError,
   LockedError,
   listNotes,
   listRevisions,
   MAX_BODY_BYTES,
+  moveNote,
   NotConfiguredError,
   type NoteSummary,
   type NoteView,
@@ -246,6 +251,7 @@ export {
 export {
   type OverviewRow,
   type ScheduleSettings,
+  StaleSettingsError,
   scheduleSettings,
   schedulesOverview,
   setScheduleSettings,

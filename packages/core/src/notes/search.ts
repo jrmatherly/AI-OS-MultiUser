@@ -1,7 +1,7 @@
 import { sql, type Tx } from "../db/tx.js";
 import type { Actor } from "../policy/actor.js";
 import { matcherOf, plain, queryOf, START, STOP, snippetOf } from "./match.js";
-import { personalHeads, SEARCH_CHARS } from "./repo.js";
+import { type HeldKey, personalHeads, SEARCH_CHARS, withKeys } from "./repo.js";
 
 /** `snippet` is plain text. U+0002 and U+0003 mark the start and end of each match. */
 export type SearchHit = {
@@ -78,36 +78,39 @@ const PERSONAL_HITS = 20;
 const PERSONAL_SCAN = 2_000;
 
 /**
- * The actor's personal notes whose title, path or body contain `query`, in any
- * letter case, newest first. Each head is opened in memory, a page at a time,
- * and the scan stops at 20 hits. The owner filter is in the query, so it holds
- * with row-level security bypassed.
+ * The actor's personal notes, or with `folder` those of the Automation folder
+ * alone, whose title, path or body contain `query`, in any letter case, newest
+ * first. Each head is opened in memory, a page at a time, and the scan stops at
+ * 20 hits. The owner filter is in the query, so it holds with row-level
+ * security bypassed.
  */
 export async function searchPersonal(
   trx: Tx,
   actor: Actor,
-  dek: Buffer,
+  dek: HeldKey,
   query: string,
 ): Promise<SearchHit[]> {
   const match = matcherOf(query);
   if (match === undefined) return [];
-  const hits: SearchHit[] = [];
-  for await (const { row, text } of personalHeads(
-    trx,
-    actor.userId,
-    dek,
-    PERSONAL_SCAN,
-  )) {
-    const body = plain(text.body);
-    if (![text.title, text.path, body].some((s) => match.test(s))) continue;
-    hits.push({
-      id: row.id,
-      scope: "personal",
-      path: text.path,
-      title: text.title,
-      snippet: snippetOf(body, match),
-    });
-    if (hits.length === PERSONAL_HITS) break;
-  }
-  return hits;
+  return withKeys(trx, actor.userId, dek, async (keys) => {
+    const hits: SearchHit[] = [];
+    for await (const { row, text } of personalHeads(
+      trx,
+      actor.userId,
+      keys,
+      PERSONAL_SCAN,
+    )) {
+      const body = plain(text.body);
+      if (![text.title, text.path, body].some((s) => match.test(s))) continue;
+      hits.push({
+        id: row.id,
+        scope: "personal",
+        path: text.path,
+        title: text.title,
+        snippet: snippetOf(body, match),
+      });
+      if (hits.length === PERSONAL_HITS) break;
+    }
+    return hits;
+  });
 }

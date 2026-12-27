@@ -27,6 +27,7 @@ import {
   SCHEDULE_RUN_LIMIT,
   SCHEDULES_NO_LIMIT_ADMIN,
   SCHEDULES_STOPPED,
+  SETTINGS_CHANGED,
   SETTINGS_SAVED,
   STOP_ALL_SCHEDULES,
   UNKNOWN_USER,
@@ -80,16 +81,19 @@ export function ScheduleAdmin() {
   // Not `disabled`, which would take the focus from Save.
   const busy = useRef(false);
 
+  /** Resolves with whether it was read. */
   const load = useCallback(async (stored?: ScheduleSettings) => {
     try {
       setOverview(await api<Overview>("/api/admin/schedules"));
       setError(null);
+      return true;
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setGone(true);
       else setError(errorMessage(e));
       // The next question goes by what was saved, not by what was last read.
       if (stored !== undefined)
         setOverview((o) => o && { ...o, settings: stored });
+      return false;
     }
   }, []);
   useEffect(() => {
@@ -143,12 +147,14 @@ export function ScheduleAdmin() {
     try {
       await send("/api/admin/schedules/settings", {
         method: "PUT",
-        body: JSON.stringify(next),
+        body: JSON.stringify({ ...next, was: overview?.settings }),
       });
       setSaved(true);
       await load(next);
     } catch (err) {
-      setError(errorMessage(err));
+      if (!(err instanceof ApiError && err.code === "SETTINGS_CHANGED"))
+        setError(errorMessage(err));
+      else if (await load()) setError(SETTINGS_CHANGED);
     }
     busy.current = false;
   }

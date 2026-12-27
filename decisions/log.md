@@ -367,3 +367,31 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Opening such an answer like any other, which saves a passphrase each time. Destroying both copies of the key when someone leaves, as the design's words suggest. A schedule that reads the folder only if its prompt was saved while unlocked, which would close a leak of a few bits for each run.
 
 **Consequence:** Whoever holds the database and the server's secret can read the folder, and a backup made while it was on opens later changes too, until a note is moved out or the person replaces their key. The pages say so. The plan also carries the fix for a settings page left open, as its Task 1.
+
+## 2026-12-27 - Phase 6, plan 2: what the build decided
+
+**Decision:** The Automation folder is built as planned (`docs/superpowers/plans/2026-12-26-phase-6-automation-folder.md`), on the branch `phase-6-automation-folder`, with these rulings on the way.
+
+- Turning the folder off asks first. The approved sentence about backups needed a place.
+- Any personal tool that answers marks the run as having read the folder, an empty search too. Its answer then waits for the unlock.
+- A move leaves no audit row, as planned. The server's request log keeps its line for it, with the note's id, as for any request about a note.
+
+**Why:** The mark errs to the closed side. Administrators do not read the request log, and whoever runs the server can read the folder anyway.
+
+**Alternatives considered:** Hiding a move from the request log, which was built and undone (`0d8eafd`).
+
+**Consequence:** One thing the plan did not say, and nobody chose: turning scheduled runs or personal notes off for the whole server stops every run reading a folder, and leaves the server's copies of the folder keys in the database until each person turns their folder off. Whoever holds the database and the server's secret still reads those folders. The guide says so (`deploy/ASSISTANT.md`, "The Automation folder"). It is the owner's to keep or change. Not run: a run that reads the folder on a cluster, a real model, and a recovery with notes in the folder.
+
+## 2026-12-27 - Phase 6, plan 2: three answers before the merge
+
+**Decision:** The owner settled the three points the build of the Automation folder left open.
+
+- The personal settings say "Notes in your Automation folder can also be opened by whoever runs the server." while the server has a copy of the folder's key. That includes a folder that waits for a new agreement, and one left on when the feature was switched off for everyone.
+- Switching scheduled runs or personal notes off for the whole server keeps the server's copies of the folder keys.
+- One agreement to the notice of where personal text goes serves both the chat and the folder. Agreeing to a changed notice in the chat lets scheduled runs read the folder again.
+
+**Why:** The settings said that only the passphrase and the recovery codes open the notes, which a folder makes untrue. Deleting the keys would make every member turn their folder on again after a brief switch-off. The notice is the same text about the same address in both places.
+
+**Alternatives considered:** Deleting the copies on a switch-off. A separate agreement for the folder, which needs a column in migration `0015`.
+
+**Consequence:** Whoever holds the database and the server's secret still reads the folders after a switch-off, until each member turns theirs off or moves the notes out. The chat asks for no passphrase, so someone with only a signed-in session can agree for the person. They still cannot read a personal note, or an answer that used the folder.

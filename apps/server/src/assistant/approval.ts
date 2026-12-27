@@ -3,13 +3,12 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
-/** Whether a write waits for the person. `update` is true for a change to an existing note. `automation` is true for a write into the Automation folder. */
+/** Whether a write waits for the person. `update` is true for a change to an existing note. */
 export function needsApproval(write: {
   shared: boolean;
   update: boolean;
-  automation: boolean;
 }): boolean {
-  return write.shared || write.update || write.automation;
+  return write.shared || write.update;
 }
 
 const HIDDEN =

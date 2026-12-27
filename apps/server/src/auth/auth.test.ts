@@ -494,6 +494,7 @@ forEachEngine(
           schedules: ["SELECT", "INSERT", "UPDATE", "DELETE"],
           schedule_runs: write,
           schedule_settings: ["SELECT", "UPDATE"],
+          automation_keys: write,
         },
       });
     });

@@ -126,11 +126,14 @@ const commands = {
     const cookie = as(person);
     const api = async (what, method, path, body) =>
       must(what, await call(cookie, method, path, body));
-    await api("the settings", "PUT", "/api/admin/schedules/settings", {
+    const now = await api("the settings", "GET", "/api/admin/schedules");
+    const { settings: was } = await now.json();
+    await api("new settings", "PUT", "/api/admin/schedules/settings", {
       stopped: false,
       monthLimit: 1_000_000,
       runLimit: 1_000_000,
       keepDays: 1,
+      was,
     });
     const made = await api("a new schedule", "POST", "/api/schedules", {
       name: "Trial",

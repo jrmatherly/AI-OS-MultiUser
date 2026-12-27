@@ -5,6 +5,7 @@ import {
   EscrowRequestClosedError,
   EscrowTooManyRequestsError,
   ExportTooLargeError,
+  FolderOffError,
   ForbiddenError,
   ImportTooLargeError,
   InvalidArchiveError,
@@ -24,6 +25,7 @@ import {
   ScheduleInputError,
   SkillInputError,
   StaleRevisionError,
+  StaleSettingsError,
   StillAMemberError,
   TooLargeError,
   TooManySchedulesError,
@@ -172,11 +174,13 @@ const NOTE_ERRORS: [
   [VaultExistsError, 409, "VAULT_EXISTS"],
   [VaultMissingError, 409, "VAULT_MISSING"],
   [VaultFullError, 409, "VAULT_FULL"],
+  [FolderOffError, 409, "FOLDER_OFF"],
   [NoteExistsError, 409, "NOTE_EXISTS"],
   [VaultStaleError, 409, "STALE_REVISION"],
   [BudgetInputError, 400, "INVALID_INPUT"],
   [TooManySchedulesError, 409, "TOO_MANY_SCHEDULES"],
   [ScheduleBusyError, 409, "SCHEDULE_BUSY"],
+  [StaleSettingsError, 409, "SETTINGS_CHANGED"],
 ];
 
 // Answered as an unknown route is, so a refusal says nothing of why.

@@ -245,6 +245,17 @@ describe("an audit line", () => {
     }
   });
 
+  it("names the Automation folder turned on and off", () => {
+    const said = (type: string) =>
+      auditLine(row({ type, actorId: "u-bob" }), names);
+    expect(said("personal.folder-on")).toMatch(
+      /Turned on their Automation folder · by bob$/,
+    );
+    expect(said("personal.folder-off")).toMatch(
+      /Turned off their Automation folder · by bob$/,
+    );
+  });
+
   it("names what happened to a schedule", () => {
     const said = (type: string, data = {}) =>
       auditLine(row({ type, actorId: "u-bob", data }), names);

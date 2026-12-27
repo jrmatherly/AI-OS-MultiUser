@@ -71,6 +71,8 @@ export type ApprovalAsked = {
   links: string[];
   /** A personal tool has returned ok in this sandbox, or this change is to a personal note. */
   personal: boolean;
+  /** The note is in the person's Automation folder. */
+  automation: boolean;
   seconds: number;
 };
 
@@ -111,7 +113,6 @@ const asks = (name: ToolName): name is Asking => {
     needsApproval({
       shared: kind.startsWith("shared"),
       update: name.startsWith("update_"),
-      automation: false,
     })
   );
 };
@@ -140,7 +141,7 @@ class SandboxedClaude extends EventEmitter implements SpawnedProcess {
   }
 }
 
-/** One turn of `query` run in `sandbox`. Ends with exactly one `done` or `error`, and throws only for a `readOnly` that comes with `personal` or `skills`. */
+/** One turn of `query` run in `sandbox`. Ends with exactly one `done` or `error`, and throws only for a `readOnly` that comes with `skills`. */
 export async function* runTurn(
   deps: ServerDeps,
   cfg: AssistantConfig,
@@ -151,7 +152,7 @@ export async function* runTurn(
     conversation?: string;
     signal: AbortSignal;
     personal?: boolean;
-    /** Offers the three shared read tools and nothing else, so it goes without `personal` and `skills`. */
+    /** Offers only tools that read, so it goes without `skills`. With `personal` they read the person's Automation folder, and none of their other notes. */
     readOnly?: boolean;
     approvals?: Approvals;
     /** The sandbox was marked before this turn. */
@@ -176,8 +177,8 @@ export async function* runTurn(
   },
 ): AsyncIterable<AssistantEvent> {
   // Before the meter opens a token: a caller's mistake is no turn's ending.
-  if (input.readOnly && (input.personal || input.skills))
-    throw new Error("A read-only turn takes no personal notes and no skills");
+  if (input.readOnly && input.skills)
+    throw new Error("A read-only turn takes no skills");
   const metered = input.meter.open(
     actor.userId,
     (which) => {
@@ -323,6 +324,7 @@ export async function* runTurn(
       after: showHidden(change.body),
       links: [...new Set(links.flat())],
       personal,
+      automation: before?.automation ?? false,
       seconds: cfg.approvalSeconds,
     };
   };
