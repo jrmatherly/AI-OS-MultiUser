@@ -20,6 +20,7 @@ import {
   ASK_LABEL,
   approvalWhitespace,
   BUSY_ELSEWHERE,
+  CANCEL,
   CONNECTION_LOST,
   CONVERSATION,
   CONVERSATIONS,
@@ -28,6 +29,7 @@ import {
   END_CONVERSATION,
   EVERY_DAY,
   FORGOTTEN,
+  fewerKeepDays,
   LIMIT_REACHED,
   limitReached,
   MAYBE_NOT_SENT,
@@ -52,6 +54,7 @@ import {
   RUN_RUNNING,
   SAVE,
   SAVE_ANSWER,
+  SCHEDULE_KEEP_DAYS,
   SCHEDULE_MONTH_LIMIT,
   SCHEDULE_NAME,
   SCHEDULE_PROMPT,
@@ -60,6 +63,7 @@ import {
   SCHEDULES_NO_LIMIT_ADMIN,
   SCHEDULES_STOPPED,
   SEND,
+  SETTINGS_SAVED,
   SKILL_BODY,
   SKILL_NAME,
   SKILL_NOT_STARTED,
@@ -2501,6 +2505,20 @@ test.describe("schedules", () => {
     await page.getByLabel(SCHEDULE_MONTH_LIMIT).fill("2.5");
     await page.getByRole("button", { name: SAVE }).click();
     await expect(page.getByText(SCHEDULES_NO_LIMIT_ADMIN)).toHaveCount(0);
+    await expect(page.getByText(SETTINGS_SAVED)).toBeVisible();
+
+    // Fewer kept days ask first, in the form's place.
+    await page.getByLabel(SCHEDULE_KEEP_DAYS).fill("7");
+    await page.getByRole("button", { name: SAVE }).click();
+    await expect(
+      page.getByRole("heading", { name: fewerKeepDays(7) }),
+    ).toBeFocused();
+    await expect(page.getByLabel(SCHEDULE_KEEP_DAYS)).toBeHidden();
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations).toEqual([]);
+    await page.getByRole("button", { name: CANCEL }).click();
+    await expect(page.getByLabel(SCHEDULE_KEEP_DAYS)).toBeFocused();
+    await page.getByLabel(SCHEDULE_KEEP_DAYS).fill("30");
 
     const row = page.getByRole("row").filter({
       has: page.getByRole("rowheader", { name: bob.user.name, exact: true }),

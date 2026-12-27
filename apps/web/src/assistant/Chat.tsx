@@ -89,7 +89,7 @@ const REFUSED: Record<string, string> = {
   ASSISTANT_SANDBOX: ANSWER_ENDED.SANDBOX,
 };
 
-// A server newer than this page may end an answer with a code it does not know.
+// A code with no sentence here reads as MODEL: TURNS, and one from a server newer than this page.
 const ENDED: Partial<Record<string, string>> = ANSWER_ENDED;
 
 /** One entry of the log as shown. `live` when it came after the stream caught up; `at` when it, or its extension, came. */

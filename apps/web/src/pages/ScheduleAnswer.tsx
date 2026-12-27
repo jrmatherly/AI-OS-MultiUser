@@ -17,7 +17,7 @@ import { Alerts } from "./Members";
 import { NoteViewLoading } from "./NoteView";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
-import { inZone, useListing } from "./Schedules";
+import { dueLine, useListing } from "./Schedules";
 
 /** `/scheduled/answers/:run`: one answer. Reading it marks it as opened. */
 export function ScheduleAnswer() {
@@ -52,7 +52,7 @@ export function ScheduleAnswer() {
       <h1 tabIndex={-1} ref={focusOnMount}>
         {schedule.name}
       </h1>
-      <p className="meta">{inZone(run.dueAt, schedule.zone)}</p>
+      <p className="meta">{dueLine(run, schedule.zone)}</p>
       <Alerts errors={[error]} />
       {run.hidden && <p>{ANSWER_HIDDEN}</p>}
       {run.outcome !== "done" && (

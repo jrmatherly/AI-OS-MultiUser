@@ -14,6 +14,7 @@ export type Reason =
   | "SANDBOX"
   | "MODEL"
   | "TIMEOUT"
+  | "TURNS"
   | "EMPTY"
   | "TOO_LONG"
   | "run"

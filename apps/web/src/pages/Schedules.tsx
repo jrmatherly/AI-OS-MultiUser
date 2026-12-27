@@ -101,6 +101,10 @@ export function inZone(at: string, zone: string): string {
 export const nextLine = (at: string | null, zone: string) =>
   at !== null && Date.parse(at) > Date.now() ? nextRun(inZone(at, zone)) : "";
 
+/** When a run was due, with its schedule's zone: a list mixes the zones of several. */
+export const dueLine = (r: Run, zone: string) =>
+  `${inZone(r.dueAt, zone)} · ${zone}`;
+
 export const timingLine = (t: Timing) =>
   `${scheduleTiming(t.at, t.days)} · ${t.zone}`;
 
@@ -267,7 +271,7 @@ export function Schedules() {
                   ) : (
                     s.name
                   )}
-                  {` · ${inZone(r.dueAt, s.zone)}`}
+                  {` · ${dueLine(r, s.zone)}`}
                   {why && ` · ${why}`}
                 </li>
               );

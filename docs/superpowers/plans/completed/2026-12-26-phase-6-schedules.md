@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Approved by the owner on 2026-12-26. Being built on `phase-6-schedules`.
+**Status:** Built and merged on 2026-12-26, in pull request 74. What the build decided beyond this text is in `decisions/log.md`, "Phase 6, plan 1: what the build decided" and the entry after it. The steps' boxes were not ticked. Approved by the owner on 2026-12-26.
 
 **Goal:** A person schedules a prompt, and its answer, drawn from organization and team notes, waits for them in a private list in the app, written while they are signed out.
 
@@ -145,7 +145,7 @@ Inputs the spec implies and a person will meet. Each has its test in the task na
 | Paused, on the administrators' page | This person paused it. |
 | Deleting | Delete this schedule and its answers? This cannot be undone. |
 | A run | New · Done · Running · Failed · Skipped · Stopped |
-| Why | The assistant could not start. · The model did not answer. · It took too long. · It gave no answer. · The answer was too long to keep. · It was too late to run, and the next run was near. · You have reached your spending limit for this month. · You have reached this month's limit for scheduled runs. · This run cost more than one run is allowed. · The server restarted. · Your access changed. · An administrator stopped it. |
+| Why | The assistant could not start. · The model did not answer. · It took too long. · It needed more than the 20 steps a run may take. · It gave no answer. · The answer was too long to keep. · It was too late to run, and the next run was near. · You have reached your spending limit for this month. · You have reached this month's limit for scheduled runs. · This run cost more than one run is allowed. · The server restarted. · Your access changed. · An administrator stopped it. |
 | An answer from a team you left | You have left a team you were in when this was written, so it is hidden. |
 | Under the answers | Answers are deleted after {n} days. |
 | Run now, while one runs | One of your schedules is running. Try again when it has finished. |
@@ -155,6 +155,8 @@ Inputs the spec implies and a person will meet. Each has its test in the task na
 | Under it | Who has a schedule, when it runs and what it cost this month. Prompts and answers are not shown here. |
 | Settings | Stop all schedules · Limit for each person's scheduled runs, in dollars a month · Limit for one run, in dollars · Keep answers for this many days |
 | Its columns | Person · When · State · Last run · This month |
+| Settings, after a save | Settings saved. |
+| Fewer kept days, before the save | Saving deletes answers older than {n} days. This cannot be undone. |
 | Settings that do not fit | A limit is a number of dollars from 0 to 1,000,000. · Choose from 1 to 30 days. |
 | Mail, finished | Subject: A scheduled run has finished. Text: One of your scheduled runs on AIOS has finished. Read it at {url}. |
 | Mail, failed | Subject: A scheduled run failed. Text: One of your scheduled runs on AIOS failed. See why at {url}. |

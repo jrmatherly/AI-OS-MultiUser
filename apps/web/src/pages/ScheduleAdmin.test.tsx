@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   BAD_KEEP_DAYS,
   BAD_LIMIT,
+  CANCEL,
   PERSON_PAUSED,
   RUN_REASON,
   SAVE,
@@ -84,14 +85,17 @@ it("the administrators' page sends micro-dollars, and someone else gets the not-
   field("keepDays").value = "7";
   await act(async () => field("stopped").click());
   await press(SAVE);
-  // An empty monthly limit is no limit set, so nothing runs.
+  // The kept days are fewer, so it asks.
+  await press(SAVE);
+  // An empty monthly limit is no limit set, so nothing runs. More kept days ask nothing.
   field("monthLimit").value = " ";
+  field("keepDays").value = "8";
   await act(async () => field("stopped").click());
   await press(SAVE);
   const path = "/api/admin/schedules/settings";
   expect(writes()).toEqual([
     ["PUT", path, first],
-    ["PUT", path, { stopped: false, monthLimit: null, ...both }],
+    ["PUT", path, { ...both, stopped: false, monthLimit: null, keepDays: 8 }],
   ]);
   document.body.replaceChildren();
 
@@ -173,7 +177,7 @@ it("after a save the fields show what was stored, and the keyboard keeps its pla
       "GET /api/admin/schedules": () =>
         Response.json({ settings: stored, schedules: [] }),
       "PUT /api/admin/schedules/settings": () => {
-        if (status === 204) stored = { ...settings, runLimit: 0, keepDays: 7 };
+        if (status === 204) stored = { ...settings, runLimit: 0 };
         return new Response(null, { status });
       },
     },
@@ -181,7 +185,7 @@ it("after a save the fields show what was stored, and the keyboard keeps its pla
   );
   const input = field("runLimit");
   input.value = "0.0000004";
-  field("keepDays").value = "07";
+  field("keepDays").value = "030";
   const save = container.querySelector('[type="submit"]') as HTMLElement;
   save.focus();
   await press(SAVE);
@@ -191,9 +195,90 @@ it("after a save the fields show what was stored, and the keyboard keeps its pla
   status = 204;
   save.focus();
   await press(SAVE);
-  expect([input.value, field("keepDays").value]).toEqual(["0", "7"]);
+  expect([input.value, field("keepDays").value]).toEqual(["0", "30"]);
   expect(field("runLimit")).toBe(input);
   expect(document.activeElement).toBe(save);
+});
+
+it("a save says so, and a later one that fails does not", async () => {
+  let status = 204;
+  const { press, container } = await open(
+    "/scheduled/all",
+    {
+      ...answers(),
+      "PUT /api/admin/schedules/settings": () => new Response(null, { status }),
+    },
+    "admin",
+  );
+  const said = () =>
+    [...container.querySelectorAll('[role="status"]')].some(
+      (e) => e.textContent === "Settings saved.",
+    );
+  expect(said()).toBe(false);
+  await press(SAVE);
+  expect(said()).toBe(true);
+  status = 500;
+  await press(SAVE);
+  expect(said()).toBe(false);
+});
+
+it("fewer kept days ask first, and Cancel sends nothing", async () => {
+  const { container, field, press, text, writes } = await open(
+    "/scheduled/all",
+    answers(),
+    "admin",
+  );
+  const asks =
+    "Saving deletes answers older than 1 day. This cannot be undone.";
+  field("keepDays").value = "1";
+  field("runLimit").value = "2";
+  await press(SAVE);
+  expect(text()).toContain(asks);
+  expect(document.activeElement?.textContent).toBe(asks);
+  expect(writes()).toEqual([]);
+  await press(CANCEL);
+  expect(text()).not.toContain(asks);
+  expect(document.activeElement).toBe(field("keepDays"));
+  expect([field("keepDays").value, field("runLimit").value]).toEqual([
+    "1",
+    "2",
+  ]);
+  expect(writes()).toEqual([]);
+
+  await press(SAVE);
+  await press(SAVE);
+  expect(text()).not.toContain(asks);
+  expect(document.activeElement).toBe(
+    container.querySelector('[type="submit"]'),
+  );
+  expect(writes()).toMatchObject([
+    ["PUT", expect.any(String), { keepDays: 1, runLimit: 2_000_000 }],
+  ]);
+});
+
+it("after a save whose reload fails, the question goes by what was saved", async () => {
+  let reads = 0;
+  const { field, press, text, writes } = await open(
+    "/scheduled/all",
+    {
+      ...answers(),
+      "GET /api/admin/schedules": () =>
+        reads++ === 0
+          ? Response.json({ settings, schedules: [] })
+          : new Response(null, { status: 500 }),
+    },
+    "admin",
+  );
+  field("keepDays").value = "7";
+  await press(SAVE);
+  await press(SAVE);
+  field("keepDays").value = "20";
+  await press(SAVE);
+  expect(text()).not.toContain("Saving deletes answers");
+  expect(writes()).toMatchObject([
+    ["PUT", expect.any(String), { keepDays: 7 }],
+    ["PUT", expect.any(String), { keepDays: 20 }],
+  ]);
 });
 
 it("an unset limit shows its sentence above the list", async () => {
