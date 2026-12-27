@@ -25,7 +25,7 @@ Every one of them was run locally, and in CI run 47684668363, on `main` at `ff14
 
 `RECOVERY_MODE` is `codes` or `escrow`. The default is `codes` (checked by `config.test.ts`: `recovery defaults to codes with a threshold of 2`).
 
-- **`codes`.** Only a person's passphrase and their recovery codes open their personal space. A person who loses both has lost their notes. Nobody can help, an administrator included.
+- **`codes`.** Only a person's passphrase and their recovery codes open their personal space. The exception is an Automation folder that is on, which whoever holds the database and `personal_key_pepper` can read ([`ASSISTANT.md`](ASSISTANT.md#the-automation-folder)). A person who loses both has lost their notes. Nobody can help, an administrator included.
 - **`escrow`.** Each person who joins also splits their key between the custodians. A set number of custodians, the threshold, acting together can let that person back in. Recovery codes stay, and set-up still makes them (read in `apps/server/src/http/routes/personal.ts`, `POST /api/personal/setup`).
 
 How escrow works, in five facts:
