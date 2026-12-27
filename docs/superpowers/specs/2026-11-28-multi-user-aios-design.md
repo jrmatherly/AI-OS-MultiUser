@@ -159,7 +159,7 @@ The owner did not decide these. Each is open to correction.
 - **Unlock method:** a passphrase is primary. Passkey unlock is offered only where it is proven to work.
 - **Tool versions for developers and CI:** pinned with mise. End users never install mise. The desktop app downloads release files itself and verifies checksums.
 - **"Keep unlocked" window, if built later:** capped at 24 hours, and administrators can lower it.
-- **Automation folder recovery:** follows the deployment's recovery setting.
+- **Automation folder recovery:** follows the deployment's recovery setting. The owner said what that means on 2026-12-26: "Owner decisions", "The Automation folder and the recovery setting".
 - **Connector, from the phase 2 plan (2026-11-30):**
   - Every connection asks for approval. No consent is kept, because a kept one would let any program on the person's computer reconnect an approved client with no page shown.
   - Only client hosts an administrator lists may identify a client by metadata document. The default list is `claude.ai`.
@@ -316,12 +316,12 @@ The workspace lists its packages by name, not by an `apps/*` pattern. The kit's 
 
 **Note shape.** A note is a path within its scope, a title, and a Markdown body. Text only, no attachments in the first releases. Every scope keeps revisions. A save carries the revision it was based on and is refused if that revision is stale.
 
-Personal notes carry a tier. The column exists from phase 1. Only Standard is built in phase 1. Vault is built in phase 4 (see "Personal-space encryption"). Automation is not built: the scheduled runs of phase 6's plan 1 read no personal note.
+Personal notes carry a tier. The column exists from phase 1. Only Standard is built in phase 1. Vault is built in phase 4 (see "Personal-space encryption"). Automation is built in phase 6's plan 2 (see "Scheduled and background runs"): it is a person's Automation folder.
 
 | Tier | Who can decrypt |
 |---|---|
 | Standard | The server, only while the owner is unlocked |
-| Automation | The server at any time, for that owner's scheduled runs |
+| Automation | The owner while unlocked. The server at any time while the owner has the folder on, for that owner's scheduled runs |
 | Vault | Only the owner's desktop app, in its vault window |
 
 ### Enforcement
@@ -381,7 +381,7 @@ Sign-in is flexible so that organizations of different kinds can adopt the produ
   - The key is dropped on session revocation, ban, removal from the organization, and any password or email change.
   - Unlock is refused on an origin that is not secure, except localhost.
   - Routes that carry a key or personal plaintext are excluded from request logging and error reporting. Core dumps are off.
-- **Rotation.** Changing the passphrase rewraps the data key. A separate action creates a new data key and re-encrypts every note, for use after suspected exposure.
+- **Rotation.** Changing the passphrase rewraps the data key. A separate action creates a new data key and re-encrypts every note, for use after suspected exposure. It also makes a new key for the Automation folder.
 - **The client does not keep the key.** After unlock sends it, the browser or desktop app discards it. Exporting, changing the passphrase and rotating each ask for the passphrase again.
 - **What this stops:** an administrator using the app, a password or email reset, an impersonated session, and anyone holding the database or a backup.
 - **A known weaker point.** An administrator who resets a user's password can sign in as that user and request the wrapped key, then try to guess the passphrase offline. The passphrase rules and the slow key derivation are what protect against this. The same reset cannot use up the user's recovery codes, because each code needs a proof only its holder can produce.
@@ -390,7 +390,7 @@ Sign-in is flexible so that organizations of different kinds can adopt the produ
 - **Vault (phase 4).** Notes encrypted and decrypted only on the device. The server stores ciphertext and never receives the key. The assistant, server search and the connector cannot read them. The vault's guarantee holds only in the signed desktop app, and there only in its vault window, whose pages ship inside the app. The app's notes window shows pages the server serves, as a browser does, so the server could serve code there that leaks what is typed into it.
   - **As built (2026-12-03, plan `../plans/completed/2026-12-03-phase-4-vault.md`, guide `deploy/VAULT.md`).** The vault key is 32 random bytes made in the desktop app's main process. It, the vault passphrase, the vault recovery key and the opened notes exist only there and in the vault window, `app://vault`, whose session cancels every request but its own files and whose only way out is its preload. All vault cryptography runs in the main process, with the code the server uses for Standard notes.
   - On each computer the key rests in one file per server origin and person, wrapped under a vault passphrase with Argon2id and sealed with the system's secure storage. The vault recovery key is the key itself, 52 characters with a four-bit check, and is required before the first vault note. The server holds one check value per person, an HMAC of the user id under a key derived from the vault key, so a second computer asks for the recovery key and a wrong key is refused.
-  - Every server reader of personal notes filters to the Standard tier. Vault notes have their own routes, which carry ciphertext only. A setting, `VAULT`, on by default, stops new vaults and writes and keeps read, export and delete.
+  - Every server reader of personal notes names the tiers it opens: Standard and, since phase 6's plan 2, Automation. None names Vault. Vault notes have their own routes, which carry ciphertext only. A setting, `VAULT`, on by default, stops new vaults and writes and keeps read, export and delete.
   - The vault locks when its window closes, at Lock, at quit, at every change of session, server or mode, and when the system locks the screen, sleeps or switches user. A person may delete their vault and is mailed where mail is set up. A deleted vault note can be restored for 30 days.
   - The proof of "the server never receives a vault key" is `the server never receives a vault key` in `apps/desktop/e2e/vault.spec.ts`, which records every request the app sends through a proxy and searches them, the server's logs, its database and the app's logs for the key. Run locally, and in CI on macOS and Windows: run 47266938680, at `d5f1764`, the head that PR 37 merged as `be85849`.
   - What it does not stop: a session-holder or a server that deletes vault notes or rolls one back, another program of the same user while the vault is open (Windows above all), a hostile app update, and the vault recovery key wherever it was written. `deploy/VAULT.md` lists these.
@@ -476,21 +476,35 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 **Built 2026-12-26 (phase 6, plan 1): schedules and the private list of answers.** The guide is `deploy/ASSISTANT.md`, "Scheduled runs". `ASSISTANT_BACKGROUND_RUNS`, 0 to 16 and 0 by default, is the switch and the number of runs at once.
 
 - A member makes up to five active schedules, on time only: daily, on chosen weekdays, or weekly. Every 30 seconds the server claims what is due. A person has one run at a time.
-- A run has a sandbox of its own, beside the person's chat, and three tools that list, read and search organization and team notes. It gets no other tool, no skill and no personal note.
+- A run has a sandbox of its own, beside the person's chat, and three tools that list, read and search organization and team notes. It gets no skill and no tool that writes. Of a person's notes it reads only their Automation folder, which is plan 2's, below.
 - The name, the prompt and the final answer are stored, sealed under a key for each person that `personal_key_pepper` wraps. The steps are not stored. Whoever holds the database and that secret can read them, and the page says so.
 - None runs before an administrator has set a monthly limit. The person's own limit, that monthly limit and the limit for one run are each checked at the start and at each model request.
 - The person's role and teams are read at the start and again before the answer is stored. An answer is hidden from someone who has left a team they were in when it was written.
 - An administrator can stop all schedules at once, and sees who has one, when it runs and what it costs, never its text.
 - Someone who leaves loses their schedules, answers and key.
 
-**The whole design.** What reads the Automation folder or waits for an unlock is plans 2 and 3, not built:
+**Built on the branch `phase-6-automation-folder` (phase 6, plan 2), which awaits the merge: the Automation folder.** The guide is `deploy/ASSISTANT.md`, "The Automation folder". It needs scheduled runs and `ASSISTANT_PERSONAL_NOTES`.
+
+- A folder note is a personal note of the tier `automation`, sealed under a key of its own. That key is stored twice: sealed under the person's own key, for their pages, and wrapped by `personal_key_pepper` while the folder is on, for runs.
+- Each person turns their own folder on, with their space unlocked, after the notice of where personal text goes. When that notice changes, their runs go on without the folder until they agree again.
+- A note moves in or out with every earlier version, after a question that names who can then read it. A deleted folder note goes back under the person's own key. An import never writes into the folder.
+- A run whose person has the folder on, with a note in it, gets three more tools, which list, read and search the folder alone. Each read takes the person's lock and the server's copy of the key afresh, so turning the folder off refuses the next one.
+- An answer whose run read the folder opens only in a session that has the personal space unlocked. This is a check in the server, not encryption: the answer is sealed under the schedule key, as every answer is.
+- Turning the folder off deletes the server's copy of the key and needs no passphrase. So does leaving, at once. The person's own copy and the notes stay until an administrator purges them.
+- A new personal key makes a new folder key. Locking the space, signing out and a new personal key do not stop a run that reads the folder.
+- A person with one schedule and an empty folder is offered the draft context card.
+- Turning the folder on or off is in the audit log. Moving a note is not, since an administrator would learn when and how often.
+- Whoever holds the database and `personal_key_pepper` can read a folder that is on, and a backup made while it was on opens what is in it later too, until the note is moved out or the person replaces their key. The pages and the guide say so.
+- A save of the schedule settings names what the page last read, and is refused when that has changed. This was plan 1's open point, fixed as this plan's Task 1.
+
+**The whole design.** What waits for an unlock is plan 3, not built. Plan 2 built the lines about the Automation folder:
 
 - A run reads organization knowledge, the user's team knowledge, and the user's Automation folder.
 - Any part that needs other personal notes is queued and completes when the user next unlocks.
 - A run that reads private content gets no network beyond the model, writes nothing to shared scopes, and delivers only to that user's private inbox.
 - Team membership is checked when each run starts, not when the schedule was created.
 - The Automation folder starts empty. Creating a first schedule offers a draft context card of priorities and preferences for the user to edit and save there. The folder is visually distinct, and moving a note in or out asks for confirmation and names who can then read it.
-- Deprovisioning destroys the user's Automation key and schedules.
+- Deprovisioning deletes the user's schedules and the server's copy of their Automation key. As first written it destroyed the key. The owner chose on 2026-12-26 to keep the person's own copy until a purge, so that someone who comes back finds their notes.
 - The Automation key is wrapped by a server secret that is kept out of the database. Someone holding both a database backup and that secret can read Automation folders. The product says so where the folder is introduced.
 - In standalone mode the embedded server's scheduler runs while the computer is awake, with one catch-up run on wake.
 
@@ -515,7 +529,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
 | 6.1 Schedules and the inbox | Built 2026-12-26. On a cluster, only a run started by hand by a signed-in owner, with a fake model | `../plans/completed/2026-12-26-phase-6-schedules.md` |
-| 6.2 The Automation folder | Plan approved 2026-12-26, not built | `../plans/2026-12-26-phase-6-automation-folder.md` |
+| 6.2 The Automation folder | Built on the branch `phase-6-automation-folder`, which awaits the merge. Not run on a cluster: the kind job's schedule has no folder | `../plans/2026-12-26-phase-6-automation-folder.md` |
 | 6.3 Finish on unlock | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.
@@ -933,7 +947,28 @@ Open:
 - A hidden answer stays stored until the kept days are over.
 - A standing that cannot be read after a run ends is shown as "Your access changed." No approved sentence fits better (from review).
 - Someone who leaves in the moment they make a schedule keeps its row, which never runs, until the hourly sweep (from review).
-- A save on All schedules sends all four settings as that page last read them. One left open can undo a newer change by another administrator, and shorten the kept days without its question (from review, read and not run).
+
+From phase 6's Automation folder build (2026-12-27):
+
+Not run:
+
+- A run that reads the folder on a cluster. The kind job runs a schedule without one. The folder is read in the server and not in the sandbox, so the server's tests cover it.
+- A real model: what it does with the card, and what a run that reads the folder costs.
+- A recovery, by codes or by custodians, with notes in the folder. The person's copy of the folder's key is sealed under their own key, so it comes back with the space (read in `packages/core/src/keys/folder-key.ts`). The key replacement that follows a recovery through custodians is checked (`a new personal key makes a new folder key, and both the person and the server open every folder note` in `packages/core/src/keys/user-keys.test.ts`).
+- A dump of a database that holds a folder note, read for what it shows without the secret. And a backup opened with an older copy of the key: what the guide says of backups is inferred from how the key is stored.
+- The folder's pages in the desktop app.
+
+Open:
+
+- **Whoever holds the database and the server's secret reads the folder,** now or from a backup made while it was on. The pages and the guide say so.
+- **Switching scheduled runs or personal notes off leaves the server's copies of the keys in the database,** until each person turns their folder off. No run reads a folder then, and whoever holds the database and the secret still can (`the folder is not there with scheduled runs off, and with personal notes off` in `apps/server/src/http/routes/folder.test.ts`). The guide says so. The folder's page speaks there of backups, and each note's mark says that whoever runs the server may still be able to read it.
+- What a run shows besides its text. A session without the passphrase sees each run's outcome, reason and time, and administrators see its cost and its counts of steps and tool calls. A prompt can steer those by what it reads, a few bits for each run. Each run has an audit row.
+- An answer from before the folder was turned off still quotes what the run read, until the kept days are over.
+- A planted instruction in a shared note can spoil an answer that used the folder. It cannot write, reach a host or leave the person's own list.
+- Any personal tool that answers marks the run, an empty search too. So an answer with nothing of the folder in it can ask for the passphrase (read in `apps/server/src/assistant/turn.ts`).
+- The server's request log has a line for each move, with the note's id, as for any request about a note (read in `apps/server/src/http/app.ts`). Administrators do not read that log.
+- Someone who turns the folder on in the moment they are removed can keep the server's copy of the key until the hourly sweep, as with a schedule key (from Task 2's report, read and not run).
+- A person's own read takes no lock. One that meets a change of their keys can fail to decrypt once, as a list can today (from Task 3's report, read and not run). A run's read takes the lock.
 
 ## Left to the builder
 

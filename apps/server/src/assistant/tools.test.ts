@@ -395,7 +395,7 @@ forEachServerEngine("the assistant's note tools", (get) => {
       title: "Written",
       revision: 1,
     });
-    // getNote opens only a standard-tier note.
+    // getNote opens no vault note.
     const note = await withUser(deps.db, users.alice.id, (trx) =>
       getNote(trx, users.alice.actor, id, aliceDek),
     );

@@ -199,7 +199,7 @@ kubectl -n aios create secret generic aios-owner --from-file=owner_database_url
 
 Then, in this order:
 
-1. Copy `personal_key_pepper` and `auth_secrets` to offline storage, away from where the database's backups go. Whoever has the pepper and a backup can read every scheduled prompt and answer in it, with no passphrase (read in `packages/core/src/schedules/key.ts`).
+1. Copy `personal_key_pepper` and `auth_secrets` to offline storage, away from where the database's backups go. Whoever has the pepper and a backup can read every scheduled prompt and answer in it, and every note in an Automation folder that was on, with no passphrase (read in `packages/core/src/schedules/key.ts` and `packages/core/src/keys/folder-key.ts`; [`ASSISTANT.md`, "The Automation folder"](ASSISTANT.md#the-automation-folder)).
 2. Check the copy. From this folder, `cmp personal_key_pepper <the copy>` prints nothing when they match, and `base64 -d < <the copy> | wc -c` prints 32 (both checked here).
 3. Only then remove this folder from the machine. The role passwords and URLs go with it, and can be made again.
 
@@ -567,7 +567,7 @@ Back up two things, and keep them apart:
    **On the CloudNativePG example this command has no one to log in as.** The example does not set `enableSuperuserAccess` (read in `deploy/examples/cloudnative-pg.yaml`), and that field is "disabled by default": the operator then sets the password of `postgres` to NULL (inferred from the API reference of CloudNativePG 1.30.2, `docs/src/cloudnative-pg.v1.md`). So the superuser has no login over the network there. Make the dump from inside the primary pod, or use CloudNativePG's own backup. Neither was run, and this page gives no command for either.
 2. **The pepper and the auth secrets**, offline, away from the database's backups. Section 3 has you copy them before the first install.
 
-**A cluster backup tool that captures Secrets puts the pepper beside the database.** That is the case the pepper exists to prevent: whoever holds both can guess passphrases against the stored keys offline (read in the research record, "Threat model"), and can read every scheduled prompt and answer with nothing to guess (read in `packages/core/src/schedules/key.ts`). Velero is the example. It includes every object by default, Secrets too (inferred from Velero's "Resource filtering" page). Exclude the pepper's Secret:
+**A cluster backup tool that captures Secrets puts the pepper beside the database.** That is the case the pepper exists to prevent: whoever holds both can guess passphrases against the stored keys offline (read in the research record, "Threat model"), and can read every scheduled prompt and answer, and every note in an Automation folder that is on, with nothing to guess (read in `packages/core/src/schedules/key.ts` and `packages/core/src/keys/folder-key.ts`). Velero is the example. It includes every object by default, Secrets too (inferred from Velero's "Resource filtering" page). Exclude the pepper's Secret:
 
 ```sh
 kubectl -n aios label secret aios-pepper velero.io/exclude-from-backup=true

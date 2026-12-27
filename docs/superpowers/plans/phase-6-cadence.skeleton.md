@@ -1,6 +1,6 @@
 # Phase 6: Cadence (skeleton)
 
-**Status:** Skeleton. Plan 1 of three, schedules and the inbox, was built on 2026-12-26: `completed/2026-12-26-phase-6-schedules.md`. Plan 2, the Automation folder with the draft context card, was approved on 2026-12-26 and is not built yet: `2026-12-26-phase-6-automation-folder.md`. Plan 3, finish on unlock, is not planned yet. This page records what they build and what is already decided. It is not an implementation plan.
+**Status:** Skeleton. Plan 1 of three, schedules and the inbox, was built on 2026-12-26: `completed/2026-12-26-phase-6-schedules.md`. Plan 2, the Automation folder with the draft context card, was approved on 2026-12-26. It is built on the branch `phase-6-automation-folder`, which awaits the merge: `2026-12-26-phase-6-automation-folder.md`. Plan 3, finish on unlock, is not planned yet. This page records what they build and what is already decided. It is not an implementation plan.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, section "Scheduled and background runs".
 **Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Encrypting the personal space", and `docs/superpowers/research/phase-6/cadence.md`, which answers "To research before planning" from the code, two prototypes and other products' pages, and lists what the owner chose on 2026-12-26.
@@ -15,9 +15,9 @@ The kit's own test of success: while a person is away from their desk, the syste
 - **Built in plan 1.** Schedules: a person sets a prompt to run daily, on chosen weekdays or weekly. A skill cannot be scheduled.
 - **Built in plan 1.** A private list of answers for each person, in the app, with a mail that says one has come.
 - Event triggers, where a run starts in response to something happening. Put off by the owner on 2026-12-26: time only at first.
-- **The Automation folder.** A part of each person's personal space that scheduled runs can read without the person being signed in.
+- **Built in plan 2.** The Automation folder: a part of each person's personal space that scheduled runs can read without the person being signed in.
   - It starts empty. The person chooses what goes in.
-  - It has its own key, wrapped by a server secret that is kept out of the database.
+  - It has its own key, stored twice: wrapped by a server secret that is kept out of the database, for runs, and sealed under the person's own key, for their pages.
   - It is visually distinct. Moving a note in or out asks for confirmation and names who can then read it.
   - Creating a first schedule offers a draft context card of priorities and preferences to edit and save there.
 - **Finish on next unlock.** A run does everything it can with organization, team and Automation-folder knowledge straight away. Any part that needs other personal notes is queued and completes when the person next unlocks.
@@ -39,7 +39,7 @@ The kit's own test of success: while a person is away from their desk, the syste
 - No writes to organization or team scopes.
 - It delivers only to that user's private inbox.
 - Team membership is checked when each run starts, not when the schedule was created.
-- Deprovisioning a user destroys their Automation key and their schedules.
+- Deprovisioning a user deletes their schedules and the server's copy of their Automation key at once. Their own copy goes with their notes, when an administrator purges them (the owner, 2026-12-26).
 
 ## Known from research
 
@@ -50,7 +50,7 @@ The kit's own test of success: while a person is away from their desk, the syste
 
 ## Done when
 
-- A morning brief runs with the user signed out and reads nothing outside its allowed set. Plan 1 does this for organization and team notes.
+- A morning brief runs with the user signed out and reads nothing outside its allowed set. Plan 1 does this for organization and team notes, and plan 2 for the Automation folder.
 - A run that needs other personal notes waits, and completes within a moment of the user unlocking.
 - A removed member's schedules never run again. Plan 1 does this.
 
