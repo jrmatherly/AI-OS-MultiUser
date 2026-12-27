@@ -1,6 +1,6 @@
 # Phase 6: Cadence (skeleton)
 
-**Status:** Skeleton. Plan 1 of three, schedules and the inbox, was built on 2026-12-26: `completed/2026-12-26-phase-6-schedules.md`. Plan 2, the Automation folder with the draft context card, was approved on 2026-12-26. It is built on the branch `phase-6-automation-folder`, which awaits the merge: `2026-12-26-phase-6-automation-folder.md`. Plan 3, finish on unlock, is not planned yet. This page records what they build and what is already decided. It is not an implementation plan.
+**Status:** Skeleton. Plan 1 of three, schedules and the inbox, was built on 2026-12-26: `completed/2026-12-26-phase-6-schedules.md`. Plan 2, the Automation folder with the draft context card, was built on 2026-12-27: `2026-12-26-phase-6-automation-folder.md`. Plan 3, finish on unlock, is not planned yet. This page records what they build and what is already decided. It is not an implementation plan.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, section "Scheduled and background runs".
 **Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Encrypting the personal space", and `docs/superpowers/research/phase-6/cadence.md`, which answers "To research before planning" from the code, two prototypes and other products' pages, and lists what the owner chose on 2026-12-26.

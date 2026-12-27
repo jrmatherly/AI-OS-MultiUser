@@ -330,12 +330,12 @@ export function moveNote(trx: Tx, actor: Actor, id: string, to: "automation" | "
 
 | Route | Answers |
 |---|---|
-| `GET /api/personal/automation` | `{ state, empty, notice }`. `notice` as `GET /api/assistant` has it. Needs no unlocked space |
+| `GET /api/personal/automation` | `{ state, key, empty, notice }`. `key` is whether the server has a copy of the folder's key, in every state. `notice` as `GET /api/assistant` has it. Needs no unlocked space |
 | `POST /api/personal/automation` `{ version }` | `204`. Records the notice and turns the folder on, in one transaction, in the states `off` and `agree` alike. `404` in `unavailable`, `409 NOTICE_CHANGED`, `409 PERSONAL_NOT_CONFIGURED`, `423` while locked. Audit `assistant.notice` when this version was not agreed to before, and `personal.folder-on` when it was off |
 | `DELETE /api/personal/automation` | `204`, locked or not, in every state. Audit `personal.folder-off` when it was on |
 | `POST /api/notes/:id/move` `{ to: "automation" \| "standard" }` | The note. Into the folder `404` in `unavailable` and `409 FOLDER_OFF` in `off` and `agree`. `404` for a locked space, as `GET /api/notes/:id` answers. No audit row |
 | `POST /api/notes` | gains `automation: true`, for the personal scope alone, else `400`. The same refusals as a move in |
-| `GET /api/schedules` | gains `folder: { state, empty }` |
+| `GET /api/schedules` | gains `folder: { state, key, empty }` |
 
 - The first three are under `/api/personal/*`, whose gate asks for HTTPS and a session read from the database. Mount them after `personalRoutes`.
 

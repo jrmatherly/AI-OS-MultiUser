@@ -483,7 +483,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 - An administrator can stop all schedules at once, and sees who has one, when it runs and what it costs, never its text.
 - Someone who leaves loses their schedules, answers and key.
 
-**Built on the branch `phase-6-automation-folder` (phase 6, plan 2), which awaits the merge: the Automation folder.** The guide is `deploy/ASSISTANT.md`, "The Automation folder". It needs scheduled runs and `ASSISTANT_PERSONAL_NOTES`.
+**Built 2026-12-27 (phase 6, plan 2): the Automation folder.** The guide is `deploy/ASSISTANT.md`, "The Automation folder". It needs scheduled runs and `ASSISTANT_PERSONAL_NOTES`.
 
 - A folder note is a personal note of the tier `automation`, sealed under a key of its own. That key is stored twice: sealed under the person's own key, for their pages, and wrapped by `personal_key_pepper` while the folder is on, for runs.
 - Each person turns their own folder on, with their space unlocked, after the notice of where personal text goes. When that notice changes, their runs go on without the folder until they agree again.
@@ -529,7 +529,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
 | 6.1 Schedules and the inbox | Built 2026-12-26. On a cluster, only a run started by hand by a signed-in owner, with a fake model | `../plans/completed/2026-12-26-phase-6-schedules.md` |
-| 6.2 The Automation folder | Built on the branch `phase-6-automation-folder`, which awaits the merge. Not run on a cluster: the kind job's schedule has no folder | `../plans/2026-12-26-phase-6-automation-folder.md` |
+| 6.2 The Automation folder | Built 2026-12-27. Not run on a cluster: the kind job's schedule has no folder | `../plans/2026-12-26-phase-6-automation-folder.md` |
 | 6.3 Finish on unlock | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.

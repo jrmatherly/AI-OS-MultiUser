@@ -499,7 +499,7 @@ A member can put chosen personal notes in a folder that their scheduled runs rea
 - You turn scheduled runs or personal notes off. See "Turning it off for everyone" below.
 - The member leaves the organization.
 
-Locking the personal space, signing out and a new personal key do not (checked by `locking the space does not end a run that read the folder` and `signing out, a password change and a new personal key do not end the run` in `background.test.ts`).
+Locking the personal space, signing out and a new personal key do not. Checked by `locking the space does not end a run that read the folder` and `signing out, a password change and a new personal key do not end the run` in `background.test.ts`. The second runs without a folder and replaces no key. That the server can open the folder under the new key is checked by `a new personal key makes a new folder key, and both the person and the server open every folder note` in `packages/core/src/keys/user-keys.test.ts`. A new key during a run that reads the folder is read in the code and not run.
 
 **Backups.** A folder has a key of its own, stored twice: sealed under the member's own key, and wrapped by `personal_key_pepper` while the folder is on (read in `packages/core/src/keys/folder-key.ts`; checked by `the person's copy opens under their key alone, and the server's under the pepper alone, each for that person alone` in `packages/core/src/notes/folder.test.ts`).
 
