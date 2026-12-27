@@ -7,6 +7,7 @@ import { FolderNoteNew, NoteEdit, NoteNew } from "./NoteEdit";
 import { NoteList } from "./NoteList";
 import { NoteView } from "./NoteView";
 import { PersonalNotes } from "./PersonalNotes";
+import { PersonalSettings } from "./PersonalSettings";
 import { ScheduleAdmin } from "./ScheduleAdmin";
 import { ScheduleAnswer } from "./ScheduleAnswer";
 import { ScheduleEdit } from "./ScheduleEdit";
@@ -102,6 +103,7 @@ export async function open(
               { path: "automation/new", element: <FolderNoteNew /> },
               { path: "notes/:id", element: <NoteView /> },
               { path: "notes/:id/edit", element: <NoteEdit /> },
+              { path: "settings", element: <PersonalSettings /> },
             ],
           },
           { path: "/scheduled", element: <Schedules /> },

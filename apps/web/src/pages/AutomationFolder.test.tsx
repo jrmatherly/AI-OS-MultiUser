@@ -12,6 +12,7 @@ import {
   FOLDER_OFF,
   FOLDER_READ_CHANGE,
   FOLDER_REFUSED,
+  FOLDER_SERVER_OPENS,
   FOLDER_STARTS_EMPTY,
   FOLDER_TURN_OFF,
   FOLDER_TURN_ON,
@@ -325,6 +326,40 @@ it("when the first read of the folder fails, the page says why and reads it agai
   expect(text()).not.toContain("The server's words");
   expect(document.activeElement).toBe(h1(container));
   expect(links(container)).toContain("About me");
+});
+
+it("the settings say that the server can open folder notes while it has the folder's key", async () => {
+  const seen: unknown[] = [];
+  for (const mode of ["codes", "escrow"])
+    for (const state of STATES)
+      for (const key of state === "unavailable"
+        ? [true, false]
+        : [state !== "off"]) {
+        const w = server(state, [inFolder]);
+        w.key = key;
+        w.answers["GET /api/personal/escrow"] = {
+          mode,
+          active: false,
+          custodians: [],
+          keys: [],
+          requests: [],
+          me: { decision: null, shares: 0, ended: null },
+        };
+        w.answers["POST /api/personal/escrow/seen"] = NO_CONTENT;
+        const { text } = await open("/personal/settings", w.answers);
+        expect(text()).toContain("Recovery activity");
+        seen.push([mode, state, key, text().includes(FOLDER_SERVER_OPENS)]);
+        document.body.replaceChildren();
+      }
+  expect(seen).toEqual(
+    ["codes", "escrow"].flatMap((mode) => [
+      [mode, "unavailable", true, true],
+      [mode, "unavailable", false, false],
+      [mode, "off", false, false],
+      [mode, "agree", true, true],
+      [mode, "on", true, true],
+    ]),
+  );
 });
 
 it("the new-note address of a folder that is not there is the not-found page", async () => {

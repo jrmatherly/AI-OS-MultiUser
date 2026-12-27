@@ -626,6 +626,9 @@ export const FOLDER_NOTE_READ =
 /** The same, while they do not. */
 export const FOLDER_NOTE_UNREAD =
   "In the Automation folder. Scheduled runs do not read this note now. Whoever runs the server may still be able to.";
+/** In the personal settings, while the server has a copy of the folder's key. */
+export const FOLDER_SERVER_OPENS =
+  "Notes in your Automation folder can also be opened by whoever runs the server.";
 /** To a person with one schedule and an empty folder. */
 export const CARD_HEADING = "Tell your schedules about you";
 export const CARD_OFFER =

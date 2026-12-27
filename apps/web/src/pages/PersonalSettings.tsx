@@ -1,7 +1,19 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Link } from "react-router";
 import { ApiError, post } from "../api/client";
-import { CHOICE_SEEN, escrowParagraph, TOO_FEW } from "../copy";
+import {
+  CHOICE_SEEN,
+  escrowParagraph,
+  FOLDER_SERVER_OPENS,
+  TOO_FEW,
+} from "../copy";
 import {
   covered,
   type EscrowView,
@@ -12,6 +24,7 @@ import {
 import {
   changePassphrase,
   chosenPassphrase,
+  FolderContext,
   openWithPassphrase,
   replaceCodes,
   rotate,
@@ -111,6 +124,7 @@ function RecoverySection(props: {
   const me = useMe();
   const activity = useId();
   const { view } = props;
+  const { folder } = useContext(FolderContext);
   const [joined, setJoined] = useState(false);
   // Why the last Join saved nothing. Outside the form, which the new list remounts.
   const [refused, setRefused] = useState<string | null>(null);
@@ -193,6 +207,7 @@ function RecoverySection(props: {
         </>
       )}
       {refused !== null && <p role="alert">{refused}</p>}
+      {folder.key && <p>{FOLDER_SERVER_OPENS}</p>}
       {view.me.ended !== null && (
         <p>
           Recovery through custodians was turned off on{" "}
