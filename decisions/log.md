@@ -416,3 +416,20 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 - Moving a note out says that it becomes one of the other personal notes, which scheduled runs cannot read while the person is away.
 
 **Why:** Turning the folder off deletes the server's copy of the key. "Only you will be able to read it" was untrue: whoever controls the server could read a personal note outside the vault, and so could the custodians of a person who joined recovery.
+
+## 2026-12-29 - Phase 6, plan 3 approved: finish on unlock
+
+**Decision:** The owner approved the plan (`docs/superpowers/plans/2026-12-29-phase-6-finish-on-unlock.md`), its seven points and its sentences, and a build with a fresh agent and a review for each task.
+
+- A box on each schedule, off at first, lets a second part read the person's other personal notes. Vault notes stay out.
+- The second part is a new answer beside the first, sealed under the person's own key.
+- Locking the space, or its idle time, stops it. What was written is dropped, and it can be started again.
+- Only the newest answer of a schedule can be finished.
+- It counts as a scheduled run and sends no mail. Its failure does not count toward the pause.
+- An administrator sees that it ran, when and at what cost, and in the audit log whether a lock ended it.
+
+**Why:** The model cannot say which private notes it is missing, so the person does. Text from private notes must not be stored where the server can read it at any time.
+
+**Alternatives considered:** Storing the second answer like the first. A run that holds the space open for someone who has walked away. Leaving these runs out of the administrators' list, where the costs would then not add up.
+
+**Consequence:** Three sentences about the Automation folder gain "while you are away", since a second part reads folder notes also when the folder is off.
