@@ -84,7 +84,7 @@ const NO_WAY_BACK =
 const LOSE_BOTH =
   "Choose a passphrase to protect it. If you lose both the passphrase and your recovery codes, nobody can open these notes, not even an administrator.";
 const TOO_FEW =
-  "Too few of your custodians remain. Until you open your notes and make new shares, only your passphrase and your recovery codes open them.";
+  "Too few of your custodians remain. Until you open your notes and make new shares, custodians cannot help you back in. Only your passphrase and your recovery codes can.";
 
 describe("makeShares", () => {
   test("makeShares makes one share per key", async () => {

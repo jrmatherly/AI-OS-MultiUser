@@ -194,7 +194,7 @@ function RecoverySection(props: {
                 setRefused(
                   (next ?? view).mode === "codes"
                     ? "Recovery through custodians was turned off, so you have not joined."
-                    : "Recovery through custodians is not active for you right now, so you have not joined. Only your passphrase and your recovery codes open your notes. You can join here when it is active.",
+                    : "Recovery through custodians is not active for you right now, so you have not joined. If you forget your passphrase, only your recovery codes let you back in. You can join here when it is active.",
                 );
               }}
             >

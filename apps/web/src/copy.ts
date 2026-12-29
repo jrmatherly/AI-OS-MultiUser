@@ -93,7 +93,7 @@ export function custodianNames(view: EscrowView): string {
 }
 
 export const TOO_FEW =
-  "Too few of your custodians remain. Until you open your notes and make new shares, only your passphrase and your recovery codes open them.";
+  "Too few of your custodians remain. Until you open your notes and make new shares, custodians cannot help you back in. Only your passphrase and your recovery codes can.";
 
 /** Today's text for a person who holds no shares, the custodians' for one who is covered, TOO_FEW otherwise. */
 function byShares<T>(view: EscrowView, today: string, custodial: T) {
@@ -590,19 +590,19 @@ export const ALL_SCHEDULES_COLUMNS = [
 /** The entry in the navigation and the page's heading. */
 export const AUTOMATION_FOLDER = "Automation folder";
 export const FOLDER_INTRO =
-  "This folder is for notes that your scheduled runs may read while you are away. Whoever runs the server can read them too. Your other personal notes stay closed to both.";
+  "This folder is for notes that your scheduled runs may read while you are away. Whoever runs the server can read them too, at any time. Your scheduled runs cannot read your other personal notes while you are away.";
 export const FOLDER_TURN_ON = "Turn on the Automation folder";
 /** Under that button. */
 export const FOLDER_STARTS_EMPTY = "Nothing is in it until you put it there.";
 export const FOLDER_TURN_OFF = "Turn off the Automation folder";
 export const FOLDER_TURNING_OFF =
-  "Scheduled runs will stop reading these notes. The notes stay here. Backups made while it was on can still open them, and what you change in them later. Move a note out to end that.";
+  "Scheduled runs will stop reading these notes. The notes stay here. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
 /** Off, with notes in it. */
 export const FOLDER_OFF =
-  "Scheduled runs do not read these notes now. Backups made while the folder was on can still open them. Move a note out to end that.";
+  "Scheduled runs do not read these notes now. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
 /** Not available, with notes in it. */
 export const FOLDER_UNAVAILABLE =
-  "Your organization has turned this off, and scheduled runs do not read these notes now. Backups made while the folder was on can still open them. Move a note out to end that.";
+  "Your organization has turned this off, and scheduled runs do not read these notes now. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
 export const FOLDER_AGREE =
   "Scheduled runs do not read your Automation folder now, because where your personal notes go has changed.";
 export const FOLDER_READ_CHANGE = "Read what changed";
