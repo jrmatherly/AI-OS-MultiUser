@@ -99,6 +99,19 @@ export const carriesShares = (view: EscrowView) =>
 export const covered = (view: EscrowView) =>
   view.me.threshold !== null && view.me.usable >= view.me.threshold;
 
+/** Covered, or with an open request that can still finish: the answer of someone who is no longer a custodian counts. */
+export const canRecover = (view: EscrowView) => {
+  const open = view.requests.find(
+    (q) => q.status === "open" && Date.parse(q.expiresAt) > Date.now(),
+  );
+  const gone = (open?.releases ?? []).filter(
+    (r) => !view.keys.some((k) => k.userId === r.custodianId),
+  ).length;
+  return (
+    view.me.threshold !== null && view.me.usable + gone >= view.me.threshold
+  );
+};
+
 const bytes = (s: string): Bytes =>
   Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 

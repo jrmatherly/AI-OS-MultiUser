@@ -1,6 +1,6 @@
 # Multi-user AIOS: design
 
-Date: 2026-11-28. Status: approved and in build. Phases 1 to 4, plans 1 to 5 and 6a of phase 5, and plan 1 of phase 6 are built. Plan 6b of phase 5 (the assistant on the Mac) and plans 2 and 3 of phase 6 are not. "Phases" has the state of each.
+Date: 2026-11-28. Status: approved and in build. Phases 1 to 4, plans 1 to 5 and 6a of phase 5, and plans 1 and 2 of phase 6 are built. Plan 6b of phase 5 (the assistant on the Mac) and plan 3 of phase 6 are not. "Phases" has the state of each.
 
 ## Intent
 

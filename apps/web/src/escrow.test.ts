@@ -84,7 +84,7 @@ const NO_WAY_BACK =
 const LOSE_BOTH =
   "Choose a passphrase to protect it. If you lose both the passphrase and your recovery codes, nobody can open these notes, not even an administrator.";
 const TOO_FEW =
-  "Too few of your custodians remain. Until you open your notes and make new shares, only your passphrase and your recovery codes open them.";
+  "Too few of your custodians remain. Until you open your notes and make new shares, custodians cannot help you back in. Only your passphrase and your recovery codes can.";
 
 describe("makeShares", () => {
   test("makeShares makes one share per key", async () => {
@@ -151,6 +151,47 @@ describe("the three sentences", () => {
     expect(privacySentence(v)).toBe(TOO_FEW);
     expect(loseBothSentence(v)).toBe(TOO_FEW);
     expect(noWayBack(v)).toBe(TOO_FEW);
+  });
+
+  test("a person whose open request can still be finished reads the custodian sentence", () => {
+    const later = new Date(Date.now() + 60_000).toISOString();
+    const past = new Date(Date.now() - 60_000).toISOString();
+    // One of two shares is usable. `from` answered the request.
+    const asked = (
+      from: string,
+      over: Partial<EscrowView["requests"][number]> = {},
+    ) =>
+      view(
+        {
+          keys: [{ userId: "c-b", publicKey: "" }],
+          requests: [
+            {
+              id: "r",
+              openedAt: past,
+              expiresAt: later,
+              status: "open",
+              closedAt: null,
+              releases: [{ custodianId: from, name: null, releasedAt: past }],
+              ...over,
+            },
+          ],
+        },
+        { decision: "accepted", shares: 1, usable: 1, threshold: 2 },
+      );
+    // c-a answered, then stopped being a custodian: c-b's answer is enough.
+    expect(privacySentence(asked("c-a"))).toContain(
+      "Two custodians acting together can recover them",
+    );
+    expect(noWayBack(asked("c-a"))).toBeNull();
+    // c-b's own answer counts once, and a request that has ended not at all.
+    for (const v of [
+      asked("c-b"),
+      asked("c-a", { expiresAt: past }),
+      asked("c-a", { status: "cancelled" }),
+    ]) {
+      expect(privacySentence(v)).toBe(TOO_FEW);
+      expect(noWayBack(v)).toBe(TOO_FEW);
+    }
   });
 
   test("set-up under escrow with too few custodians in place reads the not-yet-active paragraph", () => {

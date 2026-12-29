@@ -1,4 +1,9 @@
-import { covered, type EscrowView, holdsShares, shareHolders } from "./escrow";
+import {
+  canRecover,
+  type EscrowView,
+  holdsShares,
+  shareHolders,
+} from "./escrow";
 
 /** Today's privacy sentence: for a person who holds no custodians' shares. */
 export const PRIVACY_SENTENCE =
@@ -93,12 +98,12 @@ export function custodianNames(view: EscrowView): string {
 }
 
 export const TOO_FEW =
-  "Too few of your custodians remain. Until you open your notes and make new shares, only your passphrase and your recovery codes open them.";
+  "Too few of your custodians remain. Until you open your notes and make new shares, custodians cannot help you back in. Only your passphrase and your recovery codes can.";
 
-/** Today's text for a person who holds no shares, the custodians' for one who is covered, TOO_FEW otherwise. */
+/** Today's text for a person who holds no shares, the custodians' for one they can let back in, TOO_FEW otherwise. */
 function byShares<T>(view: EscrowView, today: string, custodial: T) {
   if (!holdsShares(view)) return today;
-  return covered(view) ? custodial : TOO_FEW;
+  return canRecover(view) ? custodial : TOO_FEW;
 }
 
 export const privacySentence = (view: EscrowView) =>
@@ -115,7 +120,7 @@ export const loseBothSentence = (view: EscrowView) =>
     "Choose a passphrase to protect it. If you lose both the passphrase and your recovery codes, ask the custodians.",
   );
 
-/** Null for a covered person: the unlock page offers the custodians instead. */
+/** Null for a person the custodians can let back in: the unlock page offers the custodians instead. */
 export const noWayBack = (view: EscrowView): string | null =>
   byShares(
     view,
@@ -590,19 +595,19 @@ export const ALL_SCHEDULES_COLUMNS = [
 /** The entry in the navigation and the page's heading. */
 export const AUTOMATION_FOLDER = "Automation folder";
 export const FOLDER_INTRO =
-  "This folder is for notes that your scheduled runs may read while you are away. Whoever runs the server can read them too. Your other personal notes stay closed to both.";
+  "This folder is for notes that your scheduled runs may read while you are away. Whoever runs the server can read them too, at any time. Your scheduled runs cannot read your other personal notes while you are away.";
 export const FOLDER_TURN_ON = "Turn on the Automation folder";
 /** Under that button. */
 export const FOLDER_STARTS_EMPTY = "Nothing is in it until you put it there.";
 export const FOLDER_TURN_OFF = "Turn off the Automation folder";
 export const FOLDER_TURNING_OFF =
-  "Scheduled runs will stop reading these notes. The notes stay here. Backups made while it was on can still open them, and what you change in them later. Move a note out to end that.";
+  "Scheduled runs will stop reading these notes. The notes stay here. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
 /** Off, with notes in it. */
 export const FOLDER_OFF =
-  "Scheduled runs do not read these notes now. Backups made while the folder was on can still open them. Move a note out to end that.";
+  "Scheduled runs do not read these notes now. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
 /** Not available, with notes in it. */
 export const FOLDER_UNAVAILABLE =
-  "Your organization has turned this off, and scheduled runs do not read these notes now. Backups made while the folder was on can still open them. Move a note out to end that.";
+  "Your organization has turned this off, and scheduled runs do not read these notes now. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
 export const FOLDER_AGREE =
   "Scheduled runs do not read your Automation folder now, because where your personal notes go has changed.";
 export const FOLDER_READ_CHANGE = "Read what changed";

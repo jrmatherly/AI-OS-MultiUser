@@ -395,3 +395,15 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Alternatives considered:** Deleting the copies on a switch-off. A separate agreement for the folder, which needs a column in migration `0015`.
 
 **Consequence:** Whoever holds the database and the server's secret still reads the folders after a switch-off, until each member turns theirs off or moves the notes out. The chat asks for no passphrase, so someone with only a signed-in session can agree for the person. They still cannot read a personal note, or an answer that used the folder.
+
+## 2026-12-29 - Privacy sentences about the folder and the custodians
+
+**Decision:** The owner approved new words for sentences that said more than is true.
+
+- The folder's introduction says whoever runs the server can read the folder at any time, and that scheduled runs cannot read the other personal notes while the person is away.
+- Turning the folder off, off and not available all say that a backup made while it was on also opens later changes, and that moving a note out keeps later changes closed.
+- With too few custodians left, and when joining fails because recovery is not active, the pages say who can let the person back in, not who can open the notes.
+
+**Why:** Whoever controls the server could read the other personal notes too. A note moved out stays readable in an old backup. A folder's notes open for whoever runs the server, so "only your passphrase and your recovery codes" was untrue.
+
+**Consequence:** "While you are away" stays true once plan 3 lets a person start a run that reads their other notes.

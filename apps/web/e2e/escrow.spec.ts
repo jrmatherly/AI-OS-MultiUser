@@ -1492,7 +1492,7 @@ test.describe("@escrow", () => {
     await expect(h1(page, "Recovery through custodians")).toBeVisible();
     await page.getByRole("button", { name: "Join" }).click();
     await expect(page.getByRole("alert")).toHaveText(
-      "Recovery through custodians is not active for you right now, so you have not joined. Only your passphrase and your recovery codes open your notes. You will be asked again when it is active.",
+      "Recovery through custodians is not active for you right now, so you have not joined. If you forget your passphrase, only your recovery codes let you back in. You will be asked again when it is active.",
     );
     for (const name of ["Join", "Refuse", "Not now"]) {
       await expect(page.getByRole("button", { name })).toHaveCount(0);
@@ -1532,7 +1532,7 @@ test.describe("@escrow", () => {
     await recovery.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
     await recovery.getByRole("button", { name: "Join" }).click();
     await expect(recovery.getByRole("alert")).toHaveText(
-      "Recovery through custodians is not active for you right now, so you have not joined. Only your passphrase and your recovery codes open your notes. You can join here when it is active.",
+      "Recovery through custodians is not active for you right now, so you have not joined. If you forget your passphrase, only your recovery codes let you back in. You can join here when it is active.",
     );
     await expect(page.getByText("You will be asked again")).toHaveCount(0);
   });

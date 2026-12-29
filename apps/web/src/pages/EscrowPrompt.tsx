@@ -95,7 +95,7 @@ export function EscrowPrompt(props: {
         <p role="alert">
           {accepted
             ? "Recovery through custodians is not active for you right now, so no new shares were made. You will be asked again when it is active."
-            : "Recovery through custodians is not active for you right now, so you have not joined. Only your passphrase and your recovery codes open your notes. You will be asked again when it is active."}
+            : "Recovery through custodians is not active for you right now, so you have not joined. If you forget your passphrase, only your recovery codes let you back in. You will be asked again when it is active."}
         </p>
         <p className="actions">
           <button
