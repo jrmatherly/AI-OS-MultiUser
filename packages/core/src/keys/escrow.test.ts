@@ -635,6 +635,24 @@ forEachEngine(
       expect(await close()).toBeNull();
     });
 
+    it("a removed custodian's answer still counts, so an open request can finish with too few usable shares", async () => {
+      const w = await world();
+      await split(w);
+      const req = await open(w);
+      const answer = async (custodian: string) => {
+        await release(custodian, req);
+        return as(custodian, (trx) =>
+          storeResealed(trx, req, custodian, randomBytes(93)),
+        );
+      };
+      await answer(w.cal);
+      await sweep({ named: [w.dee] });
+      expect(await as(w.ann, (trx) => usableShares(trx, w.ann))).toBe(1);
+      await answer(w.dee);
+      const closed = await as(w.ann, (trx) => closeRequest(trx, w.ann));
+      expect(closed?.outcome).toBe("completed");
+    });
+
     it("a first release marks the person for a fresh split, whatever happens to the request", async () => {
       const w = await world();
       await split(w);

@@ -171,6 +171,8 @@ it("the folder is turned on after the notice, and off without a passphrase", asy
   await press(FOLDER_TURN_OFF);
   expect(document.activeElement?.tagName).toBe("H2");
   expect(focused()).toBe(FOLDER_TURN_OFF);
+  // The folder is empty: nothing in it for a backup to open.
+  expect(text()).not.toContain(FOLDER_TURNING_OFF);
   await press(CANCEL);
   expect(document.activeElement?.tagName).toBe("BUTTON");
   expect(focused()).toBe(FOLDER_TURN_OFF);

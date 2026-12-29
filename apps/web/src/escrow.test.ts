@@ -153,6 +153,47 @@ describe("the three sentences", () => {
     expect(noWayBack(v)).toBe(TOO_FEW);
   });
 
+  test("a person whose open request can still be finished reads the custodian sentence", () => {
+    const later = new Date(Date.now() + 60_000).toISOString();
+    const past = new Date(Date.now() - 60_000).toISOString();
+    // One of two shares is usable. `from` answered the request.
+    const asked = (
+      from: string,
+      over: Partial<EscrowView["requests"][number]> = {},
+    ) =>
+      view(
+        {
+          keys: [{ userId: "c-b", publicKey: "" }],
+          requests: [
+            {
+              id: "r",
+              openedAt: past,
+              expiresAt: later,
+              status: "open",
+              closedAt: null,
+              releases: [{ custodianId: from, name: null, releasedAt: past }],
+              ...over,
+            },
+          ],
+        },
+        { decision: "accepted", shares: 1, usable: 1, threshold: 2 },
+      );
+    // c-a answered, then stopped being a custodian: c-b's answer is enough.
+    expect(privacySentence(asked("c-a"))).toContain(
+      "Two custodians acting together can recover them",
+    );
+    expect(noWayBack(asked("c-a"))).toBeNull();
+    // c-b's own answer counts once, and a request that has ended not at all.
+    for (const v of [
+      asked("c-b"),
+      asked("c-a", { expiresAt: past }),
+      asked("c-a", { status: "cancelled" }),
+    ]) {
+      expect(privacySentence(v)).toBe(TOO_FEW);
+      expect(noWayBack(v)).toBe(TOO_FEW);
+    }
+  });
+
   test("set-up under escrow with too few custodians in place reads the not-yet-active paragraph", () => {
     // Two named, one of them not in place: fewer keys than the threshold.
     const one = view({

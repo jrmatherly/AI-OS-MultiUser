@@ -402,7 +402,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 - The folder's introduction says whoever runs the server can read the folder at any time, and that scheduled runs cannot read the other personal notes while the person is away.
 - Turning the folder off, off and not available all say that a backup made while it was on also opens later changes, and that moving a note out keeps later changes closed.
-- With too few custodians left, and when joining fails, the pages say who can let the person back in, not who can open the notes.
+- With too few custodians left, and when joining fails because recovery is not active, the pages say who can let the person back in, not who can open the notes.
 
 **Why:** Whoever controls the server could read the other personal notes too. A note moved out stays readable in an old backup. A folder's notes open for whoever runs the server, so "only your passphrase and your recovery codes" was untrue.
 
