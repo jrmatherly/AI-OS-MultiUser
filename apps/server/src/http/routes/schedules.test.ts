@@ -50,6 +50,7 @@ const input = (over: Partial<ScheduleInput> = {}): ScheduleInput => ({
   name: "Morning brief",
   prompt: "What changed?",
   mail: false,
+  personal: false,
   at: "07:00",
   days: [1, 2, 3, 4, 5, 6, 7],
   zone: "UTC",
@@ -195,11 +196,12 @@ forEachServerEngine(
       await setup();
       const kit = get();
       const m = await newMember(kit, "member");
-      const id = await create(m, { zone: "Asia/Calcutta", mail: true });
+      const boxes = { mail: true, personal: true };
+      const id = await create(m, { zone: "Asia/Calcutta", ...boxes });
       expect(await list(m)).toEqual({
         schedules: [
           {
-            ...input({ zone: "Asia/Kolkata", mail: true }),
+            ...input({ zone: "Asia/Kolkata", ...boxes }),
             id,
             paused: null,
             nextDueAt: expect.any(String),

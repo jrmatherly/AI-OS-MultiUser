@@ -19,6 +19,7 @@ export const schedule = (more: Partial<Schedule> = {}): Schedule => ({
   name: "Morning brief",
   prompt: "Sum up yesterday's notes.",
   mail: true,
+  personal: false,
   at: "07:00",
   days: [1, 5],
   zone: "UTC",
@@ -38,6 +39,7 @@ export const run = (more: Partial<Run> = {}): Run => ({
   reason: null,
   opened: false,
   hidden: false,
+  waits: false,
   ...more,
 });
 export const listing = (more: Partial<Listing> = {}): Listing => ({

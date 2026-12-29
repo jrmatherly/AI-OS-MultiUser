@@ -43,7 +43,7 @@ type Row = OnWire<OverviewRow>;
 export type Overview = { settings: ScheduleSettings; schedules: Row[] };
 
 // Their sentences say "you" and mean the schedule's person.
-const TO_THE_PERSON = ["month", "background", "access"];
+const TO_THE_PERSON = ["month", "background", "access", "locked"];
 
 function lastRun(r: Row): string {
   if (r.lastOutcome === null || r.lastEndedAt === null) return "";

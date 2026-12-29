@@ -77,6 +77,7 @@ it("each state, outcome and reason has its sentence", async () => {
     restart: "The server restarted.",
     access: "Your access changed.",
     stopped: "An administrator stopped it.",
+    locked: "Your personal space was locked before it finished.",
   } satisfies Record<Reason, string>;
   expect(SCHEDULE_PAUSED).toEqual(paused);
   expect(RUN_OUTCOME).toEqual(outcomes);

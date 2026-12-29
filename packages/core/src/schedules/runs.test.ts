@@ -19,11 +19,13 @@ import {
 import {
   type Claimed,
   claimDue,
+  claimFinish,
   claimNow,
   clearSchedules,
   finishRun,
   interruptRuns,
   listRuns,
+  NotWaitingError,
   openAnswer,
   type Reason,
   ScheduleBusyError,
@@ -69,6 +71,7 @@ const input = (over: Partial<ScheduleInput> = {}): ScheduleInput => ({
   name: "Morning brief",
   prompt: "What changed since yesterday?",
   mail: true,
+  personal: false,
   at: "07:00",
   days: [1, 2, 3, 4, 5, 6, 7],
   zone: "America/New_York",
@@ -130,13 +133,37 @@ forEachEngine(
       system((trx) => claimDue(trx, now, boot, slots));
     const byHand = (userId: string, id: string, now = NOW) =>
       as(userId, (trx) => claimNow(trx, userId, id, now, BOOT));
+    const finish = (
+      userId: string,
+      runId: string,
+      teams: string[] = [],
+      now = NOW,
+    ) => as(userId, (trx) => claimFinish(trx, userId, runId, teams, now, BOOT));
+    /** Ends a second part in its row alone, with a text when it is done. */
+    const finished = (
+      runId: string,
+      outcome: "done" | "interrupted",
+      at: number,
+    ) =>
+      asOwner(
+        ctx.db,
+        sql`update app.schedule_runs set ended_at = ${new Date(at)},
+          outcome = ${outcome}, sealed = case when ${outcome === "done"} then ''::bytea end,
+          nonce = case when ${outcome === "done"} then decode(repeat('00', 12), 'hex') end
+          where id = ${runId}`,
+      );
     const start = (userId: string, runId: string, teams: string[] = []) =>
       as(userId, (trx) => startRun(trx, userId, runId, teams, NOW));
     const done = (userId: string, runId: string, answer = "Two.", now = NOW) =>
       as(userId, (trx) =>
         finishRun(trx, pepper, userId, runId, { outcome: "done", answer }, now),
       );
-    const fail = (userId: string, runId: string, reason: Reason = "MODEL") =>
+    const fail = (
+      userId: string,
+      runId: string,
+      reason: Reason = "MODEL",
+      now = NOW,
+    ) =>
       as(userId, (trx) =>
         finishRun(
           trx,
@@ -144,7 +171,7 @@ forEachEngine(
           userId,
           runId,
           { outcome: "failed", reason },
-          NOW,
+          now,
         ),
       );
     /** A run by hand that ended at `now` with an answer. */
@@ -161,6 +188,8 @@ forEachEngine(
     };
     const list = (userId: string, teams: string[] = [], now = NOW) =>
       as(userId, (trx) => listRuns(trx, userId, teams, now));
+    const waits = async (userId: string, teams: string[] = []) =>
+      (await list(userId, teams)).filter((r) => r.waits).map((r) => r.id);
     /** Fails when it asks for an unlock that the test did not expect. */
     const read = (
       userId: string,
@@ -431,6 +460,7 @@ forEachEngine(
           reason: null,
           opened: false,
           hidden: false,
+          waits: false,
         },
       ]);
     });
@@ -936,6 +966,196 @@ forEachEngine(
         );
       }
       expect(await read(ann, both, ["t1", "t2"])).toBe("Two.");
+    });
+
+    it("an answer waits only when its schedule has the box, it is the newest, and nothing has finished it", async () => {
+      const [ann, bob] = [await person(), await person()];
+      const plain = await make(ann);
+      const s = await make(ann, { personal: true });
+      let at = NOW;
+      const answer = (id: string) => answered(ann, id, ++at);
+
+      await answer(plain.id);
+      expect(await waits(ann)).toEqual([]);
+      const first = await answer(s.id);
+      expect(await waits(ann)).toEqual([first]);
+      const second = await answer(s.id);
+      expect(await waits(ann)).toEqual([second]);
+      // Another schedule's newer answer replaces none.
+      await answer(plain.id);
+      const failed = await byHand(ann, s.id, ++at);
+      await fail(ann, failed.runId, "MODEL", ++at);
+      expect(await waits(ann)).toEqual([second]);
+
+      const stopped = await finish(ann, second, [], ++at);
+      expect(await waits(ann)).toEqual([]);
+      await finished(stopped.runId, "interrupted", ++at);
+      expect(await waits(ann)).toEqual([second]);
+      const last = await finish(ann, second, [], ++at);
+      await finished(last.runId, "done", ++at);
+      expect(await waits(ann)).toEqual([]);
+
+      const third = await answer(s.id);
+      expect(await waits(ann)).toEqual([third]);
+      expect(await waits(bob)).toEqual([]);
+      await asOwner(
+        ctx.db,
+        sql`update app.schedule_runs set sealed = null, nonce = null
+          where id = ${third}`,
+      );
+      expect(await waits(ann)).toEqual([]);
+    });
+
+    it("an answer hidden from someone who left a team does not wait", async () => {
+      const ann = await person();
+      const s = await make(ann, { personal: true });
+      const id = await answered(ann, s.id, NOW, ["t1"]);
+      expect(await waits(ann, ["t1"])).toEqual([id]);
+      expect(await waits(ann)).toEqual([]);
+      await expect(finish(ann, id, [], NOW + 1)).rejects.toBeInstanceOf(
+        NotWaitingError,
+      );
+      await finish(ann, id, ["t1"], NOW + 1);
+    });
+
+    it("unticking the box ends the wait, and ticking it makes the last answer wait", async () => {
+      const ann = await person();
+      const s = await make(ann);
+      const id = await answered(ann, s.id);
+      const tick = (personal: boolean) =>
+        as(ann, (trx) =>
+          changeSchedule(trx, pepper, ann, s.id, input({ personal }), NOW),
+        );
+      expect(await waits(ann)).toEqual([]);
+      await tick(true);
+      expect(await waits(ann)).toEqual([id]);
+      await tick(false);
+      expect(await waits(ann)).toEqual([]);
+      await expect(finish(ann, id, [], NOW + 1)).rejects.toBeInstanceOf(
+        NotWaitingError,
+      );
+    });
+
+    it("a second claim of one answer is busy while the first goes, and not waiting once it is done", async () => {
+      const ann = await person();
+      const s = await make(ann, { personal: true });
+      const id = await answered(ann, s.id);
+      const { runId } = await finish(ann, id, [], NOW + 1);
+      await expect(finish(ann, id, [], NOW + 2)).rejects.toBeInstanceOf(
+        ScheduleBusyError,
+      );
+      await finished(runId, "done", NOW + 3);
+      await expect(finish(ann, id, [], NOW + 4)).rejects.toBeInstanceOf(
+        NotWaitingError,
+      );
+    });
+
+    it("two answers finished at once: the second waits for the first and is then busy", async () => {
+      const ann = await person();
+      const ids: string[] = [];
+      for (const at of [NOW, NOW + 1]) {
+        const s = await make(ann, { personal: true });
+        ids.push(await answered(ann, s.id, at));
+      }
+      const [one = "", two = ""] = ids;
+      const hold = await held((wait) =>
+        as(ann, async (trx) => {
+          await claimFinish(trx, ann, one, [], NOW + 2, BOOT);
+          await wait(trx);
+        }),
+      );
+      const asking = finish(ann, two, [], NOW + 2).catch((e: Error) => e);
+      await waiting(1);
+      hold.release();
+      await hold.over;
+      expect(await asking).toBeInstanceOf(ScheduleBusyError);
+    });
+
+    it("a finish while the claim runs ends as busy, and neither waits for the other", async () => {
+      // As for a run by hand above.
+      const all = await crowd(2, 2);
+      const [a, b] = [...new Set(all.map((s) => s.userId))].sort() as [
+        string,
+        string,
+      ];
+      const of = (userId: string) => all.find((s) => s.userId === userId)?.id;
+      const [answer] = await rows(
+        sql<{ id: string }>`
+          with boxed as (update app.schedules set personal = true where id = ${of(b)})
+          insert into app.schedule_runs (schedule_id, user_id, kind, due_at,
+            claimed_at, boot, ended_at, outcome, sealed, nonce)
+          select ${of(b)}, ${b}, 'now', t, t, ${BOOT}, t, 'done', '',
+            decode(repeat('00', 12), 'hex') from (values (${new Date(NOW)}::timestamptz)) v (t)
+          returning id`,
+      );
+      expect(await waits(b)).toEqual([answer?.id]);
+      const hold = await held((wait) =>
+        as(a, async (trx) => {
+          await claimNow(trx, a, of(a) ?? "", NOW + 1, BOOT);
+          await wait(trx);
+        }),
+      );
+      const claiming = claim();
+      await waiting(1);
+      const asking = finish(b, answer?.id ?? "", [], NOW + 1).catch(
+        (e: Error) => e,
+      );
+      await waiting(2);
+      hold.release();
+      await hold.over;
+      expect((await claiming).map((r) => r.userId)).toEqual([b]);
+      expect(await asking).toBeInstanceOf(ScheduleBusyError);
+    });
+
+    it("a claim of another person's run, or of a second part, is refused", async () => {
+      const [ann, bob] = [await person(), await person()];
+      const s = await make(ann, { personal: true });
+      const id = await answered(ann, s.id);
+      const { runId } = await finish(ann, id, [], NOW + 1);
+      // Not there comes before busy, and busy before not waiting.
+      await expect(finish(ann, randomUUID())).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      await expect(finish(ann, runId)).rejects.toBeInstanceOf(
+        ScheduleBusyError,
+      );
+      await finished(runId, "interrupted", NOW + 2);
+      await expect(finish(ann, runId)).rejects.toBeInstanceOf(NotWaitingError);
+      for (const [who, now] of [
+        [bob, NOW + 3],
+        // Past the kept days, and no sweep yet.
+        [ann, NOW + 31 * DAY],
+      ] as const) {
+        await expect(finish(who, id, [], now)).rejects.toBeInstanceOf(
+          NotFoundError,
+        );
+      }
+    });
+
+    it("a second part leaves the next due time alone", async () => {
+      const ann = await person();
+      const s = await make(ann, { personal: true });
+      const id = await answered(ann, s.id, NOW - HOUR);
+      const run = await finish(ann, id);
+      expect(run).toEqual({
+        runId: expect.any(String),
+        scheduleId: s.id,
+        userId: ann,
+      });
+      expect((await get(ann, s.id)).nextDueAt).toEqual(new Date(NOW));
+      expect((await list(ann)).find((r) => r.id === run.runId)).toMatchObject({
+        kind: "finish",
+        dueAt: new Date(NOW),
+        waits: false,
+      });
+      expect(
+        await rows(sql`select part_of from app.schedule_runs
+          where id = ${run.runId}`),
+      ).toEqual([{ part_of: id }]);
+      // The due run waits for it.
+      expect(await claim()).toEqual([]);
+      await finished(run.runId, "done", NOW);
+      expect(await claim()).toHaveLength(1);
     });
 
     it("the third failure in a row pauses, a success between starts the count again, and SANDBOX does not count", async () => {

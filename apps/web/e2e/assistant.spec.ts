@@ -2556,6 +2556,7 @@ test.describe("schedules", () => {
         name,
         prompt: "the prompt of a schedule",
         mail: true,
+        personal: false,
         at: far(),
         days: [1, 2, 3, 4, 5],
         zone: "Asia/Kolkata",

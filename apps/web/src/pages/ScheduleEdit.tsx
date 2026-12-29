@@ -93,6 +93,7 @@ function Form({ schedule, mail }: { schedule?: Schedule; mail: boolean }) {
             prompt,
             // With no box, what it was. The box is ticked on a new one.
             mail: mail ? data.has("mail") : (schedule?.mail ?? true),
+            personal: schedule?.personal ?? false,
             at: String(data.get("at")),
             days,
             zone: String(data.get("zone")),

@@ -11,6 +11,8 @@ export type ScheduleInput = Timing & {
   name: string;
   prompt: string;
   mail: boolean;
+  /** An answer waits for a second part that reads the person's other personal notes. */
+  personal: boolean;
 };
 export type PausedBy = "person" | "failures" | "unread" | "zone";
 export type ScheduleView = ScheduleInput & {
@@ -42,7 +44,7 @@ async function checked(trx: Tx, input: ScheduleInput): Promise<ScheduleInput> {
   if (name === "" || [...name].length > MAX_NAME || CONTROL.test(name)) {
     throw new ScheduleInputError("name");
   }
-  const { prompt, mail, at } = input;
+  const { prompt, mail, personal, at } = input;
   if (prompt.trim() === "" || Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) {
     throw new ScheduleInputError("prompt");
   }
@@ -55,7 +57,8 @@ async function checked(trx: Tx, input: ScheduleInput): Promise<ScheduleInput> {
   ) {
     throw new ScheduleInputError("days");
   }
-  return { name, prompt, mail, at, days, zone: await zoneOf(trx, input.zone) };
+  const zone = await zoneOf(trx, input.zone);
+  return { name, prompt, mail, personal, at, days, zone };
 }
 
 /** Held to commit, so two requests of one person cannot both take the last place. Taken before any schedule's row. */
@@ -112,6 +115,7 @@ const select = (trx: Tx, userId: string) =>
       "days",
       "zone",
       "mail",
+      "personal",
       "paused",
       "next_due_at",
       "created_at",
@@ -142,6 +146,7 @@ async function view(
     name,
     prompt,
     mail: row.mail,
+    personal: row.personal,
     at: row.at,
     days: row.days,
     zone: row.zone,
@@ -173,6 +178,7 @@ export async function createSchedule(
       days: next.days,
       zone: next.zone,
       mail: next.mail,
+      personal: next.personal,
       next_due_at: await nextDue(trx, next, now),
       paused: null,
       last_opened_at: new Date(now),
@@ -209,7 +215,7 @@ export async function getSchedule(
 
 /**
  * A paused schedule stays paused, but for one that lost its zone and gets another.
- * The next time changes only with the timing, so an edit of the text or the mail
+ * The next time changes only with the timing, so an edit of the text or a box
  * loses no run that is due.
  */
 export async function changeSchedule(
@@ -242,6 +248,7 @@ export async function changeSchedule(
       days: next.days,
       zone: next.zone,
       mail: next.mail,
+      personal: next.personal,
       ...((lifted || (moved && was.paused === null)) && {
         paused: null,
         next_due_at: await nextDue(trx, next, now),

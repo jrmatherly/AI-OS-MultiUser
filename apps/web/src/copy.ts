@@ -562,6 +562,7 @@ export const RUN_REASON = {
   restart: "The server restarted.",
   access: "Your access changed.",
   stopped: "An administrator stopped it.",
+  locked: "Your personal space was locked before it finished.",
 } as const;
 export const ANSWER_HIDDEN =
   "You have left a team you were in when this was written, so it is hidden.";

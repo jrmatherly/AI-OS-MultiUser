@@ -215,6 +215,7 @@ forEachServerEngine(
             name: "Morning brief",
             prompt: "What changed?",
             mail: false,
+            personal: false,
             at: new Date(clock.now()).toISOString().slice(11, 16),
             days: [1, 2, 3, 4, 5, 6, 7],
             zone: "UTC",

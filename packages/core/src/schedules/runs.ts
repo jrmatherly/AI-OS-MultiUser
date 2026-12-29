@@ -25,12 +25,20 @@ export type Reason =
   // interrupted
   | "restart"
   | "access"
-  | "stopped";
+  | "stopped"
+  | "locked";
 
 /** A run of the person's is still going. They have one at a time. */
 export class ScheduleBusyError extends Error {
   constructor() {
     super("A scheduled run of this person is still going");
+  }
+}
+
+/** The answer was finished already, or a newer one has replaced it. */
+export class NotWaitingError extends Error {
+  constructor() {
+    super("This answer can no longer be finished");
   }
 }
 
@@ -48,6 +56,8 @@ export type RunView = {
   opened: boolean;
   /** It was made in a team the person has left since. */
   hidden: boolean;
+  /** Unlocking and one click can finish it with the person's other notes. */
+  waits: boolean;
 };
 
 const MAX_FAILURES = 3;
@@ -85,13 +95,25 @@ export async function claimNow(
     .forUpdate()
     .executeTakeFirst();
   if (schedule === undefined) throw new NotFoundError();
+  return insertRun(trx, userId, scheduleId, { kind: "now" }, now, boot);
+}
+
+/** The schedule's row is locked. */
+async function insertRun(
+  trx: Tx,
+  userId: string,
+  scheduleId: string,
+  part: { kind: "now" } | { kind: "finish"; part_of: string },
+  now: number,
+  boot: string,
+): Promise<Claimed> {
   const at = new Date(now);
   const run = await trx
     .insertInto("app.schedule_runs")
     .values({
       schedule_id: scheduleId,
       user_id: userId,
-      kind: "now",
+      ...part,
       due_at: at,
       claimed_at: at,
       boot,
@@ -201,8 +223,9 @@ export async function finishRun(
  * The person's runs that a list shows: not those past the kept days, nor an
  * answer whose text a sweep emptied while fewer days were kept.
  */
-const shown = (trx: Tx, userId: string, teamIds: string[], now: number) =>
-  trx
+const shown = (trx: Tx, userId: string, teamIds: string[], now: number) => {
+  const hidden = sql<boolean>`not (coalesce(team_ids, '{}') <@ ${teamIds}::text[])`;
+  return trx
     .selectFrom("app.schedule_runs")
     .select([
       "id",
@@ -213,9 +236,18 @@ const shown = (trx: Tx, userId: string, teamIds: string[], now: number) =>
       "outcome",
       sql<Reason | null>`reason`.as("reason"),
       sql<boolean>`opened_at is not null`.as("opened"),
-      sql<boolean>`not (coalesce(team_ids, '{}') <@ ${teamIds}::text[])`.as(
-        "hidden",
-      ),
+      hidden.as("hidden"),
+      // A column with no table in front would be the inner row's.
+      sql<boolean>`(kind <> 'finish' and outcome = 'done' and sealed is not null
+        and not ${hidden}
+        and exists (select 1 from app.schedules s
+          where s.id = schedule_runs.schedule_id and s.personal)
+        and not exists (select 1 from app.schedule_runs n
+          where n.schedule_id = schedule_runs.schedule_id and n.kind <> 'finish'
+            and n.outcome = 'done' and n.ended_at > schedule_runs.ended_at)
+        and not exists (select 1 from app.schedule_runs f
+          where f.part_of = schedule_runs.id
+            and (f.ended_at is null or f.outcome = 'done')))`.as("waits"),
     ])
     .where("user_id", "=", userId)
     .where(
@@ -224,6 +256,7 @@ const shown = (trx: Tx, userId: string, teamIds: string[], now: number) =>
             (select keep_days from app.schedule_settings))
           and (outcome <> 'done' or sealed is not null))`,
     );
+};
 
 /** Newest first. `teamIds` are the person's teams of now. */
 export function listRuns(
@@ -236,6 +269,37 @@ export function listRuns(
     .orderBy("due_at", "desc")
     .orderBy("id")
     .execute();
+}
+
+/**
+ * A second part of the first part `runId`. NotFoundError for no such run, then
+ * ScheduleBusyError, then NotWaitingError. It leaves the next due time alone.
+ */
+export async function claimFinish(
+  trx: Tx,
+  userId: string,
+  runId: string,
+  teamIds: string[],
+  now: number,
+  boot: string,
+): Promise<Claimed> {
+  const schedule = await lockScheduleOf(trx, userId, runId);
+  const run =
+    schedule &&
+    (await shown(trx, userId, teamIds, now)
+      .where("id", "=", runId)
+      .executeTakeFirst());
+  if (run === undefined) throw new NotFoundError();
+  const going = await trx
+    .selectFrom("app.schedule_runs")
+    .select("id")
+    .where("user_id", "=", userId)
+    .where("ended_at", "is", null)
+    .executeTakeFirst();
+  if (going !== undefined) throw new ScheduleBusyError();
+  if (!run.waits) throw new NotWaitingError();
+  const part = { kind: "finish", part_of: runId } as const;
+  return insertRun(trx, userId, run.scheduleId, part, now, boot);
 }
 
 /**

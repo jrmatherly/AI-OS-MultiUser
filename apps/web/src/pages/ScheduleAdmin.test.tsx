@@ -414,6 +414,24 @@ it("a next time that has passed is not in the list, and nothing stands in its pl
   expect(states).toEqual(["", expect.stringMatching(/^Next: /)]);
 });
 
+it("a run that a lock ended shows no reason", async () => {
+  const { container } = await open(
+    "/scheduled/all",
+    answers({
+      schedules: [
+        row({
+          lastOutcome: "interrupted",
+          lastReason: "locked",
+          lastEndedAt: "2027-01-11T07:02:00.000Z",
+        }),
+      ],
+    }),
+    "admin",
+  );
+  const last = container.querySelectorAll("tbody td")[2]?.textContent;
+  expect(last).toMatch(/^Stopped · .*[AP]M$/);
+});
+
 it("the list names each person, their times, state, last run and cost, and speaks of nobody as you", async () => {
   const ended = { lastEndedAt: "2027-01-11T07:02:00.000Z" };
   const { container } = await open(

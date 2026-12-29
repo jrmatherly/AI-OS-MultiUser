@@ -219,11 +219,13 @@ export {
 export {
   type Claimed,
   claimDue,
+  claimFinish,
   claimNow,
   clearSchedules,
   finishRun,
   interruptRuns,
   listRuns,
+  NotWaitingError,
   type Outcome,
   openAnswer,
   type Reason,

@@ -77,6 +77,7 @@ forEachEngine(
             name,
             prompt: name,
             mail: true,
+            personal: false,
             at: "07:00",
             days: [1, 2, 3, 4, 5, 6, 7],
             zone: "America/New_York",

@@ -17,6 +17,7 @@ import * as skills from "./migrations/0012_skills.js";
 import * as budgets from "./migrations/0013_budgets.js";
 import * as schedules from "./migrations/0014_schedules.js";
 import * as automation from "./migrations/0015_automation.js";
+import * as finish from "./migrations/0016_finish.js";
 
 type Migration = [
   name: string,
@@ -40,6 +41,7 @@ const migrations: [Migration, ...Migration[]] = [
   ["0013_budgets", budgets.up],
   ["0014_schedules", schedules.up],
   ["0015_automation", automation.up],
+  ["0016_finish", finish.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

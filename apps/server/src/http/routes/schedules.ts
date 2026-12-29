@@ -32,6 +32,7 @@ const scheduleBody = z.object({
   name: z.string(),
   prompt: z.string(),
   mail: z.boolean(),
+  personal: z.boolean(),
   at: z.string(),
   days: z.array(z.number()),
   zone: z.string(),

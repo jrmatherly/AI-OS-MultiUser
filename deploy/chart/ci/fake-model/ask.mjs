@@ -139,6 +139,7 @@ const commands = {
       name: "Trial",
       prompt: `trial schedule ${crypto.randomUUID()}`,
       mail: false,
+      personal: false,
       // An hour ago, so it is not due again while the test runs.
       at: new Date(Date.now() - 3_600_000).toISOString().slice(11, 16),
       days: [1, 2, 3, 4, 5, 6, 7],

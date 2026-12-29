@@ -65,6 +65,7 @@ it("the form sends the zone and the days, and a refused field shows beside it", 
       name: "Brief",
       prompt: "Sum up.",
       mail: true,
+      personal: false,
       at: "07:00",
       days: [1, 2, 3, 4, 5],
       zone,
@@ -105,7 +106,9 @@ it("a schedule in Asia/Kolkata opens in the form with its zone chosen", async ()
   ]);
   const { field, press, writes, container } = await open("/scheduled/s1", {
     "GET /api/schedules": listing({
-      schedules: [schedule({ zone: "Asia/Kolkata", mail: false })],
+      schedules: [
+        schedule({ zone: "Asia/Kolkata", mail: false, personal: true }),
+      ],
     }),
     "PUT /api/schedules/s1": NO_CONTENT,
   });
@@ -126,6 +129,7 @@ it("a schedule in Asia/Kolkata opens in the form with its zone chosen", async ()
         name: "Morning brief",
         prompt: "Sum up yesterday's notes.",
         mail: false,
+        personal: true,
         at: "07:00",
         days: [1, 5],
         zone: "Asia/Kolkata",

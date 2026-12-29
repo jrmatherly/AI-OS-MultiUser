@@ -176,6 +176,8 @@ export type SchedulesTable = {
   days: number[];
   zone: string;
   mail: Generated<boolean>;
+  /** A second part may read the person's other personal notes. */
+  personal: Generated<boolean>;
   next_due_at: NullableTimestamp;
   paused: "person" | "failures" | "unread" | "zone" | null;
   failures: Generated<number>;
@@ -188,7 +190,7 @@ export type ScheduleRunsTable = {
   id: Generated<string>;
   schedule_id: string;
   user_id: string;
-  kind: "due" | "now";
+  kind: "due" | "now" | "finish";
   due_at: Timestamp;
   claimed_at: Timestamp;
   /** The start of the server that claimed it. */
@@ -203,6 +205,8 @@ export type ScheduleRunsTable = {
   opened_at: NullableTimestamp;
   /** Set when the run read the person's Automation folder. */
   read_folder: Generated<boolean>;
+  /** The first part's id, on a `finish` alone. */
+  part_of: string | null;
 };
 
 /** One row. Nothing runs while `month_micros` is null. */

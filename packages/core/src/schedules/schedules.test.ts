@@ -43,6 +43,7 @@ const input = (over: Partial<ScheduleInput> = {}): ScheduleInput => ({
   name: "Morning brief",
   prompt: "What changed since yesterday?",
   mail: true,
+  personal: false,
   at: "07:00",
   days: DAILY,
   zone: "America/New_York",
@@ -592,6 +593,29 @@ forEachEngine(
           days: "days" in over ? [...over.days] : timing.days,
         });
         expect(s.nextDueAt).toEqual(new Date(next));
+      }
+    });
+
+    it("the box for personal notes is stored, listed and changed, and changing it moves no due time", async () => {
+      const ann = await person();
+      const plain = await make(ann);
+      const boxed = await make(ann, { personal: true }, NOW - 24 * HOUR);
+      const list = async () =>
+        (await as(ann, (trx) => listSchedules(trx, pepper, ann))).map((s) => [
+          s.id,
+          s.personal,
+        ]);
+      expect(await list()).toEqual([
+        [plain.id, false],
+        [boxed.id, true],
+      ]);
+      // It is due now, so a time worked out again would be tomorrow's.
+      expect(boxed.nextDueAt).toEqual(new Date(NOW));
+      for (const personal of [false, true]) {
+        expect(await change(ann, boxed.id, { personal })).toEqual({
+          ...boxed,
+          personal,
+        });
       }
     });
 
