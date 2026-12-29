@@ -407,3 +407,12 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 **Why:** Whoever controls the server could read the other personal notes too. A note moved out stays readable in an old backup. A folder's notes open for whoever runs the server, so "only your passphrase and your recovery codes" was untrue.
 
 **Consequence:** "While you are away" stays true once plan 3 lets a person start a run that reads their other notes.
+
+## 2026-12-29 - Two more sentences about the Automation folder
+
+**Decision:** The owner approved both after the review of the entry above.
+
+- The folder's introduction says whoever runs the server can read the notes at any time until the person turns the folder off.
+- Moving a note out says that it becomes one of the other personal notes, which scheduled runs cannot read while the person is away.
+
+**Why:** Turning the folder off deletes the server's copy of the key. "Only you will be able to read it" was untrue: whoever controls the server could read a personal note outside the vault, and so could the custodians of a person who joined recovery.
