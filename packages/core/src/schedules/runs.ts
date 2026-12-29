@@ -246,7 +246,8 @@ const shown = (trx: Tx, userId: string, teamIds: string[], now: number) => {
           where n.schedule_id = schedule_runs.schedule_id and n.kind <> 'finish'
             and n.outcome = 'done' and n.ended_at > schedule_runs.ended_at)
         and not exists (select 1 from app.schedule_runs f
-          where f.part_of = schedule_runs.id
+          where f.schedule_id = schedule_runs.schedule_id
+            and f.part_of = schedule_runs.id
             and (f.ended_at is null or f.outcome = 'done')))`.as("waits"),
     ])
     .where("user_id", "=", userId)

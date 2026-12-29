@@ -100,7 +100,9 @@ forEachEngine(
           from pg_policies p where p.schemaname = 'app') as policies,
         (select jsonb_agg(array[c.relname, c.relacl::text] order by c.relname)
           from pg_class c where c.relnamespace = 'app'::regnamespace) as grants,
-        (select count(*)::int from pg_attribute a join pg_class c on c.oid = a.attrelid
+        (select jsonb_agg(array[c.relname, a.attname, a.attacl::text]
+            order by c.relname, a.attname)
+          from pg_attribute a join pg_class c on c.oid = a.attrelid
           where c.relnamespace = 'app'::regnamespace and a.attacl is not null) as columns,
         (select jsonb_agg(array[p.oid::regprocedure::text, p.proacl::text,
             pg_get_functiondef(p.oid)] order by p.oid::regprocedure::text)
