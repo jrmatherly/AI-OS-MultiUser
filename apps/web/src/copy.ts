@@ -595,7 +595,7 @@ export const ALL_SCHEDULES_COLUMNS = [
 /** The entry in the navigation and the page's heading. */
 export const AUTOMATION_FOLDER = "Automation folder";
 export const FOLDER_INTRO =
-  "This folder is for notes that your scheduled runs may read while you are away. Whoever runs the server can read them too, at any time. Your scheduled runs cannot read your other personal notes while you are away.";
+  "This folder is for notes that your scheduled runs may read while you are away. Whoever runs the server can read them too, at any time until you turn the folder off. Your scheduled runs cannot read your other personal notes while you are away.";
 export const FOLDER_TURN_ON = "Turn on the Automation folder";
 /** Under that button. */
 export const FOLDER_STARTS_EMPTY = "Nothing is in it until you put it there.";
@@ -623,7 +623,7 @@ export const MOVING_IN =
 export const moveOutQuestion = (title: string) =>
   `Move "${title}" out of the Automation folder?`;
 export const MOVING_OUT =
-  "Only you will be able to read it, while your personal space is unlocked. Backups made while it was in the folder still hold a copy that the server can open.";
+  "It becomes one of your other personal notes, which your scheduled runs cannot read while you are away. Backups made while it was in the folder still hold a copy that the server can open.";
 export const MOVE = "Move";
 /** On a folder note and its editor, while runs read the folder. */
 export const FOLDER_NOTE_READ =
