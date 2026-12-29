@@ -487,7 +487,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 - A folder note is a personal note of the tier `automation`, sealed under a key of its own. That key is stored twice: sealed under the person's own key, for their pages, and wrapped by `personal_key_pepper` while the folder is on, for runs.
 - Each person turns their own folder on, with their space unlocked, after the notice of where personal text goes. When that notice changes, their runs go on without the folder until they agree again.
-- A note moves in or out with every earlier version, after a question that names who can then read it. A deleted folder note goes back under the person's own key. An import never writes into the folder.
+- A note moves in or out with every earlier version, after a question. Moving in, it names who can then read the note. Moving out, it says that scheduled runs cannot, and that older backups still hold a copy. A deleted folder note goes back under the person's own key. An import never writes into the folder.
 - A run whose person has the folder on, with a note in it, gets three more tools, which list, read and search the folder alone. Each read takes the person's lock and the server's copy of the key afresh, so turning the folder off refuses the next one.
 - An answer whose run read the folder opens only in a session that has the personal space unlocked. This is a check in the server, not encryption: the answer is sealed under the schedule key, as every answer is.
 - Turning the folder off deletes the server's copy of the key and needs no passphrase. So does leaving, at once. The person's own copy and the notes stay until an administrator purges them.
@@ -503,7 +503,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 - Any part that needs other personal notes is queued and completes when the user next unlocks.
 - A run that reads private content gets no network beyond the model, writes nothing to shared scopes, and delivers only to that user's private inbox.
 - Team membership is checked when each run starts, not when the schedule was created.
-- The Automation folder starts empty. Creating a first schedule offers a draft context card of priorities and preferences for the user to edit and save there. The folder is visually distinct, and moving a note in or out asks for confirmation and names who can then read it.
+- The Automation folder starts empty. Creating a first schedule offers a draft context card of priorities and preferences for the user to edit and save there. The folder is visually distinct, and moving a note in or out asks for confirmation and says who can then read it, or who no longer can.
 - Deprovisioning deletes the user's schedules and the server's copy of their Automation key. As first written it destroyed the key. The owner chose on 2026-12-26 to keep the person's own copy until a purge, so that someone who comes back finds their notes.
 - The Automation key is wrapped by a server secret that is kept out of the database. Someone holding both a database backup and that secret can read Automation folders. The product says so where the folder is introduced.
 - In standalone mode the embedded server's scheduler runs while the computer is awake, with one catch-up run on wake.

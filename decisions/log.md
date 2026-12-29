@@ -415,4 +415,4 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 - The folder's introduction says whoever runs the server can read the notes at any time until the person turns the folder off.
 - Moving a note out says that it becomes one of the other personal notes, which scheduled runs cannot read while the person is away.
 
-**Why:** Turning the folder off deletes the server's copy of the key. "Only you will be able to read it" was untrue: whoever controls the server could read any personal note, and so could the custodians of a person who joined recovery.
+**Why:** Turning the folder off deletes the server's copy of the key. "Only you will be able to read it" was untrue: whoever controls the server could read a personal note outside the vault, and so could the custodians of a person who joined recovery.
