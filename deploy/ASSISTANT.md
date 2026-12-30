@@ -613,4 +613,4 @@ What was run is named where it stands above. Beside what this page marks "not ru
 - This page followed by hand on a cluster. The job runs its marked commands and its values. The `openssl`, `docker`, `helm template` and `helm upgrade` commands are not among them, and the check cannot see a step the job has that this page lacks.
 - `linux/arm64` under OpenShell, and a sandbox that lives for hours.
 - Another release name, namespace, cluster domain, `assistant.meter.url` or `assistant.meter.port`.
-- The Mac. Its standalone assistant is a later plan, `docs/superpowers/plans/phase-5-6-deployment.skeleton.md`.
+- The Mac. Its standalone assistant is a later plan, `docs/superpowers/plans/2026-12-30-phase-5-mac-assistant.md`.

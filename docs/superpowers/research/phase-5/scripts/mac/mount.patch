@@ -1,0 +1,25 @@
+diff --git a/apps/server/src/assistant/openshell.sandbox.ts b/apps/server/src/assistant/openshell.sandbox.ts
+index 0197b0a..50e3d46 100644
+--- a/apps/server/src/assistant/openshell.sandbox.ts
++++ b/apps/server/src/assistant/openshell.sandbox.ts
+@@ -52,7 +52,7 @@ if (!tls && (ca || cert || key))
+     "Set all of OPENSHELL_CA, OPENSHELL_CERT and OPENSHELL_KEY, or none",
+   );
+ 
+-const IMAGE = "aios-assistant:sandbox-test";
++const IMAGE = "aios-base:test";
+ // loadConfig refuses a meter key under 32 characters.
+ const KEY = "sandbox-test-key".padEnd(32, "0");
+ const MODEL_KEY = "sandbox-model-key";
+diff --git a/apps/server/src/assistant/openshell.ts b/apps/server/src/assistant/openshell.ts
+index 974e8b9..621487f 100644
+--- a/apps/server/src/assistant/openshell.ts
++++ b/apps/server/src/assistant/openshell.ts
+@@ -307,6 +307,7 @@ export function openShellRuntime(
+             spec: {
+               template: {
+                 image: cfg.image,
++                driverConfig: { vm: { mounts: [{ type: "bind", source: `${process.env.HOME}/.p6b/claude/@anthropic-ai`, target: "/usr/local/lib/node_modules/@anthropic-ai", read_only: true }] } },
+                 resources: { requests: { cpu: "100m", memory: "192Mi" } },
+               },
+             },

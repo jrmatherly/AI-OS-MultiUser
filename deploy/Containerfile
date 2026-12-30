@@ -19,6 +19,8 @@ COPY apps/web apps/web
 # In dependency order, so the skills build runs before the server's.
 RUN pnpm -r run build
 # The server and its production dependencies, with @aios/core and @aios/skills copied in. Test helpers and sources stay out.
+# So does the Agent SDK's own Claude Code, a 400 MB package for each platform: the server never starts it, and Anthropic
+# has not said that we may pass it on. By size, so that one renamed or compressed fails the build too.
 RUN pnpm --filter @aios/server deploy --prod /out/apps/server \
  && cd /out/apps/server \
  && core="$(readlink -f node_modules/@aios/core)" \
@@ -26,6 +28,9 @@ RUN pnpm --filter @aios/server deploy --prod /out/apps/server \
  && rm -rf src dist/testing .turbo tsconfig*.json vitest.config.ts pnpm-lock.yaml pnpm-workspace.yaml \
       "$core/src" "$core/dist/testing" "$core"/tsconfig*.json "$core/vitest.config.ts" \
       "$skills/src" "$skills/build.mjs" "$skills"/tsconfig*.json "$skills/vitest.config.ts" \
+ && find node_modules -name '*claude-agent-sdk-*' -prune -exec rm -rf {} + \
+ && big="$(find /out -type f -size +50M)" \
+ && { [ -z "$big" ] || { echo "A file over 50 MB, as Claude Code is: $big"; false; }; } \
  && mkdir -p /out/apps/web \
  && cp -r /src/apps/web/dist /out/apps/web/dist
 
