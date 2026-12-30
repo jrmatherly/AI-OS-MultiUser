@@ -42,7 +42,7 @@ import {
   needsApproval,
   showHidden,
 } from "./approval.js";
-import { type Meter, TURN_HEADER } from "./meter.js";
+import { type Meter, type Refusal, TURN_HEADER } from "./meter.js";
 import type { Sandbox, SandboxProcess } from "./sandbox.js";
 import { PLUGIN, type TurnSkills } from "./skills.js";
 import {
@@ -93,8 +93,15 @@ export type AssistantEvent =
   | { type: "done"; conversation: string; turns: number }
   | {
       type: "error";
-      /** TURNS: it needed more than `maxTurns` steps. */
-      code: "LIMIT" | "MODEL" | "SANDBOX" | "STOPPED" | "TIMEOUT" | "TURNS";
+      /** TURNS: it needed more than `maxTurns` steps. KEY and ACCOUNT: the model's side refused the key, or the account behind it. */
+      code:
+        | "LIMIT"
+        | "MODEL"
+        | "SANDBOX"
+        | "STOPPED"
+        | "TIMEOUT"
+        | "TURNS"
+        | Refusal;
     };
 
 export type Ending = Extract<AssistantEvent, { type: "done" | "error" }>;
@@ -192,7 +199,14 @@ export async function* runTurn(
       stop("LIMIT");
     },
     input.background,
+    (why) => {
+      refused = why;
+      // claude asks again for minutes after a 429. A refused key may be so for one model alone, and the turn go on.
+      if (why === "ACCOUNT") stop(why);
+    },
   );
+  /** Said in place of MODEL when the turn then fails. */
+  let refused: Refusal | undefined;
   const queue: AssistantEvent[] = [];
   let wake = () => {};
   let ended = false;
@@ -206,8 +220,12 @@ export async function* runTurn(
   // claude goes on and calls the model. A run that ends in an error ends its
   // process now. A `done` one is left to save its conversation.
   const kill = new AbortController();
-  const end = (event: Ending) => {
+  const end = (how: Ending) => {
     if (ended) return;
+    const event: Ending =
+      how.type === "error" && how.code === "MODEL" && refused !== undefined
+        ? { type: "error", code: refused }
+        : how;
     push(event);
     ended = true;
     if (event.type === "error") {
@@ -218,7 +236,7 @@ export async function* runTurn(
         deps.log(`assistant turn failed: ${event.code}`);
     }
   };
-  const stop = (code: "LIMIT" | "STOPPED" | "TIMEOUT") => {
+  const stop = (code: "LIMIT" | "STOPPED" | "TIMEOUT" | "ACCOUNT") => {
     end({ type: "error", code });
     abort.abort();
   };

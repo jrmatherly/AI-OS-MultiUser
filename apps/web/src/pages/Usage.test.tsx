@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { renderInto } from "../assistant/test-render";
+import { alone, renderInto } from "../assistant/test-render";
 import {
   BAD_LIMIT,
   BAD_PRICE,
@@ -10,17 +10,23 @@ import {
   estimatedAnswers,
   NO_DEFAULT_NOW,
   NO_LIMIT,
+  NO_LIMIT_NOW,
   noLongerMember,
   personLimitField,
   personLimitNow,
   personUsesDefault,
   REMOVE_DEFAULT,
+  REMOVE_LIMIT,
   SAVE,
   UNKNOWN_USER,
   USE_DEFAULT,
   USE_SHIPPED_PRICE,
   unpricedModel,
   usageTotal,
+  words,
+  YOUR_LIMIT_FIELD,
+  yourLimit,
+  yourLimitNow,
 } from "../copy";
 import type { Me } from "./Shell";
 import { Usage } from "./Usage";
@@ -406,4 +412,35 @@ it("Use the price that came with the server sends DELETE for that model", async 
   expect(writes(fetch)).toEqual([
     ["DELETE", "/api/admin/prices", { model: "claude-x" }],
   ]);
+});
+
+it("one person alone sees one sum, one limit and the prices, and changes the default limit", async () => {
+  alone();
+  const { container, fetch } = await open();
+  const text = () => container.textContent;
+  expect(text()).toContain(words().USAGE_INTRO);
+  expect(text()).toContain(usageTotal("December 2026", "$0.01"));
+  expect(text()).toContain(yourLimit("$2.00"));
+  // The prices alone.
+  expect(container.querySelectorAll("table")).toHaveLength(1);
+  expect(text()).not.toMatch(/Alice|Bob|Carol/);
+  const form = () => formOf(container, YOUR_LIMIT_FIELD);
+  (form().querySelector("input") as HTMLInputElement).value = "4.2";
+  await act(async () => button(form(), SAVE)?.click());
+  const status = () => container.querySelector('[role="status"]')?.textContent;
+  expect(status()).toBe(yourLimitNow("$4.20"));
+  await act(async () => button(form(), REMOVE_LIMIT)?.click());
+  expect(status()).toBe(NO_LIMIT_NOW);
+  const path = "/api/admin/usage/default-limit";
+  expect(writes(fetch)).toEqual([
+    ["PUT", path, { limit: 4_200_000 }],
+    ["PUT", path, { limit: null }],
+  ]);
+  document.body.replaceChildren();
+
+  const none = await open({ usage: { ...USAGE, defaultLimit: null } });
+  expect(none.container.textContent).toContain(yourLimit(null));
+  expect(
+    button(formOf(none.container, YOUR_LIMIT_FIELD), REMOVE_LIMIT),
+  ).toBeUndefined();
 });

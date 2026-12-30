@@ -17,6 +17,7 @@ import {
   estimatedAnswers,
   NO_DEFAULT_NOW,
   NO_LIMIT,
+  NO_LIMIT_NOW,
   noLongerMember,
   ownLimitCell,
   PRICE_COLUMNS,
@@ -29,17 +30,22 @@ import {
   priceField,
   priceShipped,
   REMOVE_DEFAULT,
+  REMOVE_LIMIT,
   SAVE,
   UNKNOWN_USER,
   USAGE,
   USAGE_COLUMNS,
-  USAGE_INTRO,
   USAGE_MONTH,
   USE_DEFAULT,
   USE_SHIPPED_PRICE,
   unpricedModel,
   usageTotal,
+  words,
+  YOUR_LIMIT_FIELD,
+  yourLimit,
+  yourLimitNow,
 } from "../copy";
+import { isStandalone } from "../desktop";
 import { Alerts, useDirectory } from "./Members";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
@@ -135,7 +141,7 @@ function LimitForm(props: {
   );
 }
 
-/** `/usage`: what each person used this month, their limits and the prices. */
+/** `/usage`: what each person used this month, their limits and the prices. For one person alone: one sum, one limit and the prices. */
 export function Usage() {
   const { directory, missing, error: loadError } = useDirectory();
   const [month, setMonth] = useState<string | null>(null);
@@ -200,6 +206,7 @@ export function Usage() {
 
   if (missing || gone) return <NotFound />;
   const fallback = usage?.defaultLimit ?? null;
+  const alone = isStandalone();
   const limitText = (userId: string) => {
     const own = usage?.limits.find((l) => l.userId === userId);
     if (own !== undefined) return ownLimitCell(dollars(own.limit, "down"));
@@ -247,7 +254,7 @@ export function Usage() {
       <h1 tabIndex={-1} ref={focusOnMount}>
         {USAGE}
       </h1>
-      <p>{USAGE_INTRO}</p>
+      <p>{words().USAGE_INTRO}</p>
       {status !== null && <p role="status">{status}</p>}
       <Alerts errors={[loadError, error]} />
       <label>
@@ -262,38 +269,47 @@ export function Usage() {
       </label>
       {usage !== null && directory !== null && (
         <>
-          <table>
-            <thead>
-              <tr>
-                {USAGE_COLUMNS.map((c) => (
-                  <th key={c} scope="col">
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.userId}>
-                  <th scope="row">{r.name}</th>
-                  <td>{dollars(used(r.userId)?.spent ?? 0, "up")}</td>
-                  <td>{limitText(r.userId)}</td>
-                  <td>{used(r.userId)?.answers ?? 0}</td>
+          {!alone && (
+            <table>
+              <thead>
+                <tr>
+                  {USAGE_COLUMNS.map((c) => (
+                    <th key={c} scope="col">
+                      {c}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.userId}>
+                    <th scope="row">{r.name}</th>
+                    <td>{dollars(used(r.userId)?.spent ?? 0, "up")}</td>
+                    <td>{limitText(r.userId)}</td>
+                    <td>{used(r.userId)?.answers ?? 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           <p>{usageTotal(monthName(usage.month), dollars(total, "up"))}</p>
           {estimated > 0 && <p>{estimatedAnswers(estimated)}</p>}
+          {alone && (
+            <p>
+              {yourLimit(fallback === null ? null : dollars(fallback, "down"))}
+            </p>
+          )}
           <LimitForm
-            label={DEFAULT_LIMIT_FIELD}
+            label={alone ? YOUR_LIMIT_FIELD : DEFAULT_LIMIT_FIELD}
             bad={() => refuse(BAD_LIMIT)}
             save={(limit) =>
               change(
                 "PUT",
                 "/api/admin/usage/default-limit",
                 { limit },
-                defaultLimitNow(dollars(limit, "down")),
+                (alone ? yourLimitNow : defaultLimitNow)(
+                  dollars(limit, "down"),
+                ),
                 BAD_LIMIT,
               )
             }
@@ -301,19 +317,19 @@ export function Usage() {
               fallback === null
                 ? undefined
                 : {
-                    text: REMOVE_DEFAULT,
+                    text: alone ? REMOVE_LIMIT : REMOVE_DEFAULT,
                     run: () =>
                       change(
                         "PUT",
                         "/api/admin/usage/default-limit",
                         { limit: null },
-                        NO_DEFAULT_NOW,
+                        alone ? NO_LIMIT_NOW : NO_DEFAULT_NOW,
                         BAD_LIMIT,
                       ),
                   }
             }
           />
-          {members.map((m) => {
+          {(alone ? [] : members).map((m) => {
             const path = `/api/admin/usage/limits/${encodeURIComponent(m.id)}`;
             const own = usage.limits.some((l) => l.userId === m.id);
             return (

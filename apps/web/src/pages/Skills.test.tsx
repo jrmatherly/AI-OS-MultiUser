@@ -1,13 +1,15 @@
 import { act } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { renderInto } from "../assistant/test-render";
+import { alone, renderInto } from "../assistant/test-render";
 import {
+  SKILL_ORG_BOX,
   SKILL_PERSONAL_OFF,
   SKILL_REFUSED,
   SKILL_SEND,
   skillSent,
   skillVersionHeading,
+  words,
 } from "../copy";
 import { Skills } from "./Skills";
 
@@ -103,4 +105,17 @@ it("a version sent says it waits and reads the list again", async () => {
     "POST",
     "GET",
   ]);
+});
+
+it("one person alone approves for themselves, and is not asked who may use a skill", async () => {
+  const server = await open(() => new Response(null, { status: 204 }));
+  expect(server.container.textContent).toContain(SKILL_ORG_BOX);
+  document.body.replaceChildren();
+  alone();
+  const { container } = await open(() => new Response(null, { status: 204 }));
+  expect(container.textContent).toContain(words().SKILLS_INTRO);
+  expect(container.textContent).not.toContain(SKILL_ORG_BOX);
+  expect(
+    [...container.querySelectorAll("form button")].map((b) => b.textContent),
+  ).toEqual([words().SKILL_SEND]);
 });

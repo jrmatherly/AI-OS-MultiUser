@@ -2033,6 +2033,9 @@ forEachServerEngine(
       // A code added to the turn fails the typecheck here.
       const cases: Record<Code, Case> = {
         MODEL: { turns: [{ status: 500 }], end: ["failed", "MODEL"] },
+        // The person can do nothing about either.
+        KEY: { turns: [{ status: 401 }], end: ["failed", "MODEL"] },
+        ACCOUNT: { turns: [{ status: 402 }], end: ["failed", "MODEL"] },
         TURNS: {
           turns: Array.from({ length: 21 }, () => LIST),
           end: ["failed", "TURNS"],

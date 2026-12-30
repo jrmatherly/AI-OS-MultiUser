@@ -6,15 +6,17 @@ import {
   NOTICE_LAST,
   NOTICE_NOT_NOW,
   noticeHost,
+  words,
 } from "../copy";
 import { Notice } from "./Notice";
-import { renderInto } from "./test-render";
+import { alone, renderInto } from "./test-render";
 
 let mounted: { unmount(): void }[] = [];
 afterEach(() => {
   for (const m of mounted) m.unmount();
   mounted = [];
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const facts = {
@@ -92,4 +94,14 @@ it("read again has no buttons", () => {
   const el = show({ onAgree: undefined, onNotNow: undefined });
   expect(el.querySelectorAll("button")).toHaveLength(0);
   expect(el.textContent).toContain(noticeHost(facts.host));
+});
+
+it("to one person alone the operator's line stands without an organization", () => {
+  alone();
+  const el = show({ changed: true });
+  expect(el.querySelector(".operator")?.textContent).toBe(facts.operator);
+  expect(el.textContent).toContain(words().NOTICE_LAST);
+  expect(el.querySelector('[role="alert"]')?.textContent).toBe(
+    words().NOTICE_CHANGED,
+  );
 });

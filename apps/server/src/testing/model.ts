@@ -32,7 +32,12 @@ export type FakeTurn =
       gapMs?: number;
       usage?: FakeUsage;
     }
-  | { status: 401 | 429 | 500 }
+  // `error` in place of the canary. With `retry`, nothing tells claude not to ask again.
+  | {
+      status: 400 | 401 | 402 | 403 | 429 | 500;
+      error?: { message: string; details?: { error_code: string } };
+      retry?: true;
+    }
   | { hang: true; usage?: FakeUsage }; // sends message_start, then nothing
 
 export type FakeModel = {
@@ -138,21 +143,28 @@ const answer = async (
   res.end();
 };
 
-const fail = (res: ServerResponse, status: number) =>
+const fail = (
+  res: ServerResponse,
+  {
+    status,
+    error = { message: UPSTREAM_CANARY },
+    retry,
+  }: Extract<FakeTurn, { status: number }>,
+) =>
   res
-    // Without it claude retries a 429 or a 500 with backoff for minutes.
     .writeHead(status, {
       "content-type": "application/json",
-      "x-should-retry": "false",
+      // Without it claude retries a 429 or a 500 with backoff for minutes.
+      ...(!retry && { "x-should-retry": "false" }),
     })
-    .end(JSON.stringify({ error: { message: UPSTREAM_CANARY } }));
+    .end(JSON.stringify({ error }));
 
 /**
  * Answers each main call with the next of `turns`, streamed. A main call is a
  * POST /v1/messages whose body offers at least one tool. Any other POST
  * /v1/messages is Claude Code's own side call: it gets the text "ok" and uses
  * up no turn. A main call past the end of `turns` answers 500. An error's body
- * is {"error":{"message":UPSTREAM_CANARY}}.
+ * is {"error":{"message":UPSTREAM_CANARY}} unless the turn gives another.
  */
 export async function startFakeModel(
   turns: FakeTurn[],
@@ -184,7 +196,7 @@ export async function startFakeModel(
     requests.push({ body, headers: req.headers as Record<string, string> });
     const turn = turns[requests.length - 1];
     if (!turn || "status" in turn) {
-      fail(res, turn?.status ?? 500);
+      fail(res, turn ?? { status: 500 });
       return;
     }
     if ("after" in turn) await turn.after;

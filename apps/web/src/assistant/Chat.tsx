@@ -29,13 +29,11 @@ import {
   FORGOTTEN,
   forgetting,
   LIMIT_REACHED,
-  limitReached,
   MAYBE_NOT_SENT,
   moreTimeGiven,
   NEW_CONVERSATION,
   NOTICE_READ_AGAIN,
   OTHER_FAILURE,
-  POOL_FULL,
   SAVE_ANSWER,
   SEND,
   SPEAKER_ASSISTANT,
@@ -47,9 +45,9 @@ import {
   UNLOCK_TO_SAVE,
   UNLOCK_TO_USE,
   USE_PERSONAL,
-  usageLine,
   WAITING,
   WAITING_LONG,
+  words,
 } from "../copy";
 import { useOpen } from "../open";
 import { NotFound } from "../pages/NotFound";
@@ -85,12 +83,8 @@ const STILL_MS = 500;
 const REFUSED: Record<string, string> = {
   ASSISTANT_BUSY: BUSY_ELSEWHERE,
   CONVERSATION_FULL: TOO_LONG,
-  ASSISTANT_FULL: POOL_FULL,
   ASSISTANT_SANDBOX: ANSWER_ENDED.SANDBOX,
 };
-
-// A code with no sentence here reads as MODEL: TURNS, and one from a server newer than this page.
-const ENDED: Partial<Record<string, string>> = ANSWER_ENDED;
 
 /** One entry of the log as shown. `live` when it came after the stream caught up; `at` when it, or its extension, came. */
 type Item = { seq: number; event: ChatEvent; live: boolean; at: number };
@@ -218,7 +212,8 @@ function Entry({
     case "error":
       return (
         <p role="alert" className="error">
-          {ENDED[e.code] ?? ANSWER_ENDED.MODEL}
+          {/* A code with no sentence reads as MODEL: TURNS, KEY and ACCOUNT on a server, and one from a server newer than this page. */}
+          {words().ANSWER_ENDED[e.code] ?? ANSWER_ENDED.MODEL}
         </p>
       );
     case "approval":
@@ -424,14 +419,18 @@ export function Chat() {
         forgot.current = true;
         navigate("/assistant");
       } else if (err instanceof ApiError && err.code === "ASSISTANT_LIMIT") {
-        setAlert(info ? limitReached(info.budget.resetsAt) : LIMIT_REACHED);
+        setAlert(
+          info ? words().limitReached(info.budget.resetsAt) : LIMIT_REACHED,
+        );
         reload();
       } else {
         const code = err instanceof ApiError ? err.code : "";
         // Elsewhere, the other sentences would be about the wrong conversation.
         setAlert(
           here || code === "UNAUTHENTICATED"
-            ? (REFUSED[code] ?? failure(err))
+            ? code === "ASSISTANT_FULL"
+              ? words().POOL_FULL
+              : (REFUSED[code] ?? failure(err))
             : MAYBE_NOT_SENT,
         );
       }
@@ -705,8 +704,8 @@ export function Chat() {
             <p className="hint">
               {info.budget.limit !== null &&
               info.budget.spent >= info.budget.limit
-                ? limitReached(info.budget.resetsAt)
-                : usageLine(info.budget)}
+                ? words().limitReached(info.budget.resetsAt)
+                : words().usageLine(info.budget)}
             </p>
           </>
         )}

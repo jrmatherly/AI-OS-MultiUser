@@ -11,9 +11,10 @@ import {
   skillsHeld,
   skillsOffered,
   usageLine,
+  words,
 } from "../copy";
 import { Chat } from "./Chat";
-import { renderInto } from "./test-render";
+import { alone, renderInto } from "./test-render";
 
 const BUDGET = {
   month: "2026-12",
@@ -170,6 +171,24 @@ it("an answer stopped at the limit says so", async () => {
     expect(alerts(container)).toContain(ANSWER_ENDED.LIMIT),
   );
   unmount();
+});
+
+it("a refused key and an empty account are said to one person alone, and on a server read as an answer that could not finish", async () => {
+  for (const code of ["KEY", "ACCOUNT"]) {
+    const server = endedWith(code);
+    await vi.waitFor(() =>
+      expect(alerts(server.container)).toEqual([ANSWER_ENDED.MODEL]),
+    );
+    server.unmount();
+    alone();
+    const { container, unmount } = endedWith(code);
+    await vi.waitFor(() =>
+      expect(alerts(container)).toEqual([words().ANSWER_ENDED[code]]),
+    );
+    expect(alerts(container)).not.toEqual([ANSWER_ENDED.MODEL]);
+    unmount();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("a refusal for the limit names the day it starts again", async () => {

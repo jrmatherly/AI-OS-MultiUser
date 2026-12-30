@@ -84,6 +84,8 @@ let dir: string;
 let folder: string;
 let app: ElectronApplication | undefined;
 let shell: Page;
+/** The notes window. */
+let page: Page;
 let anthropic: Awaited<ReturnType<typeof fakeAnthropic>>;
 let model: FakeModel;
 let front: Server;
@@ -639,6 +641,84 @@ test("on, it names its one port, and a question is answered with the person's ke
   expect(model.requests).toHaveLength(1);
   expect(model.requests[0]?.headers["x-api-key"]).toBe(KEY);
   expect(model.requests[0]?.body.model).toBe("claude-opus-5-6");
+  page = product;
+});
+
+test("a refused key and an empty account are said in the answer", async () => {
+  const log = page.getByRole("log", { name: "Conversation" });
+  for (const [status, text] of [
+    [401, "Anthropic refused your key. Check it in AIOS's settings."],
+    [
+      402,
+      "Your Anthropic account has no credit left, or has reached a limit of its own. Look at your account with Anthropic.",
+    ],
+  ] as const) {
+    model.script([{ status }]);
+    await page.getByLabel("Ask the assistant").fill("And now?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(log.getByRole("alert").filter({ hasText: text })).toBeVisible({
+      timeout: 60_000,
+    });
+  }
+});
+
+test("the assistant's pages speak to one person, who changes their one limit", async () => {
+  const others =
+    /administrator|your organization|the organization|\bowner|everyone|nobody|other people/i;
+  const main = page.getByRole("main");
+  const go = async (name: string) => {
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name, exact: true })
+      .click();
+    await expect(h1(page, name)).toBeVisible();
+  };
+  const shots = process.env.AIOS_SCREENSHOTS;
+  for (const name of ["Assistant", "Skills", "Usage"]) {
+    await go(name);
+    // Its own request has been answered.
+    if (name === "Assistant")
+      await expect(main.getByText(/^You have used /)).toBeVisible();
+    if (name === "Skills")
+      await expect(main.getByRole("link").first()).toBeVisible();
+    if (name === "Usage")
+      await expect(
+        main.getByText("Your limit is $12.50 a month."),
+      ).toBeVisible();
+    // Without a skill's own description: "onboard-organization" is about one.
+    const ours = await main.evaluate((e) => {
+      const copy = e.cloneNode(true) as HTMLElement;
+      for (const p of copy.querySelectorAll("p.value")) p.remove();
+      return copy.textContent;
+    });
+    expect(ours).not.toMatch(others);
+    if (shots !== undefined)
+      await page.screenshot({
+        path: join(shots, `page-${name.toLowerCase()}.png`),
+        fullPage: true,
+      });
+  }
+  await expect(main.getByRole("table")).toHaveCount(1);
+  await main.getByLabel("Your limit, in dollars a month").fill("30");
+  await main
+    .locator("form")
+    .filter({ hasText: "Your limit, in dollars a month" })
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(main.getByText("Your limit is now $30.00.")).toBeVisible();
+  await expect(main.getByText("Your limit is $30.00 a month.")).toBeVisible();
+
+  await go("Skills");
+  await main.getByRole("link").first().click();
+  await expect(
+    main.getByRole("heading", { level: 1, name: /^Version / }),
+  ).toBeVisible();
+  // The skill's own text may name anyone.
+  await expect(
+    main.getByText(
+      "If you approve it, the assistant follows this whenever it uses the skill.",
+    ),
+  ).toBeVisible();
 });
 
 test("on, a refused new key changes nothing, and a new model waits for a restart", async () => {

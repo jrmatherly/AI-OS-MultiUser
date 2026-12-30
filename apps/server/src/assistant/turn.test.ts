@@ -531,6 +531,34 @@ forEachServerEngine("one assistant turn", (get) => {
     }
   });
 
+  it("a refused key and an account that may not spend each end the turn with their own code, and soon", async () => {
+    for (const [status, code, error] of [
+      [401, "KEY"],
+      [403, "KEY"],
+      [402, "ACCOUNT"],
+      [400, "ACCOUNT", { message: "Your credit balance is too low." }],
+      [
+        429,
+        "ACCOUNT",
+        {
+          message: "Monthly cap",
+          details: { error_code: "enforced_spend_limit_reached" },
+        },
+      ],
+      [400, "MODEL", { message: "messages: must not be empty" }],
+    ] as const) {
+      const began = Date.now();
+      // As Anthropic answers: nothing says not to ask again.
+      const refusal = { status, error, retry: true } as const;
+      const { events } = await turn([refusal, refusal, refusal]);
+      expect([status, events.at(-1)]).toEqual([
+        status,
+        { type: "error", code },
+      ]);
+      expect(Date.now() - began).toBeLessThan(20_000);
+    }
+  });
+
   it("a stop closes the turn's token and its request at the model before anyone reads the ending", async () => {
     const { meter, model, runtime, sandbox } = await start([{ hang: true }]);
     const stop = new AbortController();

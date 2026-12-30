@@ -1,13 +1,11 @@
 import { useId } from "react";
 import {
   NOTICE_AGREE,
-  NOTICE_CHANGED,
   NOTICE_HEADING,
   NOTICE_KEEP,
-  NOTICE_LAST,
   NOTICE_NOT_NOW,
   noticeHost,
-  noticeOperator,
+  words,
 } from "../copy";
 import { focusOnMount } from "../pages/PersonalUnlock";
 import type { AssistantInfo } from "./api";
@@ -34,11 +32,11 @@ export function Notice(props: {
       >
         {NOTICE_HEADING}
       </h2>
-      {props.changed && <p role="alert">{NOTICE_CHANGED}</p>}
+      {props.changed && <p role="alert">{words().NOTICE_CHANGED}</p>}
       <p>{noticeHost(notice.host)}</p>
-      <p className="operator">{noticeOperator(notice.operator)}</p>
+      <p className="operator">{words().noticeOperator(notice.operator)}</p>
       <p>{NOTICE_KEEP}</p>
-      <p>{NOTICE_LAST}</p>
+      <p>{words().NOTICE_LAST}</p>
       {onAgree && (
         <div className="actions">
           <button type="button" onClick={() => onAgree(notice.version)}>

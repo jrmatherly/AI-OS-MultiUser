@@ -10,15 +10,13 @@ import {
   SKILL_PERSONAL,
   SKILL_PERSONAL_BOX,
   SKILL_PERSONAL_OFF,
-  SKILL_SEND,
   SKILL_WHEN,
   SKILLS,
-  SKILLS_INTRO,
-  skillSent,
   skillState,
-  skillsWaiting,
   skillVersionHeading,
+  words,
 } from "../copy";
+import { isStandalone } from "../desktop";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
 import { type Audience, skillRefusal } from "./SkillVersion";
@@ -81,7 +79,7 @@ export function Skills() {
         audience: data.get("orgWriters") !== null ? "org-writers" : "everyone",
       });
       form.reset();
-      setSent(skillSent(r.version, r.name));
+      setSent(words().skillSent(r.version, r.name));
       await load();
     } catch (err) {
       setRefused(skillRefusal(err));
@@ -91,12 +89,14 @@ export function Skills() {
   }
 
   if (missing) return <NotFound />;
+  // Whoever is alone may write organization notes, so both audiences are theirs.
+  const alone = isStandalone();
   return (
     <main className="wide">
       <h1 tabIndex={-1} ref={focusOnMount}>
         {SKILLS}
       </h1>
-      <p>{SKILLS_INTRO}</p>
+      <p>{words().SKILLS_INTRO}</p>
       {loadError !== null && (
         <p role="alert" className="error">
           {loadError}
@@ -113,13 +113,15 @@ export function Skills() {
             <h2 id={id}>{s.name}</h2>
             <p className="value">{s.description}</p>
             <p>{skillState(s.inUse)}</p>
-            {s.waiting > 0 && <p>{skillsWaiting(s.waiting)}</p>}
+            {s.waiting > 0 && <p>{words().skillsWaiting(s.waiting)}</p>}
             {s.personal && (
               <p>
                 {listing.personalNotes ? SKILL_PERSONAL : SKILL_PERSONAL_OFF}
               </p>
             )}
-            {s.audience === "org-writers" && <p>{SKILL_ORG_WRITERS}</p>}
+            {s.audience === "org-writers" && !alone && (
+              <p>{SKILL_ORG_WRITERS}</p>
+            )}
             <ul>
               {versions.map((v) => (
                 <li key={v}>
@@ -155,11 +157,13 @@ export function Skills() {
         <label>
           <input type="checkbox" name="personal" /> {SKILL_PERSONAL_BOX}
         </label>
-        <label>
-          <input type="checkbox" name="orgWriters" /> {SKILL_ORG_BOX}
-        </label>
+        {!alone && (
+          <label>
+            <input type="checkbox" name="orgWriters" /> {SKILL_ORG_BOX}
+          </label>
+        )}
         <button type="submit" disabled={busy}>
-          {SKILL_SEND}
+          {words().SKILL_SEND}
         </button>
       </form>
     </main>
