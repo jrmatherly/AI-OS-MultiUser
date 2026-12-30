@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built. The rest is not started.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built: 1 and 2 are on `main` (pull requests 82 and 83), 3 to 6 on `phase-5-mac-app` with no pull request yet. Task 7 is not started. It was rewritten on 2026-12-30 after a review against the code.
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -89,14 +89,15 @@ type Settings = {
 // apps/desktop/src/secrets.ts. Optional, so today's files still open.
 type Secrets = { /* as today */ modelKey?: string };
 
-// What the settings page draws. One value, so no two of these can be true at once.
+// apps/desktop/src/ipc.ts. What the settings page draws. One value, so no two of these can be true at once.
+type AssistantFailure = "download" | "space" | "check" | "not-stored" | "not-removed"; // why the last change did not work
 type AssistantState =
-  | { kind: "hidden" } // no preview line, or not an Apple Silicon Mac
-  | { kind: "off"; model: AssistantModel; hasKey: boolean; hasProgram: boolean; failed?: "download" | "space" | "check" | "not-stored" }
+  | { kind: "hidden" } // no preview line, connect mode, not an Apple Silicon Mac, or a start is under way
+  | { kind: "off"; model: AssistantModel; hasKey: boolean; hasProgram: boolean; needsLimit: boolean; failed?: AssistantFailure }
   | { kind: "downloading"; done: number; total: number }
   | { kind: "restart"; to: "on" | "off" }
-  | { kind: "on"; model: AssistantModel; port: number }
-  | { kind: "failed" }; // on, and it did not start
+  | { kind: "on"; model: AssistantModel; port: number; failed?: AssistantFailure }
+  | { kind: "failed"; model: AssistantModel; failed?: AssistantFailure }; // on, and it did not start
 ```
 
 | In this state | A person can | Which leads to |
@@ -124,11 +125,13 @@ On disk, under the app's data folder (`userData`, beside `settings.json`, not th
 | `apps/server/src/standalone.ts`, `main.ts` | Picks the runtime, opens the meter, stops the runs |
 | `apps/desktop/src/assistant/program.ts` (new) | The pin, download, check, remove |
 | `apps/desktop/src/assistant/memory-disk.ts` (new) | Makes and ends the disk in memory |
+| `apps/desktop/src/assistant/step.ts` (new) | What both share: a command with a time limit, and errors that a log may hold |
 | `apps/desktop/src/assistant/model.ts` (new) | Checks a key, and makes the server's settings |
 | `apps/desktop/src/assistant/assistant.ts` (new) | What the settings page shows, and the order of a launch and of a quit |
 | `apps/desktop/src/main.ts`, `ipc.ts`, `preload-shell.cts`, `secrets.ts`, `settings.ts`, `standalone/first-run.ts` | Wiring |
 | `apps/desktop/src/shell/shell.ts` | The settings page's new part |
-| `apps/web/src/copy.ts`, `pages/Usage.tsx`, `assistant/` | Words for one person |
+| `apps/server/src/assistant/meter.ts`, `turn.ts`, `background.ts` | `KEY` and `ACCOUNT`, two more ways a turn ends |
+| `apps/web/src/copy.ts`, `pages/Usage.tsx`, `pages/Skills.tsx`, `pages/SkillVersion.tsx`, `assistant/` | Words for one person |
 
 ## Review Focus
 
@@ -321,9 +324,7 @@ Built with this plan, in its pull request. Without it the next release of the se
 
 **For Task 5:**
 
-- While a start is under way the state is `failed` until it works, and a person can open the settings from the menu then. Draw nothing of the assistant, or add a state.
-- The page learns that a limit is needed from `no-limit-given`. The state does not say it.
-- A download or a check that fails while the state is `on` or `failed` leaves that state as it was, with a line in the log. Only `off` has a `failed` to show.
+- While a start is under way a person can open the settings from the menu. Draw nothing of the assistant then, or add a state. (Task 5 made the state `hidden`.)
 - `AIOS_TEST_DOWNLOAD` changes the address alone. A download that succeeds needs the pinned archive itself, so a test can show progress, a stop and a failure.
 - There is no override for the address the meter sends to, which is Anthropic's. A test that asks a question needs one first: `ASSISTANT_MODEL_BASE_URL` takes `https` alone, with `ASSISTANT_MODEL_CA` for the test's own authority.
 - The bridge is in `preload-shell.cts`, and typed in `shell.ts`: `assistant`, `setAssistant`, `stopDownload`, `forgetModelKey`, `removeAssistantProgram`, `restart` and `onAssistant`.
@@ -341,7 +342,7 @@ Built with this plan, in its pull request. Without it the next release of the se
 
 **Changed while building:**
 
-- `off` says `needsLimit`, so the page asks for a limit before the first try, and `failed` says its model, or a new key there would have set the model back to Sonnet. A removal that failed is one more `failed` of `off`.
+- `off` says `needsLimit`, so the page asks for a limit before the first try, and `failed` says its model, or a new key there would have set the model back to Sonnet. A removal that failed is one more `failed` of `off`. `on` and `failed` have a `failed` too, so a change that did not work there is said.
 - While a start is under way the state is `hidden`. The page draws the assistant when it is over.
 - `AIOS_TEST_MODEL_URL` and `AIOS_TEST_MODEL_CA` are two more overrides, for the model's address. `AIOS_SCREENSHOTS` names a folder for the pictures of `e2e/assistant-standalone.spec.ts`.
 - A call of the assistant's that is refused or fails leaves a line in the log, since the page says that the log says why.
@@ -391,26 +392,53 @@ Left as they are: the shipped skill "onboard-organization", whose name and text 
 
 ### Task 7: The whole path, and the record
 
-- [ ] **Step 1:** On this Mac, from a packaged build with a data folder of its own: turn it on, ask about a note, restart, ask again, turn it off, remove the program.
-- [ ] **Step 2:** `kill -9` the app during an answer about a personal note, then launch it. Expected: no old Claude Code, no old disk, notes open. Look for a sentence of that note in every file under the data folder, while it answers and after. Expected: under `assistant/memory/` while it answers, and nowhere else at any time. If the first finds nothing, the search is wrong.
-- [ ] **Step 3:** Close the lid for ten minutes during an answer. Expected: an error or an answer, and the next question works.
-- [ ] **Step 4: the owner's.** One real answer with a real key, in a build that is signed and notarized. It shows that the hardened app may start the sandbox, and settles run B of `deployment.md`: the headers, the cost, and what a question costs against decision 10. The owner types the key.
-- [ ] **Step 5:** `deploy/ASSISTANT.md` and `deploy/DESKTOP.md` gain the Mac, each statement with how it is known. `.claude/rules/server.md` gains rows for the profile, the port and the pin. The design's tables and "Open and unverified", this plan's "Changed while building" and `decisions/log.md`. Move the plan to `completed/`.
+Steps 1 to 4 need no key and no person. Step 5 is the owner's, in one sitting. A packaged build ignores every `AIOS_TEST_*` address (`testOverrides`), so whatever is asked there goes to Anthropic with a real key and costs money.
+
+What tests hold already, with a fake model and the app not packaged: turning it on and off, an answer, one port or none, a restart, removing the program (`e2e/assistant-standalone.spec.ts`). A server that is killed takes Claude Code with it (`mac.test.ts`) and leaves one disk after a new start (`e2e/standalone.spec.ts`).
+
+- [ ] **Step 1: the real download, through the page.** Once and by hand, not in CI: 180 MB. The app not packaged, with `AIOS_TEST_KEY_CHECK`, `AIOS_TEST_MODEL_URL` and `AIOS_TEST_MODEL_CA` set as the spec does, and without `AIOS_TEST_DOWNLOAD`. Expected: progress, then "Save your notes, then restart AIOS to finish.", and after a start an answer to a question for which the fake model reads a note.
+- [ ] **Step 2: the app killed during an answer.** A test in `e2e/assistant-standalone.spec.ts`. The fake model reads a personal note that holds a word made for the test, and then hangs. `kill -9` the app's main process, whose utility process no test has shown to end with it. Look for the word in every file under the data folder, and for `claude` and the mount, at three moments:
+
+  | Moment | The word | Claude Code | The disk |
+  |---|---|---|---|
+  | While it answers | under `assistant/memory/`, and nowhere else. Not found there: the search is wrong | runs | mounted |
+  | Killed, before the next launch | the same | gone within a few seconds | still mounted: decision 5 |
+  | After the next launch, with its notes open | nowhere | none of the old | one, and new |
+
+- [ ] **Step 3: the guides and the rules.** Each statement with how it is known.
+  - `deploy/DESKTOP.md` has the files on disk and the overrides. It gains what a person does and sees, the port, and what the log says when it does not start.
+  - `.claude/rules/server.md` gains rows for the profile, the port and the pin. The environment and the two codes are there.
+  - `deploy/README.md`, "The assistant (not finished)": its heading, "plan 6b, is not", "standalone mode has no entry" and "Not run".
+  - `deploy/ASSISTANT.md`, the line on the Mac near its end.
+  - The design: its status line, "Assistant" (the row for macOS), "Phases" (5.6b), "Platform support" and "Open and unverified".
+- [ ] **Step 4: the pull request** for Tasks 3 to 7, opened on the owner's word. CI has not run on the branch: `desktop.yml` runs `mac.test.ts` and the app's tests on its Mac, which adds that macOS version, and `ci.yml` runs the PostgreSQL half. Put Task 6's list of sentences in it. No new version and no line in `apps/desktop/CHANGELOG.md`: nobody can see the feature yet.
+- [ ] **Step 5: the owner's,** before the merge. It settles the largest open question, whether the hardened app may start the sandbox, and run B of `deployment.md`: the headers, the cost, and what a question costs against decision 10.
+  1. The build: `pnpm --filter @aios/desktop package:signed` on this Mac signs with the Developer ID in the keychain. Without the notarization key in the environment it is not notarized, which Gatekeeper asks for and the sandbox should not (inferred). `codesign -dv --verbose=2` on the app must name the Developer ID and `runtime`.
+  2. A folder of its own: start `AIOS.app/Contents/MacOS/AIOS --user-data-dir=<folder>`, choose "On this computer only", quit, add `"assistantPreview": true` to `<folder>/settings.json`, and start it again. The app writes that file from memory, so it must not run meanwhile.
+  3. The owner types the key, from a Console key with a small spend limit. Turn it on, restart, ask about a note, restart, ask again. Usage against Anthropic's Console gives the cost.
+  4. Ask about a note in Organization and close the lid for ten minutes. A turn has 300 s, so expected: an answer, or "This answer took too long, so the assistant stopped it." The next question works.
+  5. Look at the settings page in dark mode, and hear it with VoiceOver: the switch, a refused key and the download.
+  6. Turn it off, restart, and only then "Remove Claude Code" and "Forget the key": both are refused before the restart.
+  7. The sentences: "Our sentences", what Task 5 added there, and Task 6's list. His changes go into the same pull request.
+
+  If the sandbox does not start, the page says "The assistant is not running", and `<folder>/logs/app.log` has `assistant: sandbox check failed: …` and `assistant: not started: AssistantCheckError`. Then stop and bring it to the owner: Claude Code is never started outside the sandbox.
+- [ ] **Step 6: close.** What Step 5 showed goes into the guides, "Open and unverified", `mac-sandbox.md` ("Not run") and `decisions/log.md`. `plans/later-not-yet-scheduled.skeleton.md` gains what follows Anthropic's answer: the preview line goes, and the version that shows the feature gets its changelog lines. Move the plan to `completed/`, and mend what names its old place: `git grep 2026-12-30-phase-5-mac-assistant`, less `decisions/log.md`, which is append-only, and this plan's own links to `../research/` and `completed/`. Merge on the owner's word.
 
 ## Order
 
-Three pull requests. **First:** Task 1 and this plan. **Second:** Task 2, which nothing a person sees depends on. **Third:** Tasks 3 to 7, hidden by the preview line. 3 needs nothing, 4 needs 2 and 3, 5 and 6 need 4, 7 is last.
+Three pull requests. The first two are merged: Task 1 with this plan (82), and Task 2 (83). The third has Tasks 3 to 7, hidden by the preview line. In Task 7, Steps 1 and 2 come before 3, which reports them.
 
-Task 7's Step 4 can be tried early, and should be, once Task 2 is in: the app's server process starts `/bin/cat` under the profile, first in an unsigned build and then in a signed one. Tried on 2026-12-30 from a `utilityProcess` of a copy of our Electron, not from AIOS itself: `cat`, `curl` and `claude --version` ran under the profile, and a file outside and another port were refused, as Electron ships it and with the hardened runtime, signed ad hoc. That signature needed `disable-library-validation`, which the app does not have. A Developer ID signed and notarized build is not tried.
+Known of Step 5's question so far, tried on 2026-12-30 from a `utilityProcess` of a copy of our Electron, not from AIOS itself: `cat`, `curl` and `claude --version` ran under the profile, and a file outside and another port were refused, as Electron ships it and with the hardened runtime, signed ad hoc. That signature needed `disable-library-validation`, which the app does not have.
 
 ## Done when
 
-- On an Apple Silicon Mac with nothing else installed, the app sets the assistant up and it answers.
+- On an Apple Silicon Mac with nothing else installed, and with the preview line, the app sets the assistant up and it answers.
 - With no key set, the settings page says what is needed and nothing else in the product is affected.
 - With it off, no port is open.
 
 ## Not covered
 
 - **Anthropic's answer** (decision 6). The preview line stays until it comes.
+- A notarized build. The next desktop release makes one (`desktop-release.yml`, on a tag). Start the assistant in it once, with the preview line.
 - macOS 13 to 26. Everything was run on macOS 27.3.1. GitHub's runner adds one more version. The rest stays under "Open and unverified".
 - A profile hides a file's contents, not that it exists, nor its size and times: Claude Code may ask those of any path.

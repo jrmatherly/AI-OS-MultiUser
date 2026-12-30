@@ -543,7 +543,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.4 Skills | Built 2026-12-05 | `../plans/completed/2026-12-05-phase-5-skills.md` |
 | 5.5 Budgets | Built 2026-12-06 | `../plans/completed/2026-12-05-phase-5-budgets.md` |
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
-| 5.6b Deployment of the assistant, the Mac | Planned 2026-12-30. Its Task 1 is built | `../plans/2026-12-30-phase-5-mac-assistant.md` |
+| 5.6b Deployment of the assistant, the Mac | Planned 2026-12-30. Its Tasks 1 to 6 are built, with a fake model. Task 7 is not | `../plans/2026-12-30-phase-5-mac-assistant.md` |
 | 6.1 Schedules and the inbox | Built 2026-12-26. On a cluster, only a run started by hand by a signed-in owner, with a fake model | `../plans/completed/2026-12-26-phase-6-schedules.md` |
 | 6.2 The Automation folder | Built 2026-12-27. Not run on a cluster: the kind job's schedule has no folder | `../plans/completed/2026-12-26-phase-6-automation-folder.md` |
 | 6.3 Finish on unlock | Built 2026-12-29. Not run on a cluster: the kind job runs a first part alone | `../plans/completed/2026-12-29-phase-6-finish-on-unlock.md` |
@@ -593,7 +593,7 @@ Four prototypes were run on 2026-12-04 on an Apple Silicon Mac and passed: the A
 
 ## Open and unverified
 
-- The macOS sandbox (plan 6b) has run on one Mac with macOS 27.3.1, from plain Node and with a fake model. Not run: a signed and notarized app starting it, macOS 13 to 26, sleep, a real model. Anthropic has not said whether it restricts Claude Code's sign-in, or whether our meter on the person's Mac intermediates their use. Settled by plan 6b's Task 7 and Anthropic's answer (`../research/phase-5/mac-sandbox.md`).
+- The macOS sandbox (plan 6b) has run on one Mac with macOS 27.3.1, from plain Node and from the app, not packaged, with a fake model. Not run: a signed and notarized app starting it, macOS 13 to 26, sleep, a real model. Anthropic has not said whether it restricts Claude Code's sign-in, or whether our meter on the person's Mac intermediates their use. Settled by plan 6b's Task 7 and Anthropic's answer (`../research/phase-5/mac-sandbox.md`).
 - OpenShell is pre-1.0 and at the CNCF's entry tier. Pin its release and match the SDK version to the gateway.
 - OpenShell's memory use per sandbox on Kubernetes was measured with a fake model: at most 173 MiB for the pod that runs `claude` over 30 turns of 20 KB, and 24 for its supervisor (`../research/phase-5/deployment.md`, "What plan 6a measured"). A real model, tools and a sandbox that lives for hours were not. The server asks for 100m and 192Mi for each sandbox, with no limit. OpenShell's virtual machine driver uses 2 GiB by default, which is a setting.
 - PGlite's behaviour on power loss is not verified. An upstream change that added recovery for a corrupt write-ahead log was closed unmerged on 2026-05-25, so a corrupt log has no repair. Standalone needs a backup and export habit.
