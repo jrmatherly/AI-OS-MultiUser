@@ -188,58 +188,76 @@ it("a schedule that is not in the person's list is the not-found page", async ()
   expect(container.querySelector("h1")?.textContent).toBe("Not found");
 });
 
-it("the box is off on a new schedule, keeps what was saved, and is not shown without a personal space or with personal notes off", async () => {
-  const on = { state: "off", key: false, empty: true } as const;
-  const off = { ...on, state: "unavailable" } as const;
-  /** The box as shown, or null, and what a save sends after `press`ing it. */
-  const seen = async (
-    personal: boolean | null,
-    more: Partial<ReturnType<typeof listing>>,
-    tick = false,
-  ) => {
-    const { field, press, writes, text } = await open(
-      `/scheduled/${personal === null ? "new" : "s1"}`,
-      {
-        "GET /api/schedules": listing({
-          schedules: [schedule({ personal: personal ?? false })],
-          ...more,
-        }),
-        "POST /api/schedules": CREATED,
-        "PUT /api/schedules/s1": NO_CONTENT,
-      },
+const NOTES_ON = { state: "off", key: false, empty: true } as const;
+const NOTES_OFF = { ...NOTES_ON, state: "unavailable" } as const;
+/** The box as shown, or null, and what a save sends after `press`ing it. */
+const boxSeen = async (
+  personal: boolean | null,
+  more: Partial<ReturnType<typeof listing>>,
+  tick = false,
+) => {
+  const { field, press, writes, text } = await open(
+    `/scheduled/${personal === null ? "new" : "s1"}`,
+    {
+      "GET /api/schedules": listing({
+        schedules: [schedule({ personal: personal ?? false })],
+        ...more,
+      }),
+      "POST /api/schedules": CREATED,
+      "PUT /api/schedules/s1": NO_CONTENT,
+    },
+  );
+  const box = field("personal") as HTMLInputElement | null;
+  const shown = box?.checked ?? null;
+  if (box !== null) {
+    expect(box.closest("label")?.textContent).toBe(SCHEDULE_PERSONAL);
+    const hint = box.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(hint)?.textContent).toBe(
+      SCHEDULE_PERSONAL_HINT,
     );
-    const box = field("personal") as HTMLInputElement | null;
-    const shown = box?.checked ?? null;
-    if (box !== null) {
-      expect(box.closest("label")?.textContent).toBe(SCHEDULE_PERSONAL);
-      const hint = box.getAttribute("aria-describedby") ?? "";
-      expect(document.getElementById(hint)?.textContent).toBe(
-        SCHEDULE_PERSONAL_HINT,
-      );
-    } else expect(text()).not.toContain(SCHEDULE_PERSONAL_HINT);
-    if (tick) await act(async () => box?.click());
-    await press(SAVE);
-    const sent = writes().at(-1)?.[2] as { personal: boolean };
-    document.body.replaceChildren();
-    return [shown, sent.personal];
-  };
-  for (const space of ["locked", "unlocked"] as const) {
-    const there = { space, folder: on };
-    expect(await seen(null, there)).toEqual([false, false]);
-    expect(await seen(null, there, true)).toEqual([false, true]);
-    expect(await seen(true, there)).toEqual([true, true]);
-    expect(await seen(true, there, true)).toEqual([true, false]);
-    expect(await seen(false, there)).toEqual([false, false]);
-  }
-  for (const not of [
-    { space: "none", folder: on },
-    { space: "unlocked", folder: off },
-  ] as const) {
-    expect(await seen(null, not)).toEqual([null, false]);
-    expect(await seen(true, not)).toEqual([null, true]);
-    expect(await seen(false, not)).toEqual([null, false]);
-  }
-});
+  } else expect(text()).not.toContain(SCHEDULE_PERSONAL_HINT);
+  if (tick) await act(async () => box?.click());
+  await press(SAVE);
+  const sent = writes().at(-1)?.[2] as { personal: boolean };
+  return [shown, sent.personal];
+};
+
+// One form in each case, so that each has a time limit of its own. A new
+// schedule is null, and `seen` is the box as shown and what a save sends.
+it.each(
+  (["locked", "unlocked"] as const).flatMap((space) => [
+    { space, saved: null, tick: false, seen: [false, false] },
+    { space, saved: null, tick: true, seen: [false, true] },
+    { space, saved: true, tick: false, seen: [true, true] },
+    { space, saved: true, tick: true, seen: [true, false] },
+    { space, saved: false, tick: false, seen: [false, false] },
+  ]),
+)(
+  "the box is off on a new schedule, and keeps what was saved: $space, $saved, pressed $tick",
+  async ({ space, saved, tick, seen }) => {
+    expect(await boxSeen(saved, { space, folder: NOTES_ON }, tick)).toEqual(
+      seen,
+    );
+  },
+);
+
+it.each(
+  (
+    [
+      { space: "none", folder: NOTES_ON },
+      { space: "unlocked", folder: NOTES_OFF },
+    ] as const
+  ).flatMap((not) => [
+    { ...not, saved: null, sent: false },
+    { ...not, saved: true, sent: true },
+    { ...not, saved: false, sent: false },
+  ]),
+)(
+  "the box is not shown without a personal space or with personal notes off, and keeps what was saved: $space, $folder.state, $saved",
+  async ({ space, folder, saved, sent }) => {
+    expect(await boxSeen(saved, { space, folder })).toEqual([null, sent]);
+  },
+);
 
 it("the form reads the list once, also while a run goes", async () => {
   vi.useFakeTimers();

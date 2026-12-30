@@ -64,6 +64,7 @@ export function NoteList() {
 
   // Only the personal list is a screen the unlock page gives way to.
   const personal = scope.scope === "personal";
+  const runsOn = me.newAnswers !== null;
   const [vault, setVault] = useState<string | null>(null);
   const [waits, setWaits] = useState(false);
   useEffect(() => {
@@ -71,10 +72,12 @@ export function NoteList() {
     setWaits(false);
     if (!personal) return;
     // A failed read of either shows nothing: the list does not wait on it.
-    api<Listing>("/api/schedules").then(
-      ({ runs }) => setWaits(runs.some((r) => r.waits)),
-      () => {},
-    );
+    if (runsOn) {
+      api<Listing>("/api/schedules").then(
+        ({ runs }) => setWaits(runs.some((r) => r.waits)),
+        () => {},
+      );
+    }
     api<{ enabled: boolean; notes: number }>("/api/vault").then(
       (v) => {
         if (v.notes > 0) {
@@ -83,7 +86,7 @@ export function NoteList() {
       },
       () => {},
     );
-  }, [personal]);
+  }, [personal, runsOn]);
 
   const name = scopeName(scope, me);
   if (missing || name === undefined) return <NotFound />;

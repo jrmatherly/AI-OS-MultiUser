@@ -529,6 +529,25 @@ forEachServerEngine(
       expect((await list(a)).schedules).toHaveLength(1);
     });
 
+    it("a form from before the box for personal notes makes a schedule without it, and a change keeps it", async () => {
+      await setup();
+      const m = await newMember(get(), "member");
+      const { personal: _, ...older } = input();
+      const made = await req(m, "POST", "/api/schedules", older);
+      expect(made.status).toBe(201);
+      const { id } = (await made.json()) as { id: string };
+      const one = async () => (await list(m)).schedules[0];
+      expect(await one()).toMatchObject({ personal: false });
+      for (const personal of [true, false]) {
+        const put = (body: object) =>
+          req(m, "PUT", `/api/schedules/${id}`, body);
+        await put(input({ personal }));
+        const name = `Later, ${personal}`;
+        expect((await put({ ...older, name })).status).toBe(204);
+        expect(await one()).toMatchObject({ name, personal });
+      }
+    });
+
     it("every answer carries no-store", async () => {
       await setup();
       const { alice, admin } = get().users;

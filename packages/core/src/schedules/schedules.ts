@@ -11,11 +11,11 @@ export type ScheduleInput = Timing & {
   name: string;
   prompt: string;
   mail: boolean;
-  /** An answer waits for a second part that reads the person's other personal notes. */
-  personal: boolean;
+  /** An answer waits for a second part that reads the person's other personal notes. Without it a new schedule has false, and a change keeps what is stored. */
+  personal?: boolean;
 };
 export type PausedBy = "person" | "failures" | "unread" | "zone";
-export type ScheduleView = ScheduleInput & {
+export type ScheduleView = Required<ScheduleInput> & {
   id: string;
   paused: PausedBy | null;
   /** Null exactly when it is paused. */
@@ -178,7 +178,7 @@ export async function createSchedule(
       days: next.days,
       zone: next.zone,
       mail: next.mail,
-      personal: next.personal,
+      personal: next.personal ?? false,
       next_due_at: await nextDue(trx, next, now),
       paused: null,
       last_opened_at: new Date(now),
@@ -248,7 +248,7 @@ export async function changeSchedule(
       days: next.days,
       zone: next.zone,
       mail: next.mail,
-      personal: next.personal,
+      personal: next.personal ?? was.personal,
       ...((lifted || (moved && was.paused === null)) && {
         paused: null,
         next_due_at: await nextDue(trx, next, now),

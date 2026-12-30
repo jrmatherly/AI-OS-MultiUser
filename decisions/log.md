@@ -440,7 +440,7 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 - A finished second part counts only while it has its text. An answer that a key replacement emptied can be finished again.
 - The second part gets the first answer only when it reads as every team the first did. Otherwise it ends with "Your access changed." and no sandbox starts.
-- When the person's lock is held as the answer is stored, the store is tried a second time before the run ends as locked. A personal export holds that lock too. A stop between the two tries is heard.
+- When the person's lock is held as the answer is stored, the store is tried a second time before the run ends as locked. A personal export holds that lock too. A stop between the two tries is heard, and so is one while a try waits: it undoes the store, for a first part too.
 - Nothing can be finished for someone without a personal space, also when their schedule has the box ticked through the API.
 - The end of a run watched on its page is said with "Done". "One of your schedules is running. Try again when it has finished." goes once none is running. Both use words already approved.
 
@@ -448,4 +448,4 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Alternatives considered:** Counting an emptied second answer as finished, which leaves the person with neither the answer nor the click. Ending the run as locked at the first busy lock, as the plan said.
 
-**Consequence:** A lock in the moment an answer is being stored does not undo the store: the answer is there, sealed under the person's key, at their next unlock. The unlock page has no way back to the answer but the navigation. Not run: a real model, so how well it merges the two parts and what a second part costs are not known, and a second part on a cluster, where the kind job runs a first part alone. Each is in the design, "Open and unverified", "From phase 6's finish-on-unlock build", with what would settle it.
+**Consequence:** Only a lock during the commit that stores an answer comes too late to undo it: the answer is there, sealed under the person's key, at their next unlock. The unlock page has no way back to the answer but the navigation. Not run: a real model, so how well it merges the two parts and what a second part costs are not known, and a second part on a cluster, where the kind job runs a first part alone. Each is in the design, "Open and unverified", "From phase 6's finish-on-unlock build", with what would settle it.

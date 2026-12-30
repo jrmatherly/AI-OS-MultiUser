@@ -34,7 +34,8 @@ const scheduleBody = z.object({
   name: z.string(),
   prompt: z.string(),
   mail: z.boolean(),
-  personal: z.boolean(),
+  // A form that was open before an upgrade sends none.
+  personal: z.boolean().optional(),
   at: z.string(),
   days: z.array(z.number()),
   zone: z.string(),

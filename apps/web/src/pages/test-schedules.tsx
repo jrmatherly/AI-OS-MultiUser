@@ -84,6 +84,17 @@ export const ESCROW = {
   requests: [],
 };
 
+export const ME: Me = {
+  user: { id: "me", email: "me@example.com", name: "Me" },
+  orgRole: "member",
+  teams: [{ id: "t1", name: "Team one" }],
+  mustChangePassword: false,
+  passkeysRemoved: false,
+  isCustodian: false,
+  escrowNotice: false,
+  newAnswers: 0,
+};
+
 type Answer =
   | object
   | Response
@@ -96,16 +107,7 @@ export async function open(
   orgRole: Me["orgRole"] = "member",
   frame?: ReactNode,
 ) {
-  const me: Me = {
-    user: { id: "me", email: "me@example.com", name: "Me" },
-    orgRole,
-    teams: [{ id: "t1", name: "Team one" }],
-    mustChangePassword: false,
-    passkeysRemoved: false,
-    isCustodian: false,
-    escrowNotice: false,
-    newAnswers: 0,
-  };
+  const me = { ...ME, orgRole };
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const a = answers[`${init?.method ?? "GET"} ${url}`];
     if (a === undefined && url === "/api/me") return Response.json(me);
