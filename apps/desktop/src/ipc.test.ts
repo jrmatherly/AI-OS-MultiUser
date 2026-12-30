@@ -54,6 +54,23 @@ test("the update channels serve app://shell/ only", () => {
   }
 });
 
+test("the assistant's channels serve app://shell/ only", () => {
+  const channels = [
+    "shell:assistant",
+    "shell:assistant-changed",
+    "shell:set-assistant",
+    "shell:stop-download",
+    "shell:forget-model-key",
+    "shell:remove-assistant-program",
+    "shell:restart",
+  ];
+  for (const channel of channels) {
+    expect(mayCall(channel, SHELL, "standalone")).toBe(true);
+    for (const url of [PRODUCT, VAULT, "app://shell.evil/"])
+      expect(mayCall(channel, url, "standalone"), channel).toBe(false);
+  }
+});
+
 test("Back from the settings view serves app://shell/ only", () => {
   expect(mayCall("shell:back", SHELL, undefined)).toBe(true);
   expect(mayCall("shell:back", PRODUCT, "standalone")).toBe(false);

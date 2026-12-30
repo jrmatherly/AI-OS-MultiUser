@@ -6,10 +6,8 @@ import { diffLines } from "../assistant/diff";
 import { tally } from "../assistant/whitespace";
 import {
   APPROVAL_NOT_COMPARED,
-  APPROVE_SKILL,
   approvalWhitespace,
   ONLY_OWNER,
-  SKILL_APPROVE_MEANS,
   SKILL_CAME_WITH_SERVER,
   SKILL_CHANGE_ENDS,
   SKILL_EVERYONE,
@@ -17,17 +15,17 @@ import {
   SKILL_NOT_PERSONAL,
   SKILL_ORG_WRITERS,
   SKILL_PERSONAL,
-  SKILL_REFUSED,
   SKILL_STOP_ENDS,
   SKILL_THIS_VERSION,
   STOP_SKILL,
-  skillDecided,
   skillSentBy,
   skillVersionHeading,
   TURN_DOWN,
   turnDownMeans,
   USE_SHIPPED,
+  words,
 } from "../copy";
+import { isStandalone } from "../desktop";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
 
@@ -58,7 +56,7 @@ export type Review = {
   mayApprove: boolean;
 };
 
-export type Decision = keyof typeof skillDecided;
+export type Decision = keyof ReturnType<typeof words>["skillDecided"];
 
 /** The refusal's own sentence for a 400 SKILL_INVALID, or the usual message. */
 export function skillRefusal(e: unknown): string {
@@ -66,6 +64,7 @@ export function skillRefusal(e: unknown): string {
     e instanceof ApiError && e.code === "SKILL_INVALID"
       ? (e.body as { error?: { field?: string } } | null)?.error?.field
       : undefined;
+  const { SKILL_REFUSED } = words();
   return field !== undefined && Object.hasOwn(SKILL_REFUSED, field)
     ? SKILL_REFUSED[field as keyof typeof SKILL_REFUSED]
     : errorMessage(e);
@@ -73,7 +72,10 @@ export function skillRefusal(e: unknown): string {
 
 const usesLines = (u: Uses) => [
   u.personal ? SKILL_PERSONAL : SKILL_NOT_PERSONAL,
-  u.audience === "everyone" ? SKILL_EVERYONE : SKILL_ORG_WRITERS,
+  // Alone, both audiences are the one person.
+  ...(isStandalone()
+    ? []
+    : [u.audience === "everyone" ? SKILL_EVERYONE : SKILL_ORG_WRITERS]),
 ];
 
 /** One list of what a version uses. A line that differs from `against` is drawn as an added line is. */
@@ -122,7 +124,7 @@ export function SkillReview(props: {
     setError(null);
     try {
       await props.onDecide(d);
-      setDone(skillDecided[d](r.version, r.name));
+      setDone(words().skillDecided[d](r.version, r.name));
     } catch (e) {
       setError(skillRefusal(e));
     } finally {
@@ -159,7 +161,7 @@ export function SkillReview(props: {
               new Date(r.createdAt).toLocaleDateString(),
             )}
       </p>
-      <p>{SKILL_APPROVE_MEANS}</p>
+      <p>{words().SKILL_APPROVE_MEANS}</p>
       {oldDescription !== null && oldDescription !== description ? (
         <>
           <p className="removed">
@@ -199,7 +201,8 @@ export function SkillReview(props: {
       )}
       {r.mayApprove ? (
         <div className="buttons">
-          {r.version !== r.inUse && decision("approve", APPROVE_SKILL, ends)}
+          {r.version !== r.inUse &&
+            decision("approve", words().APPROVE_SKILL, ends)}
           {r.waiting && decision("refuse", TURN_DOWN, turnDownMeans(r.name))}
           {r.inUse !== null &&
             decision("withdraw", STOP_SKILL, SKILL_STOP_ENDS)}

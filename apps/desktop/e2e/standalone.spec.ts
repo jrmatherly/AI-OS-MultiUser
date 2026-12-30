@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -15,23 +16,40 @@ import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import {
   type ElectronApplication,
   expect,
   type Page,
   test,
 } from "@playwright/test";
+import type { AssistantState } from "../src/ipc.js";
+import { openBackup, readKey } from "../src/standalone/backup.js";
 import {
   APP_DIR,
   appListeners,
   BACKGROUND,
+  call,
   h1,
   launch,
   openSettings,
+  openVault,
+  serverPid,
   setUpPersonal,
+  shellShowing,
   unlock,
+  vaultOpen,
   windowAt,
 } from "./app.js";
+import {
+  disksOf,
+  fakeAnthropic,
+  KEY,
+  listeningOn,
+  placeClaude,
+  relaunched,
+} from "./assistant-mac.js";
+import { start } from "./connect-helpers.js";
 
 const CHOOSE = "How do you want to use AIOS?";
 const LOCAL_ONLY =
@@ -120,11 +138,6 @@ const settingsText = () =>
 
 let connectorPort: number;
 let firstToken: string;
-
-const serverPid = (a: ElectronApplication) =>
-  a.evaluate(
-    ({ app }) => app.getAppMetrics().find((m) => m.name === "aios-server")?.pid,
-  );
 
 test.beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "aios-e2e-standalone-"));
@@ -469,7 +482,12 @@ test("notes that were here and are gone ask before anything is made, and Start n
   mkdirSync(other);
   writeFileSync(
     join(other, "settings.json"),
-    JSON.stringify({ mode: "standalone", notesMade: true }),
+    JSON.stringify({
+      mode: "standalone",
+      notesMade: true,
+      assistantPreview: true,
+      assistant: { enabled: true, model: "claude-sonnet-5-6" },
+    }),
   );
   app = await launch(other);
   const shell = await windowAt(app, "app://shell");
@@ -484,6 +502,10 @@ test("notes that were here and are gone ask before anything is made, and Start n
   await expect(h1(fresh, "Set up your personal space")).toBeVisible({
     timeout: 60_000,
   });
+  // The assistant's limit was in the database that is gone.
+  const saved = JSON.parse(readFileSync(join(other, "settings.json"), "utf8"));
+  expect(saved.assistantPreview).toBe(true);
+  expect(saved).not.toHaveProperty("assistant");
   await quit();
 });
 
@@ -530,4 +552,362 @@ test("--check-only never opens the connector port, whatever settings.json says",
   } finally {
     await checking.close();
   }
+});
+
+test("a restart and a change of mode ask about a half-written vault note, and staying drops both", async () => {
+  test.setTimeout(240_000);
+  await quit();
+  const other = join(dir, "restart");
+  mkdirSync(other);
+  writeFileSync(join(other, "settings.json"), '{"mode":"standalone"}');
+  const running = await start(other);
+  app = running;
+  await windowAt(running, "app://aios");
+  const v = await openVault(running);
+  const pass = "copper meadow whistle 17";
+  await v.getByLabel("Vault passphrase", { exact: true }).fill(pass);
+  await v.getByLabel("Type it again").fill(pass);
+  await v.getByRole("button", { name: "Continue" }).click();
+  await expect(h1(v, "Save your vault recovery key")).toBeVisible({
+    timeout: 30_000,
+  });
+  await v
+    .getByLabel("Type your vault recovery key")
+    .fill((await v.locator("code").textContent()) ?? "");
+  await v.getByRole("button", { name: "Make the vault" }).click();
+  await v.getByRole("button", { name: "New note" }).click();
+  await v.getByLabel("Body").fill("Half a sentence");
+  // The window reports unsaved text a moment after it is typed.
+  await sleep(500);
+
+  const answer = (response: number) =>
+    running.evaluate(({ dialog }, r) => {
+      const g = globalThis as { asked?: number };
+      g.asked = 0;
+      dialog.showMessageBox = (async () => {
+        g.asked = (g.asked ?? 0) + 1;
+        return { response: r, checkboxChecked: false };
+      }) as typeof dialog.showMessageBox;
+    }, response);
+  const asked = () =>
+    running.evaluate(() => (globalThis as { asked?: number }).asked);
+  const shell = await openSettings(running);
+  const before = readFileSync(join(other, "settings.json"), "utf8");
+  for (const name of ["restart", "switchMode"] as const) {
+    // A start still writes its settings for a moment after its window opens, and a change of mode waits for it.
+    await answer(1);
+    await expect
+      .poll(async () => {
+        if ((await asked()) === 0) await call(shell, name);
+        return asked();
+      })
+      .toBe(1);
+    await expect(v.getByLabel("Body")).toHaveValue("Half a sentence");
+    expect(await vaultOpen(running)).toBe(true);
+  }
+  expect(readFileSync(join(other, "settings.json"), "utf8")).toBe(before);
+
+  // A plain quit later is no restart, and changes no mode.
+  await answer(0);
+  await quit();
+  expect(relaunched(other)).toBe(0);
+  expect(readFileSync(join(other, "settings.json"), "utf8")).toBe(before);
+
+  const again = await start(other);
+  app = again;
+  await windowAt(again, "app://aios");
+  const page = await openSettings(again);
+  const closed = again.waitForEvent("close");
+  await call(page, "restart").catch(() => {});
+  await closed;
+  app = undefined;
+  expect(relaunched(other)).toBe(1);
+  expect(readFileSync(join(other, "settings.json"), "utf8")).toBe(before);
+});
+
+test("a restore that the next launch finds finished has the assistant off", async () => {
+  const other = join(dir, "restart");
+  const file = join(other, "settings.json");
+  const assistant = { enabled: true, model: "claude-sonnet-5-6" };
+  writeFileSync(
+    file,
+    JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), assistant }),
+  );
+  // As a crash leaves it after the last rename and before the journal goes.
+  writeFileSync(
+    join(other, "restore-pending.json"),
+    JSON.stringify({ replaced: null, moved: [], startedAt: "2026-12-30" }),
+  );
+  app = await launch(other);
+  await windowAt(app, "app://aios");
+  expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty(
+    "assistant",
+  );
+  await quit();
+});
+
+test.describe("the assistant on an Apple Silicon Mac", () => {
+  test.skip(
+    process.platform !== "darwin" || process.arch !== "arm64",
+    "the assistant is on an Apple Silicon Mac alone",
+  );
+
+  const LIMIT = { model: "claude-sonnet-5-6", limit: 20 } as const;
+  let folder: string;
+  let memory: string;
+  let anthropic: Awaited<ReturnType<typeof fakeAnthropic>>;
+
+  const saved = () =>
+    JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
+  const logOf = () => readFileSync(join(folder, "logs", "app.log"), "utf8");
+  const disks = () => disksOf(folder);
+  const ports = (a: ElectronApplication) => listeningOn(a, folder);
+  /** The settings page once the start is over, and what it shows of the assistant. */
+  async function settled(a: ElectronApplication) {
+    page = await windowAt(a, "app://aios");
+    const shell = await openSettings(a);
+    return { shell, state: await call(shell, "assistant") };
+  }
+
+  test.beforeAll(async () => {
+    await quit();
+    folder = join(dir, "assistant-data");
+    mkdirSync(folder);
+    folder = realpathSync(folder);
+    memory = join(folder, "assistant", "memory");
+    placeClaude(folder);
+    anthropic = await fakeAnthropic();
+    writeFileSync(join(folder, "settings.json"), '{"mode":"standalone"}');
+  });
+
+  test.afterAll(async () => {
+    await quit();
+    anthropic?.close();
+    delete process.env.AIOS_TEST_METER_PORT;
+  });
+
+  test("it is hidden without the preview line, and off with it", async () => {
+    app = await start(folder);
+    expect((await settled(app)).state).toEqual({ kind: "hidden" });
+    await quit();
+    writeFileSync(
+      join(folder, "settings.json"),
+      JSON.stringify({ ...saved(), assistantPreview: true }),
+    );
+    app = await start(folder);
+    expect((await settled(app)).state).toEqual({
+      kind: "off",
+      model: "claude-sonnet-5-6",
+      hasKey: false,
+      hasProgram: true,
+      needsLimit: true,
+    });
+    expect(await ports(app)).toEqual([]);
+    expect(disks()).toBe(0);
+  });
+
+  test("a refused key stores nothing, and a good one waits for a restart that a person asks for", async () => {
+    const running = app as ElectronApplication;
+    const shell = await shellShowing(running, "Settings");
+    const wish = { enabled: true, ...LIMIT } as const;
+    expect(await call(shell, "setAssistant", { ...wish, key: "sk-no" })).toBe(
+      "refused",
+    );
+    expect(await call(shell, "assistant")).toMatchObject({ hasKey: false });
+    const { limit: _, ...unlimited } = wish;
+    expect(await call(shell, "setAssistant", { ...unlimited, key: KEY })).toBe(
+      "no-limit-given",
+    );
+    expect(await call(shell, "setAssistant", { ...wish, key: KEY })).toBe("ok");
+    expect(await call(shell, "assistant")).toEqual({
+      kind: "restart",
+      to: "on",
+    });
+    expect(saved().assistant).toEqual({
+      enabled: true,
+      model: LIMIT.model,
+      newLimit: 20,
+    });
+    // The server that runs is not touched.
+    expect(await ports(running)).toEqual([]);
+    const closed = running.waitForEvent("close");
+    await call(shell, "restart").catch(() => {});
+    await closed;
+    app = undefined;
+    expect(relaunched(folder)).toBe(1);
+  });
+
+  test("the next launch has it on, with its limit, one port and one disk", async () => {
+    app = await start(folder);
+    const { state } = await settled(app);
+    expect(state).toMatchObject({ kind: "on", model: LIMIT.model });
+    const { port } = state as Extract<AssistantState, { kind: "on" }>;
+    expect((await ports(app)).sort()).toEqual([
+      `127.0.0.1:${port}`,
+      `[::1]:${port}`,
+    ]);
+    expect(disks()).toBe(1);
+    expect(
+      await page.evaluate(async () => {
+        const r = await fetch("/api/admin/usage");
+        return ((await r.json()) as { defaultLimit: number }).defaultLimit;
+      }),
+    ).toBe(20_000_000);
+    expect(saved().assistant).toEqual({ enabled: true, model: LIMIT.model });
+  });
+
+  test("a server that was killed and started again has one disk", async () => {
+    const running = app as ElectronApplication;
+    process.kill((await serverPid(running)) as number, "SIGKILL");
+    const shell = await shellShowing(running, "AIOS stopped");
+    expect(await call(shell, "assistant")).toMatchObject({ kind: "failed" });
+    await shell.getByRole("button", { name: "Start again" }).click();
+    expect((await settled(running)).state).toMatchObject({ kind: "on" });
+    expect(disks()).toBe(1);
+  });
+
+  test("a restore opens the notes with the assistant off, and its backup and the log hold no key", async () => {
+    test.setTimeout(240_000);
+    const running = app as ElectronApplication;
+    let shell = await shellShowing(running, "Settings");
+    const key = (await call(shell, "takeBackupKey")) as string;
+    await call(shell, "backupKeySeen");
+    const file = join(dir, "assistant.aiosbackup");
+    await running.evaluate(({ dialog }, path) => {
+      dialog.showSaveDialog = (async () => ({
+        canceled: false,
+        filePath: path,
+      })) as typeof dialog.showSaveDialog;
+      dialog.showOpenDialog = (async () => ({
+        canceled: false,
+        filePaths: [path],
+      })) as typeof dialog.showOpenDialog;
+    }, file);
+    await call(shell, "backupNow");
+    const contents = openBackup(
+      readFileSync(file),
+      readKey(key) as Buffer,
+      await running.evaluate(({ app }) => app.getVersion()),
+    );
+    const plain = Buffer.concat([
+      Buffer.from(JSON.stringify(contents.secrets)),
+      gunzipSync(contents.archive),
+    ]);
+    // The archive is read: the limit's row is in the audit log.
+    expect(plain.includes("budget.default")).toBe(true);
+    for (const text of [
+      plain,
+      Buffer.from(JSON.stringify(saved())),
+      Buffer.from(logOf()),
+    ])
+      expect(text.includes(KEY)).toBe(false);
+
+    const closed = page.waitForEvent("close");
+    await call(shell, "restore", key).catch(() => {});
+    await closed;
+    const now = await settled(running);
+    shell = now.shell;
+    expect(now.state).toMatchObject({ kind: "off", hasKey: false });
+    await expect(h1(page, "Set up your personal space")).toBeVisible({
+      timeout: 60_000,
+    });
+    expect(saved()).toMatchObject({ assistantPreview: true });
+    expect(saved()).not.toHaveProperty("assistant");
+    expect(await ports(running)).toEqual([]);
+    expect(disks()).toBe(0);
+    // Another database, so the limit is asked for again.
+    expect(
+      await call(shell, "setAssistant", {
+        enabled: true,
+        model: LIMIT.model,
+        key: KEY,
+      }),
+    ).toBe("no-limit-given");
+    expect(
+      await call(shell, "setAssistant", { enabled: true, ...LIMIT, key: KEY }),
+    ).toBe("ok");
+    await quit();
+  });
+
+  test("a meter port that another program holds gets no byte, and the notes open", async () => {
+    let met = 0;
+    const holder = createServer((socket) => {
+      met++;
+      socket.destroy();
+    });
+    await new Promise<void>((r) => holder.listen(0, "127.0.0.1", r));
+    process.env.AIOS_TEST_METER_PORT = String(
+      (holder.address() as AddressInfo).port,
+    );
+    try {
+      app = await start(folder);
+      expect((await settled(app)).state).toEqual({
+        kind: "failed",
+        model: LIMIT.model,
+      });
+      await expect(h1(page, "Set up your personal space")).toBeVisible({
+        timeout: 60_000,
+      });
+      expect(logOf()).toContain("assistant: not started: AssistantPortError");
+      expect(await ports(app)).toEqual([]);
+      expect(met).toBe(0);
+      // Not set, so the next launch still has it to do.
+      expect(saved().assistant.newLimit).toBe(20);
+      await expect.poll(disks, { timeout: 20_000 }).toBe(0);
+    } finally {
+      delete process.env.AIOS_TEST_METER_PORT;
+      holder.close();
+    }
+    await quit();
+  });
+
+  test("--check-only never starts it, and a quit leaves no disk", async () => {
+    const loads = count(logOf(), "window loaded");
+    const checking = await launch(folder, "--check-only");
+    try {
+      await expect
+        .poll(() => count(logOf(), "window loaded"), { timeout: 60_000 })
+        .toBe(loads + 1);
+      expect(await ports(checking)).toEqual([]);
+      expect(disks()).toBe(0);
+    } finally {
+      await checking.close();
+    }
+    app = await start(folder);
+    expect((await settled(app)).state).toMatchObject({ kind: "on" });
+    expect(disks()).toBe(1);
+    await quit();
+    expect(disks()).toBe(0);
+    expect(existsSync(memory)).toBe(false);
+  });
+
+  test("notes that are gone have the assistant forgotten, also when that cannot be written", async () => {
+    // The switch and the key are kept, and the limit was in the database.
+    expect(saved().assistant.enabled).toBe(true);
+    rmSync(join(folder, "data"), { recursive: true });
+    const blocked = join(folder, "settings.json.tmp");
+    mkdirSync(blocked);
+    try {
+      app = await start(folder);
+      const { shell, state } = await settled(app);
+      expect(state).toMatchObject({ kind: "off" });
+      expect(logOf()).toContain("assistant: the settings were not saved: ");
+      expect(saved().assistant.enabled).toBe(true);
+      const { limit: _, ...unlimited } = LIMIT;
+      expect(
+        await call(shell, "setAssistant", {
+          enabled: true,
+          ...unlimited,
+          key: KEY,
+        }),
+      ).toBe("no-limit-given");
+      // What is saved next leaves it out.
+      rmSync(blocked, { recursive: true });
+      await call(shell, "setConnector", false);
+      expect(saved()).not.toHaveProperty("assistant");
+    } finally {
+      rmSync(blocked, { recursive: true, force: true });
+    }
+    await quit();
+  });
 });

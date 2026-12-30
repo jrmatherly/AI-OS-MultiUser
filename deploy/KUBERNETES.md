@@ -242,7 +242,7 @@ Then, in this order:
 
 ### The assistant
 
-To turn the assistant on, follow [`ASSISTANT.md`](ASSISTANT.md): it installs OpenShell, makes these Secrets and sets these values, in order. This section is the reference for the chart's values. The assistant's model requests go through the meter, a second listener in the server. See [`README.md`, "The assistant (not finished)"](README.md#the-assistant-not-finished). One value turns the assistant on, `assistant.enabled`, which is `false` by default. "Required" below means required when it is `true`.
+To turn the assistant on, follow [`ASSISTANT.md`](ASSISTANT.md): it installs OpenShell, makes these Secrets and sets these values, in order. This section is the reference for the chart's values. The assistant's model requests go through the meter, a second listener in the server. See [`README.md`, "The assistant"](README.md#the-assistant). One value turns the assistant on, `assistant.enabled`, which is `false` by default. "Required" below means required when it is `true`.
 
 | Value                                             | Does                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -509,7 +509,7 @@ The controller stands where Caddy stands in the compose stack. It must meet the 
 - Overwrite `X-Forwarded-Proto` with what it served. Never append to it.
 - Allow request bodies of 50 MiB on `/api/import`, and 8 MiB on the other `/api/` paths and `/mcp`.
 - Allow a read timeout of 120 seconds on `/api/import` and `/api/export`.
-- With the assistant on, do not buffer or compress the response of `/api/assistant/chats/`, and allow more than 15 seconds between two reads. [`README.md`, "The assistant (not finished)"](README.md#the-assistant-not-finished) says what Traefik's and ingress-nginx's defaults do, read from their documentation and not run.
+- With the assistant on, do not buffer or compress the response of `/api/assistant/chats/`, and allow more than 15 seconds between two reads. [`README.md`, "The assistant"](README.md#the-assistant) says what Traefik's and ingress-nginx's defaults do, read from their documentation and not run.
 - Log no request body for the paths listed there.
 
 Traefik was checked in CI for the address and for `X-Forwarded-Proto` only, on its plain-HTTP entry point, from pods inside the cluster. Its body limits, timeouts and access log: not run.

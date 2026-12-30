@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 and 2 are built. The rest is not started.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built: 1 and 2 are on `main` (pull requests 82 and 83), 3 to 6 in pull request 84, with Task 7's Steps 1 to 3. Task 7 was rewritten on 2026-12-30 after a review against the code. Its Steps 1 to 4 are done. The owner cleared the merge on 2026-12-30, ahead of his sitting (Step 5), which is next. The close (Step 6) follows it.
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -89,14 +89,15 @@ type Settings = {
 // apps/desktop/src/secrets.ts. Optional, so today's files still open.
 type Secrets = { /* as today */ modelKey?: string };
 
-// What the settings page draws. One value, so no two of these can be true at once.
+// apps/desktop/src/ipc.ts. What the settings page draws. One value, so no two of these can be true at once.
+type AssistantFailure = "download" | "space" | "check" | "not-stored" | "not-removed"; // why the last change did not work
 type AssistantState =
-  | { kind: "hidden" } // no preview line, or not an Apple Silicon Mac
-  | { kind: "off"; model: AssistantModel; hasKey: boolean; hasProgram: boolean; failed?: "download" | "space" | "check" | "not-stored" }
+  | { kind: "hidden" } // no preview line, connect mode, not an Apple Silicon Mac, or a start is under way
+  | { kind: "off"; model: AssistantModel; hasKey: boolean; hasProgram: boolean; needsLimit: boolean; failed?: AssistantFailure }
   | { kind: "downloading"; done: number; total: number }
   | { kind: "restart"; to: "on" | "off" }
-  | { kind: "on"; model: AssistantModel; port: number }
-  | { kind: "failed" }; // on, and it did not start
+  | { kind: "on"; model: AssistantModel; port: number; failed?: AssistantFailure }
+  | { kind: "failed"; model: AssistantModel; failed?: AssistantFailure }; // on, and it did not start
 ```
 
 | In this state | A person can | Which leads to |
@@ -124,10 +125,13 @@ On disk, under the app's data folder (`userData`, beside `settings.json`, not th
 | `apps/server/src/standalone.ts`, `main.ts` | Picks the runtime, opens the meter, stops the runs |
 | `apps/desktop/src/assistant/program.ts` (new) | The pin, download, check, remove |
 | `apps/desktop/src/assistant/memory-disk.ts` (new) | Makes and ends the disk in memory |
+| `apps/desktop/src/assistant/step.ts` (new) | What both share: a command with a time limit, and errors that a log may hold |
 | `apps/desktop/src/assistant/model.ts` (new) | Checks a key, and makes the server's settings |
+| `apps/desktop/src/assistant/assistant.ts` (new) | What the settings page shows, and the order of a launch and of a quit |
 | `apps/desktop/src/main.ts`, `ipc.ts`, `preload-shell.cts`, `secrets.ts`, `settings.ts`, `standalone/first-run.ts` | Wiring |
 | `apps/desktop/src/shell/shell.ts` | The settings page's new part |
-| `apps/web/src/copy.ts`, `pages/Usage.tsx`, `assistant/` | Words for one person |
+| `apps/server/src/assistant/meter.ts`, `turn.ts`, `background.ts` | `KEY` and `ACCOUNT`, two more ways a turn ends |
+| `apps/web/src/copy.ts`, `pages/Usage.tsx`, `pages/Skills.tsx`, `pages/SkillVersion.tsx`, `assistant/` | Words for one person |
 
 ## Review Focus
 
@@ -150,14 +154,14 @@ On the settings page, under the heading "Assistant":
 | Where | Words |
 |---|---|
 | Off | "Ask questions about your notes. You need your own Anthropic API key, and Anthropic charges you for what you use." |
-| Off, before the download | "Turning it on downloads Claude Code from Anthropic, about 190 MB, and uses about 400 MB on this Mac." (Task 3 measures the first) |
+| Off, before the download | "Turning it on downloads Claude Code from Anthropic, about 180 MB, and uses about 400 MB on this Mac." |
 | The key's field | "Anthropic API key" |
 | Under it | "Kept in this Mac's secure storage. It is not in the backups AIOS makes." |
 | The model's field | "Model" |
 | The limit's field | "Spending limit, in dollars a month" and the box "No limit" |
 | Under it | "AIOS stops at this limit. You can also set one in your Anthropic account." |
 | The switch | "Use the assistant on this Mac" |
-| Downloading | "Downloading: 120 of 190 MB." |
+| Downloading | "Downloading: 120 of 180 MB." |
 | A restart is due | "Save your notes, then restart AIOS to finish." and the button "Restart AIOS" |
 | On | "The assistant is on. It uses port 51234 on this Mac. Only programs on this Mac can reach it, and it refuses requests without AIOS's key." |
 | A refused key | "Anthropic did not accept this key." |
@@ -169,6 +173,18 @@ On the settings page, under the heading "Assistant":
 | It failed | "The assistant is not running. Your notes are not affected. The log says where it stopped." |
 | Remove | the button "Remove Claude Code" and "Frees about 400 MB. Your notes and your key stay." |
 | Forget the key | the button "Forget the key" |
+
+Added while Task 5 was built, for the owner to see and change:
+
+| Where | Words |
+|---|---|
+| The page's first line, once the assistant is on, did not start, or waits for a restart | "Your notes are kept on this computer. When you ask the assistant, what it reads goes to Anthropic." Before that it stays "Your notes stay on this computer. Nothing is sent to a server.", which would then be untrue |
+| Under the key's field, with a key kept | "A key is kept. Leave this empty to use it, or type another one." |
+| No key typed, and none kept | "Type your Anthropic API key." |
+| A limit that is empty or not an amount | "Type an amount from 0 to 1 million, or choose No limit." |
+| While the key is checked | "Checking the key with Anthropic." |
+| Claude Code could not be removed | "Claude Code was not removed. The log says why." |
+| Downloading, and on | the buttons "Stop the download" and "Save" |
 
 In the product, in standalone only:
 
@@ -230,18 +246,39 @@ Built with this plan, in its pull request. Without it the next release of the se
 ### Task 3: The program and the disk in memory
 
 **Files:**
-- Create: `apps/desktop/src/assistant/program.ts`, `apps/desktop/src/assistant/memory-disk.ts`
+- Create: `apps/desktop/src/assistant/program.ts`, `apps/desktop/src/assistant/memory-disk.ts`, `apps/desktop/src/assistant/step.ts` (what both share)
 - Test: `program.test.ts`, `memory-disk.test.ts`, `packages/core/src/repo-rules.test.ts`
 
 **Interfaces:**
 - Produces: `ensureProgram(dir, onProgress, signal, fetch): Promise<string>`, the program's path. It rejects with a `ProgramError` whose `at` is `"download"`, `"space"` or `"check"`. `haveProgram(dir): boolean`, for this build's pin. `removeProgram(dir): Promise<void>`. `main.ts` passes Electron's `net.fetch`, which follows the Mac's proxy settings. Node's does not.
-- Produces: `openMemoryDisk(at: string): Promise<{ close(): Promise<void> }>` and `closeLeftover(at: string, program: string): Promise<void>`. Each command has a time limit of 10 s. Both ways of closing first end every process whose program is ours at `program`, since one that has a file open keeps the disk (run), and then detach with `-force`. `closeLeftover` also empties the folder under the mount point.
+- Produces: `openMemoryDisk(at: string): Promise<void>` and `closeLeftover(at: string, program: string): Promise<void>`. Each command has a time limit of 10 s. `closeLeftover` is the one way to close: it first ends every process whose program is ours at `program`, since one that has a file open keeps the disk (run), and then detaches with `-force`. It also empties the folder under the mount point.
 
-- [ ] **Step 1:** Tests that fail, against a local HTTP server and a small archive: a wrong hash leaves nothing in place. A body longer than its pin is cut off. A stop halfway leaves no file of the final name, and the next call succeeds. A second call with the file there fetches nothing. A program changed on disk is found and fetched again. A changed pin removes the old folder.
-- [ ] **Step 2:** Build it. The archive goes to `assistant/incoming/`, is hashed as it is written, and `/usr/bin/tar` takes `package/claude` alone out of it. Check the program's own sha256, and `codesign --verify --strict` with the requirement for Anthropic's team and identifier. Then a rename, mode 0500. Both checks run again before every launch that uses it, in about 2 s together (measured: 1.0 and 1.2 s). Look at free space first with `statfs`: 1 GB.
-- [ ] **Step 3:** The disk: `hdiutil attach -nomount ram://1048576` (512 MB, taken only as it is used), `newfs_hfs`, mode 0600 on both of its device nodes, and `diskutil mount nobrowse -mountPoint`. The nodes come readable by the group `staff`, which every account on the Mac is in, so without that another account could read the disk raw. The disk mounts with `noowners` (run), so a mode on it may not keep another account out (not tried with one): make `assistant/` itself with mode 0700, and hold that in a test too. A test holds the nodes' mode, and one closes a disk that a process is using. It took 1.1 s and no administrator (run). macOS 27 calls that form of `hdiutil` deprecated and names `diskutil image attach`, and `diskutil eject force` for `hdiutil detach -force`. Use whichever the Mac has, and test both where they exist. `closeLeftover` detaches a disk of ours that an earlier launch left, found by its mount point.
-- [ ] **Step 4:** A repository test: the pin's version equals the Agent SDK's `claudeCodeVersion`, so a bump of one alone fails. Write beside the pin how to make a new one: the version's `manifest.json` at `downloads.claude.ai/claude-code-releases/`, its signature checked by hand with the key Anthropic's setup page names.
-- [ ] **Step 5:** Run it once against the real address and put the measured size into the sentences. Commit.
+- [x] **Step 1:** Tests that fail, against a local HTTP server and a small archive: a wrong hash leaves nothing in place. A body longer than its pin is cut off. A stop halfway leaves no file of the final name, and the next call succeeds. A second call with the file there fetches nothing. A program changed on disk is found and fetched again. A changed pin removes the old folder.
+- [x] **Step 2:** Build it. The archive goes to `assistant/incoming/`, is hashed as it is written, and `/usr/bin/tar` takes `package/claude` alone out of it. Check the program's own sha256, and `codesign --verify --strict` with the requirement for Anthropic's team and identifier. Then a rename, mode 0500. Both checks run again before every launch that uses it, in about 2 s together (measured: 1.0 and 1.2 s). Look at free space first with `statfs`: 1 GB.
+- [x] **Step 3:** The disk: `hdiutil attach -nomount ram://1048576` (512 MB, taken only as it is used), `newfs_hfs`, mode 0600 on both of its device nodes, and `diskutil mount nobrowse -mountPoint`. The nodes come readable by the group `staff`, which every account on the Mac is in, so without that another account could read the disk raw. The disk mounts with `noowners` (run), so a mode on it may not keep another account out (not tried with one): make `assistant/` itself with mode 0700, and hold that in a test too. A test holds the nodes' mode, and one closes a disk that a process is using. It took 1.1 s and no administrator (run). macOS 27 calls that form of `hdiutil` deprecated and names `diskutil image attach`, and `diskutil eject force` for `hdiutil detach -force`. Use whichever the Mac has, and test both where they exist. `closeLeftover` detaches a disk of ours that an earlier launch left, found by its mount point.
+- [x] **Step 4:** A repository test: the pin's version equals the Agent SDK's `claudeCodeVersion`, so a bump of one alone fails. Write beside the pin how to make a new one: the version's `manifest.json` at `downloads.claude.ai/claude-code-releases/`, its signature checked by hand with the key Anthropic's setup page names.
+- [x] **Step 5:** Run it once against the real address and put the measured size into the sentences. Commit.
+
+**Changed while building:**
+
+- The download is 181,686,834 bytes, so the sentences say 180 MB and not 190. Through Electron's `net.fetch` from the pinned address it was downloaded, unpacked, checked and in place in 2.4 s, and the checks before a launch took 0.5 s (run once, on an M3 Pro and a fast line).
+- The manifest's signature was checked by hand for 2.1.334, with the key whose fingerprint Anthropic's setup page gives: good, and its checksum is the pin's.
+- `checkProgram(dir): Promise<string>` is one more function: the two checks and nothing else. Task 4 calls it at a launch, where `ensureProgram` would start a download. It rejects with a `ProgramError` at `"check"`.
+- Every rejection's message is a fixed word and a code, such as `download ERR_INTERNET_DISCONNECTED` or `attach TIMEOUT`, so Task 4 may log it as it is.
+- A disk is found by its mount point alone, never by a device kept from before. macOS gives the number of an ejected disk to the next one, and `-force` on that could take the person's own disk. Two disks can be mounted at one point, and macOS ends no disk that another covers (run), so closing takes the last one first and stops at one that fails.
+- `ps` writes an accent in a path as an escape unless its locale is UTF-8, and an app opened from the Finder has none. Without that set, a Claude Code left behind would not be found for a person whose folder has one (run).
+- `hdiutil` leaves both device nodes readable by `staff`. `diskutil image attach` makes them 0600 by itself (run). So `diskutil` is tried first, and `hdiutil` when it fails. A command that runs out of time ends the try: it may have done its work.
+- Between `hdiutil` making a disk and our `chmod`, another account's program could open the device and go on reading it. It then found a note's text there (run, with both opened by one account). So the disk holds an encrypted APFS volume, with a new random key at each launch that nothing keeps, given to `diskutil` on its standard input. A reader that opened the device first now finds no text (run, for both tools, with a plain APFS disk as the control). This is so on every Mac and not only where `hdiutil` is used, so there is one way to test. It takes about 2 s in place of 1. Such a reader can still keep the disk from being made or ejected: then the assistant does not start, or the encrypted bytes stay in memory with nothing mounted.
+- A full APFS disk still says that it has some free, 11 MB of 512 (run), so a download that filled the disk as it was unpacked was called a failed download. The line is now 100 MB.
+- macOS asks the person for an administrator's password before it mounts a disk over an encrypted one that is still there (run: 9 dialogs for 9 such mounts, and none for the ordinary ones). So `openMemoryDisk` refuses with `mount TAKEN` when a disk is mounted at its place. A launch whose `closeLeftover` failed starts without the assistant.
+- A server that sends nothing for 30 s is a failed download. Without that the page would say "Downloading" until the person stops it.
+
+**For Task 4:**
+
+- `haveProgram` is false after an update that moves the pin, and the old 400 MB stay until a download or `removeProgram`. So does what a download left when the app was killed. Call `removeProgram` at a launch where `haveProgram` is false.
+- A stop is noticed at once while bytes come, and up to about 2 s later once the last one is there (inferred). Stay in `downloading` until the promise of `ensureProgram` settles, and start no second one before: both use `assistant/incoming/`, and the second would fail (run). Tell a stop by the signal and not by the error, which may be at `"check"`.
+- `openMemoryDisk` may take about 80 s when every command is slow (added up, not run). Let its promise settle before `closeLeftover`, at a start that gave up and at a quit, or the disk is mounted after it.
+- An app killed in the second between making the disk and mounting it leaves an empty disk that `closeLeftover` cannot find. It holds no text, and goes when the Mac restarts.
 
 ### Task 4: Key, switch, launch, quit
 
@@ -259,13 +296,38 @@ Built with this plan, in its pull request. Without it the next release of the se
   - `shell:stop-download`, `shell:forget-model-key`, `shell:remove-assistant-program`, `shell:restart`, each `() => void`. Forgetting the key and removing the program are refused unless the state is `off`.
 - Produces: overrides read only when the app is not packaged, as `AIOS_TEST_VAULT` is: the download's address and the key check's. A test shows that a packaged build ignores them.
 
-- [ ] **Step 1:** Tests that fail: a hand-edited `assistant` in `settings.json` falls back to off. `assistantPreview` is still there after the app saves its settings. The product page and the vault page may call none of the channels. `refused` stores nothing. Guards that pass today and must go on passing: an old `secrets.bin` opens, and a backup made with a key set does not hold it, looked for in the whole unpacked archive.
-- [ ] **Step 2:** Turning it on: check the key, store it, `ensureProgram`, and only then store `enabled: true` with the model and `newLimit`. The state is `restart`. The running server is not touched. `limit` is asked for the first time only. After that it is changed in Usage, and `newLimit` is not written again. A restore, and a start that makes new notes, remove `assistant` from the settings and keep the preview line: the limit is in the database, which is then another one, so it is asked for again.
-- [ ] **Step 3:** At every start of the server, in `begin`, so also after "Try again" and after a restore: `closeLeftover` always, and a failure of it is logged and passed over. With the preview line, `enabled`, a key and a program that passes its checks: open the disk, start the server with `assistantEnv`, set `newLimit`, times 1,000,000, through `PUT /api/admin/usage/default-limit` over the socket, see a 204, and remove it from the settings, and then open the window. If the disk, the server or the limit fails, or the start takes over 30 s, stop the server, wait for its exit, start it without the assistant, and the state is `failed`. So it is for a program that is there and does not pass its checks. `supervisor.start` has no time limit today. A limit that could not be set must not leave the assistant on without one. With `enabled` and no program for this build's pin, start without it. The page offers the download. Tests: $20 reads back as 20,000,000. A server process killed and started by "Try again" has one disk and one Claude Code at most. A command that never ends leaves the notes open.
-- [ ] **Step 4:** `shell:restart` goes through `app.quit()` and so through `before-quit`, which asks about unsaved vault text. `app.relaunch()` is called at the end of `shutDown`, not before, so a person who chose to stay gets no second start later, and the wish for it is dropped where `quitAfterVault` is. "Switch mode" does not ask today and loses such text: move it to the same path, with a test.
-- [ ] **Step 5:** `shutDown` stops the server and then closes the disk, with a time limit and its failure caught: the quit waits on it with no catch today. The next start's `closeLeftover` is behind it. An update's install, a restore and a change of mode go through it or do the same.
-- [ ] **Step 6:** Tests in `e2e/standalone.spec.ts` for Review Focus 4, 5 and 6: a meter port held by a listener in the test gets no byte, and the notes open. A half-written vault note keeps the app open when the person stays. A restore with the switch on opens the notes with the assistant off.
-- [ ] **Step 7:** `--check-only` never starts the assistant. Commit.
+- [x] **Step 1:** Tests that fail: a hand-edited `assistant` in `settings.json` falls back to off. `assistantPreview` is still there after the app saves its settings. The product page and the vault page may call none of the channels. `refused` stores nothing. Guards that pass today and must go on passing: an old `secrets.bin` opens, and a backup made with a key set does not hold it, looked for in the whole unpacked archive.
+- [x] **Step 2:** Turning it on: check the key, store it, `ensureProgram`, and only then store `enabled: true` with the model and `newLimit`. The state is `restart`. The running server is not touched. `limit` is asked for the first time only. After that it is changed in Usage, and `newLimit` is not written again. A restore, and a start that makes new notes, remove `assistant` from the settings and keep the preview line: the limit is in the database, which is then another one, so it is asked for again.
+- [x] **Step 3:** At every start of the server, in `begin`, so also after "Try again" and after a restore: `closeLeftover` always, and a failure of it is logged and passed over. With the preview line, `enabled`, a key and a program that passes `checkProgram`: open the disk, start the server with `assistantEnv`, set `newLimit`, times 1,000,000, through `PUT /api/admin/usage/default-limit` over the socket, see a 204, and remove it from the settings, and then open the window. If the disk, the server or the limit fails, or the start takes over 30 s, stop the server, wait for its exit, start it without the assistant, and the state is `failed`. So it is for a program that is there and does not pass its checks. `supervisor.start` has no time limit today. A limit that could not be set must not leave the assistant on without one. With `enabled` and no program for this build's pin, start without it. The page offers the download. Tests: $20 reads back as 20,000,000. A server process killed and started by "Try again" has one disk and one Claude Code at most. A command that never ends leaves the notes open.
+- [x] **Step 4:** `shell:restart` goes through `app.quit()` and so through `before-quit`, which asks about unsaved vault text. `app.relaunch()` is called at the end of `shutDown`, not before, so a person who chose to stay gets no second start later, and the wish for it is dropped where `quitAfterVault` is. "Switch mode" does not ask today and loses such text: move it to the same path, with a test.
+- [x] **Step 5:** `shutDown` stops the server and then closes the disk, with a time limit and its failure caught: the quit waits on it with no catch today. The next start's `closeLeftover` is behind it. An update's install, a restore and a change of mode go through it or do the same.
+- [x] **Step 6:** Tests in `e2e/standalone.spec.ts` for Review Focus 4, 5 and 6: a meter port held by a listener in the test gets no byte, and the notes open. A half-written vault note keeps the app open when the person stays. A restore with the switch on opens the notes with the assistant off.
+- [x] **Step 7:** `--check-only` never starts the assistant. Commit.
+
+**Changed while building:**
+
+- `apps/desktop/src/assistant/assistant.ts` is one more file: it decides `AssistantState`, and holds the order of a launch and of a quit. `main.ts` hands it what it needs. `supervisor.ts` did not change. The 30 s are counted in `assistant.ts`, which then calls the supervisor's `stop`. The supervisor got a test for a start that never ends.
+- One more override, `AIOS_TEST_METER_PORT`, since a test cannot otherwise hold the port that the app is about to pick. The other two are `AIOS_TEST_DOWNLOAD` and `AIOS_TEST_KEY_CHECK`.
+- `shell:set-assistant` answers `ok` once the key is kept and the download has begun, and not when the download ends. The state says how it goes on. To show that at once, `ensureProgram` reports 0 bytes before it asks for the first.
+- It follows the table under "Data" to the letter: in `downloading` and `restart` it refuses every change, as it does during a start and a restore. Everything it refuses rejects, and the five answers are for a person.
+- The key check follows no redirect, which would take the key to another address, and gives up after 15 s. With no key given it checks the one that is kept.
+- In connect mode the state is `hidden`.
+- A wrong `newLimit` in `settings.json` drops the whole of `assistant`. Dropping it alone would leave the assistant on with no limit.
+- `app.relaunch()` comes right after `shutDown` in a quit and not in it: an update's install also calls `shutDown`, and starts the app itself. "Switch mode" writes the new mode there too, so a person who stays keeps the old one.
+- A crash in the last moment of a restore is settled at the next launch, which also removes `assistant` from the settings. Otherwise the limit would not be asked for again.
+- A server that ends while it is tried with the assistant shows no "AIOS stopped" page. It is started again without the assistant.
+- A disk is cleared in 15 s at most, before a start and at a quit. A quit can so take about 20 s in the worst case, with the server's 5. That is added up, not run.
+- The Agent SDK's own `claude` in `node_modules` is the same file as the pinned one (same sha256). The app's tests put a copy in place, so nothing is downloaded.
+
+- A server that ends by itself, and a restore, change `on` to `failed`, or the page would name a port where nothing listens.
+- When `assistant` has to go from the settings and the file cannot be written, the app still holds it as gone, and the next save leaves it out.
+
+**For Task 5:**
+
+- While a start is under way a person can open the settings from the menu. Draw nothing of the assistant then, or add a state. (Task 5 made the state `hidden`.)
+- `AIOS_TEST_DOWNLOAD` changes the address alone. A download that succeeds needs the pinned archive itself, so a test can show progress, a stop and a failure.
+- There is no override for the address the meter sends to, which is Anthropic's. A test that asks a question needs one first: `ASSISTANT_MODEL_BASE_URL` takes `https` alone, with `ASSISTANT_MODEL_CA` for the test's own authority.
+- The bridge is in `preload-shell.cts`, and typed in `shell.ts`: `assistant`, `setAssistant`, `stopDownload`, `forgetModelKey`, `removeAssistantProgram`, `restart` and `onAssistant`.
 
 ### Task 5: The settings page
 
@@ -273,10 +335,20 @@ Built with this plan, in its pull request. Without it the next release of the se
 - Modify: `apps/desktop/src/shell/shell.ts`, its stylesheet
 - Test: `apps/desktop/e2e/assistant-standalone.spec.ts` (new, macOS only)
 
-- [ ] **Step 1:** Draw `AssistantState`, one function with a case for each kind, in the way `renderConnector` does. The channels and types are Task 4's. The key's field is a password field that is emptied after it is sent.
-- [ ] **Step 2:** Browser tests with Task 4's overrides: hidden without the preview line. Then each row of the table under "Data". With it on, a real turn is answered from a fake model, and `appListeners` shows exactly the port the page names. After a restart with it off, it shows none.
-- [ ] **Step 3:** By keyboard alone, at the window's narrowest width, and with the switch's name and state read out. Progress is said at most every ten seconds.
-- [ ] **Step 4:** Screenshots of each state for the owner. Commit.
+- [x] **Step 1:** Draw `AssistantState`, one function with a case for each kind, in the way `renderConnector` does. The channels and types are Task 4's. The key's field is a password field that is emptied after it is sent.
+- [x] **Step 2:** Browser tests with Task 4's overrides: hidden without the preview line. Then each row of the table under "Data". With it on, a real turn is answered from a fake model, and `appListeners` shows exactly the port the page names. After a restart with it off, it shows none.
+- [x] **Step 3:** By keyboard alone, at the window's narrowest width, and with the switch's name and state read out. Progress is said at most every ten seconds.
+- [x] **Step 4:** Screenshots of each state for the owner. Commit.
+
+**Changed while building:**
+
+- `off` says `needsLimit`, so the page asks for a limit before the first try, and `failed` says its model, or a new key there would have set the model back to Sonnet. A removal that failed is one more `failed` of `off`. `on` and `failed` have a `failed` too, so a change that did not work there is said.
+- While a start is under way the state is `hidden`. The page draws the assistant when it is over.
+- `AIOS_TEST_MODEL_URL` and `AIOS_TEST_MODEL_CA` are two more overrides, for the model's address. `AIOS_SCREENSHOTS` names a folder for the pictures of `e2e/assistant-standalone.spec.ts`.
+- A call of the assistant's that is refused or fails leaves a line in the log, since the page says that the log says why.
+- The page takes a limit in dollars and cents, with a point.
+- The shell's window is at least 390 points wide, as the notes window is.
+- Not tried: VoiceOver (the switch's role, name and state are read from the accessibility tree), and a download that succeeds through the page (Task 7, Step 1).
 
 ### Task 6: The product, for one person
 
@@ -284,32 +356,96 @@ Built with this plan, in its pull request. Without it the next release of the se
 - Modify: `apps/web/src/copy.ts` (`noticeOperator` among it), `apps/web/src/pages/Usage.tsx`, `apps/web/src/assistant/api.ts`, `apps/server/src/assistant/meter.ts`, `turn.ts`, `background.ts`
 - Test: `Usage.test.tsx`, the assistant's tests, `meter.test.ts`, `turn.test.ts`
 
-- [ ] **Step 1:** Usage with `isStandalone()`: one sum, one limit, the prices. No table of people. The limit it changes is the default one, which Task 4 sets.
-- [ ] **Step 2:** Two new codes end a turn. `KEY` for the model's 401 and 403. `ACCOUNT` for 402, for a 400 whose message says "credit balance is too low" or "specified API usage limits", and for a 429 with `enforced_spend_limit_reached`. The meter tells a turn only about its own limit today, so `meter.open` gains a way to tell it these. On a server the page shows today's words for `MODEL`, since a member can do nothing about either, and a scheduled run stores both as `MODEL`. The status of an empty account is reported by others and not in Anthropic's docs, so match the message.
-- [ ] **Step 3:** Look for every sentence that names an administrator, an organization or other people on the pages the assistant opens. Put the list in the pull request, with our words for each. Commit.
+- [x] **Step 1:** Usage with `isStandalone()`: one sum, one limit, the prices. No table of people. The limit it changes is the default one, which Task 4 sets.
+- [x] **Step 2:** Two new codes end a turn. `KEY` for the model's 401 and 403. `ACCOUNT` for 402, for a 400 whose message says "credit balance is too low" or "specified API usage limits", and for a 429 with `enforced_spend_limit_reached`. The meter tells a turn only about its own limit today, so `meter.open` gains a way to tell it these. On a server the page shows today's words for `MODEL`, since a member can do nothing about either, and a scheduled run stores both as `MODEL`. The status of an empty account is reported by others and not in Anthropic's docs, so match the message.
+- [x] **Step 3:** Look for every sentence that names an administrator, an organization or other people on the pages the assistant opens. Put the list in the pull request, with our words for each. Commit.
+
+**The list, for the pull request.** The two versions stand side by side in `words()` in `apps/web/src/copy.ts`. A server's sentences did not change.
+
+| Where | On a server | For one person |
+|---|---|---|
+| The assistant is full | "The assistant is busy with other people. Try again in a few minutes." | "The assistant is busy. Try again in a few minutes." |
+| An approval, for a note in Organization | "This note belongs to the organization." | "This note is one of your notes in Organization." |
+| The notice's last line | "It asks you before it changes any note other people can read." | "It asks you before it changes a note, or adds one to Organization." |
+| The notice has changed | "Your organization changed these settings while this was open. Read it again." | "This changed while it was open. Read it again." |
+| What is left of the limit | "… It starts again on 31 December." (the browser's day) | "… It starts again on 1 January, UTC." |
+| Skills, the introduction | "A skill is a set of instructions the assistant follows for everyone it is offered to. A change takes effect when an owner approves it." | "A skill is a set of instructions the assistant follows. A change takes effect when you approve it." |
+| Versions that wait | "1 version is waiting for an owner." | "1 version is waiting for your approval." |
+| The form's button | "Send to an owner" | "Save for your approval" |
+| Sent | "Version 2 of x is waiting for an owner." | "Version 2 of x is waiting for your approval." |
+| Five wait already | "You have 5 versions waiting for an owner. One stops counting when an owner approves or turns down …" | "You have 5 versions waiting for your approval. One stops counting when you approve or turn down …" |
+| Fifty skills | "This server already has 50 skills." | "You already have 50 skills." |
+| What approving means | "If you approve it, the assistant follows this for everyone who is offered the skill." | "If you approve it, the assistant follows this whenever it uses the skill." |
+| The button | "Approve for everyone" | "Approve" |
+| A skill is stopped | "Nobody is offered x now." | "The assistant no longer offers x." |
+| Who a skill is for | two sentences and a box | not shown: both are the one person |
+| Usage, below the total | the table and a limit for each person | "Your limit is $20.00 a month." or "You have no limit." |
+| Usage, the limit is saved or removed | "Everyone's default limit is now $20.00." and "There is no default limit now." | "Your limit is now $20.00." and "There is no limit now.", with the button "Remove the limit" |
+
+Left as they are: the shipped skill "onboard-organization", whose name and text are about an organization, and the sentences that say "the server", such as "It came with the server". The pages for schedules and the Automation folder do not open in standalone.
+
+**Changed while building:**
+
+- A workspace's own limit at Anthropic has another sentence, "specified workspace API usage limits". `ACCOUNT` matches it too.
+- `ACCOUNT` ends the turn at once, since `claude` may go on asking after a 429. `KEY` is said when the turn then fails: a gateway may refuse a key for one model alone, and a turn can go on after that. No test has such a turn.
+- The audit log and the server's log say `KEY` and `ACCOUNT` on a server too, where an administrator can act on them.
 
 ### Task 7: The whole path, and the record
 
-- [ ] **Step 1:** On this Mac, from a packaged build with a data folder of its own: turn it on, ask about a note, restart, ask again, turn it off, remove the program.
-- [ ] **Step 2:** `kill -9` the app during an answer about a personal note, then launch it. Expected: no old Claude Code, no old disk, notes open. Look for a sentence of that note in every file under the data folder, while it answers and after. Expected: under `assistant/memory/` while it answers, and nowhere else at any time. If the first finds nothing, the search is wrong.
-- [ ] **Step 3:** Close the lid for ten minutes during an answer. Expected: an error or an answer, and the next question works.
-- [ ] **Step 4: the owner's.** One real answer with a real key, in a build that is signed and notarized. It shows that the hardened app may start the sandbox, and settles run B of `deployment.md`: the headers, the cost, and what a question costs against decision 10. The owner types the key.
-- [ ] **Step 5:** `deploy/ASSISTANT.md` and `deploy/DESKTOP.md` gain the Mac, each statement with how it is known. `.claude/rules/server.md` gains rows for the profile, the port and the pin. The design's tables and "Open and unverified", this plan's "Changed while building" and `decisions/log.md`. Move the plan to `completed/`.
+Steps 1 to 4 need no key and no person. Step 5 is the owner's, in one sitting. A packaged build ignores every `AIOS_TEST_*` address (`testOverrides`), so whatever is asked there goes to Anthropic with a real key and costs money.
+
+What tests hold already, with a fake model and the app not packaged: turning it on and off, an answer, one port or none, a restart, removing the program (`e2e/assistant-standalone.spec.ts`). A server that is killed takes Claude Code with it (`mac.test.ts`) and leaves one disk after a new start (`e2e/standalone.spec.ts`).
+
+- [x] **Step 1: the real download, through the page.** Once and by hand, not in CI: 180 MB. The app not packaged, with `AIOS_TEST_KEY_CHECK`, `AIOS_TEST_MODEL_URL` and `AIOS_TEST_MODEL_CA` set as the spec does, and without `AIOS_TEST_DOWNLOAD`. Expected: progress, then "Save your notes, then restart AIOS to finish.", and after a start an answer to a question for which the fake model reads a note.
+- [x] **Step 2: the app killed during an answer.** A test in `e2e/assistant-standalone.spec.ts`. The fake model reads a personal note that holds a word made for the test, and then hangs. `kill -9` the app's main process, whose utility process no test has shown to end with it. Look for the word in every file under the data folder, and for `claude` and the mount, at three moments:
+
+  | Moment | The word | Claude Code | The disk |
+  |---|---|---|---|
+  | While it answers | under `assistant/memory/`, and nowhere else. Not found there: the search is wrong | runs | mounted |
+  | Killed, before the next launch | the same | gone within a few seconds | still mounted: decision 5 |
+  | After the next launch, with its notes open | nowhere | none of the old | one, and new |
+
+- [x] **Step 3: the guides and the rules.** Each statement with how it is known.
+  - `deploy/DESKTOP.md` has the files on disk and the overrides. It gains what a person does and sees, the port, and what the log says when it does not start.
+  - `.claude/rules/server.md` gains rows for the profile, the port and the pin. The environment and the two codes are there.
+  - `deploy/README.md`, "The assistant (not finished)": its heading, "plan 6b, is not", "standalone mode has no entry" and "Not run".
+  - `deploy/ASSISTANT.md`, the line on the Mac near its end.
+  - The design: its status line, "Assistant" (the row for macOS), "Phases" (5.6b), "Platform support" and "Open and unverified".
+- [x] **Step 4: the pull request** for Tasks 3 to 7, opened on the owner's word. CI has not run on the branch: `desktop.yml` runs `mac.test.ts` and the app's tests on its Mac, which adds that macOS version, and `ci.yml` runs the PostgreSQL half. Put Task 6's list of sentences in it. No new version and no line in `apps/desktop/CHANGELOG.md`: nobody can see the feature yet.
+- [ ] **Step 5: the owner's,** after the merge, which he cleared first. The preview line hides the feature until then. It settles the largest open question, whether the hardened app may start the sandbox, and run B of `deployment.md`: the headers, the cost, and what a question costs against decision 10.
+  1. The build: `pnpm --filter @aios/desktop package:signed` on this Mac signs with the Developer ID in the keychain. Without the notarization key in the environment it is not notarized, which Gatekeeper asks for and the sandbox should not (inferred). `codesign -dv --verbose=2` on the app must name the Developer ID and `runtime`.
+  2. A folder of its own: start `AIOS.app/Contents/MacOS/AIOS --user-data-dir=<folder>`, choose "On this computer only", quit, add `"assistantPreview": true` to `<folder>/settings.json`, and start it again. The app writes that file from memory, so it must not run meanwhile.
+  3. The owner types the key, from a Console key with a small spend limit. Turn it on, restart, ask about a note, restart, ask again. Usage against Anthropic's Console gives the cost.
+  4. Ask about a note in Organization and close the lid for ten minutes. A turn has 300 s, so expected: an answer, or "This answer took too long, so the assistant stopped it." The next question works.
+  5. Look at the settings page in dark mode, and hear it with VoiceOver: the switch, a refused key and the download.
+  6. Turn it off, restart, and only then "Remove Claude Code" and "Forget the key": both are refused before the restart.
+  7. The sentences: "Our sentences", what Task 5 added there, and Task 6's list. His changes go into a pull request of their own, with Step 6.
+
+  If the sandbox does not start, the page says "The assistant is not running", and `<folder>/logs/app.log` has `assistant: sandbox check failed: …` and `assistant: not started: AssistantCheckError`. Then stop and bring it to the owner: Claude Code is never started outside the sandbox.
+- [ ] **Step 6: close.** What Step 5 showed goes into the guides, "Open and unverified", `mac-sandbox.md` ("Not run") and `decisions/log.md`. `plans/later-not-yet-scheduled.skeleton.md` gains what follows Anthropic's answer: the preview line goes, and the version that shows the feature gets its changelog lines. Move the plan to `completed/`, and mend what names its old place: `git grep 2026-12-30-phase-5-mac-assistant`, less `decisions/log.md`, which is append-only, and this plan's own links to `../research/` and `completed/`. Open that pull request, and merge it on the owner's word.
+
+**Found in Steps 1 to 3 (2026-12-30):**
+
+- The real download through the page took 3.9 s from the press of the switch to "Save your notes, then restart AIOS to finish.", on a fast line. The page showed 0 to 181 MB. The file had the pinned hash, its size and mode 0500, and after the restart an answer used a note. The spec that did it was thrown away.
+- The app's server process ends when the main process is killed, which nothing had shown, and Claude Code with it. The table of Step 2 holds as written. The test fails with the guard of `mac.ts` taken out (Claude Code still ran after 10 s) and with the clearing at a launch taken out (the assistant does not start, since a disk is there).
+- The word was looked for as plain bytes in every file of the app's folder. Text that a file holds compressed or encoded would not be found.
+- From the review of the pull request (84): a launch that stops before the server, such as one with no secure storage, now also ends the disk that a killed app left. Before the notes are opened Settings shows nothing of the assistant, since a change there blamed the key or the secure storage. A key check that does not reach Anthropic, and a limit that is not set, leave their code in the log.
 
 ## Order
 
-Three pull requests. **First:** Task 1 and this plan. **Second:** Task 2, which nothing a person sees depends on. **Third:** Tasks 3 to 7, hidden by the preview line. 3 needs nothing, 4 needs 2 and 3, 5 and 6 need 4, 7 is last.
+Three pull requests. The first two are merged: Task 1 with this plan (82), and Task 2 (83). The third has Tasks 3 to 7, hidden by the preview line. In Task 7, Steps 1 and 2 come before 3, which reports them.
 
-Task 7's Step 4 can be tried early, and should be, once Task 2 is in: the app's server process starts `/bin/cat` under the profile, first in an unsigned build and then in a signed one. Tried on 2026-12-30 from a `utilityProcess` of a copy of our Electron, not from AIOS itself: `cat`, `curl` and `claude --version` ran under the profile, and a file outside and another port were refused, as Electron ships it and with the hardened runtime, signed ad hoc. That signature needed `disable-library-validation`, which the app does not have. A Developer ID signed and notarized build is not tried.
+Known of Step 5's question so far, tried on 2026-12-30 from a `utilityProcess` of a copy of our Electron, not from AIOS itself: `cat`, `curl` and `claude --version` ran under the profile, and a file outside and another port were refused, as Electron ships it and with the hardened runtime, signed ad hoc. That signature needed `disable-library-validation`, which the app does not have.
 
 ## Done when
 
-- On an Apple Silicon Mac with nothing else installed, the app sets the assistant up and it answers.
+- On an Apple Silicon Mac with nothing else installed, and with the preview line, the app sets the assistant up and it answers.
 - With no key set, the settings page says what is needed and nothing else in the product is affected.
 - With it off, no port is open.
 
 ## Not covered
 
 - **Anthropic's answer** (decision 6). The preview line stays until it comes.
-- macOS 13 to 26. Everything was run on macOS 27.3.1. GitHub's runner adds one more version. The rest stays under "Open and unverified".
+- A notarized build. The next desktop release makes one (`desktop-release.yml`, on a tag). Start the assistant in it once, with the preview line.
+- macOS 13 to 25. Everything was run on macOS 27.3.1, and GitHub's runner has 26.7.3. The rest stays under "Open and unverified".
 - A profile hides a file's contents, not that it exists, nor its size and times: Claude Code may ask those of any path.

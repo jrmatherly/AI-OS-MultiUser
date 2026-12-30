@@ -376,13 +376,17 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(carried).toContain("first answer");
   });
 
-  it.each([401, 429, 500] as const)(
-    "a failing model (%i) ends the turn with MODEL",
-    async (status) => {
+  it.each([
+    [401, "KEY"],
+    [429, "MODEL"],
+    [500, "MODEL"],
+  ] as const)(
+    "a failing model (%i) ends the turn with %s, and nothing of its answer is told",
+    async (status, code) => {
       const { events } = await turn([{ status }], { prompt: "promptcanary" });
-      expect(events).toEqual([{ type: "error", code: "MODEL" }]);
+      expect(events).toEqual([{ type: "error", code }]);
       const log = get().log.text();
-      expect(log).toContain("assistant turn failed: MODEL");
+      expect(log).toContain(`assistant turn failed: ${code}`);
       // claude's own name for it: the turn went well, and its answer is an error.
       expect(log).toContain("assistant: a turn's result was success");
       expect(log).not.toContain("promptcanary");
@@ -528,6 +532,34 @@ forEachServerEngine("one assistant turn", (get) => {
       const { events, meter, runtime } = await turn([...turns], { cfg });
       expect(events.at(-1)).toMatchObject(ending);
       expect(await statusWith(meter, tokenOf(runtime.spawns[0]))).toBe(403);
+    }
+  });
+
+  it("a refused key and an account that may not spend each end the turn with their own code, and soon", async () => {
+    for (const [status, code, error] of [
+      [401, "KEY"],
+      [403, "KEY"],
+      [402, "ACCOUNT"],
+      [400, "ACCOUNT", { message: "Your credit balance is too low." }],
+      [
+        429,
+        "ACCOUNT",
+        {
+          message: "Monthly cap",
+          details: { error_code: "enforced_spend_limit_reached" },
+        },
+      ],
+      [400, "MODEL", { message: "messages: must not be empty" }],
+    ] as const) {
+      const began = Date.now();
+      // As Anthropic answers: nothing says not to ask again.
+      const refusal = { status, error, retry: true } as const;
+      const { events } = await turn([refusal, refusal, refusal]);
+      expect([status, events.at(-1)]).toEqual([
+        status,
+        { type: "error", code },
+      ]);
+      expect(Date.now() - began).toBeLessThan(20_000);
     }
   });
 

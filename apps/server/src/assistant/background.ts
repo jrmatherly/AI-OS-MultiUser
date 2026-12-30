@@ -293,7 +293,9 @@ export function createBackground(
     if (end?.type !== "done") {
       const code = end?.code ?? "MODEL";
       if (code === "LIMIT") return AT_LIMIT[limit];
-      return code === "STOPPED" ? interrupted("stopped") : failed(code);
+      if (code === "STOPPED") return interrupted("stopped");
+      // The person can do nothing about either.
+      return failed(code === "KEY" || code === "ACCOUNT" ? "MODEL" : code);
     }
     run.turns = end.turns;
     const text = texts.join("\n\n");

@@ -1,3 +1,4 @@
+import { isStandalone } from "./desktop";
 import {
   canRecover,
   type EscrowView,
@@ -223,10 +224,11 @@ export function dollars(micros: number, round: "up" | "down"): string {
   return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
-const resetDay = (resetsAt: string) =>
+const resetDay = (resetsAt: string, timeZone?: string) =>
   new Date(resetsAt).toLocaleDateString(undefined, {
     day: "numeric",
     month: "long",
+    timeZone,
   });
 
 export const LIMIT_REACHED =
@@ -234,14 +236,12 @@ export const LIMIT_REACHED =
 export const limitReached = (resetsAt: string) =>
   `${LIMIT_REACHED} You can ask again on ${resetDay(resetsAt)}, or ask an administrator to raise your limit.`;
 
-export const usageLine = (b: {
-  spent: number;
-  limit: number | null;
-  resetsAt: string;
-}) =>
+type Spending = { spent: number; limit: number | null; resetsAt: string };
+const usageLineTo = (b: Spending, day: string) =>
   b.limit === null
     ? `You have used ${dollars(b.spent, "up")} this month.`
-    : `You have used ${dollars(b.spent, "up")} of your ${dollars(b.limit, "down")} for this month. ${dollars(Math.max(0, b.limit - b.spent), "down")} is left. It starts again on ${resetDay(b.resetsAt)}.`;
+    : `You have used ${dollars(b.spent, "up")} of your ${dollars(b.limit, "down")} for this month. ${dollars(Math.max(0, b.limit - b.spent), "down")} is left. It starts again on ${day}.`;
+export const usageLine = (b: Spending) => usageLineTo(b, resetDay(b.resetsAt));
 export const CONNECTION_LOST =
   "The connection to the assistant was lost. Try again.";
 export const OTHER_FAILURE = "That did not work. Try again.";
@@ -679,3 +679,84 @@ What I do, and who I do it for.
 - Short sentences.
 `,
 } as const;
+
+/** The day the limit starts again, as the server counts it. The person's own clock may still say the day before. */
+const resetDayUtc = (resetsAt: string) => `${resetDay(resetsAt, "UTC")}, UTC`;
+
+/** The sentences on the assistant's pages that name an administrator, an organization or other people. */
+const SHARED = {
+  ANSWER_ENDED: ANSWER_ENDED as Readonly<Record<string, string>>,
+  limitReached,
+  usageLine,
+  POOL_FULL,
+  APPROVAL_ORG,
+  noticeOperator,
+  NOTICE_LAST,
+  NOTICE_CHANGED,
+  SKILLS_INTRO,
+  skillsWaiting,
+  SKILL_SEND,
+  skillSent,
+  SKILL_REFUSED: SKILL_REFUSED as Readonly<
+    Record<keyof typeof SKILL_REFUSED, string>
+  >,
+  SKILL_APPROVE_MEANS,
+  APPROVE_SKILL,
+  skillDecided: skillDecided as Readonly<
+    Record<keyof typeof skillDecided, (version: number, name: string) => string>
+  >,
+  USAGE_INTRO,
+};
+
+/** The same for one person alone on a computer, who is the owner and pays Anthropic. */
+const ALONE: typeof SHARED = {
+  ANSWER_ENDED: {
+    ...ANSWER_ENDED,
+    KEY: "Anthropic refused your key. Check it in AIOS's settings.",
+    ACCOUNT:
+      "Your Anthropic account has no credit left, or has reached a limit of its own. Look at your account with Anthropic.",
+  },
+  limitReached: (resetsAt) =>
+    `${LIMIT_REACHED} You can ask again from ${resetDayUtc(resetsAt)}, or change your limit in Usage.`,
+  usageLine: (b) => usageLineTo(b, resetDayUtc(b.resetsAt)),
+  POOL_FULL: "The assistant is busy. Try again in a few minutes.",
+  APPROVAL_ORG: "This note is one of your notes in Organization.",
+  noticeOperator: (operator) => operator,
+  NOTICE_LAST:
+    "It asks you before it changes a note, or adds one to Organization.",
+  NOTICE_CHANGED: "This changed while it was open. Read it again.",
+  SKILLS_INTRO:
+    "A skill is a set of instructions the assistant follows. A change takes effect when you approve it.",
+  skillsWaiting: (n) =>
+    n === 1
+      ? "1 version is waiting for your approval."
+      : `${n} versions are waiting for your approval.`,
+  SKILL_SEND: "Save for your approval",
+  skillSent: (version, name) =>
+    `Version ${version} of ${name} is waiting for your approval.`,
+  SKILL_REFUSED: {
+    ...SKILL_REFUSED,
+    waiting:
+      "You have 5 versions waiting for your approval. One stops counting when you approve or turn down that version or a later one of the same skill.",
+    names: "You already have 50 skills.",
+  },
+  SKILL_APPROVE_MEANS:
+    "If you approve it, the assistant follows this whenever it uses the skill.",
+  APPROVE_SKILL: "Approve",
+  skillDecided: {
+    ...skillDecided,
+    withdraw: (_version, name) => `The assistant no longer offers ${name}.`,
+  },
+  USAGE_INTRO:
+    "What the assistant has cost you this month, at the prices below. When you reach your limit it stops answering until the next month or a higher limit. A month starts on the 1st, by UTC. Anthropic's own bill is the one that counts.",
+};
+
+export const words = () => (isStandalone() ? ALONE : SHARED);
+
+// Usage, for one person.
+export const YOUR_LIMIT_FIELD = "Your limit, in dollars a month";
+export const REMOVE_LIMIT = "Remove the limit";
+export const yourLimit = (amount: string | null) =>
+  amount === null ? "You have no limit." : `Your limit is ${amount} a month.`;
+export const yourLimitNow = (amount: string) => `Your limit is now ${amount}.`;
+export const NO_LIMIT_NOW = "There is no limit now.";

@@ -1,6 +1,6 @@
 # Multi-user AIOS: design
 
-Date: 2026-11-28. Status: approved and in build. Phases 1 to 4, plans 1 to 5 and 6a of phase 5, and plans 1 to 3 of phase 6 are built. Plan 6b of phase 5 (the assistant on the Mac) is not. "Phases" has the state of each.
+Date: 2026-11-28. Status: approved and in build. Phases 1 to 4, plans 1 to 5 and 6a of phase 5, and plans 1 to 3 of phase 6 are built. Plan 6b of phase 5 (the assistant on the Mac) is built, hidden, and not yet run in a signed app or with a real model. "Phases" has the state of each.
 
 ## Intent
 
@@ -459,10 +459,10 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 | Target | Sandbox |
 |---|---|
 | Kubernetes | OpenShell 0.1.14, installed beside our chart from `deploy/ASSISTANT.md`. Built 2026-12-26 (plan 6a). No real model has run through it |
-| macOS Apple Silicon, standalone | macOS's own sandbox around Claude Code, no virtual machine. Plan 6b, not built |
+| macOS Apple Silicon, standalone | macOS's own sandbox around Claude Code, no virtual machine. Built 2026-12-30 (plan 6b), hidden. No real model has run through it |
 | Windows, standalone | None yet. Windows uses the assistant through an organization's server |
 
-- **Model key.** Organization-held, set once by the administrator. The server holds it, as `ASSISTANT_MODEL_KEY` or the file `ASSISTANT_MODEL_KEY_FILE` names. Its meter adds the key to each model request after the request has left the sandbox. On Kubernetes the sandbox holds OpenShell's placeholder, which OpenShell swaps for the meter's access key, and that key buys nothing anywhere else. On the Mac, as planned, Claude Code is given the meter's key itself, new at each launch, and never the person's. The meter takes one `https` address: Anthropic's API, a Foundry or Bedrock address with a static key, or an organization's own gateway. Neither cloud has been run. A private authority for that address is trusted for the model alone, through `ASSISTANT_MODEL_CA`. A Bedrock name such as `us.anthropic.claude-haiku-5-5` is charged at the price of its plain name, and a regional endpoint's 10% is the administrator's to add (`deploy/ASSISTANT.md`, "Model sources"). Standalone mode is plan 6b's, and Google Cloud is recommended for later. In standalone the user may enter their own key, kept in the operating system's secure storage, or connect to an organization's server.
+- **Model key.** Organization-held, set once by the administrator. The server holds it, as `ASSISTANT_MODEL_KEY` or the file `ASSISTANT_MODEL_KEY_FILE` names. Its meter adds the key to each model request after the request has left the sandbox. On Kubernetes the sandbox holds OpenShell's placeholder, which OpenShell swaps for the meter's access key, and that key buys nothing anywhere else. On the Mac Claude Code is given the meter's key itself, new at each launch, and never the person's. The meter takes one `https` address: Anthropic's API, a Foundry or Bedrock address with a static key, or an organization's own gateway. Neither cloud has been run. A private authority for that address is trusted for the model alone, through `ASSISTANT_MODEL_CA`. A Bedrock name such as `us.anthropic.claude-haiku-5-5` is charged at the price of its plain name, and a regional endpoint's 10% is the administrator's to add (`deploy/ASSISTANT.md`, "Model sources"). Google Cloud is recommended for later. In standalone the user may enter their own key, kept in the operating system's secure storage, or connect to an organization's server.
 - **Notes.** The sandbox reads and writes notes through the same policy layer as every other client, not through a mounted directory.
 - **Spend.** Per-user budgets and usage attribution are enforced at a meter the server runs on a port of its own. Every model request a sandbox makes goes through it. It reads the token counts from each response, prices them from a table that ships with the server, and writes one row for each request, for the person and the run. A limit is dollars for a calendar month by UTC. An administrator sets a default, a person's own limit and the prices on the Usage page, and nobody has a limit until one is set. Once a person's month reaches their limit, the meter refuses their next model request, the answer under way ends, and a new question is refused before a sandbox starts. A person can pass their limit by the answers in flight when they cross it, two at most.
 
@@ -543,7 +543,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.4 Skills | Built 2026-12-05 | `../plans/completed/2026-12-05-phase-5-skills.md` |
 | 5.5 Budgets | Built 2026-12-06 | `../plans/completed/2026-12-05-phase-5-budgets.md` |
 | 5.6a Deployment of the assistant, Kubernetes | Built 2026-12-26 | `../plans/completed/2026-12-25-phase-5-kubernetes-assistant.md` |
-| 5.6b Deployment of the assistant, the Mac | Planned 2026-12-30. Its Task 1 is built | `../plans/2026-12-30-phase-5-mac-assistant.md` |
+| 5.6b Deployment of the assistant, the Mac | Built 2026-12-30, with a fake model. The owner's run of a signed app with a real key, Task 7's Step 5, is not done | `../plans/2026-12-30-phase-5-mac-assistant.md` |
 | 6.1 Schedules and the inbox | Built 2026-12-26. On a cluster, only a run started by hand by a signed-in owner, with a fake model | `../plans/completed/2026-12-26-phase-6-schedules.md` |
 | 6.2 The Automation folder | Built 2026-12-27. Not run on a cluster: the kind job's schedule has no folder | `../plans/completed/2026-12-26-phase-6-automation-folder.md` |
 | 6.3 Finish on unlock | Built 2026-12-29. Not run on a cluster: the kind job runs a first part alone | `../plans/completed/2026-12-29-phase-6-finish-on-unlock.md` |
@@ -587,13 +587,13 @@ Four prototypes were run on 2026-12-04 on an Apple Silicon Mac and passed: the A
 | Platform | Knowledge, web UI, connector | Desktop app | Standalone assistant |
 |---|---|---|---|
 | Kubernetes or a container host | Yes | n/a | n/a, the assistant runs on the server |
-| macOS Apple Silicon | Yes | Yes | Not built. Phase 5, plan 6b |
+| macOS Apple Silicon | Yes | Yes | Built, hidden. Phase 5, plan 6b |
 | macOS Intel | Yes | Not recommended | Unsupported |
 | Windows 11 | Yes | Yes | Later. Needs virtualization enabled |
 
 ## Open and unverified
 
-- The macOS sandbox (plan 6b) has run on one Mac with macOS 27.3.1, from plain Node and with a fake model. Not run: a signed and notarized app starting it, macOS 13 to 26, sleep, a real model. Anthropic has not said whether it restricts Claude Code's sign-in, or whether our meter on the person's Mac intermediates their use. Settled by plan 6b's Task 7 and Anthropic's answer (`../research/phase-5/mac-sandbox.md`).
+- The macOS sandbox (plan 6b) has run on one Mac with macOS 27.3.1, from plain Node and from the app, not packaged, and on GitHub's runner with macOS 26.7.3, with a fake model. Not run: a signed and notarized app starting it, macOS 13 to 25, sleep, a real model. Anthropic has not said whether it restricts Claude Code's sign-in, or whether our meter on the person's Mac intermediates their use. Settled by plan 6b's Task 7, Step 5, and Anthropic's answer (`../research/phase-5/mac-sandbox.md`).
 - OpenShell is pre-1.0 and at the CNCF's entry tier. Pin its release and match the SDK version to the gateway.
 - OpenShell's memory use per sandbox on Kubernetes was measured with a fake model: at most 173 MiB for the pod that runs `claude` over 30 turns of 20 KB, and 24 for its supervisor (`../research/phase-5/deployment.md`, "What plan 6a measured"). A real model, tools and a sandbox that lives for hours were not. The server asks for 100m and 192Mi for each sandbox, with no limit. OpenShell's virtual machine driver uses 2 GiB by default, which is a setting.
 - PGlite's behaviour on power loss is not verified. An upstream change that added recovery for a corrupt write-ahead log was closed unmerged on 2026-05-25, so a corrupt log has no repair. Standalone needs a backup and export habit.

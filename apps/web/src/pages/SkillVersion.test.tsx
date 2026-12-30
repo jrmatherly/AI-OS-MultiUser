@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
-import { renderInto } from "../assistant/test-render";
+import { alone, renderInto } from "../assistant/test-render";
 import {
   APPROVE_SKILL,
   approvalWhitespace,
@@ -20,6 +20,7 @@ import {
   TURN_DOWN,
   turnDownMeans,
   USE_SHIPPED,
+  words,
 } from "../copy";
 import { type Review, SkillReview } from "./SkillVersion";
 
@@ -27,6 +28,7 @@ let mounted: { unmount(): void }[] = [];
 afterEach(() => {
   for (const m of mounted) m.unmount();
   mounted = [];
+  vi.unstubAllGlobals();
 });
 
 const review = (over: Partial<Review> = {}): Review => ({
@@ -231,4 +233,14 @@ it("a refusal at the limit of 50 shows in an alert", async () => {
     SKILL_REFUSED.names,
   );
   expect(c.querySelector('[role="status"]')).toBeNull();
+});
+
+it("one person alone sees no audience, and approves for themselves", () => {
+  alone();
+  const c = show({ audience: "org-writers" });
+  expect(usesUnder(c, SKILL_THIS_VERSION)).toHaveLength(1);
+  expect(c.textContent).not.toContain(SKILL_EVERYONE);
+  expect(c.textContent).toContain(words().SKILL_APPROVE_MEANS);
+  expect(button(c, words().APPROVE_SKILL)).toBeDefined();
+  expect(button(c, APPROVE_SKILL)).toBeUndefined();
 });

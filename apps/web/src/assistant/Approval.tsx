@@ -7,7 +7,6 @@ import {
   APPROVAL_MARKUP,
   APPROVAL_NOT_CLICKABLE,
   APPROVAL_NOT_COMPARED,
-  APPROVAL_ORG,
   APPROVAL_OTHER_TEAM,
   APPROVAL_PERSONAL,
   APPROVAL_READ_PERSONAL,
@@ -20,6 +19,7 @@ import {
   approvalWhitespace,
   DONT_ALLOW,
   MORE_TIME,
+  words,
 } from "../copy";
 import type { ApprovalEvent } from "./api";
 import { DiffBody, marked, V } from "./DiffBody";
@@ -123,7 +123,7 @@ export function Approval(props: {
 
   const where =
     event.scope === "org"
-      ? APPROVAL_ORG
+      ? words().APPROVAL_ORG
       : event.scope === "personal"
         ? APPROVAL_PERSONAL
         : event.teamName === undefined

@@ -77,7 +77,7 @@ it("the server reads approval links with the marked version the web page renders
   );
 });
 
-it("the sandbox image installs the Agent SDK's own Claude Code", () => {
+it("the sandbox image and the Mac app install the Agent SDK's own Claude Code", () => {
   const sdk = JSON.parse(
     read(
       "apps/server/node_modules/@anthropic-ai/claude-agent-sdk/package.json",
@@ -88,6 +88,12 @@ it("the sandbox image installs the Agent SDK's own Claude Code", () => {
       read("deploy/assistant/Dockerfile"),
     ) ?? [];
   expect(installed).toBe(sdk.claudeCodeVersion);
+  // The Mac app's own download. Its hashes move with it, as program.ts says.
+  const [, pinned] =
+    /^const VERSION = "(.+)";$/m.exec(
+      read("apps/desktop/src/assistant/program.ts"),
+    ) ?? [];
+  expect(pinned).toBe(sdk.claudeCodeVersion);
 });
 
 it("the assistant's tests write a character that does not print as an escape", () => {

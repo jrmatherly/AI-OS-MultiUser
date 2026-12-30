@@ -122,16 +122,19 @@ export function processEnv(
   return out;
 }
 
-/** Signs the local account in over the socket; the session's cookies land in `jar`. */
-export async function signInLocal(
+/** Sends one request of the app's own over the socket, and rejects on any other answer than a 2xx. Its cookies go in and out of `jar`. */
+async function send(
   upstream: Upstream,
   jar: CookieJar,
-  password: string,
+  what: string,
+  method: string,
+  path: string,
+  body: unknown,
 ): Promise<void> {
   if (upstream.kind !== "socket") throw new Error("standalone only");
   const out = toUpstream(
-    new Request(`${APP_ORIGIN}/api/auth/sign-in/email`, {
-      method: "POST",
+    new Request(`${APP_ORIGIN}${path}`, {
+      method,
       headers: { "content-type": "application/json" },
     }),
     upstream,
@@ -139,11 +142,10 @@ export async function signInLocal(
   );
   if (out instanceof Response) throw new Error("refused");
   const reply = await fetchOverSocket(upstream.socketPath, {
-    path: "/api/auth/sign-in/email",
+    path,
     method: out.method,
     headers: out.headers,
-    body: new Response(JSON.stringify({ email: LOCAL_ACCOUNT_EMAIL, password }))
-      .body,
+    body: new Response(JSON.stringify(body)).body,
   });
   const res = fromUpstream(
     reply.status,
@@ -154,8 +156,38 @@ export async function signInLocal(
     jar,
   );
   await res.body?.cancel();
-  if (!res.ok) throw new Error(`the local sign-in answered ${res.status}`);
+  if (!res.ok)
+    throw Object.assign(new Error(`${what} answered ${res.status}`), {
+      code: `HTTP_${res.status}`,
+    });
 }
+
+/** Signs the local account in over the socket; the session's cookies land in `jar`. */
+export const signInLocal = (
+  upstream: Upstream,
+  jar: CookieJar,
+  password: string,
+): Promise<void> =>
+  send(upstream, jar, "the local sign-in", "POST", "/api/auth/sign-in/email", {
+    email: LOCAL_ACCOUNT_EMAIL,
+    password,
+  });
+
+/** Sets the assistant's limit, in dollars a month or null for none, as the signed-in local account. */
+export const setAssistantLimit = (
+  upstream: Upstream,
+  jar: CookieJar,
+  dollars: number | null,
+): Promise<void> =>
+  send(
+    upstream,
+    jar,
+    "the assistant's limit",
+    "PUT",
+    "/api/admin/usage/default-limit",
+    // The route takes whole millionths of a dollar.
+    { limit: dollars === null ? null : Math.round(dollars * 1_000_000) },
+  );
 
 /**
  * `restore-pending.json`, the restore's journal, written before anything else

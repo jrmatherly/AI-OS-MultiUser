@@ -1,13 +1,57 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { alone } from "./assistant/test-render";
 import {
   approvalTime,
   dollars,
   forgetting,
   skillsWaiting,
   vaultLine,
+  words,
 } from "./copy";
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("to one person alone no sentence names anybody else, and the day is UTC's", () => {
+  // Still 31 December in New York, where a browser may be.
+  const budget = { spent: 0, limit: 1, resetsAt: "2027-01-01T00:00:00.000Z" };
+  const said = () => {
+    const w = words();
+    return [
+      ...Object.values(w.ANSWER_ENDED),
+      w.limitReached(budget.resetsAt),
+      w.usageLine(budget),
+      w.usageLine({ ...budget, limit: null }),
+      w.POOL_FULL,
+      w.APPROVAL_ORG,
+      w.noticeOperator("Example."),
+      w.NOTICE_LAST,
+      w.NOTICE_CHANGED,
+      w.SKILLS_INTRO,
+      w.skillsWaiting(1),
+      w.skillsWaiting(2),
+      w.SKILL_SEND,
+      w.skillSent(1, "x"),
+      ...Object.values(w.SKILL_REFUSED),
+      w.SKILL_APPROVE_MEANS,
+      w.APPROVE_SKILL,
+      ...Object.values(w.skillDecided).map((f) => f(1, "x")),
+      w.USAGE_INTRO,
+    ];
+  };
+  const others =
+    /administrator|organization|\bowner|everyone|nobody|person\b|people/;
+  expect(said().filter((s) => others.test(s)).length).toBeGreaterThan(10);
+  alone();
+  expect(said().filter((s) => others.test(s))).toEqual([]);
+  vi.stubEnv("TZ", "America/New_York");
+  expect(words().limitReached(budget.resetsAt)).toMatch(
+    /again from (January 1|1 January), UTC, or change your limit in Usage\.$/,
+  );
+  expect(words().usageLine(budget)).toMatch(/ (January 1|1 January), UTC\.$/);
+  vi.unstubAllEnvs();
+});
 
 it("no new sentence holds an em dash", () => {
   const text = readFileSync(join(import.meta.dirname, "copy.ts"), "utf8");

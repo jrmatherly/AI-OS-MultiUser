@@ -1,6 +1,20 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+/** The models the assistant offers, the one chosen at first before the others. */
+export const ASSISTANT_MODELS = [
+  "claude-sonnet-5-6",
+  "claude-haiku-5-5",
+  "claude-opus-5-6",
+] as const;
+export type AssistantModel = (typeof ASSISTANT_MODELS)[number];
+
+export const isModel = (v: unknown): v is AssistantModel =>
+  (ASSISTANT_MODELS as readonly unknown[]).includes(v);
+/** Dollars a month, or null for no limit. */
+export const isLimit = (v: unknown): v is number | null =>
+  v === null || (typeof v === "number" && v >= 0 && v <= 1_000_000);
+
 /** `settings.json` in the app's data folder. It holds no secret. */
 export type Settings = {
   mode?: "standalone" | "connect";
@@ -14,11 +28,37 @@ export type Settings = {
   updateShown?: string;
   /** The version whose install did not work, until the next launch has said so. */
   updateFailed?: string;
+  /** Shows the assistant's part of the settings page. No page writes it. */
+  assistantPreview?: true;
+  /** Missing until the person first turns the assistant on, and again after a restore. */
+  assistant?: {
+    enabled: boolean;
+    model: AssistantModel;
+    /** In dollars, null for none. Set in the database at the next start, then removed. After that the limit is in Usage alone. */
+    newLimit?: number | null;
+  };
 };
 
 const defaults = (): Settings => ({
   connector: { enabled: false, port: 47800 },
 });
+
+/** All of it or nothing: a wrong limit must not leave the assistant on without one. */
+function assistantOf(v: unknown): Pick<Settings, "assistant"> {
+  const a = v as Record<string, unknown> | null | undefined;
+  if (
+    typeof a !== "object" ||
+    a === null ||
+    typeof a.enabled !== "boolean" ||
+    !isModel(a.model) ||
+    (a.newLimit !== undefined && !isLimit(a.newLimit))
+  )
+    return {};
+  const { enabled, model, newLimit } = a;
+  return {
+    assistant: { enabled, model, ...(newLimit !== undefined && { newLimit }) },
+  };
+}
 
 /** Each field of the wrong shape falls back to its default, so a hand-edited file cannot stop the app. */
 function parse(v: unknown): Settings {
@@ -48,6 +88,8 @@ function parse(v: unknown): Settings {
     ...(s.notesMade === true ? { notesMade: true as const } : {}),
     ...text("updateShown"),
     ...text("updateFailed"),
+    ...(s.assistantPreview === true ? { assistantPreview: true as const } : {}),
+    ...assistantOf(s.assistant),
   };
 }
 

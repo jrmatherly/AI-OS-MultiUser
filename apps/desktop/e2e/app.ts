@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import {
   type ElectronApplication,
   _electron as electron,
@@ -9,6 +10,11 @@ import {
   test,
 } from "@playwright/test";
 import { descendants, listening } from "../scripts/check-packaged.mjs";
+import type {
+  AssistantAnswer,
+  AssistantState,
+  AssistantWish,
+} from "../src/ipc.js";
 
 // On a developer's computer the app under test shows no window and stays out of the Dock, so a run does not
 // take the screen or the keyboard. CI keeps real windows. AIOS_TEST_BACKGROUND=0 shows them here too.
@@ -89,6 +95,33 @@ export async function clickToClose(button: Locator) {
   ]);
 }
 
+type Shell = {
+  assistant(): Promise<AssistantState>;
+  setAssistant(wish: AssistantWish): Promise<AssistantAnswer>;
+  restart(): Promise<void>;
+  setConnector(enabled: boolean): Promise<void>;
+  switchMode(): Promise<void>;
+  takeBackupKey(): Promise<string | null>;
+  backupKeySeen(): Promise<void>;
+  backupNow(): Promise<unknown>;
+  restore(key: string): Promise<unknown>;
+};
+/** Calls a function of the shell page's bridge, as the settings page does. */
+export const call = <K extends keyof Shell>(
+  shell: Page,
+  name: K,
+  ...args: Parameters<Shell[K]>
+): Promise<Awaited<ReturnType<Shell[K]>>> =>
+  shell.evaluate(
+    ([n, a]) =>
+      (
+        window as unknown as {
+          aiosShell: Record<string, (...a: unknown[]) => Promise<never>>;
+        }
+      ).aiosShell[n as string]?.(...(a as unknown[])) as Promise<never>,
+    [name, args] as const,
+  );
+
 export async function openSettings(a: ElectronApplication) {
   await a.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
@@ -156,6 +189,12 @@ export async function appListeners(
   );
 }
 
+/** The process id of the server the app runs, which is not the app's own. */
+export const serverPid = (a: ElectronApplication) =>
+  a.evaluate(
+    ({ app }) => app.getAppMetrics().find((m) => m.name === "aios-server")?.pid,
+  );
+
 /** The open window whose page is served from `origin`, once there is one. */
 export async function windowAt(
   app: ElectronApplication,
@@ -199,4 +238,16 @@ export async function unlock(page: Page) {
   await expect(
     page.getByRole("button", { name: "Lock", exact: true }),
   ).toBeVisible({ timeout: 30_000 });
+}
+
+/** `state` names what the page shows, for the failure. */
+export async function noViolations(page: Page, state: string) {
+  // Legacy mode: the default opens a page of its own, which Electron does not support.
+  const { violations } = await new AxeBuilder({ page })
+    .setLegacyMode(true)
+    .analyze();
+  expect(
+    violations.map((x) => `${x.id}: ${x.nodes.map((n) => n.target).join()}`),
+    state,
+  ).toEqual([]);
 }

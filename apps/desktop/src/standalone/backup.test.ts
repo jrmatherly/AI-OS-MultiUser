@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createDecipheriv, randomBytes } from "node:crypto";
 import { expect, test } from "vitest";
 import { newSecrets } from "../secrets.js";
 import {
@@ -105,6 +105,27 @@ test("readKey of a short string is null", () => {
   expect(readKey("")).toBeNull();
   expect(readKey(`${shown}A`)).toBeNull();
   expect(readKey(`${shown.slice(0, -1)}1`)).toBeNull();
+});
+
+test("a backup made with a model key set does not hold it", () => {
+  const modelKey = "sk-ant-test-in-no-backup";
+  const secrets = { ...newSecrets(), modelKey };
+  const file = sealBackup({ ...contents, secrets }, key);
+  // As openBackup decrypts it, so that a part it drops is seen too.
+  const start = file.indexOf(0x0a, 8) + 1;
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    key,
+    file.subarray(start, start + 12),
+  );
+  decipher.setAAD(file.subarray(0, start));
+  decipher.setAuthTag(file.subarray(-16));
+  const plain = Buffer.concat([
+    decipher.update(file.subarray(start + 12, -16)),
+    decipher.final(),
+  ]);
+  expect(plain.includes(secrets.pepper)).toBe(true);
+  expect(plain.includes(modelKey)).toBe(false);
 });
 
 const names = (id: string, n: number) =>

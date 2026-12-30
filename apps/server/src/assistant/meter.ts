@@ -43,6 +43,32 @@ export const BETAS: readonly string[] = [
   "thinking-token-count-2026-05-13",
 ];
 
+/** Why the model's side answers nobody who uses this key: the key itself, or the account behind it. */
+export type Refusal = "KEY" | "ACCOUNT";
+
+/** An error answer longer than this is not read for its reason. */
+const MAX_ERROR_BYTES = 65_536;
+
+/** The reason in an error answer, or undefined for any other error. */
+function refusalOf(status: number, body: string): Refusal | undefined {
+  if (status === 401 || status === 403) return "KEY";
+  if (status === 402) return "ACCOUNT";
+  if (status !== 400 && status !== 429) return undefined;
+  let error: { message?: unknown; details?: { error_code?: unknown } } | null;
+  try {
+    error = JSON.parse(body)?.error;
+  } catch {
+    return undefined;
+  }
+  const spent =
+    status === 429
+      ? error?.details?.error_code === "enforced_spend_limit_reached"
+      : /credit balance is too low|specified (workspace )?API usage limits/i.test(
+          String(error?.message),
+        );
+  return spent ? "ACCOUNT" : undefined;
+}
+
 export type MeterTurn = {
   /** The header's value: 32 random bytes in base64url. */
   token: string;
@@ -58,11 +84,13 @@ export type Meter = {
   /**
    * A new token for one turn of `userId`. `onLimit` is called once, before the first refusal for a limit is answered.
    * With `background` the turn is a scheduled run: its rows say so, and the limits for those hold it as well.
+   * `onRefused` is called at each answer that refuses the key or the account, before that answer ends.
    */
   open(
     userId: string,
     onLimit: (which: BackgroundLimit) => void,
     background?: { runId: string },
+    onRefused?: (why: Refusal) => void,
   ): MeterTurn;
   /** Resolves with the port it listens on. A call for another address adds to the first. `tls` holds paths to PEM files, as cfg.meterTls does. */
   listen(
@@ -99,6 +127,7 @@ type Live = {
   turn: MeterTurn;
   userId: string;
   onLimit: (which: BackgroundLimit) => void;
+  onRefused?: (why: Refusal) => void;
   background: boolean;
   told: boolean;
   betaLogged: boolean;
@@ -365,7 +394,9 @@ export function createMeter(
 
     up.on("response", (ur) => {
       const status = ur.statusCode ?? 502;
-      if (status < 200 || status > 299) {
+      const failed = status < 200 || status > 299;
+      const said: Buffer[] = [];
+      if (failed) {
         free = true;
         // The number alone: the body can quote what was sent.
         deps.log(`assistant: model answered ${status}`);
@@ -388,6 +419,7 @@ export function createMeter(
           res.once("drain", () => ur.resume());
         }
         resBytes += chunk.length;
+        if (failed && resBytes <= MAX_ERROR_BYTES) said.push(chunk);
         if (reader === undefined) return;
         reader.push(chunk);
         // Started in the tick the final counts pass on, before the sender can ask again, so check 6 waits for this row.
@@ -395,7 +427,11 @@ export function createMeter(
       });
       ur.once("end", () => {
         settle(true);
-        res.end();
+        const why =
+          failed && refusalOf(status, Buffer.concat(said).toString("utf8"));
+        // Before the answer ends, so the turn knows why before claude does. It may cut this request.
+        if (why) live.onRefused?.(why);
+        if (!res.destroyed) res.end();
       });
       ur.once("close", () => {
         if (ur.complete) return;
@@ -567,12 +603,13 @@ export function createMeter(
   };
 
   return {
-    open(userId, onLimit, background) {
+    open(userId, onLimit, background, onRefused) {
       const token = randomBytes(32).toString("base64url");
       const hash = sha256(token).toString("hex");
       const live: Live = {
         userId,
         onLimit,
+        onRefused,
         background: background !== undefined,
         told: false,
         betaLogged: false,

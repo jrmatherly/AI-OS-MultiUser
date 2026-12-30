@@ -1133,6 +1133,64 @@ forEachServerEngine("meter", (get) => {
     expect(t.lines).toEqual([line, line]);
   });
 
+  it("an answer that refuses the key or the account is told to the turn, and no other error is", async () => {
+    const kit = get();
+    const t = await begin(kit);
+    const why: string[] = [];
+    const turn = t.meter.open(
+      t.user.id,
+      () => {},
+      undefined,
+      (w) => why.push(w),
+    );
+    const says = (message: string, details?: object) =>
+      JSON.stringify({ type: "error", error: { message, details } });
+    const SPENT = { error_code: "enforced_spend_limit_reached" };
+    const LOW = "Your credit balance is too low to access the Anthropic API.";
+    for (const [status, body, expected] of [
+      [401, says("invalid x-api-key"), "KEY"],
+      [403, "not json", "KEY"],
+      [402, "", "ACCOUNT"],
+      [400, says(LOW), "ACCOUNT"],
+      [
+        400,
+        says("You have reached your specified API usage limits."),
+        "ACCOUNT",
+      ],
+      [
+        400,
+        says("You have reached your specified workspace API usage limits."),
+        "ACCOUNT",
+      ],
+      [429, says("Monthly cap", SPENT), "ACCOUNT"],
+      [429, says("Too many requests"), undefined],
+      [429, says(LOW), undefined],
+      [400, says("messages: must not be empty"), undefined],
+      [400, "not json", undefined],
+      [400, "null", undefined],
+      [400, says(LOW + "x".repeat(70_000)), undefined],
+      [500, says(LOW), undefined],
+      [529, says("Overloaded"), undefined],
+    ] as const) {
+      t.up.answer = (_g, res) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(body);
+      };
+      why.length = 0;
+      const r = await t.send({ headers: headersFor(turn) });
+      expect([status, r.status, r.body === body, ...why]).toEqual([
+        status,
+        status,
+        true,
+        ...(expected === undefined ? [] : [expected]),
+      ]);
+    }
+    expect(await rows(kit, t.user.id)).toEqual([]);
+    // The status alone, and nothing of what was said.
+    for (const line of t.lines)
+      expect(line).toMatch(/^assistant: model answered \d{3}$/);
+  });
+
   it("a model that cannot be reached is a 502 the sender may retry", async () => {
     const kit = get();
     const dead = createServer();

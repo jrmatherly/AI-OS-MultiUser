@@ -6,8 +6,10 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { expect, test } from "vitest";
 import {
   type Keychain,
@@ -15,6 +17,8 @@ import {
   readSecrets,
   writeSecrets,
 } from "../secrets.js";
+import { CookieJar } from "../transport/jar.js";
+import { socketName } from "../transport/socket.js";
 import {
   nothingHere,
   placeRestore,
@@ -25,6 +29,7 @@ import {
   type RestoreMarker,
   recoverRestore,
   restoreFs,
+  setAssistantLimit,
   standaloneEnv,
 } from "./first-run.js";
 
@@ -144,6 +149,48 @@ test("standaloneEnv never includes a key ending in PASSWORD", () => {
     AUTH_OAUTH_CLIENT_HOSTS: "none",
     AUTH_DESKTOP_SIGN_IN: "false",
   });
+});
+
+test("the assistant's limit goes to the server in whole millionths, and an answer that is not a 2xx rejects", async () => {
+  const seen: unknown[] = [];
+  let status = 204;
+  const { path, cleanup } = socketName(process.platform, tmpdir());
+  const server = createServer(async (req, res) => {
+    seen.push([
+      req.method,
+      req.url,
+      req.headers["x-launch-token"],
+      await new Response(Readable.toWeb(req) as ReadableStream).json(),
+    ]);
+    res.writeHead(status).end();
+  });
+  await new Promise<void>((done) => server.listen(path, done));
+  const set = (dollars: number | null) =>
+    setAssistantLimit(
+      {
+        kind: "socket",
+        socketPath: path,
+        token: "t",
+        origin: "http://localhost",
+      },
+      new CookieJar(),
+      dollars,
+    );
+  try {
+    for (const dollars of [20, 0.07, null]) await set(dollars);
+    const route = ["PUT", "/api/admin/usage/default-limit", "t"];
+    expect(seen).toEqual([
+      [...route, { limit: 20_000_000 }],
+      [...route, { limit: 70_000 }],
+      [...route, { limit: null }],
+    ]);
+    status = 404;
+    // The code is what the log says of it.
+    await expect(set(20)).rejects.toMatchObject({ code: "HTTP_404" });
+  } finally {
+    server.close();
+    cleanup();
+  }
 });
 
 const reversed = (b: Buffer) => Buffer.from(b).reverse();

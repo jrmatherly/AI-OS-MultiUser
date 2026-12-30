@@ -1,4 +1,4 @@
-import type { Settings } from "./settings.js";
+import type { AssistantModel, Settings } from "./settings.js";
 
 /** Every IPC channel, and which pages may use it. The preloads write these names out. */
 export const CHANNELS: Record<string, "shell" | "product" | "vault"> = {
@@ -20,6 +20,13 @@ export const CHANNELS: Record<string, "shell" | "product" | "vault"> = {
   "shell:install-update": "shell",
   "shell:open-release-page": "shell",
   "shell:back": "shell",
+  "shell:assistant": "shell",
+  "shell:assistant-changed": "shell",
+  "shell:set-assistant": "shell",
+  "shell:stop-download": "shell",
+  "shell:forget-model-key": "shell",
+  "shell:remove-assistant-program": "shell",
+  "shell:restart": "shell",
   "app:take-backup-key": "product",
   "app:backup-key-seen": "product",
   "vault:state": "vault",
@@ -103,6 +110,58 @@ export type ShellState =
       /** Why the app is signed out when nothing was tried, such as a session the server ended. */
       notice?: string;
     };
+
+/** Why the last change a person asked for did not work. */
+export type AssistantFailure =
+  | "download"
+  | "space"
+  | "check"
+  | "not-stored"
+  | "not-removed";
+
+/** What the settings page draws of the assistant. One value, so no two of these can be true at once. */
+export type AssistantState =
+  /** No preview line in the settings, not standalone, not an Apple Silicon Mac, or a start is under way. */
+  | { kind: "hidden" }
+  | {
+      kind: "off";
+      model: AssistantModel;
+      hasKey: boolean;
+      hasProgram: boolean;
+      /** The first turn-on asks for a limit. After that it is in Usage alone. */
+      needsLimit: boolean;
+      failed?: AssistantFailure;
+    }
+  /** In bytes. `on` when the server that runs was started with the assistant. */
+  | { kind: "downloading"; done: number; total: number; on?: true }
+  | { kind: "restart"; to: "on" | "off" }
+  | {
+      kind: "on";
+      model: AssistantModel;
+      port: number;
+      failed?: AssistantFailure;
+    }
+  /** On, and it did not start. */
+  | { kind: "failed"; model: AssistantModel; failed?: AssistantFailure };
+
+/** What the settings page asks for. `limit` is in dollars a month, null for none, and is needed the first time alone. */
+export type AssistantWish =
+  | {
+      enabled: true;
+      model: AssistantModel;
+      key?: string;
+      limit?: number | null;
+    }
+  | { enabled: false };
+
+/** "ok" once the key is kept, or for a turn-off. Whether the program came is in the state. */
+export type AssistantAnswer =
+  | "ok"
+  | "refused"
+  | "unreachable"
+  | "not-stored"
+  /** A first turn-on without a limit: only null means none. */
+  | "no-limit-given";
 
 /** What a restore answers the shell. */
 export type RestoreResult =
