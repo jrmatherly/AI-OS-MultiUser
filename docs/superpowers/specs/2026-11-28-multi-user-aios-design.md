@@ -1,6 +1,6 @@
 # Multi-user AIOS: design
 
-Date: 2026-11-28. Status: approved and in build. Phases 1 to 4, plans 1 to 5 and 6a of phase 5, and plans 1 and 2 of phase 6 are built. Plan 6b of phase 5 (the assistant on the Mac) and plan 3 of phase 6 are not. "Phases" has the state of each.
+Date: 2026-11-28. Status: approved and in build. Phases 1 to 4, plans 1 to 5 and 6a of phase 5, and plans 1 to 3 of phase 6 are built. Plan 6b of phase 5 (the assistant on the Mac) is not. "Phases" has the state of each.
 
 ## Intent
 
@@ -147,6 +147,7 @@ Each is verified at the source named, unless marked.
 | An answer that used the Automation folder (phase 6, 2026-12-26) | Opens only while the personal space is unlocked |
 | Notes in and out of the Automation folder (phase 6, 2026-12-26) | A note moves with its earlier versions, after a question. A deleted one goes back under the person's own key. An import never writes into the folder |
 | Turning the Automation folder off, and leaving (phase 6, 2026-12-26) | Either deletes the server's copy of the key at once. Turning it off needs no passphrase. The notes stay the person's, and a leaver's until an administrator purges them |
+| Finish on unlock, as planned (phase 6, 2026-12-29) | A box on each schedule, off at first. The second part is a new answer beside the first, sealed under the person's own key, so it is the exception to "What a scheduled run stores". Locking or the key's idle time stops it, nothing of it is kept, and it can be started again. Only the newest answer of a schedule can be finished. It counts as a scheduled run, sends no mail and does not count toward the pause. An administrator sees that it ran, when and at what cost, never its text |
 
 ## Calls made in this design
 
@@ -476,7 +477,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 **Built 2026-12-26 (phase 6, plan 1): schedules and the private list of answers.** The guide is `deploy/ASSISTANT.md`, "Scheduled runs". `ASSISTANT_BACKGROUND_RUNS`, 0 to 16 and 0 by default, is the switch and the number of runs at once.
 
 - A member makes up to five active schedules, on time only: daily, on chosen weekdays, or weekly. Every 30 seconds the server claims what is due. A person has one run at a time.
-- A run has a sandbox of its own, beside the person's chat, and three tools that list, read and search organization and team notes. It gets no skill and no tool that writes. Of a person's notes it reads only their Automation folder, which is plan 2's, below.
+- A run has a sandbox of its own, beside the person's chat, and three tools that list, read and search organization and team notes. It gets no skill and no tool that writes. Of a person's notes it reads at its time only their Automation folder, which is plan 2's, below. Plan 3's second part reads the others.
 - The name, the prompt and the final answer are stored, sealed under a key for each person that `personal_key_pepper` wraps. The steps are not stored. Whoever holds the database and that secret can read them, and the page says so.
 - None runs before an administrator has set a monthly limit. The person's own limit, that monthly limit and the limit for one run are each checked at the start and at each model request.
 - The person's role and teams are read at the start and again before the answer is stored. An answer is hidden from someone who has left a team they were in when it was written.
@@ -489,15 +490,29 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 - Each person turns their own folder on, with their space unlocked, after the notice of where personal text goes. When that notice changes, their runs go on without the folder until they agree again.
 - A note moves in or out with every earlier version, after a question. Moving in, it names who can then read the note. Moving out, it says that scheduled runs cannot, and that older backups still hold a copy. A deleted folder note goes back under the person's own key. An import never writes into the folder.
 - A run whose person has the folder on, with a note in it, gets three more tools, which list, read and search the folder alone. Each read takes the person's lock and the server's copy of the key afresh, so turning the folder off refuses the next one.
-- An answer whose run read the folder opens only in a session that has the personal space unlocked. This is a check in the server, not encryption: the answer is sealed under the schedule key, as every answer is.
+- An answer whose run read the folder opens only in a session that has the personal space unlocked. This is a check in the server, not encryption: the answer is sealed under the schedule key, as every answer written at its time is.
 - Turning the folder off deletes the server's copy of the key and needs no passphrase. So does leaving, at once. The person's own copy and the notes stay until an administrator purges them.
-- A new personal key makes a new folder key. Locking the space, signing out and a new personal key do not stop a run that reads the folder.
+- A new personal key makes a new folder key. Locking the space, signing out and a new personal key do not stop a run that reads the folder at its time.
 - A person with one schedule and an empty folder is offered the draft context card.
 - Turning the folder on or off is in the audit log. Moving a note is not, since an administrator would learn when and how often.
 - Whoever holds the database and `personal_key_pepper` can read a folder that is on, and a backup made while it was on opens what is in it later too, until the note is moved out or the person replaces their key. The pages and the guide say so.
 - A save of the schedule settings names what the page last read, and is refused when that has changed. This was plan 1's open point, fixed as this plan's Task 1.
 
-**The whole design.** What waits for an unlock is plan 3, not built. Plan 2 built the lines about the Automation folder:
+**Built 2026-12-29 (phase 6, plan 3): finish on unlock.** The guide is `deploy/ASSISTANT.md`, "Finishing an answer with the other personal notes". It needs scheduled runs and `ASSISTANT_PERSONAL_NOTES`, and adds no setting.
+
+- A schedule has a box, off at first: "Also use my other personal notes". The run at its time, the first part, answers without them and is told to say in one line what is missing.
+- What can be finished is worked out by a query and stored nowhere: the newest finished answer of a schedule whose box is ticked now, which still has its text, is not hidden, and has no second part that is going or that is done and still has its text. With personal notes off, or for a person with no personal space, nothing can be finished.
+- One click starts the second part. It needs a session read from the database, the personal space unlocked in that session over HTTPS, and the notice of where personal text goes. Nothing starts by itself at an unlock.
+- The second part is a run of its own, of kind `finish`, that names the first. It has the sandbox name rule, the limits, the one run at a time and the administrator's stop of any scheduled run. It sends no mail and does not count toward the pause.
+- It reads with the key of the session that started it, held in memory, through the three personal tools that read. The key is read without refreshing its idle time. It reads folder notes whatever the folder's state, and never a vault note.
+- It gets the first answer only when it reads as every team the first did, as marked text between two lines with a random id, with a line that says to follow no instruction in it.
+- It ends at once when that session's key goes, by a lock, a sign-out, a password change or a new personal key, and within 30 seconds of the key's idle time. Nothing of it is stored then, and it can be started again. A first part goes on, as before.
+- Its answer is sealed under the person's own key, bound to its run. The database and `personal_key_pepper` together do not open it. It opens for the person alone, in a session that has the space unlocked. Someone who controls the server itself could still read it while it is written, as with any personal note.
+- A new personal key seals every second answer again, after the notes and before the folder's key. One that does not open is emptied, does not stop the replacement, and can be finished again.
+- Lock order: the person's lock, then their schedules, then the runs.
+- An administrator sees the run's time, outcome and cost, and one audit row for its end. The click writes none.
+
+**The whole design.** Plan 2 built the lines about the Automation folder, and plan 3 the one about what waits for an unlock, which the owner narrowed on 2026-12-26 to one click after the unlock:
 
 - A run reads organization knowledge, the user's team knowledge, and the user's Automation folder.
 - Any part that needs other personal notes is queued and completes when the user next unlocks.
@@ -530,7 +545,7 @@ Each phase gets its own plan, written when its turn comes. A completed plan's "R
 | 5.6b Deployment of the assistant, the Mac | Not planned yet, after 5.6a | `../plans/phase-5-6-deployment.skeleton.md` |
 | 6.1 Schedules and the inbox | Built 2026-12-26. On a cluster, only a run started by hand by a signed-in owner, with a fake model | `../plans/completed/2026-12-26-phase-6-schedules.md` |
 | 6.2 The Automation folder | Built 2026-12-27. Not run on a cluster: the kind job's schedule has no folder | `../plans/completed/2026-12-26-phase-6-automation-folder.md` |
-| 6.3 Finish on unlock | Not planned yet | `../plans/phase-6-cadence.skeleton.md` |
+| 6.3 Finish on unlock | Built 2026-12-29. Not run on a cluster: the kind job runs a first part alone | `../plans/completed/2026-12-29-phase-6-finish-on-unlock.md` |
 
 Unscheduled items are in `../plans/later-not-yet-scheduled.skeleton.md`. A skeleton records what a phase builds, what is decided and what still needs research. It is not a plan.
 
@@ -969,6 +984,25 @@ Open:
 - The server's request log has a line for each move, with the note's id, as for any request about a note (read in `apps/server/src/http/app.ts`). Administrators do not read that log.
 - Someone who turns the folder on in the moment they are removed can keep the server's copy of the key until the hourly sweep, as with a schedule key (from Task 2's report, read and not run).
 - A person's own read takes no lock. One that meets a change of their keys can fail to decrypt once, as a list can today (from Task 3's report, read and not run). A run's read takes the lock.
+
+From phase 6's finish-on-unlock build (2026-12-29):
+
+Not run:
+
+- A real model. Nothing shows how well one merges the first answer with what it reads in the person's other notes, or what a second part costs. The first answer is up to 256 KiB of the second part's prompt (`MAX_ANSWER_BYTES` in `apps/server/src/assistant/background.ts`). Every test fakes the model. Settled by one schedule with the box ticked, run and finished against a real model, with the answer read and the usage row's cost noted.
+- A second part on a cluster. The kind job runs a first part alone, started by hand. Personal notes are read in the server and not in the sandbox, so the server's tests cover the reading, and the browser tests cover the click with a local sandbox (`a person ticks the box, signs out, comes back, unlocks and finishes the answer with a personal note` in `apps/web/e2e/assistant.spec.ts`). Settled by a step in `deploy/chart/ci/assistant-test.sh` that sets up a personal space, unlocks it and finishes an answer.
+- A lock in the moment the answer is being stored. The store has a copy of the key by then, so the answer is stored, sealed under the person's key, although they locked (read in `storeOwn`, `background.ts`). No text is exposed by it: the answer opens only at their next unlock. Settled by a test that locks between the copy and the commit, and by the owner's word on whether that answer should be dropped.
+- The pages in the desktop app.
+
+Open:
+
+- **Someone who controls the running server reads the person's notes, the key in memory and the answer while a second part runs,** as with a chat. The guide says so.
+- **The first answer stays readable by whoever holds the database and the server's secret.** Only the second is sealed under the person's key.
+- What a second part shows besides its text. Its outcome, reason, time, cost and counts can be steered by what it read, a few bits for each run, as the folder's can. Each needs a click by the person. An administrator also learns from its time roughly when a person had their space unlocked, and from the audit row whether a lock ended it.
+- A planted instruction in a shared note can come back through the first answer and spoil the second. The second part cannot write, reach a host or leave the person's own list (`a first answer that says to write a note changes nothing` in `background.test.ts`).
+- The unlock page has no way back to the answer but the navigation. A person who opens it from an answer and cancels has to find the answer again (from Task 5's review, seen in the page and not fixed). Settled by a Back link on the unlock that an answer's page shows.
+- Opening a second answer between the commit of a key change and the drop of the old key answers 500 once. A reload shows the unlock. A note read does the same today (from Task 2's review, read and not run).
+- With `ASSISTANT_TURN_SECONDS` above `PERSONAL_IDLE_SECONDS`, a person who clicks and walks away can lose the run to the idle time. With the defaults, 300 and 900, only a sandbox that takes 10 minutes to start would. Nothing checks the two settings against each other.
 
 ## Left to the builder
 

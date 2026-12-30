@@ -1,6 +1,6 @@
 # Phase 6: Cadence (skeleton)
 
-**Status:** Skeleton. Plan 1 of three, schedules and the inbox, was built on 2026-12-26: `completed/2026-12-26-phase-6-schedules.md`. Plan 2, the Automation folder with the draft context card, was built on 2026-12-27: `completed/2026-12-26-phase-6-automation-folder.md`. Plan 3, finish on unlock, was written and approved on 2026-12-29 and is not built: `2026-12-29-phase-6-finish-on-unlock.md`. This page records what they build and what is already decided. It is not an implementation plan.
+**Status:** Skeleton. Plan 1 of three, schedules and the inbox, was built on 2026-12-26: `completed/2026-12-26-phase-6-schedules.md`. Plan 2, the Automation folder with the draft context card, was built on 2026-12-27: `completed/2026-12-26-phase-6-automation-folder.md`. Plan 3, finish on unlock, was built on 2026-12-29: `completed/2026-12-29-phase-6-finish-on-unlock.md`. What is left of the phase is the events and the desktop's own scheduler. This page records what the plans build and what is already decided. It is not an implementation plan.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, section "Scheduled and background runs".
 **Research so far:** `docs/superpowers/research/2026-11-28-multi-user-aios-research.md`, "Encrypting the personal space", and `docs/superpowers/research/phase-6/cadence.md`, which answers "To research before planning" from the code, two prototypes and other products' pages, and lists what the owner chose on 2026-12-26.
@@ -20,7 +20,7 @@ The kit's own test of success: while a person is away from their desk, the syste
   - It has its own key, stored twice: wrapped by a server secret that is kept out of the database, for runs, and sealed under the person's own key, for their pages.
   - It is visually distinct. Moving a note in or out asks for confirmation and names who can then read it.
   - Creating a first schedule offers a draft context card of priorities and preferences to edit and save there.
-- **Finish on next unlock.** A run does everything it can with organization, team and Automation-folder knowledge straight away. Any part that needs other personal notes is queued and completes when the person next unlocks.
+- **Built in plan 3.** Finish on unlock. A run does everything it can with organization, team and Automation-folder knowledge straight away. For a schedule whose owner ticked a box, that answer can be finished after they unlock: one click starts a second part that reads their other personal notes and writes a new answer beside the first, sealed under their own key.
 - In standalone mode, the app's own scheduler runs while the computer is awake, with one catch-up run on wake. After plan 5.6b.
 - **Built in plan 1.** Controls for administrators: a monthly limit and a limit for one run, how long answers are kept, a switch that stops every schedule, and a list with no prompt or answer in it.
 
@@ -51,12 +51,12 @@ The kit's own test of success: while a person is away from their desk, the syste
 ## Done when
 
 - A morning brief runs with the user signed out and reads nothing outside its allowed set. Plan 1 does this for organization and team notes, and plan 2 for the Automation folder.
-- A run that needs other personal notes waits, and completes within a moment of the user unlocking.
+- A run that needs other personal notes answers without them at its time, and one click after the user unlocks finishes it. Plan 3 does this. As first written the line said that it completes within a moment of the unlock. The owner chose the click on 2026-12-26.
 - A removed member's schedules never run again. Plan 1 does this.
 
 ## To research before planning
 
-Plan 1 and `../research/phase-6/cadence.md` answered the scheduler, the inbox and team schedules (there are none). These lines are the original list. Still open are the events, the connections to outside systems and the split of a run in two.
+Plan 1 and `../research/phase-6/cadence.md` answered the scheduler, the inbox and team schedules (there are none). Plan 3 answered the split of a run in two. These lines are the original list. Still open are the events and the connections to outside systems.
 
 - Which events can trigger a run, and where they come from. The kit's "Connections" idea, a registry of the systems it can reach, has no multi-user design yet.
 - How connections to outside systems work for many users: whose credentials, held where, and visible to which scope.

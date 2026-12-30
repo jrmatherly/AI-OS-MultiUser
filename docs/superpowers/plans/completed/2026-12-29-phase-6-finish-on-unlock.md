@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written and approved by the owner on 2026-12-29, with the seven points and the sentences below, and a build with superpowers:subagent-driven-development, a fresh agent and a review for each task. Nothing is built. Reviewed twice against the code on 2026-12-29, for privacy and for whether it can be built, and changed for what held up.
+**Status:** Approved by the owner on 2026-12-29, with the seven points and the sentences below. Built on 2026-12-29 with superpowers:subagent-driven-development, a fresh agent and a review for each task, on the branch `phase-6-finish-plan`. What the build changed is under "Changed while building" and in `decisions/log.md`, "Phase 6, plan 3: what the build decided". The steps' boxes were not ticked. Task 6's step 3, the kind job, is the lead's and is not recorded here. Reviewed twice against the code on 2026-12-29, for privacy and for whether it can be built, and changed for what held up.
 
 **Goal:** A schedule answers while the person is away, and once they have unlocked their personal space, one click has the assistant finish that answer with their other personal notes.
 
@@ -15,6 +15,18 @@
 **Research:** `docs/superpowers/research/phase-6/cadence.md`, "How text is stored" and "Finish on next unlock". `scripts/finish-on-unlock.mjs` there runs the query for what waits, on both engines, and the three lock orders below, on PostgreSQL.
 
 **Rules for the server code:** `.claude/rules/server.md`. Read it before Task 1.
+
+## Changed while building
+
+The text below is the plan as approved. The build departs from it in these places. Each was decided while building, by the lead session and not by the owner.
+
+- **A done second part counts only while it has its text.** Call 1 says that an answer does not wait when a second part of it is going or `done`. As built, a `done` second part whose text is gone no longer counts, so an answer that a key replacement emptied can be made again (`shown` in `packages/core/src/schedules/runs.ts`).
+- **The second part gets the first answer only when it reads as every team the first did.** Otherwise it ends as `access` and no sandbox starts. Task 2 gave `firstPart` no such check, and text made in a team could have reached someone just taken off it (checked by `a second part of someone who left a team meanwhile gets no text made in it` in `packages/core/src/schedules/runs.test.ts` and `a second part of someone taken off a team meanwhile starts no sandbox and gets no text made in it` in `apps/server/src/assistant/background.test.ts`).
+- **The store is tried twice.** Task 3 says that a `PersonalBusyError` at the end stores the run as `locked`. A personal export holds the person's lock too, so the store is tried a second time, with the key read afresh, before the run ends as `locked`. A stop between the two tries is heard (checked by `an answer whose store waited too long for the person's lock is stored at the second try` and `a stop while the first try waits for the person's lock is heard before the second` in `background.test.ts`).
+- **Nothing waits for someone without a personal space.** Task 4 made `waits` false while personal notes are off. The route makes it false for a person with no personal space as well, since the box can be saved through the API without one (checked by `nothing waits for someone with no personal space` in `apps/server/src/http/routes/schedules.test.ts`).
+- **Two sentences were settled with words already approved.** The end of a run watched on its page is said with "Done". "One of your schedules is running. Try again when it has finished." goes once the list shows none going (checked by `a run that ends while its page is open says so in its status line, and an older answer has none` in `apps/web/src/pages/ScheduleAnswer.test.tsx` and `the sentence about a running schedule goes when the run ends, and another refusal's stays` in `FinishAnswer.test.tsx`).
+
+Known and left as it is: the unlock page has no way back to the answer but the navigation, and a lock in the moment an answer is being stored does not undo the store. Both are in the design, "Open and unverified", "From phase 6's finish-on-unlock build".
 
 ## For the owner: what this plan decides
 
