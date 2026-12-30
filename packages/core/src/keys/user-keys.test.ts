@@ -446,7 +446,9 @@ forEachEngine(
             newDek,
           }),
       ]) {
-        await expect(as("quin", change)).rejects.toBeInstanceOf(WrongKeyError);
+        await expect(as<unknown>("quin", change)).rejects.toBeInstanceOf(
+          WrongKeyError,
+        );
       }
       expect(await keyRows("quin")).toEqual(before);
     });

@@ -1036,11 +1036,12 @@ forEachServerEngine(
       const { verifier, verifierNonce } = await sealVerifier(randomBytes(32));
       const go = async (
         change: (userId: string, over: () => Promise<unknown>) => unknown,
+        dropped?: string,
       ) => {
         const { m, first } = await waiting();
         const changed = Promise.withResolvers<void>();
         model.script([{ text: "Never stored.", after: changed.promise }]);
-        await until(() => runner.finishNow(m.actor, first));
+        const id = await until(() => runner.finishNow(m.actor, first));
         await until(() => expect(model.requests).toHaveLength(1));
         const from = kit.log.lines.length;
         await change(m.id, () => {
@@ -1049,8 +1050,15 @@ forEachServerEngine(
         });
         changed.resolve();
         expect(await ended(m.id, 2)).toMatchObject(LOCKED);
-        expect(kit.log.lines.slice(from).join()).not.toContain(
-          "was not stored",
+        const said = kit.log.lines
+          .slice(from)
+          .filter((l) => l.includes("was not stored") || l.includes("dropped"));
+        expect(said).toEqual(
+          dropped === undefined
+            ? []
+            : [
+                `assistant: the answer of scheduled run ${id} was dropped: ${dropped}`,
+              ],
         );
       };
       await go((id) =>
@@ -1065,11 +1073,13 @@ forEachServerEngine(
       );
       // PGlite runs one transaction at a time, so there nothing holds the lock.
       if (db.engine === "postgres")
-        await go((id, over) =>
-          withOwnerTx(db, async (trx) => {
-            await lockPersonalSpace(trx, id);
-            await over();
-          }),
+        await go(
+          (id, over) =>
+            withOwnerTx(db, async (trx) => {
+              await lockPersonalSpace(trx, id);
+              await over();
+            }),
+          "PersonalBusyError",
         );
     });
 
@@ -1134,6 +1144,7 @@ forEachServerEngine(
         outcome: "interrupted",
         reason: "stopped",
       });
+      expect(peek).toHaveBeenCalledTimes(1);
     });
 
     it("a stop while a finished answer waits to be stored drops it, whichever lock it waits for", async () => {

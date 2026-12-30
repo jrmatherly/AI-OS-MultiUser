@@ -185,7 +185,7 @@ export type SchedulesTable = {
   created_at: CreatedAt;
 };
 
-/** `id` is also the meter's run id. `sealed` is the answer, null before there is one and after the kept days. */
+/** `id` is also the meter's run id. `sealed` is the answer, null before there is one, after the kept days, and for a second one that a new personal key could not open. */
 export type ScheduleRunsTable = {
   id: Generated<string>;
   schedule_id: string;
@@ -203,7 +203,7 @@ export type ScheduleRunsTable = {
   sealed: Uint8Array | null;
   nonce: Uint8Array | null;
   opened_at: NullableTimestamp;
-  /** Set when the run read the person's Automation folder. */
+  /** Set when a first part read the person's Automation folder. */
   read_folder: Generated<boolean>;
   /** The first part's id, on a `finish` alone. */
   part_of: string | null;

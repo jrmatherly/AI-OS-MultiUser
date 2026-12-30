@@ -395,7 +395,14 @@ export function createBackground(
           try {
             return await store({ ...done, dek });
           } catch (e) {
-            if (e instanceof PersonalBusyError) continue;
+            if (e instanceof PersonalBusyError) {
+              // The person will read that their space was locked, which it was not.
+              if (tries === 1 && run.why === undefined)
+                deps.log(
+                  `assistant: the answer of scheduled run ${runId} was dropped: ${kind(e)}`,
+                );
+              continue;
+            }
             if (!NOT_STORED.some((type) => e instanceof type)) throw e;
             break;
           } finally {

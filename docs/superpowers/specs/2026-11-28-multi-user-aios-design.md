@@ -478,7 +478,7 @@ The server runs the Claude Agent SDK per signed-in user and keeps the session, h
 
 - A member makes up to five active schedules, on time only: daily, on chosen weekdays, or weekly. Every 30 seconds the server claims what is due. A person has one run at a time.
 - A run has a sandbox of its own, beside the person's chat, and three tools that list, read and search organization and team notes. It gets no skill and no tool that writes. Of a person's notes it reads at its time only their Automation folder, which is plan 2's, below. Plan 3's second part reads the others.
-- The name, the prompt and the final answer are stored, sealed under a key for each person that `personal_key_pepper` wraps. The steps are not stored. Whoever holds the database and that secret can read them, and the page says so.
+- The name, the prompt and the final answer are stored, sealed under a key for each person that `personal_key_pepper` wraps. The steps are not stored. Whoever holds the database and that secret can read them, and the page says so. Plan 3's second answer is the exception, below.
 - None runs before an administrator has set a monthly limit. The person's own limit, that monthly limit and the limit for one run are each checked at the start and at each model request.
 - The person's role and teams are read at the start and again before the answer is stored. An answer is hidden from someone who has left a team they were in when it was written.
 - An administrator can stop all schedules at once, and sees who has one, when it runs and what it costs, never its text.

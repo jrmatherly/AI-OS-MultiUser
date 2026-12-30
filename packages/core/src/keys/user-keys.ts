@@ -243,14 +243,14 @@ async function writeRecovery(
  * their schedules are re-sealed too. Then replaces the key row's wrap and
  * verifier and all 8 recovery codes. A revision that does not open under its
  * key throws DecryptError, and the caller's transaction rolls back. An answer
- * that does not open is emptied.
+ * that does not open is emptied, and it resolves with how many were.
  */
 export async function rotateUserKey(
   trx: Tx,
   pepper: Buffer,
   userId: string,
   input: Wrap & Verifier & { dek: Buffer; newDek: Buffer; recovery: Recovery },
-): Promise<void> {
+): Promise<number> {
   checkKeyInput(input);
   if (input.newDek.length !== 32 || input.newDek.equals(input.dek)) {
     throw new RangeError("The new key must be 32 bytes and not the old one");
@@ -266,11 +266,12 @@ export async function rotateUserKey(
     input.dek,
     input.newDek,
   );
+  let emptied: number;
   const folderKey = await resealFolder(trx, userId, input.dek);
   try {
     // Locks their schedules, so after every note, which take longest, and before
     // the folder key's row, which a clear and the sweep change under the same locks.
-    await resealOwnAnswers(trx, userId, input.dek, input.newDek);
+    emptied = await resealOwnAnswers(trx, userId, input.dek, input.newDek);
     if (folderKey !== undefined) {
       const on = await folderIsOn(trx, userId);
       await saveFolderKey(trx, pepper, userId, input.newDek, folderKey, on);
@@ -284,6 +285,7 @@ export async function rotateUserKey(
       dek_changed_at = now()
     where user_id = ${userId}`.execute(trx);
   await writeRecovery(trx, pepper, userId, input.recovery);
+  return emptied;
 }
 
 /** Seals the folder's notes under a new key and resolves with it, for the caller to store and zero-fill. Undefined for someone who never turned the folder on. */

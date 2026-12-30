@@ -18,7 +18,7 @@ async function stored(
   return row && pepperUnwrap(pepper, context(userId), Buffer.from(row.wrapped));
 }
 
-/** The key that seals the person's schedules and answers. DecryptError when they have none. */
+/** The key that seals the person's schedules and first answers. DecryptError when they have none. */
 export async function scheduleKey(
   trx: Tx,
   pepper: Buffer,

@@ -44,16 +44,18 @@ export async function openOwn(
 }
 
 /**
- * Seals each second answer again, and empties one that does not open. Locks the
- * person's schedules by id first, and nothing when they have no second answer.
- * Call it under their personal lock, before any folder key changes.
+ * Seals each second answer again and empties one that does not open. Resolves
+ * with how many it emptied. Locks the person's schedules by id first, and
+ * nothing when they have no second answer. Call it under their personal lock,
+ * before the folder key's row changes.
  */
 export async function resealOwnAnswers(
   trx: Tx,
   userId: string,
   from: Buffer,
   to: Buffer,
-): Promise<void> {
+): Promise<number> {
+  let emptied = 0;
   const answers = trx
     .selectFrom("app.schedule_runs")
     .select("id")
@@ -79,8 +81,9 @@ export async function resealOwnAnswers(
       .executeTakeFirstOrThrow();
     const again = await reseal(from, to, sealedOf(row), aad(userId, id)).catch(
       (e: unknown) => {
-        if (e instanceof DecryptError) return null;
-        throw e;
+        if (!(e instanceof DecryptError)) throw e;
+        emptied += 1;
+        return null;
       },
     );
     await trx
@@ -89,4 +92,5 @@ export async function resealOwnAnswers(
       .where("id", "=", id)
       .execute();
   }
+  return emptied;
 }

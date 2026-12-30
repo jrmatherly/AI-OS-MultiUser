@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   type AssistantConfig,
+  claimFinish,
   claimNow,
   createSchedule,
   finishRun,
@@ -20,6 +21,7 @@ import {
   callerOf,
   forEachServerEngine,
   newMember,
+  personalSetupBody,
   setupPersonal,
   signIn,
   storedAuditRows,
@@ -909,6 +911,52 @@ forEachServerEngine(
       });
       configure(NOTES);
       expect(await waitsOf(m)).toEqual([first]);
+    });
+
+    it("a new personal key through its route opens a finished answer, and says how many it emptied", async () => {
+      await setup();
+      configure(NOTES);
+      const { deps, clock, log } = get();
+      const m = await newMember(get(), "member");
+      const { dek } = await setupPersonal(get(), m);
+      const pepper = deps.config.personalKeyPepper;
+      const finished = async () => {
+        const { first } = await firstAnswer(m);
+        const id = await withUser(deps.db, m.id, async (trx) => {
+          const at = clock.now();
+          const boot = randomUUID();
+          const { runId } = await claimFinish(trx, m.id, first, [], at, boot);
+          const end = { outcome: "done", answer: "With them.", dek } as const;
+          await finishRun(trx, pepper, m.id, runId, end, at);
+          return runId;
+        });
+        return { first, id };
+      };
+      const kept = await finished();
+      const bad = await finished();
+      await asOwner(
+        deps.db,
+        ownerSql`update app.schedule_runs set sealed = ${randomBytes(40)}
+          where id = ${bad.id}`,
+      );
+      const newDek = randomBytes(32);
+      const from = log.lines.length;
+      const res = await req(m, "POST", "/api/personal/rotate", {
+        ...(await personalSetupBody(newDek)),
+        dek: dek.toString("base64"),
+        newDek: newDek.toString("base64"),
+      });
+      expect(res.status).toBe(204);
+      expect(log.lines.slice(from)).toContain(
+        "personal: a new key emptied 1 finished answers that did not open",
+      );
+      expect((await answer(m, kept.id)).status).toBe(423);
+      await unlockAs(get(), m, newDek);
+      expect(await (await answer(m, kept.id)).json()).toEqual({
+        answer: "With them.",
+      });
+      expect((await answer(m, bad.id)).status).toBe(404);
+      expect(await waitsOf(m)).toEqual([bad.first]);
     });
 
     it("nothing waits for someone with no personal space", async () => {
