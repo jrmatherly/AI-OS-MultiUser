@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built: 1 and 2 are on `main` (pull requests 82 and 83), 3 to 6 on `phase-5-mac-app` with no pull request yet. Task 7 was rewritten on 2026-12-30 after a review against the code. Its Steps 1 to 3 are done; the pull request, the owner's sitting and the close are not.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built: 1 and 2 are on `main` (pull requests 82 and 83), 3 to 6 in pull request 84, with Task 7's Steps 1 to 3. Task 7 was rewritten on 2026-12-30 after a review against the code. Its Steps 1 to 4 are done. The owner cleared the merge on 2026-12-30, ahead of his sitting (Step 5), which is next. The close (Step 6) follows it.
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -411,18 +411,18 @@ What tests hold already, with a fake model and the app not packaged: turning it 
   - `deploy/README.md`, "The assistant (not finished)": its heading, "plan 6b, is not", "standalone mode has no entry" and "Not run".
   - `deploy/ASSISTANT.md`, the line on the Mac near its end.
   - The design: its status line, "Assistant" (the row for macOS), "Phases" (5.6b), "Platform support" and "Open and unverified".
-- [ ] **Step 4: the pull request** for Tasks 3 to 7, opened on the owner's word. CI has not run on the branch: `desktop.yml` runs `mac.test.ts` and the app's tests on its Mac, which adds that macOS version, and `ci.yml` runs the PostgreSQL half. Put Task 6's list of sentences in it. No new version and no line in `apps/desktop/CHANGELOG.md`: nobody can see the feature yet.
-- [ ] **Step 5: the owner's,** before the merge. It settles the largest open question, whether the hardened app may start the sandbox, and run B of `deployment.md`: the headers, the cost, and what a question costs against decision 10.
+- [x] **Step 4: the pull request** for Tasks 3 to 7, opened on the owner's word. CI has not run on the branch: `desktop.yml` runs `mac.test.ts` and the app's tests on its Mac, which adds that macOS version, and `ci.yml` runs the PostgreSQL half. Put Task 6's list of sentences in it. No new version and no line in `apps/desktop/CHANGELOG.md`: nobody can see the feature yet.
+- [ ] **Step 5: the owner's,** after the merge, which he cleared first. The preview line hides the feature until then. It settles the largest open question, whether the hardened app may start the sandbox, and run B of `deployment.md`: the headers, the cost, and what a question costs against decision 10.
   1. The build: `pnpm --filter @aios/desktop package:signed` on this Mac signs with the Developer ID in the keychain. Without the notarization key in the environment it is not notarized, which Gatekeeper asks for and the sandbox should not (inferred). `codesign -dv --verbose=2` on the app must name the Developer ID and `runtime`.
   2. A folder of its own: start `AIOS.app/Contents/MacOS/AIOS --user-data-dir=<folder>`, choose "On this computer only", quit, add `"assistantPreview": true` to `<folder>/settings.json`, and start it again. The app writes that file from memory, so it must not run meanwhile.
   3. The owner types the key, from a Console key with a small spend limit. Turn it on, restart, ask about a note, restart, ask again. Usage against Anthropic's Console gives the cost.
   4. Ask about a note in Organization and close the lid for ten minutes. A turn has 300 s, so expected: an answer, or "This answer took too long, so the assistant stopped it." The next question works.
   5. Look at the settings page in dark mode, and hear it with VoiceOver: the switch, a refused key and the download.
   6. Turn it off, restart, and only then "Remove Claude Code" and "Forget the key": both are refused before the restart.
-  7. The sentences: "Our sentences", what Task 5 added there, and Task 6's list. His changes go into the same pull request.
+  7. The sentences: "Our sentences", what Task 5 added there, and Task 6's list. His changes go into a pull request of their own, with Step 6.
 
   If the sandbox does not start, the page says "The assistant is not running", and `<folder>/logs/app.log` has `assistant: sandbox check failed: …` and `assistant: not started: AssistantCheckError`. Then stop and bring it to the owner: Claude Code is never started outside the sandbox.
-- [ ] **Step 6: close.** What Step 5 showed goes into the guides, "Open and unverified", `mac-sandbox.md` ("Not run") and `decisions/log.md`. `plans/later-not-yet-scheduled.skeleton.md` gains what follows Anthropic's answer: the preview line goes, and the version that shows the feature gets its changelog lines. Move the plan to `completed/`, and mend what names its old place: `git grep 2026-12-30-phase-5-mac-assistant`, less `decisions/log.md`, which is append-only, and this plan's own links to `../research/` and `completed/`. Merge on the owner's word.
+- [ ] **Step 6: close.** What Step 5 showed goes into the guides, "Open and unverified", `mac-sandbox.md` ("Not run") and `decisions/log.md`. `plans/later-not-yet-scheduled.skeleton.md` gains what follows Anthropic's answer: the preview line goes, and the version that shows the feature gets its changelog lines. Move the plan to `completed/`, and mend what names its old place: `git grep 2026-12-30-phase-5-mac-assistant`, less `decisions/log.md`, which is append-only, and this plan's own links to `../research/` and `completed/`. Open that pull request, and merge it on the owner's word.
 
 **Found in Steps 1 to 3 (2026-12-30):**
 
@@ -447,5 +447,5 @@ Known of Step 5's question so far, tried on 2026-12-30 from a `utilityProcess` o
 
 - **Anthropic's answer** (decision 6). The preview line stays until it comes.
 - A notarized build. The next desktop release makes one (`desktop-release.yml`, on a tag). Start the assistant in it once, with the preview line.
-- macOS 13 to 26. Everything was run on macOS 27.3.1. GitHub's runner adds one more version. The rest stays under "Open and unverified".
+- macOS 13 to 25. Everything was run on macOS 27.3.1, and GitHub's runner has 26.7.3. The rest stays under "Open and unverified".
 - A profile hides a file's contents, not that it exists, nor its size and times: Claude Code may ask those of any path.

@@ -154,7 +154,7 @@ export type AssistantWish =
     }
   | { enabled: false };
 
-/** "ok" once the key is kept and the program is there or on its way: the state says how it goes on. */
+/** "ok" once the key is kept, or for a turn-off. Whether the program came is in the state. */
 export type AssistantAnswer =
   | "ok"
   | "refused"

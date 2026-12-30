@@ -101,7 +101,7 @@ Browser tests here means `apps/desktop/e2e/assistant-standalone.spec.ts` and `st
   | `not started: start TIMEOUT`                                                                               | It took more than 30 s (unit test)                                                                                                                      |
   | `the key was not checked: …`                                                                               | Anthropic could not be reached to check the key, and why: `HTTP` and a number, or a network code. The page says to try again (unit test)                |
 
-- **Not run:** a signed or packaged app with it on, a real model, macOS 13 to 26, sleep, and VoiceOver.
+- **Not run:** a signed or packaged app with it on, a real model, macOS 13 to 25 (CI's runner has 26), sleep, and VoiceOver.
 
 ## 2. Install on macOS
 

@@ -411,7 +411,7 @@ export function createAssistant(deps: Deps) {
         }),
       );
     },
-    /** For a database that is another one, with no limit in it. */
+    /** For a database that is another one: it has no limit, or not the one the person last chose. */
     forget(): void {
       if (deps.settings().assistant === undefined) return;
       try {

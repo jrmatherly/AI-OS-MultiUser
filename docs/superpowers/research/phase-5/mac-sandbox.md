@@ -59,4 +59,4 @@ The Agent SDK's platform package holds Claude Code itself, 400 MB. `pnpm deploy`
 
 ## Not run
 
-A Developer ID signed and notarized app starting the sandbox. macOS 13 to 26. A real model. Sleep.
+A Developer ID signed and notarized app starting the sandbox. macOS 13 to 25 (GitHub's runner has 26.7.3, and runs `mac.test.ts`). A real model. Sleep.
