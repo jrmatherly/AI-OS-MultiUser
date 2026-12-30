@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { PassThrough, Readable } from "node:stream";
 import {
@@ -279,7 +279,7 @@ forEachServerEngine(
           runId,
           user.actor.teamIds,
           clock.now(),
-          () => unlocked,
+          () => (unlocked ? randomBytes(32) : undefined),
         ),
       );
     };

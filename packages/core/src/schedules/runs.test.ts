@@ -4,7 +4,14 @@ import { DecryptError } from "../crypto/aead.js";
 import { openDatabase } from "../db/connect.js";
 import { type RawBuilder, type Tx, withSystem, withUser } from "../db/tx.js";
 import { saveFolderKey } from "../keys/folder-key.js";
-import { purgePersonalSpace } from "../keys/user-keys.js";
+import {
+  purgePersonalSpace,
+  rotateUserKey,
+  saveUserKey,
+  sealVerifier,
+  WrongKeyError,
+} from "../keys/user-keys.js";
+import { turnFolderOn } from "../notes/folder.js";
 import { LockedError, NotFoundError } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import {
@@ -16,6 +23,8 @@ import {
   stubAuthTables,
   withOwnerTx,
 } from "../testing/index.js";
+import { scheduleKey } from "./key.js";
+import { openOwn, sealOwn } from "./own-answers.js";
 import {
   type Claimed,
   claimDue,
@@ -23,6 +32,7 @@ import {
   claimNow,
   clearSchedules,
   finishRun,
+  firstPart,
   interruptRuns,
   listRuns,
   NotWaitingError,
@@ -76,6 +86,18 @@ const input = (over: Partial<ScheduleInput> = {}): ScheduleInput => ({
   days: [1, 2, 3, 4, 5, 6, 7],
   zone: "America/New_York",
   ...over,
+});
+
+/** What `saveUserKey` and `rotateUserKey` store for `dek`, with wraps nobody opens. */
+const keyInput = async (dek: Buffer) => ({
+  clientWrappedDek: randomBytes(60),
+  kdfSalt: randomBytes(16),
+  kdfParams: { memoryKiB: 65_536, iterations: 3, parallelism: 1 },
+  ...(await sealVerifier(dek)),
+  recovery: Array.from({ length: 8 }, () => ({
+    wrappedDek: randomBytes(60),
+    proofHash: randomBytes(32),
+  })),
 });
 
 const seedMembers = async () => [
@@ -154,9 +176,22 @@ forEachEngine(
       );
     const start = (userId: string, runId: string, teams: string[] = []) =>
       as(userId, (trx) => startRun(trx, userId, runId, teams, NOW));
-    const done = (userId: string, runId: string, answer = "Two.", now = NOW) =>
+    const done = (
+      userId: string,
+      runId: string,
+      answer = "Two.",
+      now = NOW,
+      dek?: Buffer,
+    ) =>
       as(userId, (trx) =>
-        finishRun(trx, pepper, userId, runId, { outcome: "done", answer }, now),
+        finishRun(
+          trx,
+          pepper,
+          userId,
+          runId,
+          { outcome: "done", answer, ...(dek && { dek }) },
+          now,
+        ),
       );
     const fail = (
       userId: string,
@@ -196,12 +231,12 @@ forEachEngine(
       runId: string,
       teams: string[] = [],
       now = NOW,
-      unlocked = (): boolean => {
+      key = (): Buffer | undefined => {
         throw new Error("asked for an unlock");
       },
     ) =>
       as(userId, (trx) =>
-        openAnswer(trx, pepper, userId, runId, teams, now, unlocked),
+        openAnswer(trx, pepper, userId, runId, teams, now, key),
       );
     const unread = (userId: string, teams: string[] = [], now = NOW) =>
       as(userId, (trx) => unreadAnswers(trx, userId, teams, now));
@@ -222,6 +257,34 @@ forEachEngine(
     const folderKey = (userId: string) =>
       rows(sql`select own is not null as own, server is not null as server
         from app.automation_keys where user_id = ${userId}`);
+    /** Sets the person's own key, and resolves with it. */
+    const ownKey = async (userId: string) => {
+      const dek = randomBytes(32);
+      const input = await keyInput(dek);
+      await as(userId, (trx) => saveUserKey(trx, pepper, userId, input));
+      return dek;
+    };
+    const replaceKey = async (
+      trx: Tx,
+      userId: string,
+      dek: Buffer,
+      newDek: Buffer,
+    ) =>
+      rotateUserKey(trx, pepper, userId, {
+        ...(await keyInput(newDek)),
+        dek,
+        newDek,
+      });
+    /** A run by hand that ended at `now`, and its second part, which goes. */
+    const secondPart = async (
+      userId: string,
+      id: string,
+      now = NOW,
+      teams: string[] = [],
+    ) => {
+      const first = await answered(userId, id, now, teams);
+      return (await finish(userId, first, teams, now)).runId;
+    };
     const purge = (userId: string) =>
       as("own", (trx) => purgePersonalSpace(trx, userId));
 
@@ -924,7 +987,9 @@ forEachEngine(
         rows(sql`select r.opened_at, s.last_opened_at from app.schedule_runs r
           join app.schedules s on s.id = r.schedule_id where r.id = ${runId}`);
       const open = (unlocked: boolean) =>
-        read(ann, runId, ["t1"], NOW + HOUR, () => unlocked);
+        read(ann, runId, ["t1"], NOW + HOUR, () =>
+          unlocked ? randomBytes(32) : undefined,
+        );
       const before = await openedAt();
 
       await expect(open(false)).rejects.toBeInstanceOf(LockedError);
@@ -1156,6 +1221,253 @@ forEachEngine(
       expect(await claim()).toEqual([]);
       await finished(run.runId, "done", NOW);
       expect(await claim()).toHaveLength(1);
+    });
+
+    it("a second answer opens under the person's key alone", async () => {
+      const ann = await person();
+      const dek = await ownKey(ann);
+      const s = await make(ann, { personal: true });
+      const runId = await secondPart(ann, s.id);
+      await done(ann, runId, "With your notes.", NOW, dek);
+
+      const [row] = await rows(
+        sql<{ sealed: Uint8Array; nonce: Uint8Array }>`
+          select sealed, nonce from app.schedule_runs where id = ${runId}`,
+      );
+      if (row === undefined) throw new Error("no row");
+      expect(await openOwn(dek, ann, runId, row)).toBe("With your notes.");
+      const other = await as(ann, (trx) => scheduleKey(trx, pepper, ann));
+      for (const [key, user, run] of [
+        [other, ann, runId],
+        [dek, ann, randomUUID()],
+        [dek, "bob", runId],
+      ] as const) {
+        await expect(openOwn(key, user, run, row)).rejects.toBeInstanceOf(
+          DecryptError,
+        );
+      }
+    });
+
+    it("a second answer is locked without the key, and a refusal leaves it unread", async () => {
+      const ann = await person();
+      const dek = await ownKey(ann);
+      const s = await make(ann, { personal: true });
+      const runId = await secondPart(ann, s.id, NOW, ["t1"]);
+      await start(ann, runId, ["t1"]);
+      await done(ann, runId, "With your notes.", NOW, dek);
+      const openedAt = () =>
+        rows(sql`select r.opened_at, s.last_opened_at from app.schedule_runs r
+          join app.schedules s on s.id = r.schedule_id where r.id = ${runId}`);
+      const open = (key?: Buffer) =>
+        read(ann, runId, ["t1"], NOW + HOUR, () => key);
+      const before = await openedAt();
+
+      await expect(open()).rejects.toBeInstanceOf(LockedError);
+      expect(await openedAt()).toEqual(before);
+      // A hidden one is not there, and the key is not asked for.
+      await expect(read(ann, runId)).rejects.toBeInstanceOf(NotFoundError);
+
+      expect(await open(dek)).toBe("With your notes.");
+      expect(await openedAt()).toEqual([
+        {
+          opened_at: new Date(NOW + HOUR),
+          last_opened_at: new Date(NOW + HOUR),
+        },
+      ]);
+    });
+
+    it("a second part that ends done without a key throws and stores nothing", async () => {
+      const ann = await person();
+      const dek = await ownKey(ann);
+      const s = await make(ann, { personal: true });
+      const first = await byHand(ann, s.id);
+      // Nor does a first part take one.
+      await expect(done(ann, first.runId, "Two.", NOW, dek)).rejects.toThrow(
+        "A second part alone is sealed under the person's key",
+      );
+      expect(await list(ann)).toMatchObject([{ outcome: null }]);
+      await done(ann, first.runId);
+
+      const { runId } = await finish(ann, first.runId, [], NOW + 1);
+      await expect(done(ann, runId)).rejects.toThrow(
+        "A second part alone is sealed under the person's key",
+      );
+      expect((await list(ann)).find((r) => r.id === runId)?.outcome).toBeNull();
+    });
+
+    it("a key that was replaced stores nothing", async () => {
+      const ann = await person();
+      const dek = await ownKey(ann);
+      const s = await make(ann, { personal: true });
+      const runId = await secondPart(ann, s.id);
+      const newDek = randomBytes(32);
+      await as(ann, (trx) => replaceKey(trx, ann, dek, newDek));
+
+      await expect(done(ann, runId, "Two.", NOW, dek)).rejects.toBeInstanceOf(
+        WrongKeyError,
+      );
+      expect((await list(ann)).find((r) => r.id === runId)?.outcome).toBeNull();
+      await done(ann, runId, "Three.", NOW, newDek);
+      expect(await read(ann, runId, [], NOW, () => newDek)).toBe("Three.");
+    });
+
+    it("a second part that fails three times pauses nothing and sends no mail", async () => {
+      const ann = await person();
+      const dek = await ownKey(ann);
+      const s = await make(ann, { personal: true, mail: true });
+      const first = await answered(ann, s.id);
+      let at = NOW;
+      for (let i = 0; i < 2; i++) {
+        await fail(ann, (await byHand(ann, s.id, ++at)).runId);
+      }
+      const state = () =>
+        rows(
+          sql`select failures, paused from app.schedules where id = ${s.id}`,
+        );
+      const before = [{ failures: 2, paused: null }];
+      expect(await state()).toEqual(before);
+      const quiet = { paused: false, mail: false };
+      const claimed = async () => (await finish(ann, first, [], ++at)).runId;
+      for (let i = 0; i < 3; i++) {
+        expect(await fail(ann, await claimed())).toEqual(quiet);
+        expect(await state()).toEqual(before);
+      }
+      // Nor does one that is done start the count again.
+      expect(await done(ann, await claimed(), "Two.", at, dek)).toEqual(quiet);
+      expect(await state()).toEqual(before);
+    });
+
+    it("a second part reads its first part's text, which stays unread", async () => {
+      const [ann, bob] = [await person(), await person()];
+      const s = await make(ann, { personal: true });
+      const runId = await secondPart(ann, s.id);
+      const text = (userId: string, id: string) =>
+        as(userId, (trx) => firstPart(trx, pepper, userId, id));
+      expect(await text(ann, runId)).toBe("Two.");
+      expect(await unread(ann)).toBe(1);
+
+      const [{ part_of: first } = { part_of: "" }] = await rows(
+        sql<{ part_of: string }>`select part_of from app.schedule_runs
+          where id = ${runId}`,
+      );
+      const missing = async (userId: string, id: string) =>
+        expect(text(userId, id)).rejects.toBeInstanceOf(NotFoundError);
+      await missing(bob, runId);
+      await missing(ann, first);
+      await asOwner(
+        ctx.db,
+        sql`update app.schedule_runs set sealed = null, nonce = null
+          where id = ${first}`,
+      );
+      await missing(ann, runId);
+    });
+
+    it("a new personal key, a removal, a sweep and a finish at once do not deadlock", async ({
+      skip,
+    }) => {
+      if (ctx.db.engine !== "postgres") skip();
+      /** Both wait for what `row` locks, the first before the second, and then both end. */
+      const race = async (
+        row: RawBuilder<unknown>,
+        first: () => Promise<unknown>,
+        second: () => Promise<unknown>,
+      ) => {
+        const hold = await held((wait) =>
+          withOwnerTx(ctx.db, async (trx) => {
+            await row.execute(trx);
+            await wait(trx);
+          }),
+        );
+        const one = first();
+        await waiting(1);
+        const two = second();
+        await waiting(2);
+        hold.release();
+        const ends = await Promise.allSettled([hold.over, one, two]);
+        expect(ends.filter((e) => e.status === "rejected")).toEqual([]);
+      };
+      /** A person with a folder, and a second answer in each of two schedules, the first with the lower id. */
+      const someone = async () => {
+        const id = await person();
+        const dek = await ownKey(id);
+        await as(id, (trx) => turnFolderOn(trx, pepper, id, dek));
+        const schedules: string[] = [];
+        for (const [i, start] of ["0", "f"].entries()) {
+          const made = (await make(id, { personal: true })).id;
+          const to = `${start}${made.slice(1)}`;
+          await asOwner(
+            ctx.db,
+            sql`update app.schedules set id = ${to} where id = ${made}`,
+          );
+          const runId = await secondPart(id, to, NOW + i);
+          await done(id, runId, "Two.", NOW + i, dek);
+          schedules.push(to);
+        }
+        return { id, dek, schedules };
+      };
+      const lockSchedule = (id = "") =>
+        sql`select 1 from app.schedules where id = ${id} for update`;
+      // For a person who leaves halfway. A row policy would refuse their write
+      // before it waits, and the owner is held by none.
+      const asLeaver = <T>(fn: (trx: Tx) => Promise<T>) =>
+        withOwnerTx(ctx.db, fn);
+
+      // The clear has the lower schedule. With the folder's key changed before
+      // the schedules are locked, it would then wait for the key.
+      const ann = await someone();
+      await leave(ann.id);
+      await race(
+        lockSchedule(ann.schedules[1]),
+        () => system((trx) => clearSchedules(trx, ann.id)),
+        () =>
+          asLeaver((trx) => replaceKey(trx, ann.id, ann.dek, randomBytes(32))),
+      );
+
+      // The new key goes by id and the sweep by place in the table, here the
+      // other way. Without the schedules locked, each has a run the other wants.
+      const bob = await someone();
+      await asOwner(ctx.db, sql`truncate app.schedule_runs`);
+      const ids = ["3", "2", "1"].map((d) => `${d}${randomUUID().slice(1)}`);
+      for (const [i, runId] of ids.entries()) {
+        const { sealed, nonce } = await sealOwn(bob.dek, bob.id, runId, "Two.");
+        await asOwner(
+          ctx.db,
+          sql`insert into app.schedule_runs (id, schedule_id, user_id, kind, part_of,
+              due_at, claimed_at, boot, ended_at, outcome, sealed, nonce)
+            select ${runId}, ${bob.schedules[0]}, ${bob.id}, 'finish', ${randomUUID()},
+              t, t, ${BOOT}, t, 'done', ${sealed}, ${nonce}
+            from (values (${new Date(NOW + i)}::timestamptz)) v (t)`,
+        );
+      }
+      await race(
+        sql`select 1 from app.schedule_runs where id = ${ids[1]} for update`,
+        () =>
+          as(bob.id, (trx) =>
+            replaceKey(trx, bob.id, bob.dek, randomBytes(32)),
+          ),
+        () => sweep(NOW + 31 * DAY),
+      );
+
+      // With the schedule locked before the person, the finish would have it
+      // and wait for the purge, which has the person and waits for the schedule.
+      const cat = await someone();
+      const runId = await secondPart(cat.id, cat.schedules[0] ?? "", NOW + 5);
+      await leave(cat.id);
+      await race(
+        lockSchedule(cat.schedules[0]),
+        () =>
+          asLeaver((trx) =>
+            finishRun(
+              trx,
+              pepper,
+              cat.id,
+              runId,
+              { outcome: "done", answer: "Two.", dek: cat.dek },
+              NOW,
+            ),
+          ),
+        () => purge(cat.id),
+      );
     });
 
     it("the third failure in a row pauses, a success between starts the count again, and SANDBOX does not count", async () => {

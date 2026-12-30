@@ -223,6 +223,7 @@ export {
   claimNow,
   clearSchedules,
   finishRun,
+  firstPart,
   interruptRuns,
   listRuns,
   NotWaitingError,

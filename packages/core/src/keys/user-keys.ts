@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { DecryptError, open, seal } from "../crypto/aead.js";
 import { pepperUnwrap, pepperWrap } from "../crypto/pepper.js";
 import { sql, type Tx } from "../db/tx.js";
+import { resealOwnAnswers } from "../schedules/own-answers.js";
 import { folderIsOn, ownFolderKey, saveFolderKey } from "./folder-key.js";
 import type { KdfParams } from "./kdf-params.js";
 import { resealRevisions } from "./reseal.js";
@@ -238,10 +239,11 @@ async function writeRecovery(
  * For the current `dek` only (see confirmKey): re-seals every revision of
  * every one of the owner's personal notes, deleted notes and history
  * included, under `newDek`, and those of the Automation folder under a new
- * folder key, since the old one opens with the old `dek`. Then replaces the
- * key row's wrap and verifier and all 8 recovery codes. A revision that does
- * not open under its key throws DecryptError, and the caller's transaction
- * rolls back.
+ * folder key, since the old one opens with the old `dek`. The second answers of
+ * their schedules are re-sealed too. Then replaces the key row's wrap and
+ * verifier and all 8 recovery codes. A revision that does not open under its
+ * key throws DecryptError, and the caller's transaction rolls back. An answer
+ * that does not open is emptied.
  */
 export async function rotateUserKey(
   trx: Tx,
@@ -264,6 +266,9 @@ export async function rotateUserKey(
     input.dek,
     input.newDek,
   );
+  // Locks their schedules, so after the notes, which take longest, and before
+  // the folder key, which a clear and the sweep change under the same locks.
+  await resealOwnAnswers(trx, userId, input.dek, input.newDek);
   await replaceFolderKey(trx, pepper, userId, input.dek, input.newDek);
   await writeWrap(trx, pepper, userId, input);
   await sql`

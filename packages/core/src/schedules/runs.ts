@@ -1,12 +1,15 @@
 import { open, seal } from "../crypto/aead.js";
 import type { ScheduleRunsTable } from "../db/schema.js";
 import { sql, type Tx } from "../db/tx.js";
+import { confirmKey } from "../keys/user-keys.js";
 import { LockedError, NotFoundError } from "../notes/repo.js";
 import { scheduleKey } from "./key.js";
+import { openOwn, sealOwn } from "./own-answers.js";
 
-// Lock order: the schedule's row before its run's, as 0014 has it. The other way
-// deadlocks against the claim and against a deletion. `startRun` locks only the
-// run, so its transaction may lock no schedule after it.
+// Lock order: the person's lock, then the schedule's row, then its run's, as 0014
+// has the last two. Another way deadlocks against a purge, the claim or a
+// deletion. `startRun` locks only the run, so its transaction may lock no
+// schedule after it.
 
 export type Outcome = NonNullable<ScheduleRunsTable["outcome"]>;
 export type Reason =
@@ -65,6 +68,22 @@ const MAX_FAILURES = 3;
 // An answer opens only in its own run's row.
 const aad = (userId: string, runId: string) =>
   Buffer.from(`schedule-answer:v1:${userId}:${runId}`, "utf8");
+
+/** A first part's text. */
+async function openFirst(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  runId: string,
+  row: { sealed: Uint8Array; nonce: Uint8Array },
+): Promise<string> {
+  const text = await open(
+    await scheduleKey(trx, pepper, userId),
+    { ciphertext: Buffer.from(row.sealed), nonce: Buffer.from(row.nonce) },
+    aad(userId, runId),
+  );
+  return text.toString("utf8");
+}
 
 /** Takes what is due into `slots`, one for each person. In the system context. `boot` is this start of the server. */
 export async function claimDue(
@@ -161,7 +180,8 @@ const lockScheduleOf = (trx: Tx, userId: string, runId: string) =>
 /**
  * Ends a run. `paused` says that this end paused the schedule, `mail` that its
  * owner asked for mail. Null, and nothing changes, for a run that has ended or
- * whose schedule was deleted. Rejects for someone who is no longer a member.
+ * whose schedule was deleted. Rejects for someone who is no longer a member. A
+ * second part neither counts toward a pause nor sends mail.
  */
 export async function finishRun(
   trx: Tx,
@@ -174,23 +194,45 @@ export async function finishRun(
         answer: string;
         /** It read the person's Automation folder. */
         readFolder?: boolean;
+        /**
+         * The person's key, for a second part and no other. WrongKeyError or
+         * PersonalBusyError, and nothing is stored, when it was replaced or
+         * another request holds their space.
+         */
+        dek?: Buffer;
       }
     | { outcome: Exclude<Outcome, "done">; reason: Reason },
   now: number,
 ): Promise<{ paused: boolean; mail: boolean } | null> {
+  const dek = end.outcome === "done" ? end.dek : undefined;
+  if (dek !== undefined) await confirmKey(trx, userId, dek);
   const schedule = await lockScheduleOf(trx, userId, runId);
   if (schedule === undefined) return null;
+  const { kind } = await trx
+    .selectFrom("app.schedule_runs")
+    .select("kind")
+    .where("id", "=", runId)
+    .executeTakeFirstOrThrow();
+  const second = kind === "finish";
   let result:
     | { reason: Reason }
     | { sealed: Buffer; nonce: Buffer; read_folder: boolean };
   if (end.outcome === "done") {
-    const { ciphertext, nonce } = await seal(
-      await scheduleKey(trx, pepper, userId),
-      Buffer.from(end.answer, "utf8"),
-      aad(userId, runId),
-    );
+    if (second !== (dek !== undefined)) {
+      throw new Error("A second part alone is sealed under the person's key");
+    }
     const read_folder = end.readFolder ?? false;
-    result = { sealed: ciphertext, nonce, read_folder };
+    if (dek !== undefined) {
+      const own = await sealOwn(dek, userId, runId, end.answer);
+      result = { ...own, read_folder };
+    } else {
+      const { ciphertext, nonce } = await seal(
+        await scheduleKey(trx, pepper, userId),
+        Buffer.from(end.answer, "utf8"),
+        aad(userId, runId),
+      );
+      result = { sealed: ciphertext, nonce, read_folder };
+    }
   } else result = { reason: end.reason };
   const r = await trx
     .updateTable("app.schedule_runs")
@@ -200,6 +242,7 @@ export async function finishRun(
     .where("ended_at", "is", null)
     .executeTakeFirst();
   if (r.numUpdatedRows === 0n) return null;
+  if (second) return { paused: false, mail: false };
 
   // A sandbox that does not start is the server's failure and not the schedule's.
   const counts = end.outcome === "failed" && end.reason !== "SANDBOX";
@@ -303,11 +346,31 @@ export async function claimFinish(
   return insertRun(trx, userId, run.scheduleId, part, now, boot);
 }
 
+/** The first part's text, for the second part `runId`. Locks nothing and marks nothing as opened. */
+export async function firstPart(
+  trx: Tx,
+  pepper: Buffer,
+  userId: string,
+  runId: string,
+): Promise<string> {
+  const first = await trx
+    .selectFrom("app.schedule_runs as f")
+    .innerJoin("app.schedule_runs as r", "r.part_of", "f.id")
+    .select(["f.id", "f.sealed", "f.nonce"])
+    .where("f.user_id", "=", userId)
+    .where("r.user_id", "=", userId)
+    .where("r.id", "=", runId)
+    .executeTakeFirst();
+  if (!first?.sealed || !first.nonce) throw new NotFoundError();
+  const { id, sealed, nonce } = first;
+  return openFirst(trx, pepper, userId, id, { sealed, nonce });
+}
+
 /**
  * NotFoundError for a run with no answer, or one that is hidden or past the
- * kept days. LockedError for one that read the Automation folder, unless
- * `unlocked`. It is called for those alone, since reading the key refreshes its
- * idle time.
+ * kept days. LockedError for a second part and for a run that read the
+ * Automation folder, when `key` has none. It is called for those alone, since
+ * reading the key refreshes its idle time.
  */
 export async function openAnswer(
   trx: Tx,
@@ -316,7 +379,7 @@ export async function openAnswer(
   runId: string,
   teamIds: string[],
   now: number,
-  unlocked: () => boolean,
+  key: () => Buffer | undefined,
 ): Promise<string> {
   const schedule = await lockScheduleOf(trx, userId, runId);
   const run =
@@ -326,12 +389,17 @@ export async function openAnswer(
       .where("id", "=", runId)
       .executeTakeFirst());
   if (!run?.sealed || !run.nonce || run.hidden) throw new NotFoundError();
-  if (run.read_folder && !unlocked()) throw new LockedError();
-  const text = await open(
-    await scheduleKey(trx, pepper, userId),
-    { ciphertext: Buffer.from(run.sealed), nonce: Buffer.from(run.nonce) },
-    aad(userId, runId),
-  );
+  const row = { sealed: run.sealed, nonce: run.nonce };
+  const second = run.kind === "finish";
+  let dek: Buffer | undefined;
+  if (second || run.read_folder) {
+    dek = key();
+    if (dek === undefined) throw new LockedError();
+  }
+  const text =
+    second && dek !== undefined
+      ? await openOwn(dek, userId, runId, row)
+      : await openFirst(trx, pepper, userId, runId, row);
   const at = new Date(now);
   if (!run.opened) {
     await trx
@@ -345,7 +413,7 @@ export async function openAnswer(
     .set({ last_opened_at: at })
     .where("id", "=", run.scheduleId)
     .execute();
-  return text.toString("utf8");
+  return text;
 }
 
 /** How many answers the person can open and has not. */

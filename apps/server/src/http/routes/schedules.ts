@@ -174,15 +174,7 @@ export function scheduleRoutes(deps: ServerDeps) {
         const run = idOf(c, "run");
         const answer = await withKey(deps, c, (dek) =>
           withUser(deps.db, userId, (trx) =>
-            openAnswer(
-              trx,
-              pepper,
-              userId,
-              run,
-              teamIds,
-              deps.now(),
-              () => dek() !== undefined,
-            ),
+            openAnswer(trx, pepper, userId, run, teamIds, deps.now(), dek),
           ),
         );
         return c.json({ answer });

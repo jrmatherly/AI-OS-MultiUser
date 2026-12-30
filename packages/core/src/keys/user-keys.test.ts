@@ -3,9 +3,15 @@ import { expect, it, vi } from "vitest";
 import { DecryptError, openNote } from "../crypto/aead.js";
 import { type Tx, withSystem, withUser } from "../db/tx.js";
 import { folderStored, turnFolderOff, turnFolderOn } from "../notes/folder.js";
-import { createNote, getNote } from "../notes/repo.js";
+import { createNote, getNote, NotFoundError } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
-import { claimNow, finishRun } from "../schedules/runs.js";
+import {
+  claimFinish,
+  claimNow,
+  finishRun,
+  openAnswer,
+  sweepSchedules,
+} from "../schedules/runs.js";
 import { createSchedule } from "../schedules/schedules.js";
 import {
   asAuthOwner,
@@ -585,6 +591,137 @@ forEachEngine(
       }
     });
 
+    /** A member with a key and two schedules, and a second answer for each of `at`, on one schedule and then the other. */
+    const withSecondAnswers = async (userId: string, at: number[]) => {
+      await asAuthOwner(
+        ctx.db,
+        sql`insert into auth.member (id, "organizationId", "userId", role)
+          values (${userId}, 'o1', ${userId}, 'member')`,
+      );
+      const { dek } = await saved(userId);
+      const run = <T>(fn: (trx: Tx) => Promise<T>) => as(userId, fn);
+      const schedules: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        const s = await run((trx) =>
+          createSchedule(
+            trx,
+            pepper,
+            userId,
+            {
+              name: "Brief",
+              prompt: "What changed?",
+              mail: false,
+              personal: true,
+              at: "07:00",
+              days: [1],
+              zone: "UTC",
+            },
+            at[0] ?? 0,
+          ),
+        );
+        schedules.push(s.id);
+      }
+      const answers: string[] = [];
+      for (const [i, now] of at.entries()) {
+        const id = await run(async (trx) => {
+          const boot = randomUUID();
+          const on = schedules[i % 2] ?? "";
+          const first = await claimNow(trx, userId, on, now, boot);
+          const one = { outcome: "done", answer: "First." } as const;
+          await finishRun(trx, pepper, userId, first.runId, one, now);
+          const { runId } = await claimFinish(
+            trx,
+            userId,
+            first.runId,
+            [],
+            now,
+            boot,
+          );
+          const two = { outcome: "done", answer: `Second ${i}.`, dek } as const;
+          await finishRun(trx, pepper, userId, runId, two, now);
+          return runId;
+        });
+        answers.push(id);
+      }
+      const read = (runId: string, key: Buffer, now: number) =>
+        run((trx) =>
+          openAnswer(trx, pepper, userId, runId, [], now, () => key),
+        );
+      /** Replaces the person's key, and resolves with the new one. */
+      const replace = async () => {
+        const newDek = randomBytes(32);
+        const { input } = await material();
+        const verifier = await sealVerifier(newDek);
+        await run((trx) =>
+          rotateUserKey(trx, pepper, userId, {
+            ...input,
+            ...verifier,
+            dek,
+            newDek,
+          }),
+        );
+        return newDek;
+      };
+      return { dek, answers, read, replace };
+    };
+    const DAY = 86_400_000;
+    const stored = async (runId: string) =>
+      (
+        await asOwner(
+          ctx.db,
+          sql`select outcome, sealed, nonce from app.schedule_runs
+            where id = ${runId}`,
+        )
+      ).rows;
+
+    it("a new personal key opens every second answer, and the old one none", async () => {
+      const at = Date.parse("2027-01-15T12:00:00Z");
+      const now = at + 30 * DAY + 1;
+      const { dek, answers, read, replace } = await withSecondAnswers("wyn", [
+        at,
+        at + DAY,
+        at + 2 * DAY,
+      ]);
+      const [old = "", ...kept] = answers;
+      await withSystem(ctx.db, (trx) => sweepSchedules(trx, now));
+      const none = [{ outcome: "done", sealed: null, nonce: null }];
+      expect(await stored(old)).toEqual(none);
+
+      const newDek = await replace();
+      for (const [i, id] of kept.entries()) {
+        await expectFixedDecryptError(read(id, dek, now));
+        expect(await read(id, newDek, now)).toBe(`Second ${i + 1}.`);
+      }
+      expect(await stored(old)).toEqual(none);
+    });
+
+    it("an answer that does not open is emptied, and the replacement goes on", async () => {
+      const now = Date.parse("2027-01-15T12:00:00Z");
+      const { answers, read, replace } = await withSecondAnswers("xia", [
+        now,
+        now + 1,
+        now + 2,
+      ]);
+      const bad = [...answers].sort()[0] ?? "";
+      await asOwner(
+        ctx.db,
+        sql`update app.schedule_runs set sealed = ${randomBytes(40)}
+          where id = ${bad}`,
+      );
+      const newDek = await replace();
+      expect(await as("xia", (trx) => checkDek(trx, "xia", newDek))).toBe(true);
+      expect(await stored(bad)).toEqual([
+        { outcome: "done", sealed: null, nonce: null },
+      ]);
+      await expect(read(bad, newDek, now)).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      for (const [i, id] of answers.entries()) {
+        if (id === bad) continue;
+        expect(await read(id, newDek, now)).toBe(`Second ${i}.`);
+      }
+    });
+
     it("a code already used releases nothing and zero-fills what it unwrapped", async () => {
       const { proofs } = await saved("rae");
       const take = () =>
@@ -692,7 +829,9 @@ forEachEngine(
               union all select user_id from app.schedules
               union all select user_id from app.schedule_runs order by 1`,
           )
-        ).rows.map((r) => r.user_id);
+        ).rows
+          .map((r) => r.user_id)
+          .filter((id) => ["sam", "tess"].includes(id));
       expect(await left()).toEqual([
         "sam",
         "sam",
