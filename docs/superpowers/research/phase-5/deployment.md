@@ -137,6 +137,7 @@ These are readings of `code.claude.com/docs/en/legal-and-compliance` and the Age
 3. The terms say a product may not remove or restrict Claude Code's own sign-in methods. Our sandbox reaches only the meter. Is that a restriction?
 4. May a public server image and a public desktop app carry the Agent SDK's own JavaScript? Its licence is Claude Code's, "All rights reserved" with a link to the legal page (added 2026-12-30).
 5. The terms say a product's maker may not pay for, resell or intermediate its users' usage. On a Mac our meter holds the person's own key and forwards their requests, and Anthropic bills them directly. Does it intermediate (added 2026-12-30)?
+6. A person alone on their Mac may point the app at a gateway that they run. May that gateway be backed by their own subscription-plan login, for themselves alone (added 2026-12-30)? For anyone else the design already says no.
 
 ## Decisions for the owner
 
