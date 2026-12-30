@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 3 are built. The rest is not started.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 4 are built. The rest is not started.
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -125,6 +125,7 @@ On disk, under the app's data folder (`userData`, beside `settings.json`, not th
 | `apps/desktop/src/assistant/program.ts` (new) | The pin, download, check, remove |
 | `apps/desktop/src/assistant/memory-disk.ts` (new) | Makes and ends the disk in memory |
 | `apps/desktop/src/assistant/model.ts` (new) | Checks a key, and makes the server's settings |
+| `apps/desktop/src/assistant/assistant.ts` (new) | What the settings page shows, and the order of a launch and of a quit |
 | `apps/desktop/src/main.ts`, `ipc.ts`, `preload-shell.cts`, `secrets.ts`, `settings.ts`, `standalone/first-run.ts` | Wiring |
 | `apps/desktop/src/shell/shell.ts` | The settings page's new part |
 | `apps/web/src/copy.ts`, `pages/Usage.tsx`, `assistant/` | Words for one person |
@@ -281,13 +282,36 @@ Built with this plan, in its pull request. Without it the next release of the se
   - `shell:stop-download`, `shell:forget-model-key`, `shell:remove-assistant-program`, `shell:restart`, each `() => void`. Forgetting the key and removing the program are refused unless the state is `off`.
 - Produces: overrides read only when the app is not packaged, as `AIOS_TEST_VAULT` is: the download's address and the key check's. A test shows that a packaged build ignores them.
 
-- [ ] **Step 1:** Tests that fail: a hand-edited `assistant` in `settings.json` falls back to off. `assistantPreview` is still there after the app saves its settings. The product page and the vault page may call none of the channels. `refused` stores nothing. Guards that pass today and must go on passing: an old `secrets.bin` opens, and a backup made with a key set does not hold it, looked for in the whole unpacked archive.
-- [ ] **Step 2:** Turning it on: check the key, store it, `ensureProgram`, and only then store `enabled: true` with the model and `newLimit`. The state is `restart`. The running server is not touched. `limit` is asked for the first time only. After that it is changed in Usage, and `newLimit` is not written again. A restore, and a start that makes new notes, remove `assistant` from the settings and keep the preview line: the limit is in the database, which is then another one, so it is asked for again.
-- [ ] **Step 3:** At every start of the server, in `begin`, so also after "Try again" and after a restore: `closeLeftover` always, and a failure of it is logged and passed over. With the preview line, `enabled`, a key and a program that passes `checkProgram`: open the disk, start the server with `assistantEnv`, set `newLimit`, times 1,000,000, through `PUT /api/admin/usage/default-limit` over the socket, see a 204, and remove it from the settings, and then open the window. If the disk, the server or the limit fails, or the start takes over 30 s, stop the server, wait for its exit, start it without the assistant, and the state is `failed`. So it is for a program that is there and does not pass its checks. `supervisor.start` has no time limit today. A limit that could not be set must not leave the assistant on without one. With `enabled` and no program for this build's pin, start without it. The page offers the download. Tests: $20 reads back as 20,000,000. A server process killed and started by "Try again" has one disk and one Claude Code at most. A command that never ends leaves the notes open.
-- [ ] **Step 4:** `shell:restart` goes through `app.quit()` and so through `before-quit`, which asks about unsaved vault text. `app.relaunch()` is called at the end of `shutDown`, not before, so a person who chose to stay gets no second start later, and the wish for it is dropped where `quitAfterVault` is. "Switch mode" does not ask today and loses such text: move it to the same path, with a test.
-- [ ] **Step 5:** `shutDown` stops the server and then closes the disk, with a time limit and its failure caught: the quit waits on it with no catch today. The next start's `closeLeftover` is behind it. An update's install, a restore and a change of mode go through it or do the same.
-- [ ] **Step 6:** Tests in `e2e/standalone.spec.ts` for Review Focus 4, 5 and 6: a meter port held by a listener in the test gets no byte, and the notes open. A half-written vault note keeps the app open when the person stays. A restore with the switch on opens the notes with the assistant off.
-- [ ] **Step 7:** `--check-only` never starts the assistant. Commit.
+- [x] **Step 1:** Tests that fail: a hand-edited `assistant` in `settings.json` falls back to off. `assistantPreview` is still there after the app saves its settings. The product page and the vault page may call none of the channels. `refused` stores nothing. Guards that pass today and must go on passing: an old `secrets.bin` opens, and a backup made with a key set does not hold it, looked for in the whole unpacked archive.
+- [x] **Step 2:** Turning it on: check the key, store it, `ensureProgram`, and only then store `enabled: true` with the model and `newLimit`. The state is `restart`. The running server is not touched. `limit` is asked for the first time only. After that it is changed in Usage, and `newLimit` is not written again. A restore, and a start that makes new notes, remove `assistant` from the settings and keep the preview line: the limit is in the database, which is then another one, so it is asked for again.
+- [x] **Step 3:** At every start of the server, in `begin`, so also after "Try again" and after a restore: `closeLeftover` always, and a failure of it is logged and passed over. With the preview line, `enabled`, a key and a program that passes `checkProgram`: open the disk, start the server with `assistantEnv`, set `newLimit`, times 1,000,000, through `PUT /api/admin/usage/default-limit` over the socket, see a 204, and remove it from the settings, and then open the window. If the disk, the server or the limit fails, or the start takes over 30 s, stop the server, wait for its exit, start it without the assistant, and the state is `failed`. So it is for a program that is there and does not pass its checks. `supervisor.start` has no time limit today. A limit that could not be set must not leave the assistant on without one. With `enabled` and no program for this build's pin, start without it. The page offers the download. Tests: $20 reads back as 20,000,000. A server process killed and started by "Try again" has one disk and one Claude Code at most. A command that never ends leaves the notes open.
+- [x] **Step 4:** `shell:restart` goes through `app.quit()` and so through `before-quit`, which asks about unsaved vault text. `app.relaunch()` is called at the end of `shutDown`, not before, so a person who chose to stay gets no second start later, and the wish for it is dropped where `quitAfterVault` is. "Switch mode" does not ask today and loses such text: move it to the same path, with a test.
+- [x] **Step 5:** `shutDown` stops the server and then closes the disk, with a time limit and its failure caught: the quit waits on it with no catch today. The next start's `closeLeftover` is behind it. An update's install, a restore and a change of mode go through it or do the same.
+- [x] **Step 6:** Tests in `e2e/standalone.spec.ts` for Review Focus 4, 5 and 6: a meter port held by a listener in the test gets no byte, and the notes open. A half-written vault note keeps the app open when the person stays. A restore with the switch on opens the notes with the assistant off.
+- [x] **Step 7:** `--check-only` never starts the assistant. Commit.
+
+**Changed while building:**
+
+- `apps/desktop/src/assistant/assistant.ts` is one more file: it decides `AssistantState`, and holds the order of a launch and of a quit. `main.ts` hands it what it needs. `supervisor.ts` did not change. The 30 s are counted in `assistant.ts`, which then calls the supervisor's `stop`. The supervisor got a test for a start that never ends.
+- One more override, `AIOS_TEST_METER_PORT`, since a test cannot otherwise hold the port that the app is about to pick. The other two are `AIOS_TEST_DOWNLOAD` and `AIOS_TEST_KEY_CHECK`.
+- `shell:set-assistant` answers `ok` once the key is kept and the download has begun, and not when the download ends. The state says how it goes on. To show that at once, `ensureProgram` reports 0 bytes before it asks for the first.
+- It follows the table under "Data" to the letter: in `downloading` and `restart` it refuses every change, as it does during a start and a restore. Everything it refuses rejects, and the five answers are for a person.
+- The key check follows no redirect, which would take the key to another address, and gives up after 15 s. With no key given it checks the one that is kept.
+- In connect mode the state is `hidden`.
+- A wrong `newLimit` in `settings.json` drops the whole of `assistant`. Dropping it alone would leave the assistant on with no limit.
+- `app.relaunch()` comes right after `shutDown` in a quit and not in it: an update's install also calls `shutDown`, and starts the app itself. "Switch mode" writes the new mode there too, so a person who stays keeps the old one.
+- A crash in the last moment of a restore is settled at the next launch, which also removes `assistant` from the settings. Otherwise the limit would not be asked for again.
+- A server that ends while it is tried with the assistant shows no "AIOS stopped" page. It is started again without the assistant.
+- A disk is cleared in 15 s at most, before a start and at a quit. A quit can so take about 20 s in the worst case, with the server's 5. That is added up, not run.
+- The Agent SDK's own `claude` in `node_modules` is the same file as the pinned one (same sha256). The app's tests put a copy in place, so nothing is downloaded.
+
+**For Task 5:**
+
+- The page learns that a limit is needed from `no-limit-given`. The state does not say it.
+- A download or a check that fails while the state is `on` or `failed` leaves that state as it was, with a line in the log. Only `off` has a `failed` to show.
+- `AIOS_TEST_DOWNLOAD` changes the address alone. A download that succeeds needs the pinned archive itself, so a test can show progress, a stop and a failure.
+- There is no override for the address the meter sends to, which is Anthropic's. A test that asks a question needs one first: `ASSISTANT_MODEL_BASE_URL` takes `https` alone, with `ASSISTANT_MODEL_CA` for the test's own authority.
+- The bridge is in `preload-shell.cts`, and typed in `shell.ts`: `assistant`, `setAssistant`, `stopDownload`, `forgetModelKey`, `removeAssistantProgram`, `restart` and `onAssistant`.
 
 ### Task 5: The settings page
 
