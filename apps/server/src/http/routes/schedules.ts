@@ -119,9 +119,13 @@ export function scheduleRoutes(deps: ServerDeps) {
             const { stopped, monthLimit, keepDays } =
               await scheduleSettings(trx);
             const runs = await listRuns(trx, userId, teamIds, deps.now());
+            const hasSpace = await hasUserKey(trx, userId);
             return {
               schedules: await listSchedules(trx, pepper, userId),
-              runs: runs.map((r) => ({ ...r, waits: r.waits && notes })),
+              runs: runs.map((r) => ({
+                ...r,
+                waits: r.waits && notes && hasSpace,
+              })),
               state: stopped
                 ? ("stopped" as const)
                 : monthLimit === null
@@ -130,7 +134,7 @@ export function scheduleRoutes(deps: ServerDeps) {
               keepDays,
               mail: deps.mail !== undefined,
               folder: await folderStateOf(deps, trx, userId),
-              space: !(await hasUserKey(trx, userId))
+              space: !hasSpace
                 ? ("none" as const)
                 : unlocked
                   ? ("unlocked" as const)

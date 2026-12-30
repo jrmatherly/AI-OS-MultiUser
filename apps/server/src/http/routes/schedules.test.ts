@@ -892,6 +892,18 @@ forEachServerEngine(
       expect(await waitsOf(m)).toEqual([first]);
     });
 
+    it("nothing waits for someone with no personal space", async () => {
+      await setup();
+      configure(NOTES);
+      const m = await newMember(get(), "member");
+      const { first } = await firstAnswer(m);
+      const { space, runs } = await list(m);
+      expect(space).toBe("none");
+      expect(runs).toMatchObject([{ id: first, waits: false }]);
+      await setupPersonal(get(), m);
+      expect(await waitsOf(m)).toEqual([first]);
+    });
+
     it("the end of a second part is one audit row, and the click is none", async () => {
       const { model } = await setup();
       configure(NOTES);

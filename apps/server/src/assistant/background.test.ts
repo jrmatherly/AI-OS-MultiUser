@@ -1100,6 +1100,39 @@ forEachServerEngine(
       expect(copies).toEqual(Array(2).fill(Buffer.alloc(32)));
     });
 
+    it("a stop while the first try waits for the person's lock is heard before the second", async () => {
+      const kit = get();
+      const { db } = kit.deps;
+      // PGlite runs one transaction at a time, so there nothing holds the lock.
+      if (db.engine === "pglite") return;
+      const { m, first } = await waiting();
+      const held = Promise.withResolvers<void>();
+      const { runner, model } = await setup(
+        [{ text: "Not kept.", after: held.promise }],
+        { cfg: NOTES },
+      );
+      const peek = vi.spyOn(kit.unlock, "peek");
+      onTestFinished(() => peek.mockRestore());
+      const id = await runner.finishNow(m.actor, first);
+      await until(() => expect(model.requests).toHaveLength(1));
+      await withOwnerTx(db, async (trx) => {
+        await lockPersonalSpace(trx, m.id);
+        held.resolve();
+        await until(() => expect(peek).toHaveBeenCalledTimes(1));
+        runner.stopRunning();
+        // The run ended without a second try, or that has begun.
+        await until(async () => {
+          if ((await runsOf(m.id)).at(-1)?.outcome) return;
+          expect(peek).toHaveBeenCalledTimes(2);
+        });
+      });
+      expect(await ended(m.id, 2)).toMatchObject({
+        id,
+        outcome: "interrupted",
+        reason: "stopped",
+      });
+    });
+
     it("locking does not end the same person's first part", async () => {
       const kit = get();
       const { m, schedule } = await waiting();

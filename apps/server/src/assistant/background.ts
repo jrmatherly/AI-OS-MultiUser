@@ -374,7 +374,7 @@ export function createBackground(
         );
       const storeOwn = async (done: Done, caller: Caller) => {
         // Twice, since a personal export holds the person's lock too.
-        for (let tries = 2; tries > 0; tries--) {
+        for (let tries = 2; tries > 0 && run.why === undefined; tries--) {
           // A copy of its own until the store has settled: a lock meanwhile would
           // empty a shared one, and the answer would be sealed under zeros.
           const dek = deps.unlock.peek(caller);
