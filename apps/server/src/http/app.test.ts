@@ -1035,9 +1035,22 @@ forEachServerEngine("http app", (get) => {
       if (background === undefined) throw new Error("buildDeps made no runner");
       const keys = vi.spyOn(background, "keysDropped");
       const access = vi.spyOn(background, "accessChanged");
+      const caller = {
+        kind: "session",
+        sessionId: "a-session",
+        userId: "someone",
+      } as const;
+      // Whether the key was there still when the runner was told to look.
+      const held: boolean[] = [];
+      vi.spyOn(background, "checkKeys").mockImplementation(() => {
+        held.push(deps.unlock.has(caller));
+      });
+      deps.unlock.set(caller, Buffer.alloc(32, 1));
       deps.keyBus.dropUser("someone");
       expect(keys).toHaveBeenCalledExactlyOnceWith("someone");
+      deps.unlock.set(caller, Buffer.alloc(32, 1));
       deps.keyBus.dropSession("a-session");
+      expect(held).toEqual([false, false]);
       expect(keys).toHaveBeenCalledOnce();
       expect(access).not.toHaveBeenCalled();
       const { bob } = kit.users;

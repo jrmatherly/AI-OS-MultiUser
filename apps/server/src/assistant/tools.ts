@@ -63,8 +63,11 @@ export const TOOLS = {
 
 export type ToolName = keyof typeof TOOLS;
 
+/** "folder": the Automation folder alone, with the server's copy of its key. */
+export type PersonalNotes = boolean | "folder";
+
 /** `mcp__notes__<name>` for each tool a run with or without personal notes is given, sorted. With `readOnly`, those that read alone. */
-export function toolNames(personal: boolean, readOnly = false): string[] {
+export function toolNames(personal: PersonalNotes, readOnly = false): string[] {
   return Object.entries(TOOLS)
     .filter(
       ([, kind]) =>
@@ -87,15 +90,18 @@ export function assistantActor(actor: Actor): Actor {
 
 /**
  * The five personal tools as NoteTools, built with the connector's `tool()`.
- * With `folder`, the three that read, on the Automation folder alone and with
- * its key, so they need no session.
+ * With `readOnly`, the three that read, which leave the key's idle time alone.
+ * "folder" is those three on the Automation folder alone and with its key, so
+ * they need no session.
  */
 export function personalTools(
   deps: ServerDeps,
   actor: Actor,
-  folder = false,
+  personal: true | "folder" = true,
+  readOnly = false,
 ): NoteTool[] {
   const entry = noteTool(deps);
+  const folder = personal === "folder";
   const PERSONAL = folder
     ? "Notes the person put in their Automation folder."
     : "The person's own private notes.";
@@ -121,7 +127,8 @@ export function personalTools(
     fn: (trx: Tx, dek: HeldKey | undefined) => Promise<T>,
   ): Promise<T> => {
     if (folder) return withFolderKey(fn);
-    const dek = deps.unlock.get(callerOf(actor));
+    const caller = callerOf(actor);
+    const dek = readOnly ? deps.unlock.peek(caller) : deps.unlock.get(caller);
     try {
       return await withUser(deps.db, actor.userId, (trx) => fn(trx, dek));
     } finally {
@@ -219,7 +226,7 @@ export function personalTools(
         }),
     ),
   ];
-  return folder
+  return folder || readOnly
     ? tools.filter((t) => TOOLS[t.name] === "personal-read")
     : tools;
 }
@@ -240,8 +247,8 @@ export function noteServer(
   deps: ServerDeps,
   actor: Actor,
   opts: {
-    personal: boolean;
-    /** Only tools that read are registered, for an actor without WRITE_SCOPE. The personal ones read the Automation folder alone. */
+    personal: PersonalNotes;
+    /** Only tools that read are registered, for an actor without WRITE_SCOPE. */
     readOnly?: boolean;
     onCall(name: ToolName, outcome: "ok" | "refused"): void;
     /** Called before a tool's handler. False refuses the call with "The person did not approve this change." and writes nothing. Absent: every call runs. */
@@ -253,7 +260,9 @@ export function noteServer(
   const tools = [
     ...readTools(deps, as),
     ...(opts.readOnly ? [] : writeTools(deps, as)),
-    ...(opts.personal ? personalTools(deps, as, opts.readOnly) : []),
+    ...(opts.personal
+      ? personalTools(deps, as, opts.personal, opts.readOnly)
+      : []),
   ];
   return createSdkMcpServer({
     name: "notes",

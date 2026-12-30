@@ -32,6 +32,7 @@ import {
 import {
   assistantActor,
   noteServer,
+  type PersonalNotes,
   personalTools,
   type ToolName,
   toolNames,
@@ -233,7 +234,7 @@ forEachServerEngine("the assistant's note tools", (get) => {
   });
 
   /** A read-only server of `user`'s, as a scheduled run has it. */
-  const readOnly = async (user: TestUser, personal: boolean) => {
+  const readOnly = async (user: TestUser, personal: PersonalNotes) => {
     const client = await connect(
       noteServer(get().deps, user.actor, {
         personal,
@@ -273,8 +274,8 @@ forEachServerEngine("the assistant's note tools", (get) => {
       "mcp__notes__search_notes",
       "mcp__notes__search_personal_notes",
     ];
-    expect(toolNames(true, true)).toEqual(reads);
-    const { names, tools } = await readOnly(get().users.alice, true);
+    expect(toolNames("folder", true)).toEqual(reads);
+    const { names, tools } = await readOnly(get().users.alice, "folder");
     expect(names).toEqual(reads);
     for (const t of tools.filter((t) => t.name.includes("personal"))) {
       expect(t.description).toMatch(
@@ -292,7 +293,7 @@ forEachServerEngine("the assistant's note tools", (get) => {
     await unlockAs(kit, m, dek);
     const fields = { path: "f.md", title: "F", body: "folderword" };
     const id = await folderNote(kit, m, dek, fields);
-    const { call } = await readOnly(m, true);
+    const { call } = await readOnly(m, "folder");
     folderKeys.length = 0;
 
     const listed = await call("list_personal_notes");
@@ -322,7 +323,7 @@ forEachServerEngine("the assistant's note tools", (get) => {
     if (kit.deps.db.engine === "pglite") return;
     const m = await newMember(kit, "member");
     await setupFolder(kit, m);
-    const { call } = await readOnly(m, true);
+    const { call } = await readOnly(m, "folder");
     const from = kit.log.lines.length;
     await withOwnerTx(kit.deps.db, async (trx) => {
       await lockPersonalSpace(trx, m.id);
@@ -582,5 +583,59 @@ forEachServerEngine("the assistant's note tools", (get) => {
       listNotes(trx, users.alice.actor, { scope: "team", teamId: teams.t1 }),
     );
     expect(notes.map((n) => n.path)).not.toContain("unapproved.md");
+  });
+
+  // Last, since it moves the clock past when everyone else's key runs out.
+  it("a read-only server with the person's own notes registers six read tools, and its reads do not refresh the key", async () => {
+    const kit = get();
+    const m = await newMember(kit, "member");
+    const dek = await setupFolder(kit, m);
+    const inFolder = await folderNote(kit, m, dek, {
+      path: "f.md",
+      title: "F",
+      body: "secondword",
+    });
+    const target = { scope: "personal", ownerId: m.id } as const;
+    const fields = { path: "o.md", title: "O", body: "secondword too" };
+    const { id } = await withUser(kit.deps.db, m.id, (trx) =>
+      createNote(trx, m.actor, target, fields, dek),
+    );
+    await unlockAs(kit, m, dek);
+    const peek = vi.spyOn(kit.unlock, "peek");
+    onTestFinished(() => peek.mockRestore());
+    const { names, tools, call } = await readOnly(m, true);
+    expect(names).toEqual(toolNames("folder", true));
+    expect(toolNames(true, true)).toEqual(names);
+    for (const t of tools.filter((t) => t.name.includes("personal")))
+      expect(t.description).toMatch(/^The person's own private notes\. /);
+
+    kit.clock.advance(600_000);
+    const listed = await call("list_personal_notes");
+    const paths = (
+      listed.structuredContent as { notes: { path: string }[] }
+    ).notes.map((n) => n.path);
+    expect(paths.sort()).toEqual(["f.md", "o.md"]);
+    for (const [note, body] of [
+      [inFolder, "secondword"],
+      [id, "secondword too"],
+    ]) {
+      const read = await call("read_personal_note", { id: note });
+      expect(read.structuredContent).toMatchObject({ body });
+    }
+    const found = await call("search_personal_notes", { query: "secondword" });
+    expect((found.structuredContent as { hits: unknown[] }).hits).toHaveLength(
+      2,
+    );
+    expect(peek.mock.results.map((r) => r.value)).toEqual(
+      Array(4).fill(Buffer.alloc(32)),
+    );
+
+    kit.clock.advance(301_000);
+    for (const refused of [
+      await call("list_personal_notes"),
+      await call("read_personal_note", { id }),
+      await call("search_personal_notes", { query: "secondword" }),
+    ])
+      expect(refused.isError).toBe(true);
   });
 });

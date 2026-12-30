@@ -45,7 +45,13 @@ import {
 import { type Meter, TURN_HEADER } from "./meter.js";
 import type { Sandbox, SandboxProcess } from "./sandbox.js";
 import { PLUGIN, type TurnSkills } from "./skills.js";
-import { noteServer, TOOLS, type ToolName, toolNames } from "./tools.js";
+import {
+  noteServer,
+  type PersonalNotes,
+  TOOLS,
+  type ToolName,
+  toolNames,
+} from "./tools.js";
 
 type Asking = "create_note" | "update_note" | "update_personal_note";
 
@@ -151,8 +157,8 @@ export async function* runTurn(
     prompt: string;
     conversation?: string;
     signal: AbortSignal;
-    personal?: boolean;
-    /** Offers only tools that read, so it goes without `skills`. With `personal` they read the person's Automation folder, and none of their other notes. */
+    personal?: PersonalNotes;
+    /** Offers only tools that read, so it goes without `skills`. */
     readOnly?: boolean;
     approvals?: Approvals;
     /** The sandbox was marked before this turn. */

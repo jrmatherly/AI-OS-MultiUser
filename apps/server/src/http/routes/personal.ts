@@ -528,6 +528,7 @@ export function personalRoutes(deps: ServerDeps) {
       const actor = c.get("actor");
       deps.unlock.drop(callerOf(actor));
       deps.assistant?.checkKey(actor.userId);
+      deps.background?.checkKeys();
       return c.body(null, 204);
     });
 }

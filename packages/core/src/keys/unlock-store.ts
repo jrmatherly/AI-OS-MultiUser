@@ -11,6 +11,8 @@ export type UnlockStore = KeyBus & {
   set(caller: Caller, dek: Buffer): void;
   /** A copy of the key, which refreshes its idle time, or undefined when locked. */
   get(caller: Caller): Buffer | undefined;
+  /** A copy of the key, or undefined when locked. Leaves its idle time alone. */
+  peek(caller: Caller): Buffer | undefined;
   /** Whether `get` would return a key, without refreshing its idle time. */
   has(caller: Caller): boolean;
   drop(caller: Caller): void;
@@ -80,6 +82,10 @@ export function createUnlockStore(opts: {
       e.usedAt = now();
       // A copy, so a drop during a request cannot leave it sealing under zeros.
       return copyOf(e.key);
+    },
+    peek(caller) {
+      const e = live(caller);
+      return e && copyOf(e.key);
     },
     has: (caller) => live(caller) !== undefined,
     drop(caller) {

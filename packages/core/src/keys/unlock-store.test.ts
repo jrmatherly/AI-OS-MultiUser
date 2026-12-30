@@ -187,3 +187,19 @@ it("has tells whether a session is unlocked without refreshing its idle time", (
   at(901);
   expect(store.has(alice1)).toBe(false);
 });
+
+it("peek gives a copy and does not keep the key from expiring", () => {
+  const { store, at } = setup();
+  const dek = randomBytes(32);
+  store.set(alice1, dek);
+  at(600);
+  const out = store.peek(alice1);
+  expect(out).toEqual(dek);
+  out?.fill(0);
+  expect(store.peek(alice1)).toEqual(dek);
+  expect(store.peek(alice2)).toBeUndefined();
+  expect(store.peek(session("s-a1", "bob"))).toBeUndefined();
+  at(901);
+  expect(store.peek(alice1)).toBeUndefined();
+  expect(storedKeyForTest(store, "s-a1")).toBeUndefined();
+});
