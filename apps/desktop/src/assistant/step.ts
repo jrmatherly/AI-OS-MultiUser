@@ -23,11 +23,12 @@ export const step = <T>(word: string, made: Promise<T>): Promise<T> =>
     throw new StepError(`${word} ${codeOf(e)}`);
   });
 
-/** Runs a program of macOS's own, by its full path, and gives what it printed. After `ms` it is killed, and given up whether or not it ends. */
+/** Runs a program of macOS's own, by its full path, gives it `input` to read, and gives what it printed. After `ms` it is killed, and given up whether or not it ends. */
 export const run = (
   word: string,
   ms: number,
   [file, ...args]: readonly [string, ...string[]],
+  input = "",
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     // ps writes a path's accents as escapes in any other locale, and an app opened from the Finder has none.
@@ -37,6 +38,8 @@ export const run = (
       if (e) reject(new StepError(`${word} ${e.code ?? e.signal}`));
       else resolve(out);
     });
+    // One that ends without reading it is told by its exit.
+    child.stdin?.on("error", () => {}).end(input);
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new StepError(`${word} TIMEOUT`));

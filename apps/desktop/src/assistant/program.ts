@@ -193,8 +193,9 @@ async function unpack(archive: string, into: string): Promise<void> {
       "package/claude",
     ]);
   } catch (e) {
-    // The archive's hash is right, and tar's exit says no more than that it failed.
-    if ((await free(into)) < 10_000_000)
+    // The archive's hash is right, and tar's exit says no more than that it failed. A full APFS disk still says that it
+    // has some free: 11 MB of 512 (run).
+    if ((await free(into)) < 100_000_000)
       throw new ProgramError("space", codeOf(e));
     throw e;
   }

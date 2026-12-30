@@ -1,9 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { chmod, mkdir, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { ownFolder, run, StepError, step } from "./step.js";
 
 type Command = readonly [string, ...string[]];
-/** What makes a disk in memory, given its address, and what ends one, given its device. */
+/** What makes a disk in memory, given its address, and what ends one, given its device or that of a volume on it. */
 type Tool = { attach: Command; detach: Command };
 
 export const HDIUTIL: Tool = {
@@ -20,7 +21,18 @@ const TOOLS: readonly Tool[] = [DISKUTIL, HDIUTIL];
 /** 512 MB in sectors, taken only as it is used. */
 const DISK = "ram://1048576";
 
-const command = (word: string, c: Command) => run(word, 10_000, c);
+const command = (word: string, c: Command, input?: string) =>
+  run(word, 10_000, c, input);
+const diskutil = (word: string, args: string[], input?: string) =>
+  command(word, ["/usr/sbin/diskutil", ...args], input);
+
+/** The device that `diskutil apfs` says it made. */
+function made(word: string, said: string): string {
+  const [, device] =
+    /^Disk from APFS operation: (disk\d+(?:s\d+)?)$/m.exec(said) ?? [];
+  if (device === undefined) throw new StepError(`${word} OUTPUT`);
+  return device;
+}
 
 /** The answer of the first tool that does not fail. One that ran out of time ends it: it may have done its work, and then a second would make another disk, or end one that has taken the number since. */
 async function first(
@@ -47,7 +59,7 @@ async function mountedAt(at: string): Promise<string[]> {
     .split("\n")
     .flatMap((line) => {
       const [, device, where] =
-        /^(\/dev\/disk\d+) on (.*) \([^()]*\)$/.exec(line) ?? [];
+        /^(\/dev\/disk\d+(?:s\d+)?) on (.*) \([^()]*\)$/.exec(line) ?? [];
       return device !== undefined && where === real ? [device] : [];
     })
     .reverse();
@@ -77,8 +89,10 @@ async function endAll(program: string): Promise<void> {
 }
 
 /**
- * Makes a disk that exists in memory alone and mounts it at `at`. The folder above is closed to other accounts: the
- * disk is mounted without owners, so a mode on it may not keep them out. Rejects with a StepError.
+ * Makes a disk that exists in memory alone and mounts it at `at`. What is on it is encrypted with a key that nothing
+ * keeps, since another account may have opened its device before it was closed to them. The folder above is closed to
+ * them too: the disk is mounted without owners, so a mode on it may not keep them out. Rejects with a StepError, also
+ * when a disk is mounted there: `closeLeftover` comes first.
  */
 export async function openMemoryDisk(
   at: string,
@@ -89,24 +103,30 @@ export async function openMemoryDisk(
   close(): Promise<void>;
 }> {
   await ownFolder(dirname(at));
+  // macOS asks the person for an administrator's password before it mounts a disk over an encrypted one (run).
+  if ((await mountedAt(at)).length > 0) throw new StepError("mount TAKEN");
   const said = await first("attach", tools, DISK);
   const device = /^\/dev\/disk\d+/.exec(said)?.[0];
   if (device === undefined) throw new StepError("attach OUTPUT");
   try {
-    const raw = device.replace("/dev/", "/dev/r");
     // hdiutil lets the group `staff` read both, and every account on the Mac is in it. One that opens a node before this
-    // still reads the disk after it (run). diskutil's are closed from the start.
-    for (const node of [device, raw]) await step("device", chmod(node, 0o600));
-    await command("format", ["/sbin/newfs_hfs", "-v", "AIOS assistant", raw]);
+    // still reads the memory after it (run). diskutil's are closed from the start.
+    for (const node of [device, device.replace("/dev/", "/dev/r")])
+      await step("device", chmod(node, 0o600));
+    const container = made(
+      "container",
+      await diskutil("container", ["apfs", "createContainer", device]),
+    );
+    const key = randomBytes(32).toString("base64");
+    const add = ["apfs", "addVolume", container, "APFS", "AIOS assistant"];
+    const secret = ["-stdinpassphrase", "-nomount"];
+    const volume = made(
+      "volume",
+      await diskutil("volume", [...add, ...secret], key),
+    );
+    await diskutil("unlock", ["apfs", "unlockVolume", volume, ...secret], key);
     await step("folder", mkdir(at, { recursive: true }));
-    await command("mount", [
-      "/usr/sbin/diskutil",
-      "mount",
-      "nobrowse",
-      "-mountPoint",
-      at,
-      device,
-    ]);
+    await diskutil("mount", ["mount", "nobrowse", "-mountPoint", at, volume]);
   } catch (e) {
     await first("detach", tools, device).catch(() => {});
     throw e;

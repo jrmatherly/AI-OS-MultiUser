@@ -2,9 +2,13 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  closeSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
+  readFileSync,
+  readSync,
   realpathSync,
   statSync,
   writeFileSync,
@@ -28,10 +32,8 @@ const devices = (at: string) =>
     .split("\n")
     .filter((line) => line.includes(` on ${at} (`))
     .map((line) => line.split(" ")[0] ?? "");
-const memoryDisks = () =>
-  execFileSync("/usr/bin/hdiutil", ["info"], { encoding: "utf8" }).split(
-    "ram://1048576",
-  ).length - 1;
+const attached = () =>
+  execFileSync("/usr/bin/hdiutil", ["info"], { encoding: "utf8" }).split(/\s/);
 const mode = (path: string) => statSync(path).mode & 0o777;
 
 describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
@@ -58,6 +60,30 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
     for (const path of made.splice(0)) await closeLeftover(path, program);
   });
 
+  /** `tool`, and the device it made. Another test file has a disk of its own at the same time, so none is counted. */
+  const watched = (tool: typeof HDIUTIL) => {
+    const said = join(mkdtempSync(join(base, "a ")), "said");
+    const attach = ["/bin/sh", "-c", '"$@" | tee "$0"', said, ...tool.attach];
+    return {
+      tool: { ...tool, attach: attach as ["/bin/sh", ...string[]] },
+      device: () => /^\/dev\/disk\d+/.exec(readFileSync(said, "utf8"))?.[0],
+    };
+  };
+
+  /** Mounts two plain disks at `path`, one over the other. Over an encrypted one macOS would ask for a password (run). */
+  const mountTwo = (path: string) => {
+    const sh = (file: string, ...args: string[]) =>
+      execFileSync(file, args, { encoding: "utf8", stdio: "pipe" });
+    mkdirSync(path, { recursive: true });
+    for (let i = 0; i < 2; i++) {
+      const [tool, ...args] = HDIUTIL.attach;
+      const device = sh(tool, ...args, "ram://1048576").trim();
+      sh("/sbin/newfs_hfs", device.replace("disk", "rdisk"));
+      const mount = ["mount", "nobrowse", "-mountPoint", path, device];
+      sh("/usr/sbin/diskutil", ...mount);
+    }
+  };
+
   /** Runs `file` with its working folder in `cwd`, as Claude Code's is on the disk. */
   const start = async (file: string, cwd: string) => {
     const child = spawn(file, { cwd, stdio: ["ignore", "pipe", "ignore"] });
@@ -81,20 +107,61 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       const where = at();
       mkdirSync(dirname(where));
       chmodSync(dirname(where), 0o755);
-      const before = memoryDisks();
-      const disk = await openMemoryDisk(where, program, [tool]);
+      const made = watched(tool);
+      const disk = await openMemoryDisk(where, program, [made.tool]);
+      const memory = made.device() ?? "";
+      expect(attached()).toContain(memory);
+      expect(mode(memory)).toBe(0o600);
+      expect(mode(memory.replace("disk", "rdisk"))).toBe(0o600);
       const [device = "", ...more] = devices(where);
       expect(more).toEqual([]);
-      expect(device).toMatch(/^\/dev\/disk\d+$/);
-      expect(mode(device)).toBe(0o600);
-      expect(mode(device.replace("disk", "rdisk"))).toBe(0o600);
+      expect(device).toMatch(/^\/dev\/disk\d+s1$/);
       expect(mode(dirname(where))).toBe(0o700);
       expect(mounts()).toMatch(new RegExp(`${device} on .*nobrowse`));
       writeFileSync(join(where, "note"), "text");
       await disk.close();
       expect(devices(where)).toEqual([]);
-      await vi.waitFor(() => expect(memoryDisks()).toBe(before), 5_000);
+      await vi.waitFor(() => expect(attached()).not.toContain(memory), 5_000);
       await disk.close();
+    },
+  );
+
+  it.each(tools)(
+    "who opened %s's disk before it was closed to others reads no text on it",
+    async (_name, tool) => {
+      const where = at();
+      const said = join(mkdtempSync(join(base, "a ")), "said");
+      // Gives the device to the test, and to the app only once the test has opened it.
+      const wait = `"$@" > "$0"; until [ -e "$0 open" ]; do sleep 0.05; done; cat "$0"`;
+      const attach = ["/bin/sh", "-c", wait, said, ...tool.attach] as const;
+      const opened = openMemoryDisk(where, program, [{ ...tool, attach }]);
+      const device = await vi.waitFor(() => {
+        const found = /^\/dev\/disk\d+/.exec(readFileSync(said, "utf8"));
+        return found?.[0] ?? expect.fail("no device yet");
+      }, 5_000);
+      const early = openSync(device, "r");
+      try {
+        writeFileSync(`${said} open`, "");
+        await opened;
+        const text = "a sentence of a note\n";
+        const note = join(where, "note");
+        writeFileSync(note, text.repeat(200_000), { flush: true });
+        execFileSync("/bin/sync");
+        const all = Buffer.alloc(536_870_912);
+        let read = 0;
+        for (let n = 1; n > 0; read += n)
+          n = readSync(
+            early,
+            all,
+            read,
+            Math.min(1 << 20, all.length - read),
+            read,
+          );
+        expect(read).toBe(all.length);
+        expect(all.includes(text)).toBe(false);
+      } finally {
+        closeSync(early);
+      }
     },
   );
 
@@ -132,8 +199,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
     const where = at();
     mkdirSync(where, { recursive: true });
     writeFileSync(join(where, "beneath"), "text");
-    await openMemoryDisk(where, program);
-    await openMemoryDisk(where, program);
+    mountTwo(where);
     expect(devices(where)).toHaveLength(2);
     const ours = await start(program, base);
     // One tool alone: the second ends some disks that the first could not in the wrong order.
@@ -143,10 +209,18 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
     expect(readdirSync(dirname(where))).toEqual([]);
   });
 
-  it("a disk that does not detach is said, and the next try ends every one", async () => {
+  it("nothing is mounted over a disk that is still there, which would ask for a password", async () => {
     const where = at();
     await openMemoryDisk(where, program);
-    await openMemoryDisk(where, program);
+    // No tool: were one asked for, the message would be another.
+    const e = await openMemoryDisk(where, program, []).catch((e) => e);
+    expect(e.message).toBe("mount TAKEN");
+    expect(devices(where)).toHaveLength(1);
+  });
+
+  it("a disk that does not detach is said, and the next try ends every one", async () => {
+    const where = at();
+    mountTwo(where);
     // Fails once, and after that is hdiutil.
     const once = `[ -e "$0" ] && exec /usr/bin/hdiutil detach -force "$1"; touch "$0"; exit 3`;
     const detach = ["/bin/sh", "-c", once, join(base, "failed")] as const;
@@ -176,10 +250,14 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
     const where = at();
     mkdirSync(dirname(where));
     writeFileSync(where, "a file in its place");
-    const before = memoryDisks();
-    const e = await openMemoryDisk(where, program).catch((e) => e);
+    const made = watched(HDIUTIL);
+    const e = await openMemoryDisk(where, program, [made.tool]).catch((e) => e);
     expect(e.message).toBe("folder EEXIST");
-    await vi.waitFor(() => expect(memoryDisks()).toBe(before), 5_000);
+    expect(made.device()).toBeDefined();
+    await vi.waitFor(
+      () => expect(attached()).not.toContain(made.device()),
+      5_000,
+    );
   });
 
   it("a Mac without the first tool uses the second", async () => {
