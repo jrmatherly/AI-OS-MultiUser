@@ -99,6 +99,7 @@ Browser tests here means `apps/desktop/e2e/assistant-standalone.spec.ts` and `st
   | `not started: check …`                                                                                     | Claude Code on this Mac is no longer the file Anthropic published. Press Save there: the app downloads it again. Then restart AIOS (read here, not run) |
   | `an earlier disk was not cleared: …`, or `not started:` with `attach`, `mount` or another step of the disk | The disk in memory could not be made or ended. Restart the Mac (read here, not run)                                                                     |
   | `not started: start TIMEOUT`                                                                               | It took more than 30 s (unit test)                                                                                                                      |
+  | `the key was not checked: …`                                                                               | Anthropic could not be reached to check the key, and why: `HTTP` and a number, or a network code. The page says to try again (unit test)                |
 
 - **Not run:** a signed or packaged app with it on, a real model, macOS 13 to 26, sleep, and VoiceOver.
 

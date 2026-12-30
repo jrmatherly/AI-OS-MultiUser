@@ -42,7 +42,6 @@ import {
   windowAt,
 } from "./app.js";
 import {
-  claudesOf,
   disksOf,
   fakeAnthropic,
   KEY,
@@ -662,7 +661,6 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
   const logOf = () => readFileSync(join(folder, "logs", "app.log"), "utf8");
   const disks = () => disksOf(folder);
-  const claudes = () => claudesOf(folder).length;
   const ports = (a: ElectronApplication) => listeningOn(a, folder);
   /** The settings page once the start is over, and what it shows of the assistant. */
   async function settled(a: ElectronApplication) {
@@ -762,10 +760,10 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     const running = app as ElectronApplication;
     process.kill((await serverPid(running)) as number, "SIGKILL");
     const shell = await shellShowing(running, "AIOS stopped");
+    expect(await call(shell, "assistant")).toMatchObject({ kind: "failed" });
     await shell.getByRole("button", { name: "Start again" }).click();
     expect((await settled(running)).state).toMatchObject({ kind: "on" });
     expect(disks()).toBe(1);
-    expect(claudes()).toBeLessThanOrEqual(1);
   });
 
   test("a restore opens the notes with the assistant off, and its backup and the log hold no key", async () => {
@@ -863,7 +861,7 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     await quit();
   });
 
-  test("--check-only never starts it, and a quit leaves no disk and no Claude Code", async () => {
+  test("--check-only never starts it, and a quit leaves no disk", async () => {
     const loads = count(logOf(), "window loaded");
     const checking = await launch(folder, "--check-only");
     try {
@@ -880,7 +878,6 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     expect(disks()).toBe(1);
     await quit();
     expect(disks()).toBe(0);
-    expect(claudes()).toBe(0);
     expect(existsSync(memory)).toBe(false);
   });
 

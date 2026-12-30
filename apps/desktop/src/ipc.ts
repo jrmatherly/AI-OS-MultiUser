@@ -132,8 +132,8 @@ export type AssistantState =
       needsLimit: boolean;
       failed?: AssistantFailure;
     }
-  /** In bytes. */
-  | { kind: "downloading"; done: number; total: number }
+  /** In bytes. `on` when the server that runs was started with the assistant. */
+  | { kind: "downloading"; done: number; total: number; on?: true }
   | { kind: "restart"; to: "on" | "off" }
   | {
       kind: "on";

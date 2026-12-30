@@ -429,6 +429,7 @@ What tests hold already, with a fake model and the app not packaged: turning it 
 - The real download through the page took 3.9 s from the press of the switch to "Save your notes, then restart AIOS to finish.", on a fast line. The page showed 0 to 181 MB. The file had the pinned hash, its size and mode 0500, and after the restart an answer used a note. The spec that did it was thrown away.
 - The app's server process ends when the main process is killed, which nothing had shown, and Claude Code with it. The table of Step 2 holds as written. The test fails with the guard of `mac.ts` taken out (Claude Code still ran after 10 s) and with the clearing at a launch taken out (the assistant does not start, since a disk is there).
 - The word was looked for as plain bytes in every file of the app's folder. Text that a file holds compressed or encoded would not be found.
+- From the review of the pull request (84): a launch that stops before the server, such as one with no secure storage, now also ends the disk that a killed app left. Before the notes are opened Settings shows nothing of the assistant, since a change there blamed the key or the secure storage. A key check that does not reach Anthropic, and a limit that is not set, leave their code in the log.
 
 ## Order
 

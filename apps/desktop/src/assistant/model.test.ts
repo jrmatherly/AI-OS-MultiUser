@@ -26,8 +26,12 @@ test("only a 2xx says that the key is good, and only a 401 or a 403 that it is n
     res.writeHead(status).end("{}");
   });
   const answers: Record<number, string> = {};
+  const codes: string[] = [];
   for (status of [200, 401, 403, 400, 404, 429, 500])
-    answers[status] = await checkKey("sk-ant-test", fetch, url);
+    answers[status] = await checkKey("sk-ant-test", fetch, url, (code) =>
+      codes.push(code),
+    );
+  expect(codes).toEqual(["HTTP 400", "HTTP 404", "HTTP 429", "HTTP 500"]);
   expect(answers).toEqual({
     200: "ok",
     401: "refused",
@@ -57,7 +61,11 @@ test("a redirect is not followed, so the key goes to no other address", async ()
 
 test("no answer is unreachable, and text that no header can carry is refused unsent", async () => {
   const url = `http://127.0.0.1:${await freePort()}/v1/models`;
-  expect(await checkKey("sk-ant-test", fetch, url)).toBe("unreachable");
+  const codes: string[] = [];
+  expect(
+    await checkKey("sk-ant-test", fetch, url, (code) => codes.push(code)),
+  ).toBe("unreachable");
+  expect(codes).toEqual(["ECONNREFUSED"]);
   for (const key of ["", "two words", "a\nb", "ключ"])
     expect(
       await checkKey(key, () => {

@@ -185,7 +185,8 @@ test("the assistant's limit goes to the server in whole millionths, and an answe
       [...route, { limit: null }],
     ]);
     status = 404;
-    await expect(set(20)).rejects.toThrow("answered 404");
+    // The code is what the log says of it.
+    await expect(set(20)).rejects.toMatchObject({ code: "HTTP_404" });
   } finally {
     server.close();
     cleanup();

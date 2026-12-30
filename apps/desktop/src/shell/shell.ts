@@ -416,7 +416,10 @@ function drawAssistant() {
   if (state.kind === "hidden") box.replaceChildren();
   else box.replaceChildren(heading, ...assistantParts(state));
   const reaches =
-    state.kind === "restart" || state.kind === "on" || state.kind === "failed";
+    state.kind === "restart" ||
+    state.kind === "on" ||
+    state.kind === "failed" ||
+    (state.kind === "downloading" && state.on === true);
   const where = document.getElementById("where-notes-are");
   if (where !== null)
     where.textContent = reaches ? REACHES_ANTHROPIC : LOCAL_ONLY;

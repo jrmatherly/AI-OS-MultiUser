@@ -3,6 +3,7 @@ import { once } from "node:events";
 import {
   chmodSync,
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -272,10 +273,17 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
 
   it("a command that never ends is given up after 10 s, and no other tool is tried", async () => {
     // The shell's child holds its output open after the shell is killed.
-    const hangs = ["/bin/sh", "-c", "sleep 20 & wait"] as const;
+    const where = at();
+    const begun = `${where}-begun`;
+    const hangs = [
+      "/bin/sh",
+      "-c",
+      'touch "$0"; sleep 20 & wait',
+      begun,
+    ] as const;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let ended = false;
-    const opened = openMemoryDisk(at(), [
+    const opened = openMemoryDisk(where, [
       { attach: hangs, detach: hangs },
       HDIUTIL,
     ])
@@ -283,7 +291,8 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       .finally(() => {
         ended = true;
       });
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+    // By the file and not by the timers: the command before it has one too. Not vi.waitFor, which moves the clock.
+    while (!existsSync(begun)) await new Promise((r) => setImmediate(r));
     await vi.advanceTimersByTimeAsync(9_000);
     expect(ended).toBe(false);
     await vi.advanceTimersByTimeAsync(1_000);

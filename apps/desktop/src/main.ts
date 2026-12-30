@@ -349,6 +349,7 @@ function main() {
       settings = next;
     },
     key: () => secrets?.modelKey,
+    opened: () => secrets !== undefined,
     storeKey: (modelKey) => {
       if (secrets === undefined) throw new Error("the server is not running");
       const { modelKey: _, ...rest } = secrets;
@@ -356,7 +357,10 @@ function main() {
       writeSecrets(userData, keychain, next);
       secrets = next;
     },
-    checkKey: (key) => checkKey(key, fetch, overrides.keyCheck),
+    checkKey: (key) =>
+      checkKey(key, fetch, overrides.keyCheck, (code) =>
+        log(`assistant: the key was not checked: ${code}`),
+      ),
     port: async () => overrides.port ?? freePort(),
     serverEnv: overrides.server,
     program: {
@@ -745,7 +749,9 @@ function main() {
         token,
         origin: "http://localhost",
       };
-      secrets = s;
+      // A key that was stored while this start was under way is newer than `s`.
+      const modelKey = secrets?.modelKey ?? s.modelKey;
+      secrets = { ...s, ...(modelKey !== undefined && { modelKey }) };
       // Never saved: each launch is a new session, so the personal space starts locked.
       jar.clear();
       await signInLocal(upstream, jar, s.password);
@@ -821,6 +827,7 @@ function main() {
 
   /** Settles a restore a crash interrupted, then starts or asks. */
   function launch() {
+    void assistant.clearEarlier();
     let recovered: ReturnType<typeof recoverRestore>;
     try {
       recovered = recoverRestore(userData);

@@ -25,6 +25,8 @@ type Deps = {
   settings(): Settings;
   save(assistant: Settings["assistant"]): void;
   key(): string | undefined;
+  /** Whether the notes have been opened, so that a key can be kept. */
+  opened(): boolean;
   /** Throws when the secure storage does not take it. */
   storeKey(key: string | undefined): void;
   checkKey(key: string): Promise<"ok" | "refused" | "unreachable">;
@@ -118,8 +120,14 @@ export function createAssistant(deps: Deps) {
 
   function state(): AssistantState {
     // What a launch makes of it is not known before it ends.
-    if (!shown() || launching !== undefined) return { kind: "hidden" };
-    if (progress !== undefined) return { kind: "downloading", ...progress };
+    if (!shown() || launching !== undefined || !deps.opened())
+      return { kind: "hidden" };
+    if (progress !== undefined)
+      return {
+        kind: "downloading",
+        ...progress,
+        ...(launched.kind !== "off" && { on: true }),
+      };
     if (due !== undefined) return { kind: "restart", to: due };
     const last = failed !== undefined && { failed };
     if (launched.kind !== "off") return { ...launched, ...last };
@@ -272,6 +280,12 @@ export function createAssistant(deps: Deps) {
     return { kind: "on", model, port };
   }
 
+  /** Ends the disk that a killed app left, for a start that may never reach the server. */
+  async function clearEarlier(): Promise<void> {
+    if (deps.supported)
+      await clear().catch(logged("an earlier disk was not cleared"));
+  }
+
   /** Clears what an earlier launch left. Whether the assistant may start. */
   async function clearLeftover(): Promise<boolean> {
     try {
@@ -373,6 +387,7 @@ export function createAssistant(deps: Deps) {
   return {
     state,
     set,
+    clearEarlier,
     launch,
     stop,
     serverEnded,

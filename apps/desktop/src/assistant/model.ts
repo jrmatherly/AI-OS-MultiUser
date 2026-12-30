@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { type AddressInfo, createServer } from "node:net";
 import type { AssistantModel } from "../settings.js";
+import { codeOf } from "./step.js";
 
 const MODELS = "https://api.anthropic.com/v1/models";
 /** Said to the person before the assistant reads their personal notes. */
@@ -18,6 +19,8 @@ export async function checkKey(
   key: string,
   fetch: Fetch,
   url = MODELS,
+  /** Hears why it is "unreachable", by a code. */
+  failed: (code: string) => void = () => {},
 ): Promise<"ok" | "refused" | "unreachable"> {
   // No header can carry it, so it is no key.
   if (!/^[\x21-\x7e]+$/.test(key)) return "refused";
@@ -30,8 +33,11 @@ export async function checkKey(
     });
     await res.body?.cancel();
     if (res.ok) return "ok";
-    return res.status === 401 || res.status === 403 ? "refused" : "unreachable";
-  } catch {
+    if (res.status === 401 || res.status === 403) return "refused";
+    failed(`HTTP ${res.status}`);
+    return "unreachable";
+  } catch (e) {
+    failed(codeOf(e));
     return "unreachable";
   }
 }

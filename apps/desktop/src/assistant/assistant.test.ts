@@ -21,6 +21,7 @@ function setup(over: Partial<Settings> = {}) {
     } as Settings,
     key: undefined as string | undefined,
     program: true,
+    opened: true,
     changes: 0,
   };
   const program = {
@@ -61,6 +62,7 @@ function setup(over: Partial<Settings> = {}) {
       now.settings = { ...rest, ...(a !== undefined && { assistant: a }) };
     },
     key: () => now.key,
+    opened: () => now.opened,
     storeKey,
     checkKey,
     port,
@@ -544,6 +546,82 @@ test("without a key or without this build's program a launch counts it as off", 
   });
 });
 
+test("an earlier program that cannot be removed, or never is, leaves the notes open", async () => {
+  for (const [remove, code] of [
+    [
+      async () => {
+        throw new StepError("remove EACCES");
+      },
+      "remove EACCES",
+    ],
+    [never, "remove TIMEOUT"],
+  ] as const) {
+    const s = turnedOn();
+    s.now.program = false;
+    s.program.remove.mockImplementation(remove);
+    const launched = s.launch();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await launched).toBe(true);
+    expect(s.did).toEqual(["clear disk", "start without"]);
+    expect(s.log).toEqual([
+      `assistant: an earlier program was not removed: ${code}`,
+    ]);
+  }
+});
+
+test("a download that never settles does not keep the app from quitting", async () => {
+  const s = setup();
+  s.program.ensure.mockImplementation((progress) => {
+    progress(0, 1);
+    return never();
+  });
+  expect(await s.assistant.set(wish)).toBe("ok");
+  let ended = false;
+  void s.assistant.stop(s.server.stop).then(() => {
+    ended = true;
+  });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(ended).toBe(true);
+  expect(s.log).toEqual(["assistant: a change did not stop: change TIMEOUT"]);
+});
+
+test("a download while the assistant is on says so, since what it reads still goes to Anthropic", async () => {
+  const s = turnedOn();
+  await s.launch();
+  s.program.ensure.mockImplementation((progress) => {
+    progress(1, 2);
+    return never();
+  });
+  await s.assistant.set({ enabled: true, model: "claude-haiku-5-5" });
+  expect(s.assistant.state()).toEqual({
+    kind: "downloading",
+    done: 1,
+    total: 2,
+    on: true,
+  });
+});
+
+test("with the notes not opened it is hidden, and no change blames the key", async () => {
+  const s = turnedOn();
+  s.now.opened = false;
+  s.server.start.mockRejectedValue(new Error("the server did not start"));
+  await expect(s.launch()).rejects.toThrow();
+  expect(s.assistant.state()).toEqual({ kind: "hidden" });
+  await expect(s.assistant.set(wish)).rejects.toThrow("refused");
+  expect(s.checkKey).not.toHaveBeenCalled();
+});
+
+test("the disk a killed app left is ended without a launch, and a failure is logged", async () => {
+  const s = turnedOn();
+  await s.assistant.clearEarlier();
+  expect(s.did).toEqual(["clear disk"]);
+  s.disk.clear.mockRejectedValue(new StepError("detach 1"));
+  await s.assistant.clearEarlier();
+  expect(s.log).toEqual([
+    "assistant: an earlier disk was not cleared: detach 1",
+  ]);
+});
+
 test("a server that starts neither way rejects, and has been tried once each way", async () => {
   const s = turnedOn();
   s.server.start.mockRejectedValue(new Error("the server did not start"));
@@ -737,6 +815,7 @@ test("on any other computer, and in --check-only, nothing of it runs", async () 
     settings: () => s.now.settings,
     save: () => {},
     key: () => KEY,
+    opened: () => true,
     storeKey: () => {},
     checkKey: s.checkKey,
     port: async () => 1,

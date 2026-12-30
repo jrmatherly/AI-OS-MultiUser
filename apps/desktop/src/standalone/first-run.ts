@@ -156,7 +156,10 @@ async function send(
     jar,
   );
   await res.body?.cancel();
-  if (!res.ok) throw new Error(`${what} answered ${res.status}`);
+  if (!res.ok)
+    throw Object.assign(new Error(`${what} answered ${res.status}`), {
+      code: `HTTP_${res.status}`,
+    });
 }
 
 /** Signs the local account in over the socket; the session's cookies land in `jar`. */

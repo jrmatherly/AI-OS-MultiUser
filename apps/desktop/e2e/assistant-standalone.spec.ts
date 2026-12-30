@@ -820,7 +820,16 @@ const alive = (pid: number) => {
 };
 
 /** The files under the app's folder that hold `word`, the disk in memory included. */
-const holding = (word: string) =>
+const holding = (word: string): string[] => {
+  try {
+    return search(word);
+  } catch (e) {
+    // A folder that the running app removed during the walk.
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return holding(word);
+    throw e;
+  }
+};
+const search = (word: string) =>
   readdirSync(folder, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name))
