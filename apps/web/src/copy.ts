@@ -493,6 +493,9 @@ export const EVERY_DAY = "Every day";
 export const WEEKDAYS = "Weekdays";
 export const SCHEDULE_ZONE = "Time zone";
 export const SCHEDULE_MAIL = "Email me about this schedule";
+export const SCHEDULE_PERSONAL = "Also use my other personal notes";
+export const SCHEDULE_PERSONAL_HINT =
+  "At the set time the assistant answers without them. After you unlock your personal space, you can start a second part that reads them. What it reads goes to the model, as in the chat.";
 export const SCHEDULE_PROMPT_HINT =
   "Nobody is there to answer a question, so say everything it needs. Your prompt and the answers are stored encrypted. Whoever runs the server can still read them. Administrators see when your schedules run and what they cost, not what they say.";
 /** By the `field` of a 400 INVALID_INPUT. A blank prompt has a sentence of its own. */
@@ -513,6 +516,7 @@ export const SCHEDULE_REFUSALS = {
   SCHEDULES_OFF: "Schedules cannot run right now.",
   SCHEDULES_FULL:
     "Too many scheduled runs are going right now. Try again in a few minutes.",
+  NOT_WAITING: "This answer can no longer be finished.",
 } as const;
 /** Day 1 is Monday, as the server counts them. */
 export const DAY_NAMES = [
@@ -568,6 +572,23 @@ export const ANSWER_HIDDEN =
   "You have left a team you were in when this was written, so it is hidden.";
 export const ANSWER_LOCKED =
   "This answer used your Automation folder. Unlock your personal space to read it.";
+/** The same, on a second part. */
+export const ANSWER_LOCKED_OWN =
+  "This answer used your personal notes. Unlock your personal space to read it.";
+/** In the list, on an answer that a second part can finish. */
+export const RUN_WAITS = "Can be finished with your personal notes";
+/** In the list, on a second part. */
+export const RUN_FINISHES = "With your personal notes";
+export const FINISH = "Finish with my personal notes";
+export const FINISH_HINT =
+  "The assistant reads your personal notes and this answer, and writes a new one. It counts toward your limits.";
+export const FINISH_LOCKED =
+  "Unlock your personal space to finish this answer with your personal notes.";
+export const UNLOCK = "Unlock";
+/** On the personal notes page, when an answer waits, with its link. */
+export const NOTES_ANSWER_WAITS =
+  "A scheduled answer can be finished with your personal notes.";
+export const GO_TO_SCHEDULED = "Go to Scheduled";
 export const answersKept = (days: number) =>
   `Answers are deleted after ${units(days, "day")}.`;
 export const ALL_SCHEDULES = "All schedules";
@@ -602,10 +623,10 @@ export const FOLDER_TURN_ON = "Turn on the Automation folder";
 export const FOLDER_STARTS_EMPTY = "Nothing is in it until you put it there.";
 export const FOLDER_TURN_OFF = "Turn off the Automation folder";
 export const FOLDER_TURNING_OFF =
-  "Scheduled runs will stop reading these notes. The notes stay here. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
+  "Scheduled runs will no longer read these notes while you are away. The notes stay here. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
 /** Off, with notes in it. */
 export const FOLDER_OFF =
-  "Scheduled runs do not read these notes now. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
+  "Scheduled runs do not read these notes while you are away. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
 /** Not available, with notes in it. */
 export const FOLDER_UNAVAILABLE =
   "Your organization has turned this off, and scheduled runs do not read these notes now. Backups made while the folder was on can still open them, and what you change in them later. Move a note out to keep later changes closed.";
@@ -631,7 +652,7 @@ export const FOLDER_NOTE_READ =
   "In the Automation folder. Your scheduled runs and whoever runs the server can read this note.";
 /** The same, while they do not. */
 export const FOLDER_NOTE_UNREAD =
-  "In the Automation folder. Scheduled runs do not read this note now. Whoever runs the server may still be able to.";
+  "In the Automation folder. Scheduled runs do not read this note while you are away. Whoever runs the server may still be able to.";
 /** In the personal settings, while the server has a copy of the folder's key. */
 export const FOLDER_SERVER_OPENS =
   "Notes in your Automation folder can also be opened by whoever runs the server.";

@@ -21,11 +21,13 @@ import {
   nextRun,
   PAUSE,
   RESUME,
+  RUN_FINISHES,
   RUN_NEW,
   RUN_NOW,
   RUN_OUTCOME,
   RUN_REASON,
   RUN_RUNNING,
+  RUN_WAITS,
   SCHEDULE_PAUSED,
   SCHEDULE_REFUSALS,
   SCHEDULED_INTRO,
@@ -65,8 +67,10 @@ export type Listing = {
   space: "none" | "locked" | "unlocked";
 };
 
-/** The person's schedules and runs. `missing`: scheduled runs are off. */
-export function useListing() {
+const POLL_MS = 5_000;
+
+/** The person's schedules and runs. `missing`: scheduled runs are off. `poll`: read again while a run goes. */
+export function useListing({ poll = false } = {}) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +87,25 @@ export function useListing() {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  const polls =
+    poll && !missing && listing?.runs.some((r) => r.outcome === null);
+  useEffect(() => {
+    if (!polls) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let left = false;
+    const next = () => {
+      timer = setTimeout(async () => {
+        await reload(true);
+        if (!left) next();
+      }, POLL_MS);
+    };
+    next();
+    return () => {
+      left = true;
+      clearTimeout(timer);
+    };
+  }, [polls, reload]);
   return { listing, missing, error, reload };
 }
 
@@ -129,33 +152,18 @@ const runState = (r: Run) =>
       ? RUN_RUNNING
       : RUN_OUTCOME[r.outcome];
 
-const POLL_MS = 5_000;
-
 /** `/scheduled`: the person's schedules, and the runs of all of them, newest first. */
 export function Schedules() {
   const admin = isAdmin(useMe());
-  const { listing, missing, error: loadError, reload } = useListing();
+  const {
+    listing,
+    missing,
+    error: loadError,
+    reload,
+  } = useListing({ poll: true });
   const [deleting, setDeleting] = useState<Schedule | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
-
-  const polls = !missing && listing?.runs.some((r) => r.outcome === null);
-  useEffect(() => {
-    if (!polls) return;
-    let timer: ReturnType<typeof setTimeout>;
-    let left = false;
-    const next = () => {
-      timer = setTimeout(async () => {
-        await reload(true);
-        if (!left) next();
-      }, POLL_MS);
-    };
-    next();
-    return () => {
-      left = true;
-      clearTimeout(timer);
-    };
-  }, [polls, reload]);
 
   /** Sends one change and reads the list again. A second press meanwhile does nothing. */
   async function change(s: Schedule, method: string, act = "") {
@@ -304,6 +312,8 @@ export function Schedules() {
                     s.name
                   )}
                   {` · ${dueLine(r, s.zone)}`}
+                  {r.kind === "finish" && ` · ${RUN_FINISHES}`}
+                  {r.waits && ` · ${RUN_WAITS}`}
                   {why && ` · ${why}`}
                 </li>
               );

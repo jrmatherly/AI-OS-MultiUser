@@ -13,6 +13,8 @@ import {
   SCHEDULE_MAIL,
   SCHEDULE_NAME,
   SCHEDULE_NO_PROMPT,
+  SCHEDULE_PERSONAL,
+  SCHEDULE_PERSONAL_HINT,
   SCHEDULE_PROMPT,
   SCHEDULE_PROMPT_HINT,
   SCHEDULE_REFUSED,
@@ -61,10 +63,28 @@ export function ScheduleEdit() {
   if (listing === null) return <NoteViewLoading error={error} />;
   const schedule = listing.schedules.find((s) => s.id === id);
   if (id !== undefined && schedule === undefined) return <NotFound />;
-  return <Form key={id} schedule={schedule} mail={listing.mail} />;
+  return (
+    <Form
+      key={id}
+      schedule={schedule}
+      mail={listing.mail}
+      personal={
+        listing.folder.state !== "unavailable" && listing.space !== "none"
+      }
+    />
+  );
 }
 
-function Form({ schedule, mail }: { schedule?: Schedule; mail: boolean }) {
+/** `mail` and `personal`: whether each box is shown. */
+function Form({
+  schedule,
+  mail,
+  personal,
+}: {
+  schedule?: Schedule;
+  mail: boolean;
+  personal: boolean;
+}) {
   const navigate = useNavigate();
   const open = useOpen();
   const form = useRef<HTMLFormElement>(null);
@@ -91,9 +111,11 @@ function Form({ schedule, mail }: { schedule?: Schedule; mail: boolean }) {
           body: JSON.stringify({
             name: String(data.get("name")),
             prompt,
-            // With no box, what it was. The box is ticked on a new one.
+            // With no box, what it was. On a new one the first is ticked and the second is not.
             mail: mail ? data.has("mail") : (schedule?.mail ?? true),
-            personal: schedule?.personal ?? false,
+            personal: personal
+              ? data.has("personal")
+              : (schedule?.personal ?? false),
             at: String(data.get("at")),
             days,
             zone: String(data.get("zone")),
@@ -231,6 +253,22 @@ function Form({ schedule, mail }: { schedule?: Schedule; mail: boolean }) {
           </label>
           {refusal("zone")}
         </div>
+        {personal && (
+          <>
+            <label className="check">
+              <input
+                type="checkbox"
+                name="personal"
+                aria-describedby="personal-hint"
+                defaultChecked={schedule?.personal}
+              />
+              {SCHEDULE_PERSONAL}
+            </label>
+            <p id="personal-hint" className="hint">
+              {SCHEDULE_PERSONAL_HINT}
+            </p>
+          </>
+        )}
         {mail && (
           <label className="check">
             <input

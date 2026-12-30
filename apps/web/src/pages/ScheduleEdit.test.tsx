@@ -6,6 +6,8 @@ import {
   SAVE,
   SCHEDULE_MAIL,
   SCHEDULE_NO_PROMPT,
+  SCHEDULE_PERSONAL,
+  SCHEDULE_PERSONAL_HINT,
   SCHEDULE_REFUSALS,
   SCHEDULE_REFUSED,
   WEEKDAYS,
@@ -177,4 +179,57 @@ it("without mail on the server the box is not there, and the choice is kept", as
 it("a schedule that is not in the person's list is the not-found page", async () => {
   const { container } = await open("/scheduled/s2", LIST);
   expect(container.querySelector("h1")?.textContent).toBe("Not found");
+});
+
+it("the box is off on a new schedule, keeps what was saved, and is not shown without a personal space or with personal notes off", async () => {
+  const on = { state: "off", key: false, empty: true } as const;
+  const off = { ...on, state: "unavailable" } as const;
+  /** The box as shown, or null, and what a save sends after `press`ing it. */
+  const seen = async (
+    personal: boolean | null,
+    more: Partial<ReturnType<typeof listing>>,
+    tick = false,
+  ) => {
+    const { field, press, writes, text } = await open(
+      `/scheduled/${personal === null ? "new" : "s1"}`,
+      {
+        "GET /api/schedules": listing({
+          schedules: [schedule({ personal: personal ?? false })],
+          ...more,
+        }),
+        "POST /api/schedules": CREATED,
+        "PUT /api/schedules/s1": NO_CONTENT,
+      },
+    );
+    const box = field("personal") as HTMLInputElement | null;
+    const shown = box?.checked ?? null;
+    if (box !== null) {
+      expect(box.closest("label")?.textContent).toBe(SCHEDULE_PERSONAL);
+      const hint = box.getAttribute("aria-describedby") ?? "";
+      expect(document.getElementById(hint)?.textContent).toBe(
+        SCHEDULE_PERSONAL_HINT,
+      );
+    } else expect(text()).not.toContain(SCHEDULE_PERSONAL_HINT);
+    if (tick) await act(async () => box?.click());
+    await press(SAVE);
+    const sent = writes().at(-1)?.[2] as { personal: boolean };
+    document.body.replaceChildren();
+    return [shown, sent.personal];
+  };
+  for (const space of ["locked", "unlocked"] as const) {
+    const there = { space, folder: on };
+    expect(await seen(null, there)).toEqual([false, false]);
+    expect(await seen(null, there, true)).toEqual([false, true]);
+    expect(await seen(true, there)).toEqual([true, true]);
+    expect(await seen(true, there, true)).toEqual([true, false]);
+    expect(await seen(false, there)).toEqual([false, false]);
+  }
+  for (const not of [
+    { space: "none", folder: on },
+    { space: "unlocked", folder: off },
+  ] as const) {
+    expect(await seen(null, not)).toEqual([null, false]);
+    expect(await seen(true, not)).toEqual([null, true]);
+    expect(await seen(false, not)).toEqual([null, false]);
+  }
 });

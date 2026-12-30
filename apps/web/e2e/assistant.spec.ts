@@ -13,6 +13,7 @@ import {
   ALLOW,
   ANSWER_ENDED,
   ANSWER_LOCKED,
+  ANSWER_LOCKED_OWN,
   ANSWERS,
   APPROVAL_READ_PERSONAL,
   APPROVAL_REGION,
@@ -34,11 +35,14 @@ import {
   EDIT,
   END_CONVERSATION,
   EVERY_DAY,
+  FINISH,
+  FINISH_LOCKED,
   FOLDER_NOTE_READ,
   FOLDER_TURN_OFF,
   FOLDER_TURN_ON,
   FORGOTTEN,
   fewerKeepDays,
+  GO_TO_SCHEDULED,
   LIMIT_REACHED,
   limitReached,
   MAYBE_NOT_SENT,
@@ -52,6 +56,7 @@ import {
   NEW_CONVERSATION,
   NEW_SCHEDULE,
   NO_LIMIT,
+  NOTES_ANSWER_WAITS,
   NOTICE_AGREE,
   NOTICE_CHANGED,
   NOTICE_HEADING,
@@ -64,13 +69,17 @@ import {
   personLimitField,
   personLimitNow,
   personUsesDefault,
+  RUN_FINISHES,
   RUN_NOW,
+  RUN_REASON,
   RUN_RUNNING,
+  RUN_WAITS,
   SAVE,
   SAVE_ANSWER,
   SCHEDULE_KEEP_DAYS,
   SCHEDULE_MONTH_LIMIT,
   SCHEDULE_NAME,
+  SCHEDULE_PERSONAL,
   SCHEDULE_PROMPT,
   SCHEDULE_TIME,
   SCHEDULE_ZONE,
@@ -96,6 +105,7 @@ import {
   skillState,
   TOO_LONG,
   TRY_AGAIN,
+  UNLOCK,
   UNLOCK_TO_SAVE,
   UNLOCK_TO_USE,
   USAGE,
@@ -189,6 +199,17 @@ async function setUpSpace(page: Page) {
 const noViolations = async (page: Page, where: string) => {
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect([where, violations]).toEqual([where, []]);
+};
+
+/** No violations, and on a phone the page does not scroll sideways. */
+const soundPage = async (page: Page, where: string) => {
+  await noViolations(page, where);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect([
+    where,
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ]).toEqual([where, 390]);
+  await page.setViewportSize({ width: 1366, height: 768 });
 };
 
 // Each test's runs and conversations end with it, so the next one finds the assistant idle.
@@ -1962,16 +1983,7 @@ test.describe("the Automation folder", () => {
     baseURL,
     personalUser: _,
   }) => {
-    /** On a phone the page does not scroll sideways. */
-    const sound = async (where: string) => {
-      await noViolations(page, where);
-      await page.setViewportSize({ width: 390, height: 844 });
-      expect([
-        where,
-        await page.evaluate(() => document.documentElement.scrollWidth),
-      ]).toEqual([where, 390]);
-      await page.setViewportSize({ width: 1366, height: 768 });
-    };
+    const sound = (where: string) => soundPage(page, where);
     const id = await folderOn(page, baseURL ?? "");
     const off = page.getByRole("button", { name: FOLDER_TURN_OFF });
     await sound("on and empty");
@@ -2759,7 +2771,212 @@ test.describe("schedules", () => {
     expect(r.status()).toBe(200);
   };
 
-  // The two that wait for the clock come last: if one fails early, no test but the other lifts the stop before its schedule is due.
+  /** The person's space, set up and left unlocked, with one note in it. Resolves with the note's id. */
+  const spaceWithNote = async ({ page, baseURL }: Request) => {
+    await page.goto("/personal");
+    await setUpSpace(page);
+    await expect(page.getByText("No notes yet.")).toBeVisible();
+    const r = await page.request.post("/api/notes", {
+      data: {
+        scope: "personal",
+        path: "plan.md",
+        title: "My plan",
+        body: "The heron comes at noon.",
+      },
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(201);
+    return ((await r.json()) as { id: string }).id;
+  };
+  const answers = (page: Page) => page.getByRole("region", { name: ANSWERS });
+  const finish = (page: Page) => page.getByRole("button", { name: FINISH });
+  /** By the link above an answer: the navigation has one of the same name. */
+  const toList = (page: Page) =>
+    page
+      .getByRole("main")
+      .getByRole("link", { name: scheduled(0) })
+      .click();
+  const unlock = async (page: Page) => {
+    await expect(
+      page.getByRole("heading", { name: "Unlock your personal space" }),
+    ).toBeFocused();
+    await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.keyboard.press("Enter");
+  };
+  const agreeToNow = async ({ page, baseURL }: Request) => {
+    const { notice } = (await (
+      await page.request.get("/api/assistant")
+    ).json()) as { notice: { version: string } };
+    const r = await page.request.post("/api/assistant/notice", {
+      data: { version: notice.version },
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(204);
+  };
+  /** Runs the schedule by hand and waits for its answer. Resolves with the run's id. */
+  const answered = async ({ page, baseURL }: Request, id: string) => {
+    const r = await page.request.post(`/api/schedules/${id}/run`, {
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(202);
+    await expect.poll(() => newAnswers(page), { timeout: 60_000 }).toBe(1);
+    return ((await r.json()) as { run: string }).run;
+  };
+  const lockSpace = async ({ page, baseURL }: Request) => {
+    const r = await page.request.post("/api/personal/lock", {
+      data: {},
+      headers: { origin: baseURL ?? "" },
+    });
+    expect(r.status()).toBe(204);
+  };
+
+  test("locking while it runs stops it, and it can be started again @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    script,
+    personalUser: _,
+  }) => {
+    test.setTimeout(120_000);
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    await putSettings(owner, settings);
+    await owner.dispose();
+    await spaceWithNote({ page, baseURL });
+    await agreeToNow({ page, baseURL });
+    const id = await make({ page, baseURL }, "My brief", { personal: true });
+    await script([{ text: "Without the plan." }, { hang: true }]);
+    const first = await answered({ page, baseURL }, id);
+
+    await page.goto(`/scheduled/answers/${first}`);
+    await finish(page).click();
+    await expect(page.getByText(RUN_RUNNING)).toBeVisible();
+    // Locked in another tab, while this page stays open.
+    const other = await page.context().newPage();
+    await other.goto("/personal");
+    await other.getByRole("button", { name: "Lock", exact: true }).click();
+    await expect(
+      other.getByRole("heading", { name: "Unlock your personal space" }),
+    ).toBeVisible();
+    await other.close();
+    await expect(page.getByText(RUN_REASON.locked)).toBeVisible({
+      timeout: 30_000,
+    });
+
+    await script([{ text: "With the plan." }]);
+    await toList(page);
+    const [stopped, waits] = [0, 1].map((i) =>
+      answers(page).getByRole("listitem").nth(i),
+    ) as [Locator, Locator];
+    await expect(stopped).toContainText(RUN_REASON.locked);
+    await expect(stopped).toContainText(RUN_FINISHES);
+    await expect(waits).toContainText(RUN_WAITS);
+    await waits.getByRole("link", { name: "My brief" }).click();
+    await page.getByRole("button", { name: UNLOCK, exact: true }).click();
+    await unlock(page);
+    await finish(page).click();
+    await expect(page.getByText("With the plan.")).toBeVisible({
+      timeout: 60_000,
+    });
+  });
+
+  test("the pages that finish an answer have no accessibility violations @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    script,
+    personalUser: _,
+  }) => {
+    test.setTimeout(120_000);
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    await putSettings(owner, settings);
+    await owner.dispose();
+    await spaceWithNote({ page, baseURL });
+    const id = await make({ page, baseURL }, "My brief", { personal: true });
+    await script([
+      { text: "Without the plan." },
+      { text: "With the plan.", delayMs: 8_000 },
+    ]);
+    const first = await answered({ page, baseURL }, id);
+    const sound = (where: string) => soundPage(page, where);
+
+    await page.goto(`/scheduled/${id}`);
+    await expect(
+      page.getByRole("checkbox", { name: SCHEDULE_PERSONAL }),
+    ).toBeChecked();
+    await sound("the box");
+    await page.goto("/personal");
+    await expect(page.getByText(NOTES_ANSWER_WAITS)).toBeVisible();
+    await sound("the personal notes");
+    await page.getByRole("link", { name: GO_TO_SCHEDULED }).click();
+    await expect(answers(page)).toContainText(RUN_WAITS);
+    await sound("the list, with one that waits");
+
+    await lockSpace({ page, baseURL });
+    await page.goto(`/scheduled/answers/${first}`);
+    await expect(page.getByText(FINISH_LOCKED)).toBeVisible();
+    await sound("the offer, locked");
+    // By keyboard alone from here to the new answer.
+    await page.getByRole("button", { name: UNLOCK, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await unlock(page);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "My brief" }),
+    ).toBeFocused();
+    await sound("the offer, unlocked");
+    await finish(page).focus();
+    await page.keyboard.press("Enter");
+    const notice = page.getByRole("heading", { name: NOTICE_HEADING });
+    await expect(notice).toBeFocused();
+    await sound("the notice");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(
+      page.getByRole("button", { name: NOTICE_NOT_NOW }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(finish(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(notice).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(RUN_RUNNING)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "My brief" }),
+    ).toBeFocused();
+    await sound("a second part that runs");
+    await expect(page.getByText("With the plan.")).toBeVisible({
+      timeout: 60_000,
+    });
+    await sound("a second answer");
+
+    await lockSpace({ page, baseURL });
+    await page.reload();
+    await expect(page.getByText(ANSWER_LOCKED_OWN)).toBeVisible();
+    expect(await page.content()).not.toContain("With the plan.");
+    await sound("a second answer behind the unlock");
+    await unlock(page);
+    await expect(page.getByText("With the plan.")).toBeVisible();
+    await page.goto("/scheduled");
+    await expect(answers(page)).toContainText(RUN_FINISHES);
+    await expect(answers(page)).not.toContainText(RUN_WAITS);
+    await sound("the list, with a second part");
+  });
+
+  // Those that wait for the clock come last: if one fails early, no test but the others lifts the stop before its schedule is due.
   test("a schedule started by the clock is answered while its owner is signed out @assistant", async ({
     page,
     playwright,
@@ -2903,6 +3120,91 @@ test.describe("schedules", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "My brief" }),
     ).toBeFocused();
+  });
+
+  test("a person ticks the box, signs out, comes back, unlocks and finishes the answer with a personal note @assistant", async ({
+    page,
+    playwright,
+    baseURL,
+    extraHTTPHeaders,
+    seedInfo,
+    script,
+    offered,
+    requests,
+    personalUser,
+  }) => {
+    // The set-up, up to 70 seconds to the due time, 30 to the server's tick, then two turns.
+    test.setTimeout(210_000);
+    const owner = await ownerApi({
+      playwright,
+      baseURL,
+      extraHTTPHeaders,
+      seedInfo,
+    });
+    await putSettings(owner, settings);
+    const note = await spaceWithNote({ page, baseURL });
+    await script([{ text: "I cannot say when the heron comes." }]);
+
+    await page.goto("/scheduled/new");
+    await page.getByLabel(SCHEDULE_NAME, { exact: true }).fill("My brief");
+    await page.getByLabel(SCHEDULE_PROMPT).fill("When does the heron come?");
+    await page.getByRole("button", { name: EVERY_DAY }).click();
+    await page
+      .getByRole("combobox", { name: SCHEDULE_ZONE, exact: true })
+      .selectOption("UTC");
+    const box = page.getByRole("checkbox", { name: SCHEDULE_PERSONAL });
+    await expect(box).not.toBeChecked();
+    await box.check();
+    const due = wholeMinute(10_000);
+    await page
+      .getByLabel(SCHEDULE_TIME, { exact: true })
+      .fill(due.slice(11, 16));
+    await page.getByRole("button", { name: SAVE }).click();
+    await expect(page.getByRole("region", { name: "My brief" })).toContainText(
+      `${due.slice(11, 16)}, every day · UTC`,
+    );
+    await signOut(page);
+    expect(Date.now()).toBeLessThan(Date.parse(due));
+    await runEnds(owner, personalUser.id);
+    await owner.dispose();
+    // The first part was not offered the person's notes.
+    expect((await offered())[0]).not.toContain(
+      "mcp__notes__read_personal_note",
+    );
+
+    await signBackIn({ page, baseURL }, personalUser.email);
+    await script([
+      { tool: "mcp__notes__read_personal_note", input: { id: note } },
+      { text: "The heron comes at noon, as your plan says." },
+    ]);
+    await page.goto("/scheduled");
+    await expect(answers(page)).toContainText(RUN_WAITS);
+    await answers(page).getByRole("link", { name: "My brief" }).click();
+    await expect(page.getByText("I cannot say when")).toBeVisible();
+    await expect(page.getByText(FINISH_LOCKED)).toBeVisible();
+    await page.getByRole("button", { name: UNLOCK, exact: true }).click();
+    await unlock(page);
+    await expect(page.getByText("I cannot say when")).toBeVisible();
+    await finish(page).click();
+    // The first time, it says where the notes go.
+    await page
+      .getByRole("region", { name: NOTICE_HEADING })
+      .getByRole("button", { name: NOTICE_AGREE })
+      .click();
+    await expect(page.getByText(RUN_RUNNING)).toBeVisible();
+    await expect(page.getByText("The heron comes at noon")).toBeVisible({
+      timeout: 60_000,
+    });
+    expect((await offered())[0]).toContain("mcp__notes__read_personal_note");
+
+    await toList(page);
+    await expect(answers(page).getByRole("listitem")).toHaveCount(2);
+    await expect(answers(page).getByRole("listitem").first()).toContainText(
+      RUN_FINISHES,
+    );
+    await expect(answers(page)).not.toContainText(RUN_WAITS);
+    for (const { url } of requests)
+      expect(decodeURIComponent(url)).not.toMatch(/heron|brief/i);
   });
 });
 

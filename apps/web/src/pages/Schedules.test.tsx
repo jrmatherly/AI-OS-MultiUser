@@ -15,11 +15,13 @@ import {
   NO_SCHEDULES,
   PAUSE,
   RESUME,
+  RUN_FINISHES,
   RUN_NEW,
   RUN_NOW,
   RUN_OUTCOME,
   RUN_REASON,
   RUN_RUNNING,
+  RUN_WAITS,
   SCHEDULE_PAUSED,
   SCHEDULE_REFUSALS,
   SCHEDULED_INTRO,
@@ -229,6 +231,38 @@ it("an answer is a link, and a hidden one is its sentence", async () => {
   expect(failed?.querySelector("a")).toBeNull();
   // A hidden answer is not counted as new.
   expect(container.querySelector("h1")?.textContent).toBe(scheduled(1));
+});
+
+it("a second part is named in the list, and one that was stopped by a lock says why and can be started again", async () => {
+  const { container } = await open("/scheduled", {
+    [LIST]: listing({
+      runs: [
+        run({
+          id: "r3",
+          kind: "finish",
+          outcome: "interrupted",
+          reason: "locked",
+        }),
+        run({ id: "r2", opened: true, waits: true }),
+        run({ id: "r1", opened: true }),
+        run({ id: "r0", kind: "finish", opened: true }),
+      ],
+    }),
+  });
+  const [stopped, first, plain, second] = lines(container);
+  expect(stopped).toMatch(/^Stopped · Morning brief · /);
+  expect(stopped).toContain(RUN_FINISHES);
+  expect(stopped).toContain(RUN_REASON.locked);
+  expect(first).toContain(RUN_WAITS);
+  expect(first).not.toContain(RUN_FINISHES);
+  expect(plain).not.toContain(RUN_WAITS);
+  expect(plain).not.toContain(RUN_FINISHES);
+  expect(second).toContain(RUN_FINISHES);
+  // The way back to the click.
+  const link = container.querySelectorAll("ul.activity li")[1];
+  expect(link?.querySelector("a")?.getAttribute("href")).toBe(
+    "/scheduled/answers/r2",
+  );
 });
 
 it("the page says why nothing runs, to an administrator in their own words", async () => {

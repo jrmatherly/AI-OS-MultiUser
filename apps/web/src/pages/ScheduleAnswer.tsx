@@ -7,6 +7,7 @@ import { noteLink } from "../assistant/NoteLink";
 import {
   ANSWER_HIDDEN,
   ANSWER_LOCKED,
+  ANSWER_LOCKED_OWN,
   answersKept,
   RUN_OUTCOME,
   RUN_REASON,
@@ -15,6 +16,7 @@ import {
   scheduled,
 } from "../copy";
 import type { Status } from "../personal";
+import { FinishAnswer } from "./FinishAnswer";
 import { Alerts } from "./Members";
 import { NoteViewLoading } from "./NoteView";
 import { NotFound } from "./NotFound";
@@ -23,10 +25,20 @@ import { dueLine, useListing } from "./Schedules";
 
 /** `/scheduled/answers/:run`: one answer. Reading it marks it as opened. */
 export function ScheduleAnswer() {
-  const { run: id } = useParams();
-  const { listing, missing, error: loadError } = useListing();
+  const { run } = useParams();
+  // By its run, so that going from one answer to another reads the list afresh.
+  return <Answer key={run} id={run} />;
+}
+
+function Answer({ id }: { id?: string }) {
+  const {
+    listing,
+    missing,
+    error: loadError,
+    reload,
+  } = useListing({ poll: true });
   const [answer, setAnswer] = useState<string | null>(null);
-  /** The personal space's, when the answer opens only once that is unlocked. */
+  /** The personal space's, while the unlock page stands here: for an answer that opens only then, or to finish one. */
   const [locked, setLocked] = useState<Status | null>(null);
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,17 +65,34 @@ export function ScheduleAnswer() {
     if (readable) void read();
   }, [read, readable]);
 
+  /** Shows the unlock page while the space is locked, and else reads the page again. Rejects when the status cannot be read. */
+  async function unlock() {
+    const status = await api<Status>("/api/personal/status");
+    if (!status.unlocked) return setLocked(status);
+    await reload();
+    await read();
+  }
+
   if (missing || gone) return <NotFound />;
   if (listing === null) return <NoteViewLoading error={loadError} />;
   if (run === undefined || schedule === undefined) return <NotFound />;
   if (locked !== null)
     return (
       <>
-        <aside className="notice unseen">
-          <p role="alert">{ANSWER_LOCKED}</p>
-        </aside>
+        {answer === null && (
+          <aside className="notice unseen">
+            <p role="alert">
+              {run.kind === "finish" ? ANSWER_LOCKED_OWN : ANSWER_LOCKED}
+            </p>
+          </aside>
+        )}
         <Alerts errors={[error]} />
-        <PersonalUnlock status={locked} reload={read} />
+        <PersonalUnlock
+          status={locked}
+          reload={() => {
+            unlock().catch((e) => setError(errorMessage(e)));
+          }}
+        />
       </>
     );
   return (
@@ -75,18 +104,24 @@ export function ScheduleAnswer() {
         {schedule.name}
       </h1>
       <p className="meta">{dueLine(run, schedule.zone)}</p>
-      <Alerts errors={[error]} />
+      <Alerts errors={[loadError, error]} />
       {run.hidden && <p>{ANSWER_HIDDEN}</p>}
       {run.outcome !== "done" && (
-        <p>
+        <p role="status">
           {run.outcome === null ? RUN_RUNNING : RUN_OUTCOME[run.outcome]}
           {run.reason !== null && ` · ${RUN_REASON[run.reason]}`}
         </p>
       )}
-      {answer !== null && (
+      {readable && answer !== null && (
         <>
           <h2>{SPEAKER_ASSISTANT}</h2>
           <AnswerBoundary>{renderAnswer(answer, { noteLink })}</AnswerBoundary>
+          <FinishAnswer
+            run={run}
+            space={listing.space}
+            unlock={unlock}
+            reload={reload}
+          />
           <p>{answersKept(listing.keepDays)}</p>
         </>
       )}

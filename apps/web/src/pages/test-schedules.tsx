@@ -58,6 +58,32 @@ export const refusal = (status: number, error: object) =>
     { status },
   );
 
+/** What the unlock page reads, for a person whose custodians hold nothing. */
+export const status = (unlocked: boolean) => ({
+  configured: true,
+  unlocked,
+  recoveryCodesLeft: 8,
+  idleSeconds: 600,
+});
+export const ESCROW = {
+  mode: "codes",
+  threshold: 0,
+  active: false,
+  custodians: [],
+  keys: [],
+  listHash: null,
+  me: {
+    decision: null,
+    current: false,
+    shares: 0,
+    usable: 0,
+    threshold: null,
+    ended: null,
+    rotationDue: false,
+  },
+  requests: [],
+};
+
 type Answer =
   | object
   | Response
@@ -73,7 +99,7 @@ export async function open(
   const me: Me = {
     user: { id: "me", email: "me@example.com", name: "Me" },
     orgRole,
-    teams: [],
+    teams: [{ id: "t1", name: "Team one" }],
     mustChangePassword: false,
     passkeysRemoved: false,
     isCustodian: false,
@@ -94,6 +120,8 @@ export async function open(
       {
         element: frame ?? <Outlet context={me} />,
         children: [
+          { path: "/org", element: <NoteList /> },
+          { path: "/teams/:teamId", element: <NoteList /> },
           { path: "/notes/:id", element: <NoteView /> },
           { path: "/notes/:id/edit", element: <NoteEdit /> },
           {
