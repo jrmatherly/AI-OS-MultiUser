@@ -266,10 +266,18 @@ export async function rotateUserKey(
     input.dek,
     input.newDek,
   );
-  // Locks their schedules, so after the notes, which take longest, and before
-  // the folder key, which a clear and the sweep change under the same locks.
-  await resealOwnAnswers(trx, userId, input.dek, input.newDek);
-  await replaceFolderKey(trx, pepper, userId, input.dek, input.newDek);
+  const folderKey = await resealFolder(trx, userId, input.dek);
+  try {
+    // Locks their schedules, so after every note, which take longest, and before
+    // the folder key's row, which a clear and the sweep change under the same locks.
+    await resealOwnAnswers(trx, userId, input.dek, input.newDek);
+    if (folderKey !== undefined) {
+      const on = await folderIsOn(trx, userId);
+      await saveFolderKey(trx, pepper, userId, input.newDek, folderKey, on);
+    }
+  } finally {
+    folderKey?.fill(0);
+  }
   await writeWrap(trx, pepper, userId, input);
   await sql`
     update app.user_keys set verifier = ${input.verifier}, verifier_nonce = ${input.verifierNonce},
@@ -278,24 +286,23 @@ export async function rotateUserKey(
   await writeRecovery(trx, pepper, userId, input.recovery);
 }
 
-/** Does nothing for someone who never turned the folder on. */
-async function replaceFolderKey(
+/** Seals the folder's notes under a new key and resolves with it, for the caller to store and zero-fill. Undefined for someone who never turned the folder on. */
+async function resealFolder(
   trx: Tx,
-  pepper: Buffer,
   userId: string,
   dek: Buffer,
-  newDek: Buffer,
-): Promise<void> {
+): Promise<Buffer | undefined> {
   const old = await ownFolderKey(trx, userId, dek);
-  if (old === undefined) return;
+  if (old === undefined) return undefined;
   const key = randomBytes(32);
   try {
     await resealRevisions(trx, userId, { tier: "automation" }, old, key);
-    const on = await folderIsOn(trx, userId);
-    await saveFolderKey(trx, pepper, userId, newDek, key, on);
+    return key;
+  } catch (e) {
+    key.fill(0);
+    throw e;
   } finally {
     old.fill(0);
-    key.fill(0);
   }
 }
 

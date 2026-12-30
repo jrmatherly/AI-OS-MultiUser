@@ -12,7 +12,7 @@ import {
   WrongKeyError,
 } from "../keys/user-keys.js";
 import { turnFolderOn } from "../notes/folder.js";
-import { LockedError, NotFoundError } from "../notes/repo.js";
+import { createNote, LockedError, NotFoundError } from "../notes/repo.js";
 import type { Actor } from "../policy/actor.js";
 import {
   asAuthOwner,
@@ -1488,6 +1488,48 @@ forEachEngine(
           ),
         () => purge(cat.id),
       );
+    });
+
+    it("a new personal key seals the folder's notes again before it locks the schedules", async ({
+      skip,
+    }) => {
+      if (ctx.db.engine !== "postgres") skip();
+      const id = await person();
+      const dek = await ownKey(id);
+      await as(id, (trx) => turnFolderOn(trx, pepper, id, dek));
+      const s = await make(id, { personal: true });
+      await done(id, await secondPart(id, s.id), "Two.", NOW, dek);
+      const note = await as(id, (trx) =>
+        createNote(
+          trx,
+          { userId: id, sessionId: "s", orgRole: "member", teamIds: [] },
+          { scope: "personal", ownerId: id },
+          { path: "a.md", title: "a", body: "a", automation: true },
+          dek,
+        ),
+      );
+      const hold = await held((wait) =>
+        withOwnerTx(ctx.db, async (trx) => {
+          await sql`select 1 from app.note_revisions
+            where note_id = ${note.id} for update`.execute(trx);
+          await wait(trx);
+        }),
+      );
+      const replaced = as(id, (trx) =>
+        replaceKey(trx, id, dek, randomBytes(32)),
+      );
+      // It has come to the folder's note, and stands there.
+      await waiting(1);
+      const refused = await asOwner(
+        ctx.db,
+        sql`select 1 from app.schedules where id = ${s.id} for update nowait`,
+      ).then(
+        () => null,
+        (e: Error) => e.message,
+      );
+      hold.release();
+      await Promise.all([hold.over, replaced]);
+      expect(refused).toBeNull();
     });
 
     it("the third failure in a row pauses, a success between starts the count again, and SANDBOX does not count", async () => {
