@@ -9,6 +9,7 @@ import {
   escrowMember,
   hasUserKey,
   isLocalhost,
+  LockedError,
   loadKeyMaterial,
   NotConfiguredError,
   opensVerifier,
@@ -88,6 +89,12 @@ export async function withKey<T>(
     dek?.fill(0);
   }
 }
+
+/** What refuses a personal request of a session with no key. */
+export const noKey = async (trx: Tx, userId: string) =>
+  (await hasUserKey(trx, userId))
+    ? new LockedError()
+    : new NotConfiguredError();
 
 // The client's own floor, so a tampered client cannot store weaker settings either.
 const KDF_FLOOR = { memoryKiB: 19_456, iterations: 2, parallelism: 1 };

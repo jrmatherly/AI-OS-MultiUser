@@ -3,9 +3,7 @@ import {
   appendAudit,
   FolderOffError,
   folderStored,
-  hasUserKey,
   LockedError,
-  NotConfiguredError,
   NotFoundError,
   type NoticeFacts,
   noticeFacts,
@@ -22,13 +20,13 @@ import { z } from "zod";
 import type { ServerDeps } from "../../deps.js";
 import { HttpError, readBody } from "../errors.js";
 import type { AppEnv } from "../session.js";
-import { withKey } from "./personal.js";
+import { noKey, withKey } from "./personal.js";
 
 /** A run reads the Automation folder only in `on`. */
 export type FolderState = "unavailable" | "off" | "agree" | "on";
 
-/** The notice that the folder needs. Null with scheduled runs or personal notes switched off. */
-const folderNotice = ({ config }: Pick<ServerDeps, "config">) =>
+/** The notice that the folder and a second part need. Null with scheduled runs or personal notes switched off. */
+export const folderNotice = ({ config }: Pick<ServerDeps, "config">) =>
   config.assistant?.backgroundRuns ? noticeFacts(config.assistant) : null;
 
 /**
@@ -117,11 +115,7 @@ export function folderRoutes(deps: ServerDeps) {
       await withKey(deps, c, (key) =>
         changing(deps, userId, async (trx, audit) => {
           const dek = key();
-          if (dek === undefined) {
-            throw (await hasUserKey(trx, userId))
-              ? new LockedError()
-              : new NotConfiguredError();
-          }
+          if (dek === undefined) throw await noKey(trx, userId);
           // First, since it takes the person's lock: a second press then sees what this one wrote.
           const turnedOn = await turnFolderOn(trx, pepper, userId, dek).catch(
             (e: unknown) => {

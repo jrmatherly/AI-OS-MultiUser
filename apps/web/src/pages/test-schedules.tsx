@@ -49,6 +49,7 @@ export const listing = (more: Partial<Listing> = {}): Listing => ({
   keepDays: 30,
   mail: true,
   folder: { state: "off", key: false, empty: true },
+  space: "none",
   ...more,
 });
 export const refusal = (status: number, error: object) =>

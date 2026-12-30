@@ -61,6 +61,8 @@ export type Listing = {
   keepDays: number;
   mail: boolean;
   folder: Omit<Folder, "notice">;
+  /** The person's personal space, in this session. */
+  space: "none" | "locked" | "unlocked";
 };
 
 /** The person's schedules and runs. `missing`: scheduled runs are off. */

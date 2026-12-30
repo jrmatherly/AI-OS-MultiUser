@@ -4,6 +4,8 @@ import {
   claimNow,
   createSchedule,
   finishRun,
+  noticeFacts,
+  recordTold,
   type ScheduleInput,
   type ScheduleSettings,
   scheduleSettings,
@@ -15,6 +17,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { createBackground } from "../../assistant/background.js";
 import { localSandbox, testMeter } from "../../testing/assistant.js";
 import {
+  callerOf,
   forEachServerEngine,
   newMember,
   setupPersonal,
@@ -42,6 +45,14 @@ const cfg: AssistantConfig = {
   meterUrl: "http://127.0.0.1:1",
   meterHost: "127.0.0.1",
   meterPort: 0,
+};
+
+/** With personal notes on, which a second part needs. */
+const NOTES: AssistantConfig = {
+  ...cfg,
+  personalNotes: true,
+  modelOperator: "Example",
+  backgroundRuns: 2,
 };
 
 const HANG: FakeTurn = { hang: true };
@@ -74,6 +85,7 @@ const personal = (id: string, run: string) =>
     ["POST", `/api/schedules/${id}/resume`, undefined],
     ["POST", `/api/schedules/${id}/run`, undefined],
     ["GET", `/api/schedules/runs/${run}`, undefined],
+    ["POST", `/api/schedules/runs/${run}/finish`, undefined],
     ["DELETE", `/api/schedules/${id}`, undefined],
   ] as const;
 const ADMIN = [
@@ -91,11 +103,13 @@ type Listed = {
     reason: string | null;
     opened: boolean;
     hidden: boolean;
+    waits: boolean;
   }[];
   state: string;
   keepDays: number;
   mail: boolean;
   folder: { state: string; key: boolean; empty: boolean };
+  space: string;
 };
 
 const until = <T>(check: () => T | Promise<T>) =>
@@ -183,6 +197,8 @@ forEachServerEngine(
       });
     const answer = (user: User, id: string) =>
       req(user, "GET", `/api/schedules/runs/${id}`);
+    const finish = (user: User, id: string) =>
+      req(user, "POST", `/api/schedules/runs/${id}/finish`);
     const newAnswers = async (user: User) =>
       (
         (await (await req(user, "GET", "/api/me")).json()) as Listed & {
@@ -191,6 +207,79 @@ forEachServerEngine(
       ).newAnswers;
     const rowsOf = async (type: string, user: TestUser) =>
       (await storedAuditRows(get(), type)).filter((r) => r.actorId === user.id);
+
+    /** The deployment's assistant settings, until the test ends. */
+    const configure = (assistant: AssistantConfig | undefined) => {
+      const { config } = get().deps;
+      config.assistant = assistant;
+      onTestFinished(() => {
+        config.assistant = undefined;
+      });
+    };
+    const agree = (user: TestUser, to = NOTES) =>
+      withUser(get().deps.db, user.id, async (trx) => {
+        const facts = noticeFacts(to);
+        if (facts === null) throw new Error("no notice");
+        await recordTold(trx, user.id, facts);
+      });
+    /** A first answer of a new schedule with the box, stored without a run of the model. */
+    const firstAnswer = async (m: TestUser) => {
+      const { deps, clock } = get();
+      const schedule = await create(m, { personal: true });
+      const pepper = deps.config.personalKeyPepper;
+      const first = await withUser(deps.db, m.id, async (trx) => {
+        const at = clock.now();
+        const { runId } = await claimNow(trx, m.id, schedule, at, randomUUID());
+        const end = { outcome: "done", answer: "Without them." } as const;
+        await finishRun(trx, pepper, m.id, runId, end, at);
+        return runId;
+      });
+      clock.advance(1);
+      return { schedule, first };
+    };
+    /** A new member who has unlocked and agreed. */
+    const ready = async (role: "member" | "admin" = "member") => {
+      const kit = get();
+      const m = await newMember(kit, role);
+      const { dek } = await setupPersonal(kit, m);
+      await unlockAs(kit, m, dek);
+      await agree(m);
+      return m;
+    };
+    const waitsOf = async (user: User) =>
+      (await list(user)).runs.filter((r) => r.waits).map((r) => r.id);
+    const secondParts = async (m: TestUser) =>
+      (
+        await asOwner(
+          get().deps.db,
+          ownerSql<{ id: string }>`select id from app.schedule_runs
+            where user_id = ${m.id} and kind = 'finish'`,
+        )
+      ).rows.map((r) => r.id);
+    /** As through a proxy that says which protocol the browser used, on an address that is not local. */
+    const behindProxy = async (
+      user: TestUser,
+      proto: "http" | "https",
+      method: string,
+      path: string,
+    ) => {
+      const { app, deps } = get();
+      const { config } = deps;
+      const local = config.publicUrl;
+      config.publicUrl = "https://notes.example.com";
+      try {
+        return await app.request(`${local}${path}`, {
+          method,
+          headers: {
+            cookie: user.headers.get("cookie") ?? "",
+            origin: local,
+            "x-forwarded-proto": proto,
+          },
+        });
+      } finally {
+        config.publicUrl = local;
+      }
+    };
 
     it("a schedule is made, listed, changed, paused, resumed and deleted", async () => {
       await setup();
@@ -213,6 +302,7 @@ forEachServerEngine(
         keepDays: 30,
         mail: true,
         folder: { state: "unavailable", key: false, empty: true },
+        space: "none",
       });
       const put = await req(
         m,
@@ -604,6 +694,246 @@ forEachServerEngine(
       expect((await answer(other, plain)).status).toBe(200);
     });
 
+    it("finishing needs an unlocked space, the notice of now and an answer that waits", async () => {
+      const { model, runner } = await setup([], 1);
+      const kit = get();
+      const m = await newMember(kit, "member");
+      const { schedule, first } = await firstAnswer(m);
+      const box = (personal: boolean) =>
+        req(m, "PUT", `/api/schedules/${schedule}`, input({ personal }));
+      const refused = async (
+        res: Response | Promise<Response>,
+        status: number,
+        code: string,
+        more: object = {},
+      ) => {
+        expect(await errorOf(await res)).toEqual({
+          status,
+          code,
+          message: expect.any(String),
+          ...more,
+        });
+        expect(await secondParts(m)).toEqual([]);
+      };
+      const overHttp = () =>
+        behindProxy(m, "http", "POST", `/api/schedules/runs/${first}/finish`);
+
+      // Each step leaves every later reason to refuse in place, so the order shows.
+      await settings({ stopped: true });
+      await box(false);
+      const { background } = kit.deps;
+      configure(NOTES);
+      kit.deps.background = undefined;
+      await refused(finish(m, first), 404, "NOT_FOUND");
+      kit.deps.background = background;
+      configure({ ...NOTES, personalNotes: false });
+      await refused(finish(m, first), 404, "NOT_FOUND");
+      configure(NOTES);
+      await refused(finish(m, "x"), 404, "NOT_FOUND");
+
+      await refused(finish(m, first), 409, "PERSONAL_NOT_CONFIGURED");
+      await refused(overHttp(), 409, "PERSONAL_NOT_CONFIGURED");
+      const { dek } = await setupPersonal(kit, m);
+      await refused(finish(m, first), 423, "PERSONAL_LOCKED");
+      await unlockAs(kit, m, dek);
+      await refused(overHttp(), 423, "PERSONAL_LOCKED");
+
+      await refused(finish(m, first), 409, "NOTICE_CHANGED");
+      await agree(m, { ...NOTES, modelOperator: "Other" });
+      await refused(finish(m, first), 409, "NOTICE_CHANGED");
+      await agree(m);
+
+      const off = [409, "SCHEDULES_OFF"] as const;
+      await refused(finish(m, randomUUID()), ...off, { state: "stopped" });
+      await settings({ monthLimit: null });
+      await refused(finish(m, randomUUID()), ...off, { state: "no-limit" });
+      await settings();
+
+      model.script([HANG]);
+      const going = await started(m, schedule);
+      await refused(finish(m, randomUUID()), 404, "NOT_FOUND");
+      await refused(finish(m, first), 409, "SCHEDULE_BUSY");
+      runner.stopRunning();
+      await ended(m, going);
+
+      model.script([HANG]);
+      const other = await newMember(kit, "member");
+      await started(other, await create(other));
+      await refused(finish(m, first), 409, "NOT_WAITING");
+      expect((await box(true)).status).toBe(204);
+      await refused(finish(m, first), 503, "SCHEDULES_FULL");
+      runner.stopRunning();
+
+      model.script([{ text: "With them." }]);
+      const res = await until(async () => {
+        const r = await finish(m, first);
+        expect(r.status).toBe(202);
+        return r;
+      });
+      const { run: second } = (await res.json()) as { run: string };
+      expect(await ended(m, second)).toMatchObject({ outcome: "done" });
+      expect(await secondParts(m)).toEqual([second]);
+      expect(await (await answer(m, second)).json()).toEqual({
+        answer: "With them.",
+      });
+      expect(await errorOf(await finish(m, first))).toMatchObject({
+        status: 409,
+        code: "NOT_WAITING",
+      });
+    });
+
+    it("a session without the passphrase can neither finish an answer nor open a second one", async () => {
+      await setup([{ text: "With them." }]);
+      configure(NOTES);
+      const kit = get();
+      const m = await ready();
+      const { first } = await firstAnswer(m);
+      const other = { headers: await signIn(kit, m.email, m.password) };
+      const locked = { status: 423, code: "PERSONAL_LOCKED" };
+      expect(await errorOf(await finish(other, first))).toMatchObject(locked);
+      expect(await secondParts(m)).toEqual([]);
+
+      const { run: second } = (await (await finish(m, first)).json()) as {
+        run: string;
+      };
+      await ended(m, second);
+      expect(await errorOf(await answer(other, second))).toMatchObject(locked);
+      expect((await ended(m, second)).opened).toBe(false);
+      expect((await answer(m, second)).status).toBe(200);
+    });
+
+    it("the list says whether the personal space is there and unlocked, and does not keep it unlocked, as a click does", async () => {
+      await setup([HANG]);
+      configure(NOTES);
+      const kit = get();
+      const { clock } = kit;
+      const m = await newMember(kit, "member");
+      const space = async () => (await list(m)).space;
+      expect(await space()).toBe("none");
+      const { dek } = await setupPersonal(kit, m);
+      expect(await space()).toBe("locked");
+      await unlockAs(kit, m, dek);
+      expect(await space()).toBe("unlocked");
+      for (const [proto, says] of [
+        ["http", "locked"],
+        ["https", "unlocked"],
+      ] as const) {
+        const res = await behindProxy(m, proto, "GET", "/api/schedules");
+        expect(await res.json()).toMatchObject({ space: says });
+      }
+
+      await agree(m);
+      const { first } = await firstAnswer(m);
+      clock.advance(800_000);
+      expect((await finish(m, first)).status).toBe(202);
+      clock.advance(800_000);
+      expect(await space()).toBe("unlocked");
+      clock.advance(200_000);
+      expect(await space()).toBe("locked");
+      expect(kit.unlock.has(callerOf(m))).toBe(false);
+    });
+
+    it("two clicks at once start one run", async () => {
+      await setup([HANG]);
+      configure(NOTES);
+      const m = await ready();
+      const { first } = await firstAnswer(m);
+      const clicks = await Promise.all([finish(m, first), finish(m, first)]);
+      expect(clicks.map((r) => r.status).sort()).toEqual([202, 409]);
+      const refused = clicks.find((r) => r.status === 409) as Response;
+      expect((await errorOf(refused)).code).toBe("SCHEDULE_BUSY");
+      expect(await secondParts(m)).toHaveLength(1);
+    });
+
+    it("another member, and an administrator, get 404 for finishing and for opening the answer", async () => {
+      await setup([{ text: "With them." }]);
+      configure(NOTES);
+      const m = await ready();
+      const others = [await ready(), await ready("admin")];
+      const { first } = await firstAnswer(m);
+      const gone = { status: 404, code: "NOT_FOUND" };
+      for (const o of others)
+        expect(await errorOf(await finish(o, first))).toMatchObject(gone);
+      expect(await waitsOf(m)).toEqual([first]);
+
+      const { run: second } = (await (await finish(m, first)).json()) as {
+        run: string;
+      };
+      await ended(m, second);
+      for (const o of others) {
+        expect(await errorOf(await finish(o, second))).toMatchObject(gone);
+        expect(await errorOf(await answer(o, second))).toMatchObject(gone);
+        expect(await list(o)).toMatchObject({ schedules: [], runs: [] });
+      }
+      expect(await secondParts(m)).toEqual([second]);
+      expect((await answer(m, second)).status).toBe(200);
+    });
+
+    it("with personal notes off nothing waits, the box is kept and a second answer still opens", async () => {
+      await setup([{ text: "With them." }]);
+      configure(NOTES);
+      const m = await ready();
+      const done = await firstAnswer(m);
+      const { run: second } = (await (await finish(m, done.first)).json()) as {
+        run: string;
+      };
+      await ended(m, second);
+      const { first } = await firstAnswer(m);
+      expect(await waitsOf(m)).toEqual([first]);
+
+      configure({ ...NOTES, personalNotes: false });
+      const off = await list(m);
+      expect(off.runs.map((r) => r.waits)).toEqual([false, false, false]);
+      expect(off.schedules.map((s) => s.personal)).toEqual([true, true]);
+      expect(await (await answer(m, second)).json()).toEqual({
+        answer: "With them.",
+      });
+      configure(NOTES);
+      expect(await waitsOf(m)).toEqual([first]);
+    });
+
+    it("the end of a second part is one audit row, and the click is none", async () => {
+      const { model } = await setup();
+      configure(NOTES);
+      const kit = get();
+      const m = await ready();
+      const { schedule, first } = await firstAnswer(m);
+      const rows = async () =>
+        (
+          await asOwner(
+            kit.deps.db,
+            ownerSql<{ type: string }>`select type from app.audit_log
+              where actor_id = ${m.id} or subject_id = ${m.id} order by seq`,
+          )
+        ).rows.map((r) => r.type);
+      const before = await rows();
+      const clicked = Promise.withResolvers<void>();
+      model.script([{ text: "With them.", after: clicked.promise }]);
+      const { run: second } = (await (await finish(m, first)).json()) as {
+        run: string;
+      };
+      await until(() => expect(model.requests).toHaveLength(1));
+      expect(await rows()).toEqual(before);
+      clicked.resolve();
+      await until(async () =>
+        expect(await rows()).toEqual([...before, "schedule.run"]),
+      );
+      expect(await rowsOf("schedule.run", m)).toEqual([
+        {
+          actorId: m.id,
+          subjectId: m.id,
+          data: {
+            schedule,
+            run: second,
+            outcome: "done",
+            reason: null,
+            turns: 1,
+            tools: 0,
+          },
+        },
+      ]);
+    });
+
     it("an answer is refused to a revoked session that the cookie cache still accepts", async () => {
       await setup();
       const kit = get();
@@ -615,6 +945,7 @@ forEachServerEngine(
       });
       expect((await req(m, "GET", "/api/schedules")).status).toBe(200);
       expect((await answer(m, randomUUID())).status).toBe(401);
+      expect((await finish(m, randomUUID())).status).toBe(401);
     });
 
     it("run now works on a paused schedule and counts against the limits, and a second at once is refused", async () => {
