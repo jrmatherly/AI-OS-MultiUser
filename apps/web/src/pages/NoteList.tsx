@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api, errorMessage } from "../api/client";
-import { vaultLine } from "../copy";
+import { GO_TO_SCHEDULED, NOTES_ANSWER_WAITS, vaultLine } from "../copy";
 import {
   canWrite,
   type NoteSummary,
@@ -14,6 +14,7 @@ import {
 import { Relock } from "../personal";
 import { NotFound } from "./NotFound";
 import { focusOnMount } from "./PersonalUnlock";
+import type { Listing } from "./Schedules";
 import { useMe } from "./Shell";
 import { TeamActivity } from "./Teams";
 
@@ -63,11 +64,20 @@ export function NoteList() {
 
   // Only the personal list is a screen the unlock page gives way to.
   const personal = scope.scope === "personal";
+  const runsOn = me.newAnswers !== null;
   const [vault, setVault] = useState<string | null>(null);
+  const [waits, setWaits] = useState(false);
   useEffect(() => {
     setVault(null);
+    setWaits(false);
     if (!personal) return;
-    // A failed read shows nothing: the list does not wait on it.
+    // A failed read of either shows nothing: the list does not wait on it.
+    if (runsOn) {
+      api<Listing>("/api/schedules").then(
+        ({ runs }) => setWaits(runs.some((r) => r.waits)),
+        () => {},
+      );
+    }
     api<{ enabled: boolean; notes: number }>("/api/vault").then(
       (v) => {
         if (v.notes > 0) {
@@ -76,7 +86,7 @@ export function NoteList() {
       },
       () => {},
     );
-  }, [personal]);
+  }, [personal, runsOn]);
 
   const name = scopeName(scope, me);
   if (missing || name === undefined) return <NotFound />;
@@ -97,6 +107,11 @@ export function NoteList() {
         )}
         <Link to={`${base}/transfer`}>Import or export</Link>
       </p>
+      {waits && (
+        <p>
+          {NOTES_ANSWER_WAITS} <Link to="/scheduled">{GO_TO_SCHEDULED}</Link>
+        </p>
+      )}
       {error !== null && (
         <p role="alert" className="error">
           {error}

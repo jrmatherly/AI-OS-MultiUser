@@ -723,6 +723,7 @@ export async function seedSchedule(
         name: "Morning brief",
         prompt: "What changed?",
         mail: false,
+        personal: false,
         at: "07:00",
         days: [1],
         zone: "UTC",

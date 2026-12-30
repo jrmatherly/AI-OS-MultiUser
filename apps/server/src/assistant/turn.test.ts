@@ -49,7 +49,7 @@ import { type Approvals, createApprovals } from "./approval.js";
 import { TURN_HEADER } from "./meter.js";
 import type { Sandbox } from "./sandbox.js";
 import { skillFiles, skillHash, type TurnSkills } from "./skills.js";
-import { type noteServer, toolNames } from "./tools.js";
+import { type noteServer, type PersonalNotes, toolNames } from "./tools.js";
 import { type AssistantEvent, offeredTools, runTurn } from "./turn.js";
 
 // Every test runs the real `claude` binary.
@@ -195,7 +195,7 @@ forEachServerEngine("one assistant turn", (get) => {
     conversation?: string;
     cfg?: Partial<AssistantConfig>;
     signal?: AbortSignal;
-    personal?: boolean;
+    personal?: PersonalNotes;
     readOnly?: boolean;
     marked?: boolean;
     onPersonal?(): void;
@@ -1533,7 +1533,7 @@ forEachServerEngine("one assistant turn", (get) => {
         { text: "ok" },
       ],
       answer(true),
-      { readOnly: true, personal: true },
+      { readOnly: true, personal: "folder" },
     );
     expect(events).toEqual([
       { type: "tool", name: "update_personal_note", ok: false },
@@ -1560,7 +1560,7 @@ forEachServerEngine("one assistant turn", (get) => {
     const onPersonal = vi.fn();
     const { events, model } = await turn(
       [read(alicePersonal), read(id), { text: "ok" }],
-      { readOnly: true, personal: true, onPersonal },
+      { readOnly: true, personal: "folder", onPersonal },
     );
     expect(events.slice(0, 2)).toEqual([
       { type: "tool", name: "read_personal_note", ok: false },
@@ -1572,8 +1572,38 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(sent).toContain("Not found.");
     expect(sent).toContain("folderbody");
     expect(sent).not.toContain("canarypersonal");
-    const offered = ["DeferredToolPlaceholder", ...toolNames(true, true)];
+    const offered = ["DeferredToolPlaceholder", ...toolNames("folder", true)];
     expect(offered).toHaveLength(7);
+    expect(offeredIn(model)).toEqual(Array(3).fill(offered.sort()));
+  });
+
+  it("a read-only turn with the person's own notes reads one, and is refused a change to it", async () => {
+    const id = await personalNote("second-part.md", "ownsecondbody");
+    const { events, model } = await runWith(
+      [
+        { tool: "mcp__notes__read_personal_note", input: { id } },
+        {
+          tool: "mcp__notes__update_personal_note",
+          input: { id, baseRevision: 1, body: "changed" },
+        },
+        { text: "ok" },
+      ],
+      answer(true),
+      { readOnly: true, personal: true },
+    );
+    expect(events).toEqual([
+      { type: "tool", name: "read_personal_note", ok: true },
+      { type: "text", text: "ok" },
+      { type: "done", conversation: expect.stringMatching(UUID), turns: 3 },
+    ]);
+    expect(JSON.stringify(model.requests.at(-1)?.body.messages)).toContain(
+      "ownsecondbody",
+    );
+    expect(await readAs(get().users.alice, id, aliceDek)).toMatchObject({
+      revision: 1,
+      body: "ownsecondbody",
+    });
+    const offered = ["DeferredToolPlaceholder", ...toolNames(true, true)];
     expect(offeredIn(model)).toEqual(Array(3).fill(offered.sort()));
   });
 

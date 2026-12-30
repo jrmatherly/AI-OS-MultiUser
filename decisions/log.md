@@ -416,3 +416,36 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 - Moving a note out says that it becomes one of the other personal notes, which scheduled runs cannot read while the person is away.
 
 **Why:** Turning the folder off deletes the server's copy of the key. "Only you will be able to read it" was untrue: whoever controls the server could read a personal note outside the vault, and so could the custodians of a person who joined recovery.
+
+## 2026-12-29 - Phase 6, plan 3 approved: finish on unlock
+
+**Decision:** The owner approved the plan (`docs/superpowers/plans/2026-12-29-phase-6-finish-on-unlock.md`), its seven points and its sentences, and a build with a fresh agent and a review for each task.
+
+- A box on each schedule, off at first, lets a second part read the person's other personal notes. Vault notes stay out.
+- The second part is a new answer beside the first, sealed under the person's own key.
+- Locking the space, or its idle time, stops it. What was written is dropped, and it can be started again.
+- Only the newest answer of a schedule can be finished.
+- It counts as a scheduled run and sends no mail. Its failure does not count toward the pause.
+- An administrator sees that it ran, when and at what cost, and in the audit log whether a lock ended it.
+
+**Why:** The model cannot say which private notes it is missing, so the person does. Text from private notes must not be stored where the server can read it at any time.
+
+**Alternatives considered:** Storing the second answer like the first. A run that holds the space open for someone who has walked away. Leaving these runs out of the administrators' list, where the costs would then not add up.
+
+**Consequence:** Three sentences about the Automation folder gain "while you are away", since a second part reads folder notes also when the folder is off.
+
+## 2026-12-29 - Phase 6, plan 3: what the build decided
+
+**Decision:** Finish on unlock is built as planned (`docs/superpowers/plans/completed/2026-12-29-phase-6-finish-on-unlock.md`), on the branch `phase-6-finish-plan`. These rulings were made while building, by the lead session. None is the owner's decision, and each is the owner's to keep or change.
+
+- A finished second part counts only while it has its text. An answer that a key replacement emptied can be finished again.
+- The second part gets the first answer only when it reads as every team the first did. Otherwise it ends with "Your access changed." and no sandbox starts.
+- When the person's lock is held as the answer is stored, the store is tried a second time before the run ends as locked. A personal export holds that lock too. A stop between the two tries is heard, and so is one while a try waits: it undoes the store, for a first part too.
+- Nothing can be finished for someone without a personal space, also when their schedule has the box ticked through the API.
+- The end of a run watched on its page is said with "Done". "One of your schedules is running. Try again when it has finished." goes once none is running. Both use words already approved.
+
+**Why:** The first three close a case where a person would pay for an answer and lose it, or be told an untrue reason, or where text made in a team would reach someone just taken off it. The fourth keeps the page from offering an unlock that cannot be. The last two filled places the plan gave no sentence for.
+
+**Alternatives considered:** Counting an emptied second answer as finished, which leaves the person with neither the answer nor the click. Ending the run as locked at the first busy lock, as the plan said.
+
+**Consequence:** Only a lock during the commit that stores an answer comes too late to undo it: the answer is there, sealed under the person's key, at their next unlock. The unlock page has no way back to the answer but the navigation. Not run: a real model, so how well it merges the two parts and what a second part costs are not known, and a second part on a cluster, where the kind job runs a first part alone. Each is in the design, "Open and unverified", "From phase 6's finish-on-unlock build", with what would settle it.

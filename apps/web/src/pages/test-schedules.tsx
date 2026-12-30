@@ -19,6 +19,7 @@ export const schedule = (more: Partial<Schedule> = {}): Schedule => ({
   name: "Morning brief",
   prompt: "Sum up yesterday's notes.",
   mail: true,
+  personal: false,
   at: "07:00",
   days: [1, 5],
   zone: "UTC",
@@ -38,6 +39,7 @@ export const run = (more: Partial<Run> = {}): Run => ({
   reason: null,
   opened: false,
   hidden: false,
+  waits: false,
   ...more,
 });
 export const listing = (more: Partial<Listing> = {}): Listing => ({
@@ -47,6 +49,7 @@ export const listing = (more: Partial<Listing> = {}): Listing => ({
   keepDays: 30,
   mail: true,
   folder: { state: "off", key: false, empty: true },
+  space: "none",
   ...more,
 });
 export const refusal = (status: number, error: object) =>
@@ -54,6 +57,43 @@ export const refusal = (status: number, error: object) =>
     { error: { message: "The server's words", ...error } },
     { status },
   );
+
+/** What the unlock page reads, for a person whose custodians hold nothing. */
+export const status = (unlocked: boolean) => ({
+  configured: true,
+  unlocked,
+  recoveryCodesLeft: 8,
+  idleSeconds: 600,
+});
+export const ESCROW = {
+  mode: "codes",
+  threshold: 0,
+  active: false,
+  custodians: [],
+  keys: [],
+  listHash: null,
+  me: {
+    decision: null,
+    current: false,
+    shares: 0,
+    usable: 0,
+    threshold: null,
+    ended: null,
+    rotationDue: false,
+  },
+  requests: [],
+};
+
+export const ME: Me = {
+  user: { id: "me", email: "me@example.com", name: "Me" },
+  orgRole: "member",
+  teams: [{ id: "t1", name: "Team one" }],
+  mustChangePassword: false,
+  passkeysRemoved: false,
+  isCustodian: false,
+  escrowNotice: false,
+  newAnswers: 0,
+};
 
 type Answer =
   | object
@@ -67,16 +107,7 @@ export async function open(
   orgRole: Me["orgRole"] = "member",
   frame?: ReactNode,
 ) {
-  const me: Me = {
-    user: { id: "me", email: "me@example.com", name: "Me" },
-    orgRole,
-    teams: [],
-    mustChangePassword: false,
-    passkeysRemoved: false,
-    isCustodian: false,
-    escrowNotice: false,
-    newAnswers: 0,
-  };
+  const me = { ...ME, orgRole };
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const a = answers[`${init?.method ?? "GET"} ${url}`];
     if (a === undefined && url === "/api/me") return Response.json(me);
@@ -91,6 +122,8 @@ export async function open(
       {
         element: frame ?? <Outlet context={me} />,
         children: [
+          { path: "/org", element: <NoteList /> },
+          { path: "/teams/:teamId", element: <NoteList /> },
           { path: "/notes/:id", element: <NoteView /> },
           { path: "/notes/:id/edit", element: <NoteEdit /> },
           {

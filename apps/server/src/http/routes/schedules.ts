@@ -3,6 +3,7 @@ import {
   changeSchedule,
   createSchedule,
   deleteSchedule,
+  hasUserKey,
   listRuns,
   listSchedules,
   NotFoundError,
@@ -13,6 +14,7 @@ import {
   schedulesOverview,
   setScheduleSettings,
   type Tx,
+  wasTold,
   withUser,
 } from "@aios/core";
 import { type Context, Hono } from "hono";
@@ -24,14 +26,16 @@ import {
 import type { ServerDeps } from "../../deps.js";
 import { type ErrorBody, HttpError, readBody } from "../errors.js";
 import { type AppEnv, requireFreshSession, requireMember } from "../session.js";
-import { folderStateOf } from "./folder.js";
-import { audited, withKey } from "./personal.js";
+import { folderNotice, folderStateOf } from "./folder.js";
+import { audited, callerOf, isSecure, noKey, withKey } from "./personal.js";
 
 // Shapes only: core checks what is in them, and names the field.
 const scheduleBody = z.object({
   name: z.string(),
   prompt: z.string(),
   mail: z.boolean(),
+  // A form that was open before an upgrade sends none.
+  personal: z.boolean().optional(),
   at: z.string(),
   days: z.array(z.number()),
   zone: z.string(),
@@ -82,19 +86,47 @@ export function scheduleRoutes(deps: ServerDeps) {
     );
     return id;
   };
+  /** Answers with the run that a person asked for, or why none may start. */
+  const starting = async (c: Context<AppEnv>, start: () => Promise<string>) => {
+    try {
+      return c.json({ run: await start() }, 202);
+    } catch (e) {
+      if (e instanceof BackgroundFullError) {
+        throw new HttpError(
+          503,
+          "SCHEDULES_FULL",
+          "Too many scheduled runs are going",
+        );
+      }
+      if (!(e instanceof BackgroundOffError)) throw e;
+      const { message, state } = e;
+      const body: ErrorBody = {
+        error: { code: "SCHEDULES_OFF", message, state },
+      };
+      return c.json(body, 409);
+    }
+  };
 
   return (
     new Hono<AppEnv>()
       .get("/api/schedules", requireMember(deps), async (c) => {
         on();
-        const { userId, teamIds } = c.get("actor");
+        const actor = c.get("actor");
+        const { userId, teamIds } = actor;
+        const notes = folderNotice(deps) !== null;
+        const unlocked = isSecure(deps, c) && deps.unlock.has(callerOf(actor));
         return c.json(
           await withUser(deps.db, userId, async (trx) => {
             const { stopped, monthLimit, keepDays } =
               await scheduleSettings(trx);
+            const runs = await listRuns(trx, userId, teamIds, deps.now());
+            const hasSpace = await hasUserKey(trx, userId);
             return {
               schedules: await listSchedules(trx, pepper, userId),
-              runs: await listRuns(trx, userId, teamIds, deps.now()),
+              runs: runs.map((r) => ({
+                ...r,
+                waits: r.waits && notes && hasSpace,
+              })),
               state: stopped
                 ? ("stopped" as const)
                 : monthLimit === null
@@ -103,6 +135,11 @@ export function scheduleRoutes(deps: ServerDeps) {
               keepDays,
               mail: deps.mail !== undefined,
               folder: await folderStateOf(deps, trx, userId),
+              space: !hasSpace
+                ? ("none" as const)
+                : unlocked
+                  ? ("unlocked" as const)
+                  : ("locked" as const),
             };
           }),
         );
@@ -146,46 +183,46 @@ export function scheduleRoutes(deps: ServerDeps) {
         );
         return c.body(null, 204);
       })
-      // Its audit row is the one the run's end writes.
-      .post("/api/schedules/:id/run", requireMember(deps), async (c) => {
-        try {
-          const run = await on().runNow(c.get("actor").userId, idOf(c, "id"));
-          return c.json({ run }, 202);
-        } catch (e) {
-          if (e instanceof BackgroundFullError) {
-            throw new HttpError(
-              503,
-              "SCHEDULES_FULL",
-              "Too many scheduled runs are going",
-            );
-          }
-          if (!(e instanceof BackgroundOffError)) throw e;
-          const { message, state } = e;
-          const body: ErrorBody = {
-            error: { code: "SCHEDULES_OFF", message, state },
-          };
-          return c.json(body, 409);
-        }
-      })
+      // Its audit row is the one the run's end writes, as for "finish" below.
+      .post("/api/schedules/:id/run", requireMember(deps), (c) =>
+        starting(c, () => on().runNow(c.get("actor").userId, idOf(c, "id"))),
+      )
       .get("/api/schedules/runs/:run", requireFreshSession(deps), async (c) => {
         on();
         const { userId, teamIds } = c.get("actor");
         const run = idOf(c, "run");
         const answer = await withKey(deps, c, (dek) =>
           withUser(deps.db, userId, (trx) =>
-            openAnswer(
-              trx,
-              pepper,
-              userId,
-              run,
-              teamIds,
-              deps.now(),
-              () => dek() !== undefined,
-            ),
+            openAnswer(trx, pepper, userId, run, teamIds, deps.now(), dek),
           ),
         );
         return c.json({ answer });
       })
+      .post(
+        "/api/schedules/runs/:run/finish",
+        requireFreshSession(deps),
+        async (c) => {
+          const background = on();
+          const notice = folderNotice(deps);
+          if (notice === null) throw new NotFoundError();
+          const run = idOf(c, "run");
+          const actor = c.get("actor");
+          const { userId } = actor;
+          await withKey(deps, c, (key) =>
+            withUser(deps.db, userId, async (trx) => {
+              if (key() === undefined) throw await noKey(trx, userId);
+              if (!(await wasTold(trx, userId, notice.version))) {
+                throw new HttpError(
+                  409,
+                  "NOTICE_CHANGED",
+                  "The notice has changed",
+                );
+              }
+            }),
+          );
+          return starting(c, () => background.finishNow(actor, run));
+        },
+      )
       .get("/api/admin/schedules", async (c) => {
         on();
         return c.json(

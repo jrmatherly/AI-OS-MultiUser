@@ -9,6 +9,7 @@ import {
   escrowMember,
   hasUserKey,
   isLocalhost,
+  LockedError,
   loadKeyMaterial,
   NotConfiguredError,
   opensVerifier,
@@ -88,6 +89,12 @@ export async function withKey<T>(
     dek?.fill(0);
   }
 }
+
+/** What refuses a personal request of a session with no key. */
+export const noKey = async (trx: Tx, userId: string) =>
+  (await hasUserKey(trx, userId))
+    ? new LockedError()
+    : new NotConfiguredError();
 
 // The client's own floor, so a tampered client cannot store weaker settings either.
 const KDF_FLOOR = { memoryKiB: 19_456, iterations: 2, parallelism: 1 };
@@ -400,6 +407,7 @@ export function personalRoutes(deps: ServerDeps) {
       const actor = c.get("actor");
       const people = await namedPeople(deps);
       let closed: string | undefined;
+      let emptied = 0;
       await decoding(async (d) => {
         const key = {
           dek: d.bytes("dek", input.dek),
@@ -413,13 +421,17 @@ export function personalRoutes(deps: ServerDeps) {
         // A verifier the new key cannot open would lock the user out for good.
         if (!(await opensVerifier(key.newDek, key))) throw invalid("verifier");
         await audited(deps, actor, "personal.rotated", async (trx) => {
-          await rotateUserKey(trx, pepper, actor.userId, key);
+          emptied = await rotateUserKey(trx, pepper, actor.userId, key);
           await rotateShares(trx, actor.userId, input.escrow, people, (l) => {
             closed = l;
           });
         });
       });
       if (closed !== undefined) deps.log(closed);
+      if (emptied > 0)
+        deps.log(
+          `personal: a new key emptied ${emptied} finished answers that did not open`,
+        );
       // After the commit: every session holds the old key, which now opens nothing.
       deps.keyBus.dropUser(actor.userId);
       return c.body(null, 204);
@@ -516,7 +528,10 @@ export function personalRoutes(deps: ServerDeps) {
           set = true;
         });
       } catch (e) {
-        if (set) deps.unlock.drop(callerOf(actor));
+        if (set) {
+          deps.unlock.drop(callerOf(actor));
+          deps.background?.checkKeys();
+        }
         throw e;
       } finally {
         dek.fill(0);
@@ -528,6 +543,7 @@ export function personalRoutes(deps: ServerDeps) {
       const actor = c.get("actor");
       deps.unlock.drop(callerOf(actor));
       deps.assistant?.checkKey(actor.userId);
+      deps.background?.checkKeys();
       return c.body(null, 204);
     });
 }

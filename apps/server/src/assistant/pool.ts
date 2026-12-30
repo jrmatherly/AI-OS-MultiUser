@@ -633,20 +633,24 @@ export const revokeAssistant =
 
 /**
  * A KeyBus that passes both calls to `bus`, and also stops the person's sandbox
- * on dropUser and their session's run on dropSession. A scheduled run is no
- * session's, and dropUser ends it only when the person's access is gone. `deps`
- * is read at each call, so the wrapper can be built before the pool is.
+ * on dropUser and their session's run on dropSession. Both end the second part
+ * of a scheduled run that read with a key they dropped. Any other scheduled run
+ * is no session's, and dropUser ends it only when the person's access is gone.
+ * `deps` is read at each call, so the wrapper can be built before the pool is.
  */
 export function withAssistant(bus: KeyBus, deps: () => Assistant): KeyBus {
   return {
     dropSession(sessionId) {
       bus.dropSession(sessionId);
-      deps().assistant?.stopSession(sessionId);
+      const { assistant, background } = deps();
+      assistant?.stopSession(sessionId);
+      background?.checkKeys();
     },
     dropUser(userId) {
       bus.dropUser(userId);
       const { assistant, background } = deps();
       void assistant?.stopUser(userId);
+      background?.checkKeys();
       void background?.keysDropped(userId);
     },
   };

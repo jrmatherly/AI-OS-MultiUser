@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { DecryptError, open, seal } from "../crypto/aead.js";
 import { pepperUnwrap, pepperWrap } from "../crypto/pepper.js";
 import { sql, type Tx } from "../db/tx.js";
+import { resealOwnAnswers } from "../schedules/own-answers.js";
 import { folderIsOn, ownFolderKey, saveFolderKey } from "./folder-key.js";
 import type { KdfParams } from "./kdf-params.js";
 import { resealRevisions } from "./reseal.js";
@@ -238,17 +239,18 @@ async function writeRecovery(
  * For the current `dek` only (see confirmKey): re-seals every revision of
  * every one of the owner's personal notes, deleted notes and history
  * included, under `newDek`, and those of the Automation folder under a new
- * folder key, since the old one opens with the old `dek`. Then replaces the
- * key row's wrap and verifier and all 8 recovery codes. A revision that does
- * not open under its key throws DecryptError, and the caller's transaction
- * rolls back.
+ * folder key, since the old one opens with the old `dek`. The second answers of
+ * their schedules are re-sealed too. Then replaces the key row's wrap and
+ * verifier and all 8 recovery codes. A revision that does not open under its
+ * key throws DecryptError, and the caller's transaction rolls back. An answer
+ * that does not open is emptied, and it resolves with how many were.
  */
 export async function rotateUserKey(
   trx: Tx,
   pepper: Buffer,
   userId: string,
   input: Wrap & Verifier & { dek: Buffer; newDek: Buffer; recovery: Recovery },
-): Promise<void> {
+): Promise<number> {
   checkKeyInput(input);
   if (input.newDek.length !== 32 || input.newDek.equals(input.dek)) {
     throw new RangeError("The new key must be 32 bytes and not the old one");
@@ -264,33 +266,45 @@ export async function rotateUserKey(
     input.dek,
     input.newDek,
   );
-  await replaceFolderKey(trx, pepper, userId, input.dek, input.newDek);
+  let emptied: number;
+  const folderKey = await resealFolder(trx, userId, input.dek);
+  try {
+    // Locks their schedules, so after every note, which take longest, and before
+    // the folder key's row, which a clear and the sweep change under the same locks.
+    emptied = await resealOwnAnswers(trx, userId, input.dek, input.newDek);
+    if (folderKey !== undefined) {
+      const on = await folderIsOn(trx, userId);
+      await saveFolderKey(trx, pepper, userId, input.newDek, folderKey, on);
+    }
+  } finally {
+    folderKey?.fill(0);
+  }
   await writeWrap(trx, pepper, userId, input);
   await sql`
     update app.user_keys set verifier = ${input.verifier}, verifier_nonce = ${input.verifierNonce},
       dek_changed_at = now()
     where user_id = ${userId}`.execute(trx);
   await writeRecovery(trx, pepper, userId, input.recovery);
+  return emptied;
 }
 
-/** Does nothing for someone who never turned the folder on. */
-async function replaceFolderKey(
+/** Seals the folder's notes under a new key and resolves with it, for the caller to store and zero-fill. Undefined for someone who never turned the folder on. */
+async function resealFolder(
   trx: Tx,
-  pepper: Buffer,
   userId: string,
   dek: Buffer,
-  newDek: Buffer,
-): Promise<void> {
+): Promise<Buffer | undefined> {
   const old = await ownFolderKey(trx, userId, dek);
-  if (old === undefined) return;
+  if (old === undefined) return undefined;
   const key = randomBytes(32);
   try {
     await resealRevisions(trx, userId, { tier: "automation" }, old, key);
-    const on = await folderIsOn(trx, userId);
-    await saveFolderKey(trx, pepper, userId, newDek, key, on);
+    return key;
+  } catch (e) {
+    key.fill(0);
+    throw e;
   } finally {
     old.fill(0);
-    key.fill(0);
   }
 }
 

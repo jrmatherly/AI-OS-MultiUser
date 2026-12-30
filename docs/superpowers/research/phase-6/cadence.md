@@ -100,6 +100,11 @@ Starting the second part by itself at unlock has two problems:
 
 Locking, the key's idle expiry or the end of the session stops the second part, by the owner's decision of 2026-12-04. The partial result is dropped and the part waits again. Only the newest waiting part of a schedule is kept, so a week away does not start seven runs.
 
+**Run on 2026-12-29** (`node finish-on-unlock.mjs`, 14 s, on the migrations through `0015`):
+
+- One query says what waits, with nothing stored about it. Eleven cases held on PGlite and PostgreSQL.
+- Three lock orders deadlock on PostgreSQL: a new personal key that changes the folder's key before it locks the schedules, against a member's removal. The same without the schedule locks, against the sweep. A finish that locks the schedule before the person, against a purge. The person's lock, then their schedules, then the runs does not deadlock in any of the three.
+
 ## For the owner
 
 ### Five choices that need your word

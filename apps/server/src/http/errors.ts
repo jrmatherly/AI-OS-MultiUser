@@ -15,6 +15,7 @@ import {
   NoteExistsError,
   type NoteView,
   NotFoundError,
+  NotWaitingError,
   NoUserKeyError,
   PathTakenError,
   PersonalBusyError,
@@ -180,6 +181,7 @@ const NOTE_ERRORS: [
   [BudgetInputError, 400, "INVALID_INPUT"],
   [TooManySchedulesError, 409, "TOO_MANY_SCHEDULES"],
   [ScheduleBusyError, 409, "SCHEDULE_BUSY"],
+  [NotWaitingError, 409, "NOT_WAITING"],
   [StaleSettingsError, 409, "SETTINGS_CHANGED"],
 ];
 

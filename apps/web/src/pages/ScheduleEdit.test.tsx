@@ -1,16 +1,25 @@
 import { modernZone } from "@aios/core/renamed-zones";
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   EVERY_DAY,
   SAVE,
   SCHEDULE_MAIL,
   SCHEDULE_NO_PROMPT,
+  SCHEDULE_PERSONAL,
+  SCHEDULE_PERSONAL_HINT,
   SCHEDULE_REFUSALS,
   SCHEDULE_REFUSED,
   WEEKDAYS,
 } from "../copy";
-import { listing, NO_CONTENT, open, refusal, schedule } from "./test-schedules";
+import {
+  listing,
+  NO_CONTENT,
+  open,
+  refusal,
+  run,
+  schedule,
+} from "./test-schedules";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -65,6 +74,7 @@ it("the form sends the zone and the days, and a refused field shows beside it", 
       name: "Brief",
       prompt: "Sum up.",
       mail: true,
+      personal: false,
       at: "07:00",
       days: [1, 2, 3, 4, 5],
       zone,
@@ -105,7 +115,9 @@ it("a schedule in Asia/Kolkata opens in the form with its zone chosen", async ()
   ]);
   const { field, press, writes, container } = await open("/scheduled/s1", {
     "GET /api/schedules": listing({
-      schedules: [schedule({ zone: "Asia/Kolkata", mail: false })],
+      schedules: [
+        schedule({ zone: "Asia/Kolkata", mail: false, personal: true }),
+      ],
     }),
     "PUT /api/schedules/s1": NO_CONTENT,
   });
@@ -126,6 +138,7 @@ it("a schedule in Asia/Kolkata opens in the form with its zone chosen", async ()
         name: "Morning brief",
         prompt: "Sum up yesterday's notes.",
         mail: false,
+        personal: true,
         at: "07:00",
         days: [1, 5],
         zone: "Asia/Kolkata",
@@ -173,4 +186,89 @@ it("without mail on the server the box is not there, and the choice is kept", as
 it("a schedule that is not in the person's list is the not-found page", async () => {
   const { container } = await open("/scheduled/s2", LIST);
   expect(container.querySelector("h1")?.textContent).toBe("Not found");
+});
+
+const NOTES_ON = { state: "off", key: false, empty: true } as const;
+const NOTES_OFF = { ...NOTES_ON, state: "unavailable" } as const;
+/** The box as shown, or null, and what a save sends after `press`ing it. */
+const boxSeen = async (
+  personal: boolean | null,
+  more: Partial<ReturnType<typeof listing>>,
+  tick = false,
+) => {
+  const { field, press, writes, text } = await open(
+    `/scheduled/${personal === null ? "new" : "s1"}`,
+    {
+      "GET /api/schedules": listing({
+        schedules: [schedule({ personal: personal ?? false })],
+        ...more,
+      }),
+      "POST /api/schedules": CREATED,
+      "PUT /api/schedules/s1": NO_CONTENT,
+    },
+  );
+  const box = field("personal") as HTMLInputElement | null;
+  const shown = box?.checked ?? null;
+  if (box !== null) {
+    expect(box.closest("label")?.textContent).toBe(SCHEDULE_PERSONAL);
+    const hint = box.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(hint)?.textContent).toBe(
+      SCHEDULE_PERSONAL_HINT,
+    );
+  } else expect(text()).not.toContain(SCHEDULE_PERSONAL_HINT);
+  if (tick) await act(async () => box?.click());
+  await press(SAVE);
+  const sent = writes().at(-1)?.[2] as { personal: boolean };
+  return [shown, sent.personal];
+};
+
+// One form in each case, so that each has a time limit of its own. A new
+// schedule is null, and `seen` is the box as shown and what a save sends.
+it.each(
+  (["locked", "unlocked"] as const).flatMap((space) => [
+    { space, saved: null, tick: false, seen: [false, false] },
+    { space, saved: null, tick: true, seen: [false, true] },
+    { space, saved: true, tick: false, seen: [true, true] },
+    { space, saved: true, tick: true, seen: [true, false] },
+    { space, saved: false, tick: false, seen: [false, false] },
+  ]),
+)(
+  "the box is off on a new schedule, and keeps what was saved: $space, $saved, pressed $tick",
+  async ({ space, saved, tick, seen }) => {
+    expect(await boxSeen(saved, { space, folder: NOTES_ON }, tick)).toEqual(
+      seen,
+    );
+  },
+);
+
+it.each(
+  (
+    [
+      { space: "none", folder: NOTES_ON },
+      { space: "unlocked", folder: NOTES_OFF },
+    ] as const
+  ).flatMap((not) => [
+    { ...not, saved: null, sent: false },
+    { ...not, saved: true, sent: true },
+    { ...not, saved: false, sent: false },
+  ]),
+)(
+  "the box is not shown without a personal space or with personal notes off, and keeps what was saved: $space, $folder.state, $saved",
+  async ({ space, folder, saved, sent }) => {
+    expect(await boxSeen(saved, { space, folder })).toEqual([null, sent]);
+  },
+);
+
+it("the form reads the list once, also while a run goes", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { asked } = await open("/scheduled/s1", {
+    "GET /api/schedules": listing({
+      runs: [run({ outcome: null, endedAt: null })],
+    }),
+  });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(asked()).toEqual(["/api/schedules"]);
 });

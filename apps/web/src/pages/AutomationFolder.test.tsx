@@ -1,4 +1,5 @@
 import { act } from "react";
+import { Outlet } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   AUTOMATION_FOLDER,
@@ -18,6 +19,7 @@ import {
   FOLDER_TURN_ON,
   FOLDER_TURNING_OFF,
   FOLDER_UNAVAILABLE,
+  GO_TO_SCHEDULED,
   MOVE,
   MOVE_IN,
   MOVE_OUT,
@@ -25,6 +27,7 @@ import {
   MOVING_OUT,
   moveInQuestion,
   moveOutQuestion,
+  NOTES_ANSWER_WAITS,
   NOTICE_AGREE,
   NOTICE_CHANGED,
   NOTICE_HEADING,
@@ -35,7 +38,7 @@ import type { Note } from "../notes";
 import type { Folder } from "../personal";
 import { forgetUnsavedOfOthers } from "../unsaved";
 import { Shell } from "./Shell";
-import { listing, NO_CONTENT, open, refusal } from "./test-schedules";
+import { listing, ME, NO_CONTENT, open, refusal, run } from "./test-schedules";
 
 afterEach(() => {
   forgetUnsavedOfOthers("nobody");
@@ -141,6 +144,72 @@ const links = (c: HTMLElement) =>
   [...c.querySelectorAll("a")].map((a) => a.textContent);
 const focused = () => document.activeElement?.textContent;
 const FOLDER = "/personal/automation";
+
+it("the personal notes page says that an answer waits, and a team's page does not", async () => {
+  const w = server("off", [note()]);
+  const at = async (
+    path: string,
+    schedules: object,
+    newAnswers = 0 as 0 | null,
+  ) => {
+    const { container, text, asked } = await open(
+      path,
+      {
+        ...w.answers,
+        "GET /api/notes?scope=org": { notes: [] },
+        "GET /api/notes?scope=team&teamId=t1": { notes: [] },
+        "GET /api/schedules": schedules,
+      },
+      "member",
+      <Outlet context={{ ...ME, newAnswers }} />,
+    );
+    const seen = {
+      says: text().includes(NOTES_ANSWER_WAITS),
+      to: [...container.querySelectorAll("a")]
+        .find((a) => a.textContent === GO_TO_SCHEDULED)
+        ?.getAttribute("href"),
+      asks: asked().includes("/api/schedules"),
+      alert: container.querySelector('[role="alert"]'),
+      there: h1(container)?.textContent,
+    };
+    document.body.replaceChildren();
+    return seen;
+  };
+  const waits = listing({ runs: [run(), run({ id: "r2", waits: true })] });
+  expect(await at("/personal", waits)).toEqual({
+    says: true,
+    to: "/scheduled",
+    asks: true,
+    alert: null,
+    there: "Personal",
+  });
+  const quiet = { says: false, to: undefined, alert: null };
+  // Nothing waits, and a read that fails.
+  for (const none of [
+    listing({ runs: [run()] }),
+    refusal(500, { code: "INTERNAL" }),
+  ])
+    expect(await at("/personal", none)).toEqual({
+      ...quiet,
+      asks: true,
+      there: "Personal",
+    });
+  // With scheduled runs off the route is a 404, which the browser would log.
+  expect(await at("/personal", waits, null)).toEqual({
+    ...quiet,
+    asks: false,
+    there: "Personal",
+  });
+  for (const [path, there] of [
+    ["/org", "Organization"],
+    ["/teams/t1", "Team one"],
+  ] as const)
+    expect(await at(path, waits)).toMatchObject({
+      says: false,
+      asks: false,
+      there,
+    });
+});
 
 it("the folder is turned on after the notice, and off without a passphrase", async () => {
   const w = server("off");

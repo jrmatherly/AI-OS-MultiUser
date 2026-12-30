@@ -1,15 +1,26 @@
+import { act } from "react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import * as drawing from "../assistant/answer";
 import {
   ANSWER_HIDDEN,
   ANSWER_LOCKED,
+  ANSWER_LOCKED_OWN,
   ANSWER_NOT_SHOWN,
   answersKept,
   RUN_OUTCOME,
   RUN_REASON,
+  RUN_RUNNING,
 } from "../copy";
 import * as personal from "../personal";
-import { listing, NO_CONTENT, open, refusal, run } from "./test-schedules";
+import {
+  ESCROW,
+  listing,
+  NO_CONTENT,
+  open,
+  refusal,
+  run,
+  status,
+} from "./test-schedules";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -73,12 +84,7 @@ it("an answer behind the unlock shows its sentence and no text", async () => {
   const { container, text, asked } = await open("/scheduled/answers/r1", {
     "GET /api/schedules": listing({ runs: [run()] }),
     [ANSWER]: refusal(423, { code: "PERSONAL_LOCKED", answer: secret }),
-    "GET /api/personal/status": {
-      configured: true,
-      unlocked: false,
-      recoveryCodesLeft: 8,
-      idleSeconds: 600,
-    },
+    "GET /api/personal/status": status(false),
   });
   expect(text()).toContain(ANSWER_LOCKED);
   expect(container.innerHTML).not.toContain(secret);
@@ -90,6 +96,40 @@ it("an answer behind the unlock shows its sentence and no text", async () => {
   );
 });
 
+it("a second answer behind the unlock has its own sentence and no text", async () => {
+  const secret = "from my private notes";
+  const { container, text } = await open("/scheduled/answers/r1", {
+    "GET /api/schedules": listing({
+      runs: [run({ kind: "finish" })],
+      space: "locked",
+    }),
+    [ANSWER]: refusal(423, { code: "PERSONAL_LOCKED", answer: secret }),
+    "GET /api/personal/status": status(false),
+  });
+  expect(text()).toContain(ANSWER_LOCKED_OWN);
+  expect(text()).not.toContain(ANSWER_LOCKED);
+  expect(container.innerHTML).not.toContain(secret);
+});
+
+it("an answer that is hidden while its page is open goes from the page", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const going = run({ id: "r2", outcome: null, endedAt: null });
+  let hidden = false;
+  const { text } = await open("/scheduled/answers/r1", {
+    "GET /api/schedules": () =>
+      Response.json(listing({ runs: [going, run({ hidden })] })),
+    [ANSWER]: { answer: "the secret of the team" },
+  });
+  expect(text()).toContain("the secret of the team");
+  hidden = true;
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(text()).toContain(ANSWER_HIDDEN);
+  expect(text()).not.toContain("the secret of the team");
+});
+
 it("an answer that fails to open after the unlock says why, and opens on the next try", async () => {
   vi.spyOn(personal, "openWithPassphrase").mockImplementation(
     async () => new Uint8Array(32),
@@ -97,34 +137,16 @@ it("an answer that fails to open after the unlock says why, and opens on the nex
   onTestFinished(() => {
     vi.restoreAllMocks();
   });
+  let unlocked = false;
   const answers: Parameters<typeof open>[1] = {
     "GET /api/schedules": listing({ runs: [run()] }),
     [ANSWER]: refusal(423, { code: "PERSONAL_LOCKED" }),
-    "GET /api/personal/status": {
-      configured: true,
-      unlocked: false,
-      recoveryCodesLeft: 8,
-      idleSeconds: 600,
+    "GET /api/personal/status": () => Response.json(status(unlocked)),
+    "GET /api/personal/escrow": ESCROW,
+    "POST /api/personal/unlock": () => {
+      unlocked = true;
+      return NO_CONTENT();
     },
-    "GET /api/personal/escrow": {
-      mode: "codes",
-      threshold: 0,
-      active: false,
-      custodians: [],
-      keys: [],
-      listHash: null,
-      me: {
-        decision: null,
-        current: false,
-        shares: 0,
-        usable: 0,
-        threshold: null,
-        ended: null,
-        rotationDue: false,
-      },
-      requests: [],
-    },
-    "POST /api/personal/unlock": NO_CONTENT,
   };
   const { text, press, field } = await open("/scheduled/answers/r1", answers);
   const unlock = async () => {
@@ -158,6 +180,38 @@ it("a run with no answer says how it ended and asks for none", async () => {
   expect(text()).toContain(RUN_OUTCOME.failed);
   expect(text()).toContain(RUN_REASON.TIMEOUT);
   expect(asked()).toEqual(["/api/schedules"]);
+});
+
+it("a run that ends while its page is open says so in its status line, and an older answer has none", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let ended = false;
+  const answers = {
+    "GET /api/schedules": () =>
+      Response.json(
+        listing({
+          runs: [run(ended ? {} : { outcome: null, endedAt: null })],
+        }),
+      ),
+    [ANSWER]: { answer: "Lead with the budget." },
+  };
+  const line = (c: HTMLElement) => c.querySelector('[role="status"]');
+  const { container, text } = await open("/scheduled/answers/r1", answers);
+  const going = line(container);
+  expect(going?.textContent).toBe(RUN_RUNNING);
+  ended = true;
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(text()).toContain("Lead with the budget.");
+  // The same element, or a screen reader does not say it.
+  expect(line(container)).toBe(going);
+  expect(going?.textContent).toBe(RUN_OUTCOME.done);
+
+  document.body.replaceChildren();
+  const later = await open("/scheduled/answers/r1", answers);
+  expect(later.text()).toContain("Lead with the budget.");
+  expect(line(later.container)).toBeNull();
 });
 
 it("an answer that is not there is the not-found page", async () => {
