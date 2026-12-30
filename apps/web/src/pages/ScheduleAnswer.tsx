@@ -42,9 +42,12 @@ function Answer({ id }: { id?: string }) {
   const [locked, setLocked] = useState<Status | null>(null);
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Whether the run went while the page was open: then its end is said too. */
+  const [watched, setWatched] = useState(false);
 
   const run = listing?.runs.find((r) => r.id === id);
   const schedule = listing?.schedules.find((s) => s.id === run?.scheduleId);
+  if (run?.outcome === null && !watched) setWatched(true);
   const readable = run?.outcome === "done" && !run.hidden;
   const read = useCallback(async () => {
     try {
@@ -70,7 +73,9 @@ function Answer({ id }: { id?: string }) {
     const status = await api<Status>("/api/personal/status");
     if (!status.unlocked) return setLocked(status);
     await reload();
-    await read();
+    if (answer === null) return read();
+    setLocked(null);
+    setError(null);
   }
 
   if (missing || gone) return <NotFound />;
@@ -106,7 +111,7 @@ function Answer({ id }: { id?: string }) {
       <p className="meta">{dueLine(run, schedule.zone)}</p>
       <Alerts errors={[loadError, error]} />
       {run.hidden && <p>{ANSWER_HIDDEN}</p>}
-      {run.outcome !== "done" && (
+      {(run.outcome !== "done" || watched) && (
         <p role="status">
           {run.outcome === null ? RUN_RUNNING : RUN_OUTCOME[run.outcome]}
           {run.reason !== null && ` · ${RUN_REASON[run.reason]}`}
@@ -119,8 +124,9 @@ function Answer({ id }: { id?: string }) {
           <FinishAnswer
             run={run}
             space={listing.space}
+            going={listing.runs.some((r) => r.outcome === null)}
             unlock={unlock}
-            reload={reload}
+            reload={() => reload(true)}
           />
           <p>{answersKept(listing.keepDays)}</p>
         </>

@@ -1,6 +1,6 @@
 import { modernZone } from "@aios/core/renamed-zones";
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   EVERY_DAY,
   SAVE,
@@ -12,7 +12,14 @@ import {
   SCHEDULE_REFUSED,
   WEEKDAYS,
 } from "../copy";
-import { listing, NO_CONTENT, open, refusal, schedule } from "./test-schedules";
+import {
+  listing,
+  NO_CONTENT,
+  open,
+  refusal,
+  run,
+  schedule,
+} from "./test-schedules";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -232,4 +239,18 @@ it("the box is off on a new schedule, keeps what was saved, and is not shown wit
     expect(await seen(true, not)).toEqual([null, true]);
     expect(await seen(false, not)).toEqual([null, false]);
   }
+});
+
+it("the form reads the list once, also while a run goes", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { asked } = await open("/scheduled/s1", {
+    "GET /api/schedules": listing({
+      runs: [run({ outcome: null, endedAt: null })],
+    }),
+  });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(asked()).toEqual(["/api/schedules"]);
 });

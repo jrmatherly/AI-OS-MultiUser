@@ -1,5 +1,4 @@
-import { useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, post } from "../api/client";
 import {
@@ -31,12 +30,14 @@ const isChanged = (e: unknown) =>
 export function FinishAnswer(props: {
   run: Run;
   space: Listing["space"];
+  /** Whether the list shows a run that goes, of any schedule. */
+  going: boolean;
   /** Shows the unlock page, or reads the page again when the space is open. */
   unlock(): Promise<void>;
-  /** Reads the list again. Never rejects. */
+  /** Reads the list again, and tells no failure. Never rejects. */
   reload(): Promise<void>;
 }) {
-  const { run, unlock } = props;
+  const { run, going, unlock } = props;
   const navigate = useNavigate();
   const open = useOpen();
   const button = useRef<HTMLButtonElement>(null);
@@ -44,6 +45,20 @@ export function FinishAnswer(props: {
   const [notice, setNotice] = useState<AssistantInfo["notice"]>(null);
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Counted up when the finish button takes the place, and so the focus, of what is gone. */
+  const [back, setBack] = useState(0);
+  useEffect(() => {
+    if (back > 0) button.current?.focus();
+  }, [back]);
+
+  // "Try again when it has finished" goes once it has.
+  useEffect(() => {
+    if (going) return;
+    const { SCHEDULE_BUSY } = SCHEDULE_REFUSALS;
+    if (document.activeElement?.textContent === SCHEDULE_BUSY)
+      setBack((n) => n + 1);
+    setError((e) => (e === SCHEDULE_BUSY ? null : e));
+  }, [going]);
 
   /** One press at a time. A refusal is said, and the list is read again so that the page agrees with it. */
   async function press(act: () => Promise<void>) {
@@ -74,7 +89,10 @@ export function FinishAnswer(props: {
       // A person who left meanwhile stays where they went.
       if (open.current) navigate(`/scheduled/answers/${id}`);
     } catch (e) {
-      if (isChanged(e)) return readNotice();
+      if (isChanged(e)) {
+        setChanged(false);
+        return readNotice();
+      }
       if (await lockedOut(e, false)) return unlock();
       throw e;
     }
@@ -100,7 +118,15 @@ export function FinishAnswer(props: {
         <>
           <p>{FINISH_LOCKED}</p>
           <p>
-            <button type="button" onClick={() => press(unlock)}>
+            <button
+              type="button"
+              onClick={() =>
+                press(async () => {
+                  await unlock();
+                  setBack((n) => n + 1);
+                })
+              }
+            >
               {UNLOCK}
             </button>
           </p>
@@ -114,9 +140,8 @@ export function FinishAnswer(props: {
           onNotNow={() => {
             // Too late to take back what was sent.
             if (busy.current) return;
-            // The button is back before the focus goes to it.
-            flushSync(() => setNotice(null));
-            button.current?.focus();
+            setNotice(null);
+            setBack((n) => n + 1);
           }}
         />
       ) : (

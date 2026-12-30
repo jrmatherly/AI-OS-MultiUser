@@ -343,3 +343,75 @@ it("unlocking on a first answer that used no folder, and after a wrong recovery 
   expect(text()).toContain("Without your notes.");
   expect(text()).toContain(FINISH);
 });
+
+it("a click after Not now shows the notice without saying that it changed", async () => {
+  const w = server({ agreed: "v0" });
+  const { container, text, press } = await open(FIRST, w.answers);
+  await press(FINISH);
+  w.version = "v2";
+  await press(NOTICE_AGREE);
+  expect(alerts(container)).toEqual([NOTICE_CHANGED]);
+  await press(NOTICE_NOT_NOW);
+  await press(FINISH);
+  expect(text()).toContain(noticeHost("v2.example.com"));
+  expect(alerts(container)).toEqual([]);
+});
+
+it("Unlock on a space that another tab unlocked gives the focus to the click", async () => {
+  const w = server({ unlocked: false });
+  const { press } = await open(FIRST, w.answers);
+  w.unlocked = true;
+  await press(UNLOCK);
+  expect(document.activeElement?.textContent).toBe(FINISH);
+});
+
+it("unlocking to finish does not read the answer on the page again", async () => {
+  const w = server({ unlocked: false });
+  const { container, text, press, field, asked } = await open(FIRST, w.answers);
+  const reads = () =>
+    asked().filter((u) => u === "/api/schedules/runs/r1").length;
+  const before = reads();
+  await press(UNLOCK);
+  w.answers["GET /api/schedules/runs/r1"] = refusal(500, { code: "INTERNAL" });
+  field("passphrase").value = "a passphrase of mine";
+  await press("Unlock");
+  expect(text()).toContain("Without your notes.");
+  expect(text()).toContain(FINISH);
+  expect(alerts(container)).toEqual([]);
+  expect(reads()).toBe(before);
+});
+
+it("a click that fails, and then the list too, says so once", async () => {
+  const w = server();
+  w.answers["POST /api/schedules/runs/r1/finish"] = () => {
+    w.answers["GET /api/schedules"] = refusal(500, { code: "INTERNAL" });
+    return refusal(500, { code: "INTERNAL" });
+  };
+  const { container, press } = await open(FIRST, w.answers);
+  await press(FINISH);
+  expect(alerts(container)).toEqual(["The server's words"]);
+});
+
+it("the sentence about a running schedule goes when the run ends, and another refusal's stays", async () => {
+  vi.useFakeTimers();
+  for (const [code, after] of [
+    ["SCHEDULE_BUSY", []],
+    ["SCHEDULES_OFF", [SCHEDULE_REFUSALS.SCHEDULES_OFF]],
+  ] as const) {
+    const w = server();
+    w.answers["POST /api/schedules/runs/r1/finish"] = () => {
+      w.runs = [run({ id: "r2", outcome: null, endedAt: null }), ...w.runs];
+      return refusal(409, { code });
+    };
+    const { container, press } = await open(FIRST, w.answers);
+    await press(FINISH);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(alerts(container)).toEqual([SCHEDULE_REFUSALS[code]]);
+    w.end({ outcome: "done", endedAt: "2027-01-11T09:00:00.000Z" });
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(alerts(container)).toEqual(after);
+    // The sentence had the focus, and the click it speaks of takes it.
+    expect(document.activeElement?.textContent).toBe(after[0] ?? FINISH);
+    document.body.replaceChildren();
+  }
+});

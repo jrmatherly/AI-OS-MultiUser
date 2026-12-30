@@ -9,6 +9,7 @@ import {
   answersKept,
   RUN_OUTCOME,
   RUN_REASON,
+  RUN_RUNNING,
 } from "../copy";
 import * as personal from "../personal";
 import {
@@ -179,6 +180,38 @@ it("a run with no answer says how it ended and asks for none", async () => {
   expect(text()).toContain(RUN_OUTCOME.failed);
   expect(text()).toContain(RUN_REASON.TIMEOUT);
   expect(asked()).toEqual(["/api/schedules"]);
+});
+
+it("a run that ends while its page is open says so in its status line, and an older answer has none", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let ended = false;
+  const answers = {
+    "GET /api/schedules": () =>
+      Response.json(
+        listing({
+          runs: [run(ended ? {} : { outcome: null, endedAt: null })],
+        }),
+      ),
+    [ANSWER]: { answer: "Lead with the budget." },
+  };
+  const line = (c: HTMLElement) => c.querySelector('[role="status"]');
+  const { container, text } = await open("/scheduled/answers/r1", answers);
+  const going = line(container);
+  expect(going?.textContent).toBe(RUN_RUNNING);
+  ended = true;
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(text()).toContain("Lead with the budget.");
+  // The same element, or a screen reader does not say it.
+  expect(line(container)).toBe(going);
+  expect(going?.textContent).toBe(RUN_OUTCOME.done);
+
+  document.body.replaceChildren();
+  const later = await open("/scheduled/answers/r1", answers);
+  expect(later.text()).toContain("Lead with the budget.");
+  expect(line(later.container)).toBeNull();
 });
 
 it("an answer that is not there is the not-found page", async () => {
