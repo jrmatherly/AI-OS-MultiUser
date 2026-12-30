@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 4 are built. The rest is not started.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 5 are built. The rest is not started.
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -171,6 +171,18 @@ On the settings page, under the heading "Assistant":
 | Remove | the button "Remove Claude Code" and "Frees about 400 MB. Your notes and your key stay." |
 | Forget the key | the button "Forget the key" |
 
+Added while Task 5 was built, for the owner to see and change:
+
+| Where | Words |
+|---|---|
+| The page's first line, once the assistant is on, did not start, or waits for a restart | "Your notes are kept on this computer. When you ask the assistant, what it reads goes to Anthropic." Before that it stays "Your notes stay on this computer. Nothing is sent to a server.", which would then be untrue |
+| Under the key's field, with a key kept | "A key is kept. Leave this empty to use it, or type another one." |
+| No key typed, and none kept | "Type your Anthropic API key." |
+| A limit that is empty or not an amount | "Type an amount from 0 to 1 million, or choose No limit." |
+| While the key is checked | "Checking the key with Anthropic." |
+| Claude Code could not be removed | "Claude Code was not removed. The log says why." |
+| Downloading, and on | the buttons "Stop the download" and "Save" |
+
 In the product, in standalone only:
 
 | Where | Words |
@@ -322,10 +334,20 @@ Built with this plan, in its pull request. Without it the next release of the se
 - Modify: `apps/desktop/src/shell/shell.ts`, its stylesheet
 - Test: `apps/desktop/e2e/assistant-standalone.spec.ts` (new, macOS only)
 
-- [ ] **Step 1:** Draw `AssistantState`, one function with a case for each kind, in the way `renderConnector` does. The channels and types are Task 4's. The key's field is a password field that is emptied after it is sent.
-- [ ] **Step 2:** Browser tests with Task 4's overrides: hidden without the preview line. Then each row of the table under "Data". With it on, a real turn is answered from a fake model, and `appListeners` shows exactly the port the page names. After a restart with it off, it shows none.
-- [ ] **Step 3:** By keyboard alone, at the window's narrowest width, and with the switch's name and state read out. Progress is said at most every ten seconds.
-- [ ] **Step 4:** Screenshots of each state for the owner. Commit.
+- [x] **Step 1:** Draw `AssistantState`, one function with a case for each kind, in the way `renderConnector` does. The channels and types are Task 4's. The key's field is a password field that is emptied after it is sent.
+- [x] **Step 2:** Browser tests with Task 4's overrides: hidden without the preview line. Then each row of the table under "Data". With it on, a real turn is answered from a fake model, and `appListeners` shows exactly the port the page names. After a restart with it off, it shows none.
+- [x] **Step 3:** By keyboard alone, at the window's narrowest width, and with the switch's name and state read out. Progress is said at most every ten seconds.
+- [x] **Step 4:** Screenshots of each state for the owner. Commit.
+
+**Changed while building:**
+
+- `off` says `needsLimit`, so the page asks for a limit before the first try, and `failed` says its model, or a new key there would have set the model back to Sonnet. A removal that failed is one more `failed` of `off`.
+- While a start is under way the state is `hidden`. The page draws the assistant when it is over.
+- `AIOS_TEST_MODEL_URL` and `AIOS_TEST_MODEL_CA` are two more overrides, for the model's address. `AIOS_SCREENSHOTS` names a folder for the pictures of `e2e/assistant-standalone.spec.ts`.
+- A call of the assistant's that is refused or fails leaves a line in the log, since the page says that the log says why.
+- The page takes a limit in dollars and cents, with a point.
+- The shell's window is at least 390 points wide, as the notes window is.
+- Not tried: VoiceOver (the switch's role, name and state are read from the accessibility tree), and a download that succeeds through the page (Task 7, Step 1).
 
 ### Task 6: The product, for one person
 
