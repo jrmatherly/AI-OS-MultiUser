@@ -116,3 +116,47 @@ test("updateFailed is kept when it is a string", () => {
   writeFileSync(join(dir, "settings.json"), '{"updateFailed":"0.1.3"}');
   expect(loadSettings(dir).updateFailed).toBe("0.1.3");
 });
+
+const assistantIn = (assistant: unknown) => {
+  const dir = fresh();
+  writeFileSync(
+    join(dir, "settings.json"),
+    JSON.stringify({ assistantPreview: true, assistant }),
+  );
+  return loadSettings(dir);
+};
+
+test("the assistant's settings and its preview line are there after the app saves", () => {
+  for (const newLimit of [20, null, undefined]) {
+    const assistant = {
+      enabled: true,
+      model: "claude-opus-5-6" as const,
+      ...(newLimit !== undefined && { newLimit }),
+    };
+    const s = assistantIn(assistant);
+    expect(s).toMatchObject({ assistantPreview: true, assistant });
+    const dir = fresh();
+    saveSettings(dir, { ...s, mode: "standalone" });
+    expect(loadSettings(dir)).toEqual({ ...s, mode: "standalone" });
+  }
+});
+
+test("a hand-edited assistant falls back to off, and a wrong limit does not leave it on without one", () => {
+  const good = { enabled: true, model: "claude-haiku-5-5" };
+  for (const wrong of [
+    null,
+    "on",
+    { ...good, enabled: "yes" },
+    { ...good, model: "claude-3" },
+    { enabled: true },
+    { ...good, newLimit: "20" },
+    { ...good, newLimit: -1 },
+  ]) {
+    const s = assistantIn(wrong);
+    expect(s).not.toHaveProperty("assistant");
+    expect(s.assistantPreview).toBe(true);
+  }
+  const dir = fresh();
+  writeFileSync(join(dir, "settings.json"), '{"assistantPreview":"yes"}');
+  expect(loadSettings(dir)).not.toHaveProperty("assistantPreview");
+});

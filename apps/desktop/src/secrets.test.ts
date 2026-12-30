@@ -37,6 +37,16 @@ test("write then read round-trips", () => {
     expect(statSync(join(dir, "secrets.bin")).mode & 0o777).toBe(0o600);
 });
 
+test("the model key is kept, and secrets without one still open", () => {
+  const dir = fresh();
+  const s = { ...newSecrets(), modelKey: "sk-ant-test" };
+  writeSecrets(dir, keychain, s);
+  expect(readSecrets(dir, keychain)).toEqual(s);
+  const { modelKey: _, ...without } = s;
+  writeSecrets(dir, keychain, without);
+  expect(readSecrets(dir, keychain)).toEqual(without);
+});
+
 test('a missing file is "missing"', () => {
   expect(readSecrets(fresh(), keychain)).toBe("missing");
 });

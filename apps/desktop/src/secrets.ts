@@ -16,6 +16,8 @@ export type Secrets = {
   password: string;
   backupKey: string;
   backupKeySeen: boolean;
+  /** The person's own Anthropic key. In no backup. */
+  modelKey?: string;
 };
 
 const FILE = "secrets.bin";
@@ -40,7 +42,8 @@ function isSecrets(v: unknown): v is Secrets {
     ["pepper", "authSecret", "password", "backupKey"].every(
       (k) => typeof s[k] === "string" && s[k] !== "",
     ) &&
-    typeof s.backupKeySeen === "boolean"
+    typeof s.backupKeySeen === "boolean" &&
+    (s.modelKey === undefined || typeof s.modelKey === "string")
   );
 }
 
