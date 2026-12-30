@@ -25,7 +25,7 @@ On an M3 Pro with macOS 27.3.1. The program is the Agent SDK's `claude` 2.1.334 
 | Is it what Anthropic published? | The hashes of the Mac and the Linux program equal those in `downloads.claude.ai/claude-code-releases/2.1.334/manifest.json`. The manifest's signature was not checked |
 | Can its files stay off the disk? | Yes. A disk in memory took 1.1 s, with no administrator. The same 135 tests passed on it. Its device comes readable by every account's group, and takes mode 0600. A process with a file open keeps it from closing, unless forced |
 | Does it end when the server is killed? | No (Task 2). Alive after 90 s in 8 of 8 runs, ended by itself after 152 s and 189 s in two more. A program that took the meter's port got the prompt and the meter's key within 0.5 s, in 3 of 3 |
-| Can Electron's server process start it? | Yes, from a copy of our Electron, as shipped and with the hardened runtime signed ad hoc |
+| Can Electron's server process start it? | Yes, from a copy of our Electron, as shipped and with the hardened runtime signed ad hoc. That signature needed `disable-library-validation`, which the app does not have. Not tried from AIOS itself |
 | Can another program of the same person read its environment? | Yes, with `ps`. It holds the meter's key, never the person's |
 
 For OpenShell the same worry had an answer too. In 8 of 23 looks a note's text was in the sandbox's disk file on the Mac. With `CLAUDE_CONFIG_DIR=/tmp/claude`, which is in memory there, it was in none of 22, and 21 of 21 tests passed.

@@ -11,7 +11,7 @@ import {
 } from "@aios/core";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { macRuntime } from "./assistant/mac.js";
-import type { Meter } from "./assistant/meter.js";
+import { kind, type Meter } from "./assistant/meter.js";
 import type { SandboxRuntime } from "./assistant/sandbox.js";
 import { completeWithToken, prepareBootstrap } from "./auth/bootstrap.js";
 import { pruneDelistedClients, seedClients } from "./connector/clients.js";
@@ -25,7 +25,7 @@ import { type AssistantParts, buildDeps, stopAssistant } from "./main.js";
 import { migrateAll } from "./migrate-all.js";
 
 export type StandaloneOptions = {
-  /** PUBLIC_URL, PGLITE_DIR, BETTER_AUTH_SECRETS, PERSONAL_KEY_PEPPER. Never process.env. */
+  /** PUBLIC_URL, PGLITE_DIR, BETTER_AUTH_SECRETS, PERSONAL_KEY_PEPPER, and the ASSISTANT_ variables with the assistant on. Never process.env. */
   env: Record<string, string>;
   /** Inside a fresh 0700 folder the caller makes: that folder and the token are the guard, and it holds no stale socket. */
   socketPath: string;
@@ -152,7 +152,7 @@ async function checkedRuntime(
   return runtime;
 }
 
-/** Holds the port on 127.0.0.1 and on ::1: the sandbox may reach both, so another program on either could be sent a turn. */
+/** Holds the port on 127.0.0.1, which claude is told, and on ::1, which the profile lets it reach too. */
 async function openMeter(
   meter: Meter,
   port: number,
@@ -166,7 +166,9 @@ async function openMeter(
       // This Mac has no IPv6, so nobody else holds that side either.
       if (host === "::1" && ["EADDRNOTAVAIL", "EAFNOSUPPORT"].includes(code))
         continue;
-      log(`assistant: the meter's port did not open: ${code}`);
+      log(
+        `assistant: the meter's port did not open on ${host}: ${code || kind(e)}`,
+      );
       throw new AssistantPortError("The meter's port did not open");
     }
   }
@@ -174,9 +176,9 @@ async function openMeter(
 
 /**
  * The whole server for one person on this machine: PGlite, an account made on
- * the first start, and a socket. It opens a TCP port, the meter's, only with
- * the assistant on. Every request must carry the launch token. `assistant` is
- * for tests: a runtime given is used without a check.
+ * the first start, and a socket, where every request must carry the launch
+ * token. The start opens a TCP port, the meter's, only with the assistant on.
+ * `assistant` is for tests: a runtime given is used without a check.
  */
 export async function startStandalone(
   opts: StandaloneOptions,

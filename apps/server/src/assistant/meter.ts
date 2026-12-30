@@ -612,6 +612,8 @@ export function createMeter(
             );
       s.maxConnections = 256;
       s.on("connect", (_req, socket) => {
+        // Node has taken its own listener off this socket, and without one a reset would end the process.
+        socket.on("error", () => {});
         const body = errorBody(
           "not_found_error",
           "The meter serves only POST /v1/messages and /v1/messages/count_tokens.",

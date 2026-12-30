@@ -33,7 +33,8 @@ const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 /**
  * How it was found is in docs/superpowers/research/phase-5/mac-sandbox.md. BIN and ROOT are real paths, since macOS
  * matches no other. The denials of `kern.proc` and `process-info*` close the environment of the person's other
- * programs together, and neither does alone. "localhost" is every address of this Mac (run), so the meter holds ::1 too.
+ * programs together, and neither does alone. "localhost" is every address of this Mac (run). claude is told 127.0.0.1.
+ * The server follows the path of ROOT and writes the skills under it, so the program may put no link in either place.
  */
 const PROFILE = `(version 1)
 (deny default)
@@ -46,6 +47,7 @@ const PROFILE = `(version 1)
 (allow file-read-metadata)
 (allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/zero") (subpath "/usr/lib") (subpath "/System/Library") (subpath "/System/Volumes/Preboot/Cryptexes") (subpath "/private/var/db/dyld") (subpath "/usr/share") (subpath "/private/etc/ssl") (subpath "/private/var/db/timezone") (literal (param "BIN")) (subpath (param "ROOT")))
 (allow file-write* (subpath (param "ROOT")) (literal "/dev/null"))
+(deny file-write* (literal (param "ROOT")) (subpath (string-append (param "ROOT") "/skills")))
 (allow network-outbound (remote tcp (string-append "localhost:" (param "PORT"))))`;
 
 /** The arguments of sandbox-exec that run `bin` with the folder `root` and the local port `port`. */
@@ -65,7 +67,7 @@ const under = (bin: string, root: string, port: string, args: string[]) => [
 /** An error's code or class, which is all the log may hold of it. */
 const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? kind(e);
 
-/** Runs each `claude` under macOS's own sandbox, with a folder of its own under `dir`, where the disk in memory is mounted. */
+/** Runs `claude` under macOS's own sandbox. Each sandbox has a folder of its own under `dir`, where the disk in memory is mounted. */
 export function macRuntime({
   program,
   dir,
@@ -75,7 +77,7 @@ export function macRuntime({
   meterKey: string;
   log: (line: string) => void;
 }): SandboxRuntime & {
-  /** Rejects with AssistantCheckError unless the profile lets a program read its folder and reach its port, and nothing beside them. */
+  /** Rejects with AssistantCheckError unless a program under the profile reads its own file and reaches its port, and is refused another file and another port. */
   check(): Promise<void>;
 } {
   /** Throws when `path` is on the disk that holds the mount point: the disk in memory was ejected. */
@@ -99,7 +101,10 @@ export function macRuntime({
         await mkdir(join(root, "home"));
         await mkdir(join(root, "work"));
         signal?.throwIfAborted();
-        return macSandbox(await realpath(program), root, {
+        const real = await realpath(program).catch((e) => {
+          throw new Failed(`PROGRAM ${codeOf(e)}`);
+        });
+        return macSandbox(real, root, {
           meterKey,
           log,
           mounted: onMemoryDisk,
@@ -151,8 +156,9 @@ export function macRuntime({
           curl(other),
         ]);
         const holds = (step: string, r: Ran, code: number, out: string) => {
-          if (r.code !== code || r.out !== out)
-            throw new Failed(`${step} ${r.code}`);
+          if (r.code !== code)
+            throw new Failed(`${step} ${r.code ?? "TIMEOUT"}`);
+          if (r.out !== out) throw new Failed(`${step} OUTPUT`);
         };
         holds("own file", read, 0, OK);
         holds("own port", reached, 0, OK);
@@ -198,19 +204,25 @@ type Claude = ChildProcessByStdio<Writable, Readable, null>;
  * the meter's key to whoever holds the port next (run). The guard waits on a pipe that only this process holds open.
  */
 function guard(child: Claude, log: (line: string) => void) {
-  if (child.pid === undefined) return;
-  const sh = spawn(
-    "/bin/sh",
-    ["-c", 'read _; kill -9 "$1"', "sh", String(child.pid)],
-    { env: {}, stdio: ["pipe", "ignore", "ignore"] },
-  );
-  sh.on("error", (e) => {
+  const failed = (e: unknown) => {
     log(`assistant: claude not guarded: ${codeOf(e)}`);
     child.kill("SIGKILL");
-  });
-  sh.stdin.on("error", () => {});
-  // At its exit and not its close, so that the guard never outlives the pid it names.
-  child.once("exit", () => sh.kill("SIGKILL"));
+  };
+  try {
+    const sh = spawn(
+      "/bin/sh",
+      ["-c", 'read _; kill -9 "$1"', "sh", String(child.pid)],
+      { env: {}, stdio: ["pipe", "ignore", "ignore"] },
+    );
+    sh.on("error", failed);
+    // Not started, and then it may have no pipes.
+    if (sh.pid === undefined) return;
+    sh.stdin.on("error", () => {});
+    // At its exit and not its close, so that the guard never outlives the pid it names.
+    child.once("exit", () => sh.kill("SIGKILL"));
+  } catch (e) {
+    failed(e);
+  }
 }
 
 /** What `spawn` gives when nothing was started. */
@@ -289,20 +301,22 @@ function macSandbox(
         if (e.name !== "AbortError")
           log(`assistant: claude not started: ${codeOf(e)}`);
       });
+      // Not started, and then it may have no pipes.
+      if (child.pid === undefined) return ended();
       // A write to a claude that has just ended fails, and with no listener that would end the server.
       child.stdin.on("error", () => {});
       child.stdout.on("error", () => {});
-      guard(child, log);
       const exit = new Promise<number>((resolve) =>
         child.on("close", (code, by) => {
           running.delete(child);
-          // Not our own kill. A negative code is a start that failed, which has its line.
-          if (!child.killed && (by !== null || (code ?? 0) > 0))
+          // Not our own kill.
+          if (!child.killed && (by ?? code) !== 0)
             log(`assistant: claude ended: ${by ?? code}`);
           resolve(code ?? 1);
         }),
       );
       running.set(child, exit);
+      guard(child, log);
       return {
         stdin: child.stdin,
         stdout: child.stdout,
@@ -317,7 +331,7 @@ function macSandbox(
         const skills = join(root, "skills");
         const to = join(skills, name);
         await rm(skills, { recursive: true, force: true });
-        // Not recursive: without the sandbox's folder, on an ejected disk, this fails and makes nothing.
+        // Not recursive: without the sandbox's folder, on a disk ejected before this, it fails and makes nothing.
         await mkdir(skills);
         await mkdir(to);
         for (const [file, text] of Object.entries(files)) {

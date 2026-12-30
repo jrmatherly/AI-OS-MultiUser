@@ -15,7 +15,7 @@ import {
 import { shippedSkills } from "@aios/skills";
 import { serve } from "@hono/node-server";
 import { createBackground, startSchedules } from "./assistant/background.js";
-import { BETAS, createMeter } from "./assistant/meter.js";
+import { BETAS, createMeter, kind } from "./assistant/meter.js";
 import { openShellRuntime } from "./assistant/openshell.js";
 import {
   createPool,
@@ -125,19 +125,22 @@ export function buildDeps(
   return deps;
 }
 
-/** Ends every run within `graceMs`, and then the meter, which they use. Their last rows need the database, so close that after. */
+/** Ends every run, waits for them `graceMs` at most, and then closes the meter, which they use. Their last rows need the database, so close that after. */
 export async function stopAssistant(
-  { assistant, background, meter }: ServerDeps,
+  { assistant, background, meter, log }: ServerDeps,
   graceMs: number,
 ): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([
     Promise.all([assistant?.stopAll(), background?.stopAll()]),
-    new Promise((r) => {
-      timer = setTimeout(r, graceMs);
+    new Promise<void>((r) => {
+      timer = setTimeout(() => {
+        log("assistant: runs did not stop: TIMEOUT");
+        r();
+      }, graceMs);
     }),
   ])
-    .catch(() => {})
+    .catch((e) => log(`assistant: runs did not stop: ${kind(e)}`))
     .finally(() => clearTimeout(timer));
   await meter?.close();
 }

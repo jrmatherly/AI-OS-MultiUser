@@ -23,7 +23,8 @@ import {
 } from "vitest";
 import { AssistantCheckError } from "./assistant/mac.js";
 import type { SandboxRuntime } from "./assistant/sandbox.js";
-import { run } from "./main.js";
+import type { ServerDeps } from "./deps.js";
+import { run, stopAssistant } from "./main.js";
 import {
   AssistantPortError,
   restoreStandalone,
@@ -39,7 +40,26 @@ import {
 import { countUsers, personalSetupBody } from "./testing/kit.js";
 import { toolCall } from "./testing/mcp.js";
 import { type FakeModel, startFakeModel } from "./testing/model.js";
-import { connects, freePort } from "./testing/ports.js";
+import { canBind, connects, freePort } from "./testing/ports.js";
+
+/** How many databases are open now. */
+const databases = vi.hoisted(() => ({ open: 0 }));
+vi.mock("@aios/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@aios/core")>();
+  return {
+    ...real,
+    openDatabase: async (...args: Parameters<typeof real.openDatabase>) => {
+      const db = await real.openDatabase(...args);
+      databases.open += 1;
+      const close = db.close.bind(db);
+      db.close = async () => {
+        await close();
+        databases.open -= 1;
+      };
+      return db;
+    },
+  };
+});
 
 type Reply = { status: number; headers: IncomingHttpHeaders; text: string };
 
@@ -1038,9 +1058,11 @@ describe("the assistant in standalone", () => {
     SLOW,
   );
 
-  it.each(["127.0.0.1", "::1"])(
+  it.for(["127.0.0.1", "::1"])(
     "a program that holds %s on the meter's port stops the start and gets nothing, and the notes open without the assistant",
-    async (host) => {
+    { timeout: SLOW },
+    async (host, ctx) => {
+      if (!(await canBind(host))) ctx.skip();
       const before = await startStandalone(opts);
       const created = await call("POST", "/api/notes", await signIn(), {
         scope: "org",
@@ -1053,6 +1075,7 @@ describe("the assistant in standalone", () => {
       await before.close();
 
       const holder = await hold(host);
+      const open = databases.open;
       try {
         const refused = startOn(localSandbox(model));
         await expect(refused).rejects.toBeInstanceOf(AssistantPortError);
@@ -1061,8 +1084,9 @@ describe("the assistant in standalone", () => {
           "AssistantPortError",
         );
         expect(lines).toContain(
-          "assistant: the meter's port did not open: EADDRINUSE",
+          `assistant: the meter's port did not open on ${host}: EADDRINUSE`,
         );
+        expect(databases.open).toBe(open);
         // The side that did open is closed again.
         const free = host === "::1" ? "127.0.0.1" : "::1";
         expect(await answers(free)).toBe(false);
@@ -1078,7 +1102,6 @@ describe("the assistant in standalone", () => {
         await holder.close();
       }
     },
-    SLOW,
   );
 
   it.each([
@@ -1115,6 +1138,33 @@ describe("the assistant in standalone", () => {
     },
     SLOW,
   );
+
+  it("the runs end before the meter closes, and a run that fails or never ends is logged and does not keep it open", async () => {
+    const stopping = async (stopAll: () => Promise<void>) => {
+      const order: string[] = [];
+      const log = (line: string) => void order.push(line);
+      const deps = {
+        log,
+        assistant: {
+          stopAll: () => stopAll().then(() => void order.push("runs")),
+        },
+        meter: { close: async () => void order.push("meter") },
+      } as unknown as ServerDeps;
+      await stopAssistant(deps, 50);
+      return order;
+    };
+    expect(await stopping(() => new Promise((r) => setTimeout(r, 10)))).toEqual(
+      ["runs", "meter"],
+    );
+    expect(await stopping(() => Promise.reject(new TypeError("no")))).toEqual([
+      "assistant: runs did not stop: TypeError",
+      "meter",
+    ]);
+    expect(await stopping(() => new Promise(() => {}))).toEqual([
+      "assistant: runs did not stop: TIMEOUT",
+      "meter",
+    ]);
+  });
 
   it("a sandbox that does not hold stops the start before the notes are opened", async () => {
     await expect(

@@ -18,3 +18,11 @@ export const connects = (port: number, host = "127.0.0.1") =>
     });
     s.on("error", () => resolve(false));
   });
+
+/** Whether this machine has the address: a runner may have no IPv6. */
+export const canBind = (host: string) =>
+  new Promise<boolean>((resolve) => {
+    const s = createServer();
+    s.once("error", () => resolve(false));
+    s.listen(0, host, () => s.close(() => resolve(true)));
+  });

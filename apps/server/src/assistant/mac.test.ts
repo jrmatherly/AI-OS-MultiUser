@@ -1,6 +1,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createSocket } from "node:dgram";
+import { EventEmitter } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -8,11 +9,12 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -62,11 +64,16 @@ type Command = [file: string, args: string[]];
 /** Changes a command of `check`, as another macOS would. */
 const other = vi.hoisted(() => ({
   macOS: undefined as ((file: string, args: string[]) => Command) | undefined,
+  /** Stands in for a spawn of a file, when it returns something. */
+  spawn: undefined as ((file: string) => unknown) | undefined,
 }));
 vi.mock("node:child_process", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:child_process")>();
   return {
     ...real,
+    spawn: (file: string, ...rest: unknown[]) =>
+      other.spawn?.(file) ??
+      (real.spawn as (...all: unknown[]) => unknown)(file, ...rest),
     execFile: (file: string, args: string[], ...rest: unknown[]) => {
       const [f, a] =
         file === "/usr/bin/sandbox-exec" && other.macOS
@@ -117,16 +124,25 @@ const children = (text: string, parent = process.pid) =>
     .filter((m) => Number(m?.[2]) === parent && m?.[3]?.includes(text))
     .map((m) => Number(m?.[1]));
 
-/** A server that runs /bin/sleep in a sandbox on the disk argv[2], until it is killed. Node reads the sources as they are. */
+/** A server that runs argv[3] and its arguments in a sandbox on the disk argv[2]. Node reads the sources as they are. */
 const SERVER = `
 import { registerHooks } from "node:module";
 registerHooks({ resolve: (name, ctx, next) => next(name.startsWith(".") && ctx.parentURL.endsWith(".ts") ? name.replace(/js$/, "ts") : name, ctx) });
 const { macRuntime } = await import(process.argv[1]);
-const runtime = macRuntime({ program: "/bin/sleep", dir: process.argv[2], meterKey: "k", log() {} });
+const runtime = macRuntime({ program: process.argv[3], dir: process.argv[2], meterKey: "k", log() {} });
 const sandbox = await runtime.start("user-1");
-sandbox.spawn(["claude", "60"], { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } });
+const proc = sandbox.spawn(["claude", ...process.argv.slice(4)], { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } });
+proc.stdout.pipe(process.stdout);
 process.stdout.write("up");
 `;
+const serverArgs = (dir: string, ...program: string[]) => [
+  "--input-type=module",
+  "-e",
+  SERVER,
+  join(import.meta.dirname, "mac.ts"),
+  dir,
+  ...program,
+];
 
 const CURL = ["-q", "-s", "-m", "10"];
 
@@ -243,7 +259,64 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       // The same port as the meter's, so that the address alone is refused.
       const args = [...CURL, "-o", "/dev/null", "http://1.1.1.1:443/"];
       expect((await boxed("/usr/bin/curl", args, { port: 443 })).code).toBe(7);
-      expect((await ended("/usr/bin/curl", args)).code).toBe(0);
+      const again = ["--retry", "3", "--retry-all-errors", ...args];
+      expect((await ended("/usr/bin/curl", again)).code).toBe(0);
+    });
+
+    it("it is refused a local socket, such as the server's own", async () => {
+      const at = join(mkdtempSync(join(tmpdir(), "u-")), "s");
+      let hits = 0;
+      const server = createNetServer((s) => {
+        hits += 1;
+        s.end();
+      });
+      await new Promise<void>((r) => server.listen(at, r));
+      onTestFinished(() => void server.close());
+      expect((await boxed("/usr/bin/nc", ["-U", at])).code).toBe(1);
+      expect(hits).toBe(0);
+      expect((await ended("/usr/bin/nc", ["-U", at])).code).toBe(0);
+      expect(hits).toBe(1);
+    });
+
+    it("it is refused the system's services", async () => {
+      const args = ["--dns"];
+      expect((await boxed("/usr/sbin/scutil", args)).code).toBe(1);
+      expect((await ended("/usr/sbin/scutil", args)).code).toBe(0);
+    });
+
+    it("it may not signal the person's other programs", async () => {
+      const target = spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+      onTestFinished(() => void target.kill("SIGKILL"));
+      const args = ["-0", String(target.pid)];
+      expect((await boxed("/bin/kill", args)).code).toBe(1);
+      expect((await ended("/bin/kill", args)).code).toBe(0);
+    });
+
+    it("it cannot put a link in the place of its own folder or the skills, which the server would follow", async () => {
+      const swap = [
+        "-e",
+        `my $r = shift; chdir "/"; rmdir "$r/home"; rmdir "$r/work"; print rmdir($r) ? 1 : 0, symlink("/tmp", $r) ? 1 : 0;`,
+      ];
+      const own = await startFor("/usr/bin/perl");
+      expect(
+        (await finish(running(own.sandbox, [...swap, own.root]))).out,
+      ).toBe("00");
+      const free = mkdtempSync(join(tmpdir(), "swap-"));
+      expect((await ended("/usr/bin/perl", [...swap, free])).out).toBe("11");
+      rmSync(free);
+
+      const skills = [
+        "-e",
+        `my $s = shift; print rename("$s/one", "$s/two") ? 1 : 0, symlink("/tmp", "$s/link") ? 1 : 0, rename($s, "$s-old") ? 1 : 0;`,
+      ];
+      const { sandbox } = await startFor("/usr/bin/perl");
+      const placed = dirname(await sandbox.place("one", { a: "x" }));
+      expect((await finish(running(sandbox, [...skills, placed]))).out).toBe(
+        "000",
+      );
+      expect((await ended("/usr/bin/perl", [...skills, placed])).out).toBe(
+        "111",
+      );
     });
 
     it("it is refused a file in the home folder, and a write beside its own", async () => {
@@ -359,7 +432,9 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       await expect(
         runtimeFor("/opt/no-such-claude").start("user-1"),
       ).rejects.toBeInstanceOf(SandboxError);
-      expect(logged()).toEqual(["assistant: sandbox start failed: ENOENT"]);
+      expect(logged()).toEqual([
+        "assistant: sandbox start failed: PROGRAM ENOENT",
+      ]);
       const program = join(mkdtempSync(join(tmpdir(), "prog-")), "claude");
       writeFileSync(program, "");
       const { sandbox } = await startFor(program);
@@ -416,13 +491,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       onTestFinished(() => own.eject());
       const server = spawn(
         process.execPath,
-        [
-          "--input-type=module",
-          "-e",
-          SERVER,
-          join(import.meta.dirname, "mac.ts"),
-          own.at,
-        ],
+        serverArgs(own.at, "/bin/sleep", "60"),
         { stdio: ["ignore", "pipe", "inherit"] },
       );
       onTestFinished(() => void server.kill("SIGKILL"));
@@ -443,6 +512,112 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       expect(alive()).toBe(true);
       server.kill("SIGKILL");
       await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 10_000 });
+    });
+
+    it("what the program writes to stderr goes nowhere", async () => {
+      const own = await memoryDisk();
+      onTestFinished(() => own.eject());
+      const program = ["/bin/bash", "-c", "echo canary >&2; echo wrote"];
+      const { out, err } = await new Promise<{ out: string; err: string }>(
+        (resolve) =>
+          execFile(
+            process.execPath,
+            serverArgs(own.at, ...program),
+            { timeout: 30_000 },
+            (_e, out, err) => resolve({ out, err }),
+          ),
+      );
+      expect(out).toContain("wrote");
+      expect(err).not.toContain("canary");
+    });
+
+    it("a program that ignores SIGTERM ends at once by an abort, a kill and a stop", async () => {
+      const { sandbox } = await startFor("/bin/bash");
+      const deaf = async (signal?: AbortSignal) => {
+        const proc = sandbox.spawn(
+          ["claude", "-c", 'trap "" TERM; echo up; read x'],
+          { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" }, signal },
+        );
+        await new Promise((r) => proc.stdout.once("data", r));
+        return proc;
+      };
+      const gone = (proc: { exit: Promise<number> }) =>
+        Promise.race([
+          proc.exit.then(() => "gone"),
+          new Promise((r) => setTimeout(r, 5_000, "still there")),
+        ]);
+      const abort = new AbortController();
+      const one = await deaf(abort.signal);
+      abort.abort();
+      expect(await gone(one)).toBe("gone");
+      const two = await deaf();
+      two.kill();
+      expect(await gone(two)).toBe("gone");
+      const three = await deaf();
+      void sandbox.stop();
+      expect(await gone(three)).toBe("gone");
+    });
+
+    it.each([
+      ["fails", "ENOENT"],
+      ["throws", "ENOMEM"],
+      ["has no pipes", "EMFILE"],
+    ])(
+      "a guard whose start %s ends the program, says so, and leaves stop to wait for it",
+      async (how, code) => {
+        const { sandbox } = await startFor("/bin/cat");
+        const real =
+          await vi.importActual<typeof import("node:child_process")>(
+            "node:child_process",
+          );
+        const error = Object.assign(new Error("canary"), { code });
+        other.spawn = (file) => {
+          if (file !== "/bin/sh") return undefined;
+          if (how === "throws") throw error;
+          if (how === "fails") return real.spawn("/opt/none");
+          const child = new EventEmitter();
+          process.nextTick(() => child.emit("error", error));
+          return child;
+        };
+        onTestFinished(() => {
+          other.spawn = undefined;
+        });
+        logged();
+        const proc = running(sandbox, []);
+        expect(await proc.exit).toBe(1);
+        expect(logged()).toEqual([`assistant: claude not guarded: ${code}`]);
+      },
+    );
+
+    it("with no free descriptors the program is not started, and no error is thrown", async () => {
+      const { sandbox } = await startFor("/bin/cat");
+      const error = Object.assign(new Error("canary"), { code: "EMFILE" });
+      other.spawn = () => {
+        const child = new EventEmitter();
+        process.nextTick(() => child.emit("error", error));
+        return child;
+      };
+      onTestFinished(() => {
+        other.spawn = undefined;
+      });
+      logged();
+      expect(await finish(running(sandbox, []), "x")).toEqual({
+        code: 1,
+        out: "",
+      });
+      expect(logged()).toEqual(["assistant: claude not started: EMFILE"]);
+    });
+
+    it("a folder that cannot be removed fails the stop by code", async () => {
+      const { sandbox, root } = await startFor("/bin/cat");
+      execFileSync("/usr/bin/chflags", ["uchg", join(root, "work")]);
+      onTestFinished(() => {
+        execFileSync("/usr/bin/chflags", ["nouchg", join(root, "work")]);
+        rmSync(root, { recursive: true });
+      });
+      logged();
+      await expect(sandbox.stop()).rejects.toBeInstanceOf(SandboxError);
+      expect(logged()).toEqual(["assistant: sandbox stop failed: EPERM"]);
     });
 
     it("stop ends the program at once, removes the folder, and lets nothing start after", async () => {
@@ -482,6 +657,10 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       await expect(
         runtimeFor("/bin/cat").start("user-1", AbortSignal.abort()),
       ).rejects.toBeInstanceOf(SandboxError);
+      const abort = new AbortController();
+      const during = runtimeFor("/bin/cat").start("user-1", abort.signal);
+      abort.abort();
+      await expect(during).rejects.toBeInstanceOf(SandboxError);
       expect(readdirSync(disk.at)).toEqual(before);
       expect(logged()).toEqual([]);
     });
@@ -545,7 +724,12 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       [file, args.with(1, `${args[1]}\n${rule}`)] as Command;
 
     it("it passes on this Mac, and leaves nothing behind", async () => {
+      const listening = () =>
+        process.getActiveResourcesInfo().filter((r) => r === "TCPServerWrap")
+          .length;
+      const before = listening();
       expect(await checked()).toEqual(["holds"]);
+      await vi.waitFor(() => expect(listening()).toBe(before));
     });
 
     it("a macOS that enforces nothing, or files alone, or ports alone, is refused", async () => {
@@ -573,7 +757,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       );
       const from = Date.now();
       expect(await checked(() => ["/bin/sleep", ["60"]])).toEqual(
-        failed("own file null"),
+        failed("own file TIMEOUT"),
       );
       expect(Date.now() - from).toBeLessThan(10_000);
     });

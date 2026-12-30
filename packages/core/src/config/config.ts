@@ -59,7 +59,7 @@ export type Config = {
   connectTimeoutMs?: number;
   /** Absent when the environment names no sandbox for it. */
   assistant?: AssistantConfig;
-  /** Set exactly when `assistant` is. `model` is the organization's credential. `meter` is what a sandbox's requests carry in x-api-key. */
+  /** Set exactly when `assistant` is. `model` is the model credential. `meter` is what a sandbox's requests carry in x-api-key. */
   assistantKeys?: { model: string; meter: string };
 };
 
