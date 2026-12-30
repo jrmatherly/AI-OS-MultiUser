@@ -16,7 +16,7 @@ The owner chose the six plans and their order on 2026-12-04.
 | 4 | Skills: three skills for the assistant, an owner's approval, pinned versions, the network record | Built 2026-12-05. `completed/2026-12-05-phase-5-skills.md` |
 | 5 | Budgets and usage: the server's meter, which holds the model key | Built 2026-12-06. `completed/2026-12-05-phase-5-budgets.md` |
 | 6a | Deployment on Kubernetes: OpenShell beside the chart, the sandbox image, other model sources | Built 2026-12-26. `completed/2026-12-25-phase-5-kubernetes-assistant.md` |
-| 6b | Deployment on the Mac: the standalone install and the person's own key | Next. Not planned yet. `phase-5-6-deployment.skeleton.md` |
+| 6b | Deployment on the Mac: the standalone install and the person's own key | Next. Planned 2026-12-30, on the macOS sandbox. Task 1 is built. `2026-12-30-phase-5-mac-assistant.md` |
 
 ## Goal
 

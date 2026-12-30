@@ -1,6 +1,6 @@
 # Phase 5, plan 6b: The assistant on the Mac (skeleton)
 
-**Status:** Skeleton for 6b, the Mac half. It records what that half builds, what is decided and what is still open. It is not an implementation plan. **6a, the Kubernetes half, is built (2026-12-26): `completed/2026-12-25-phase-5-kubernetes-assistant.md`, with the guide `deploy/ASSISTANT.md`.** This file held both halves until then. What it said of 6a is in that plan and in the research record.
+**Status:** The plan is written: `2026-12-30-phase-5-mac-assistant.md`. It uses the macOS sandbox, not OpenShell (the owner, 2026-12-30). Where this page differs, the plan is right. Skeleton for 6b, the Mac half. It records what that half builds, what is decided and what is still open. It is not an implementation plan. **6a, the Kubernetes half, is built (2026-12-26): `completed/2026-12-25-phase-5-kubernetes-assistant.md`, with the guide `deploy/ASSISTANT.md`.** This file held both halves until then. What it said of 6a is in that plan and in the research record.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant" (the sandbox table and "Model key"), "Deployment", "Platform support".
 **Umbrella:** `phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`. **Research:** `docs/superpowers/research/phase-5/deployment.md` (2026-12-25).

@@ -152,7 +152,7 @@ These are readings of `code.claude.com/docs/en/legal-and-compliance` and the Age
 | 12 | A spending limit for a person alone | Ask for one when they enter their key, with "no limit" as a choice |
 | 13 | Usage and Skills in standalone | Show both when the assistant is on. The local account is already the owner, so it approves its own skills |
 
-Decisions 2 and 10 to 13 wait for the Mac plan.
+**The owner accepted the recommendations of 2 and 10 to 13 on 2026-12-29,** as the rows say. OpenShell had still released no Mac driver after v0.1.12 that day (`gh release list -R ai-openshell/openshell`), so the Mac was to run v0.1.12. **On 2026-12-30 the owner chose the macOS sandbox instead** (`mac-sandbox.md`). Rows 2, 10 and 11 go with OpenShell. Rows 12 and 13 stand.
 
 **Who decided 3 to 9.** The owner asked on 2026-12-25 for more research on them, and for its confirmed findings and recommendations to be recorded "as our decisions". The rows above are those. They are settled, and open to his correction like any other.
 
@@ -185,7 +185,7 @@ Decisions 2 and 10 to 13 wait for the Mac plan.
 |---|---|---|
 | A. A kind trial in CI (**done**, see "What the kind trial showed") | Pushes a branch. The job pulls OpenShell's chart and images and Agent Sandbox's manifest onto GitHub's runner | Whether v0.1.14 starts a sandbox on kind, reaches our meter over TLS, and answers from the fake model. Memory and start time for each session |
 | B. One real answer | Calls Anthropic's API with a Console key that has a $1 limit, which the owner makes and saves in a file. Estimated under $0.25, not measured | Whether the forwarded headers, the beta list and the token counts are right |
-| C. The Mac driver | Downloads two files from OpenShell's v0.1.12 release, 77 MB together | Whether v0.1.12 works with our image and tests |
+| C. The Mac driver (**done** 2026-12-29, see `mac-driver.md`) | Downloads two files from OpenShell's v0.1.12 release, 77 MB together | Whether v0.1.12 works with our image and tests. It does |
 | D. Bedrock and Foundry | Needs an account with each | Which model name each reports, and which betas it refuses |
 
 A comes first. The Kubernetes plan rests on it. The owner approved A on 2026-12-25, and it ran that day.

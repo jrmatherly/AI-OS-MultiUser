@@ -1,0 +1,14 @@
+(version 1)
+(deny default)
+(allow process-exec (literal (param "BIN")))
+(allow signal (target same-sandbox))
+; The two denials close the environment of the person's other programs, which kern.procargs2 gives. One alone does not.
+(allow sysctl-read)
+(deny sysctl-read (sysctl-name-prefix "kern.proc"))
+(deny process-info*)
+(allow process-info* (target self))
+(allow file-read-metadata)
+(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/zero") (subpath "/usr/lib") (subpath "/System/Library") (subpath "/System/Volumes/Preboot/Cryptexes") (subpath "/private/var/db/dyld") (subpath "/usr/share") (subpath "/private/etc/ssl") (subpath "/private/var/db/timezone") (literal (param "BIN")) (subpath (param "ROOT")))
+(allow file-write* (subpath (param "ROOT")) (literal "/dev/null"))
+; "localhost" is ::1 too, so the meter must hold that side of the port as well.
+(allow network-outbound (remote tcp (string-append "localhost:" (param "PORT"))))
