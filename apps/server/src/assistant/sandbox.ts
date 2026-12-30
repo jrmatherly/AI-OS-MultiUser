@@ -50,3 +50,10 @@ export type SandboxRuntime = {
 };
 
 export class SandboxError extends Error {}
+
+/** Whether `place` may write these: a plain folder name, and no path that leaves the folder. */
+export const placeable = (name: string, files: Record<string, string>) =>
+  /^[a-z0-9]+$/.test(name) &&
+  Object.keys(files).every(
+    (f) => !f.startsWith("/") && !f.split("/").includes(".."),
+  );

@@ -49,8 +49,11 @@ type Approval = Extract<AssistantEvent, { type: "approval" }>;
 vi.setConfig({ testTimeout: 120_000 });
 
 const testAssistantConfig: AssistantConfig = {
-  gatewayUrl: "http://127.0.0.1:1",
-  image: "sandbox:1",
+  sandbox: {
+    kind: "openshell",
+    gatewayUrl: "http://127.0.0.1:1",
+    image: "sandbox:1",
+  },
   model: "claude-test",
   idleSeconds: 600,
   maxSandboxes: 4,

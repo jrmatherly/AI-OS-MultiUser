@@ -42,7 +42,12 @@ export {
   type Tokens,
   WEB_SEARCH_MICROS,
 } from "./budget/prices.js";
-export { type AssistantConfig, parseAssistant } from "./config/assistant.js";
+export {
+  type AssistantConfig,
+  type MacSandbox,
+  type OpenShellSandbox,
+  parseAssistant,
+} from "./config/assistant.js";
 export {
   type OAuthClientConfig,
   parseClientHosts,

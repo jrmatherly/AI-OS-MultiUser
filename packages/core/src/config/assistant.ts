@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 import {
   ConfigError,
@@ -7,13 +8,27 @@ import {
   readEnv,
 } from "./env.js";
 
-export type AssistantConfig = {
+export type OpenShellSandbox = {
+  kind: "openshell";
   /** The OpenShell gateway. https, or http when the host is a loopback address. */
   gatewayUrl: string;
   /** Paths to the PEM files the server presents to the gateway. */
   tls?: { ca: string; cert: string; key: string };
   /** The sandbox image, with a tag or digest. `latest` is refused. */
   image: string;
+};
+
+/** macOS's own sandbox, in standalone alone. Both are absolute paths. */
+export type MacSandbox = {
+  kind: "mac";
+  /** Claude Code for the Mac. */
+  program: string;
+  /** Where the disk in memory is mounted. */
+  dir: string;
+};
+
+export type AssistantConfig = {
+  sandbox: OpenShellSandbox | MacSandbox;
   model: string;
   /** The meter's upstream. Absent means https://api.anthropic.com. */
   modelBaseUrl?: string;
@@ -72,11 +87,6 @@ const seconds = (min: number, max: number, fallback: number) =>
   z.coerce.number().int().min(min).max(max).default(fallback);
 
 const schema = z.object({
-  ASSISTANT_OPENSHELL_URL: z.string().refine(isSecureUrl),
-  ASSISTANT_OPENSHELL_CA: z.string().optional(),
-  ASSISTANT_OPENSHELL_CERT: z.string().optional(),
-  ASSISTANT_OPENSHELL_KEY: z.string().optional(),
-  ASSISTANT_IMAGE: z.string().refine(isPinnedImage),
   ASSISTANT_MODEL: z.string().min(1),
   ASSISTANT_MODEL_BASE_URL: z.string().refine(isModelBase).optional(),
   ASSISTANT_MODEL_CA: z.string().optional(),
@@ -101,6 +111,20 @@ const schema = z.object({
   ASSISTANT_METER_TLS_KEY: z.string().optional(),
 });
 
+const openShellSchema = schema.extend({
+  ASSISTANT_OPENSHELL_URL: z.string().refine(isSecureUrl),
+  ASSISTANT_OPENSHELL_CA: z.string().optional(),
+  ASSISTANT_OPENSHELL_CERT: z.string().optional(),
+  ASSISTANT_OPENSHELL_KEY: z.string().optional(),
+  ASSISTANT_IMAGE: z.string().refine(isPinnedImage),
+});
+
+const absolute = z.string().refine((path) => isAbsolute(path));
+const macSchema = schema.extend({
+  ASSISTANT_MAC_PROGRAM: absolute,
+  ASSISTANT_MAC_DIR: absolute,
+});
+
 // A plain variable is not trimmed, and a newline in a key would break the header it is sent in.
 const key = z
   .string()
@@ -112,21 +136,25 @@ const keysSchema = z.object({
   ASSISTANT_METER_KEY: key.min(32),
 });
 
-/** Undefined when ASSISTANT_OPENSHELL_URL is unset, and then no other ASSISTANT_* variable is read. */
-export function parseAssistant(
-  env: NodeJS.ProcessEnv = process.env,
-): AssistantConfig | undefined {
-  if (readEnv("ASSISTANT_OPENSHELL_URL", env) === undefined) return undefined;
-  const v = parse(schema, env);
-  // Foundry's portal and AWS's table show an address that goes on to /v1/messages.
-  if (
-    v.ASSISTANT_MODEL_BASE_URL !== undefined &&
-    /\/v1(?:\/messages(?:\/count_tokens)?)?\/*$/.test(
-      new URL(v.ASSISTANT_MODEL_BASE_URL).pathname,
-    )
-  ) {
-    throw new ConfigError("ASSISTANT_MODEL_BASE_URL must stop before /v1");
+/** Which sandbox the environment names, or undefined with the assistant off. */
+function kindOf(
+  env: NodeJS.ProcessEnv,
+): AssistantConfig["sandbox"]["kind"] | undefined {
+  const openShell = readEnv("ASSISTANT_OPENSHELL_URL", env) !== undefined;
+  const mac =
+    readEnv("ASSISTANT_MAC_PROGRAM", env) !== undefined ||
+    readEnv("ASSISTANT_MAC_DIR", env) !== undefined;
+  if (openShell && mac) {
+    throw new ConfigError(
+      "Set ASSISTANT_OPENSHELL_URL, or ASSISTANT_MAC_PROGRAM and ASSISTANT_MAC_DIR, not both",
+    );
   }
+  if (openShell) return "openshell";
+  return mac ? "mac" : undefined;
+}
+
+function openShellSettings(env: NodeJS.ProcessEnv) {
+  const v = parse(openShellSchema, env);
   const ca = v.ASSISTANT_OPENSHELL_CA;
   const cert = v.ASSISTANT_OPENSHELL_CERT;
   const key = v.ASSISTANT_OPENSHELL_KEY;
@@ -142,6 +170,56 @@ export function parseAssistant(
   if (!isMeterUrl(v.ASSISTANT_METER_URL, v.ASSISTANT_OPENSHELL_URL)) {
     throw new ConfigError("Missing or invalid: ASSISTANT_METER_URL");
   }
+  const sandbox: OpenShellSandbox = {
+    kind: "openshell",
+    gatewayUrl: v.ASSISTANT_OPENSHELL_URL,
+    tls,
+    image: v.ASSISTANT_IMAGE,
+  };
+  return { v, sandbox };
+}
+
+function macSettings(env: NodeJS.ProcessEnv) {
+  const v = parse(macSchema, env);
+  // The profile lets the program reach this machine's own port alone, and the meter serves it in plain HTTP.
+  if (
+    v.ASSISTANT_METER_URL !== `http://127.0.0.1:${v.ASSISTANT_METER_PORT}` ||
+    v.ASSISTANT_METER_HOST !== "127.0.0.1"
+  ) {
+    throw new ConfigError(
+      "With ASSISTANT_MAC_PROGRAM, ASSISTANT_METER_URL must be http://127.0.0.1:<ASSISTANT_METER_PORT>, and ASSISTANT_METER_HOST 127.0.0.1",
+    );
+  }
+  if ((v.ASSISTANT_METER_TLS_CERT ?? v.ASSISTANT_METER_TLS_KEY) !== undefined) {
+    throw new ConfigError(
+      "ASSISTANT_METER_TLS_CERT and ASSISTANT_METER_TLS_KEY may not stand beside ASSISTANT_MAC_PROGRAM",
+    );
+  }
+  const sandbox: MacSandbox = {
+    kind: "mac",
+    program: v.ASSISTANT_MAC_PROGRAM,
+    dir: v.ASSISTANT_MAC_DIR,
+  };
+  return { v, sandbox };
+}
+
+/** Undefined when neither sandbox is named, and then no other ASSISTANT_* variable is read. */
+export function parseAssistant(
+  env: NodeJS.ProcessEnv = process.env,
+): AssistantConfig | undefined {
+  const kind = kindOf(env);
+  if (kind === undefined) return undefined;
+  const { v, sandbox } =
+    kind === "mac" ? macSettings(env) : openShellSettings(env);
+  // Foundry's portal and AWS's table show an address that goes on to /v1/messages.
+  if (
+    v.ASSISTANT_MODEL_BASE_URL !== undefined &&
+    /\/v1(?:\/messages(?:\/count_tokens)?)?\/*$/.test(
+      new URL(v.ASSISTANT_MODEL_BASE_URL).pathname,
+    )
+  ) {
+    throw new ConfigError("ASSISTANT_MODEL_BASE_URL must stop before /v1");
+  }
   const meterCert = v.ASSISTANT_METER_TLS_CERT;
   const meterKey = v.ASSISTANT_METER_TLS_KEY;
   if ((meterCert === undefined) !== (meterKey === undefined)) {
@@ -156,9 +234,7 @@ export function parseAssistant(
     );
   }
   return {
-    gatewayUrl: v.ASSISTANT_OPENSHELL_URL,
-    tls,
-    image: v.ASSISTANT_IMAGE,
+    sandbox,
     model: v.ASSISTANT_MODEL,
     modelBaseUrl: v.ASSISTANT_MODEL_BASE_URL,
     modelCa: v.ASSISTANT_MODEL_CA,
@@ -180,13 +256,13 @@ export function parseAssistant(
 }
 
 /**
- * The organization's model credential and the key OpenShell puts in x-api-key,
+ * The model credential and the key a sandbox's requests carry in x-api-key,
  * set exactly when the assistant is. Read by `loadConfig` only, as the pepper is.
  */
 export function parseAssistantKeys(
   env: NodeJS.ProcessEnv = process.env,
 ): { model: string; meter: string } | undefined {
-  if (readEnv("ASSISTANT_OPENSHELL_URL", env) === undefined) return undefined;
+  if (kindOf(env) === undefined) return undefined;
   const v = parse(keysSchema, env);
   return { model: v.ASSISTANT_MODEL_KEY, meter: v.ASSISTANT_METER_KEY };
 }

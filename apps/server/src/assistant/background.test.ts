@@ -79,8 +79,11 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 const cfg: AssistantConfig = {
-  gatewayUrl: "http://127.0.0.1:1",
-  image: "sandbox:1",
+  sandbox: {
+    kind: "openshell",
+    gatewayUrl: "http://127.0.0.1:1",
+    image: "sandbox:1",
+  },
   model: "claude-test",
   idleSeconds: 600,
   maxSandboxes: 4,

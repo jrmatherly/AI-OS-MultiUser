@@ -19,11 +19,13 @@ On an M3 Pro with macOS 27.3.1. The program is the Agent SDK's `claude` 2.1.334 
 | The keychain? | `security` found no keychain and no item |
 | Another program, or a child? | `/bin/ls` was refused. Claude Code runs with forking denied |
 | The environment of the person's other programs? | The first profile let it be read, through `kern.procargs2`. A review found that. Denying that name and `process-info*` together closes it, and either alone does not (`procargs.c`, with a control). The 135 tests passed again with both |
-| Only the meter on its port? | Not by the profile alone. "localhost" is `::1` too, and another program there was reached. The meter has to hold both |
+| Only the meter on its port? | Not by the profile alone. "localhost" is `::1` too, and another program there was reached. The meter has to hold both. Found later, in Task 2: it is every address of this Mac, the one on the local network included |
 | What did it need beyond its own folder? | The system's libraries, `/private/etc/ssl` and `/private/var/db/timezone`. No service of the system's (no `mach-lookup`). Without the time zone files it crashes. Without `CLAUDE_CODE_TMPDIR` it wants `/tmp/claude-501` |
 | Who made it? | `codesign` accepts it for Anthropic's team `Q6L2SF6YDW`, and `spctl` says "Notarized Developer ID". It needs macOS 13 |
 | Is it what Anthropic published? | The hashes of the Mac and the Linux program equal those in `downloads.claude.ai/claude-code-releases/2.1.334/manifest.json`. The manifest's signature was not checked |
 | Can its files stay off the disk? | Yes. A disk in memory took 1.1 s, with no administrator. The same 135 tests passed on it. Its device comes readable by every account's group, and takes mode 0600. A process with a file open keeps it from closing, unless forced |
+| Does it end when the server is killed? | No (Task 2). Alive after 90 s in 8 of 8 runs, ended by itself after 152 s and 189 s in two more. A program that took the meter's port got the prompt and the meter's key within 0.5 s, in 3 of 3 |
+| Can Electron's server process start it? | Yes, from a copy of our Electron, as shipped and with the hardened runtime signed ad hoc |
 | Can another program of the same person read its environment? | Yes, with `ps`. It holds the meter's key, never the person's |
 
 For OpenShell the same worry had an answer too. In 8 of 23 looks a note's text was in the sandbox's disk file on the Mac. With `CLAUDE_CONFIG_DIR=/tmp/claude`, which is in memory there, it was in none of 22, and 21 of 21 tests passed.
@@ -57,4 +59,4 @@ The Agent SDK's platform package holds Claude Code itself, 400 MB. `pnpm deploy`
 
 ## Not run
 
-A signed and notarized app starting the sandbox. macOS 13 to 26. A real model. Sleep.
+A Developer ID signed and notarized app starting the sandbox. macOS 13 to 26. A real model. Sleep.

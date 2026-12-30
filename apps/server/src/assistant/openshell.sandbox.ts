@@ -53,6 +53,7 @@ if (!tls && (ca || cert || key))
   );
 
 const IMAGE = "aios-assistant:sandbox-test";
+const openShell = { kind: "openshell", gatewayUrl, tls, image: IMAGE } as const;
 // loadConfig refuses a meter key under 32 characters.
 const KEY = "sandbox-test-key".padEnd(32, "0");
 const MODEL_KEY = "sandbox-model-key";
@@ -150,9 +151,7 @@ beforeAll(async () => {
     }),
   });
   cfg = {
-    gatewayUrl,
-    tls,
-    image: IMAGE,
+    sandbox: openShell,
     model: "claude-test",
     idleSeconds: 600,
     maxSandboxes: 4,
@@ -166,7 +165,7 @@ beforeAll(async () => {
   // An earlier server with another meter address, where nothing listens, and
   // another key. All that follows shows that the runtime's own took their place.
   await newRuntime({
-    config: { ...cfg, meterUrl: `http://${HOST}:1` },
+    meterUrl: `http://${HOST}:1`,
     meterKey: "earlier-meter-key".padEnd(32, "0"),
   }).prepare();
   runtime = newRuntime();
@@ -177,12 +176,13 @@ beforeAll(async () => {
 
 /** As a server makes one, but for BINARIES. */
 const newRuntime = ({
-  config = cfg,
+  meterUrl = cfg.meterUrl,
   meterKey = KEY,
   deployment = DEPLOYMENT,
 } = {}) =>
-  openShellRuntime(config, {
+  openShellRuntime(openShell, {
     deployment,
+    meterUrl,
     meterKey,
     binaries: BINARIES,
     // Fixed lines with no key and no gateway text, so CI's public log may hold them.

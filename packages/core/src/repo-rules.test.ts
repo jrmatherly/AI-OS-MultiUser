@@ -105,6 +105,15 @@ it("the assistant's tests write a character that does not print as an escape", (
   expect(found).toEqual([]);
 });
 
+it("the Mac's sandbox is tested on the macOS runner, since the check job's Linux skips it", () => {
+  const step =
+    / {6}- if: (.*)\n {8}run: pnpm --filter @aios\/server exec vitest run src\/assistant\/mac\.test\.ts\n/.exec(
+      read(".github/workflows/desktop.yml"),
+    );
+  expect(step?.[1]).toContain("runner.os == 'macOS'");
+  read("apps/server/src/assistant/mac.test.ts");
+});
+
 it("the server's entry point imports nothing from testing", () => {
   // The container image deletes dist/testing, so main.js must not reach it.
   const reached = new Set<string>();

@@ -97,8 +97,11 @@ forEachEngine(
 
 test("the version changes with the host, with the path and with the operator's line, and with nothing else", () => {
   const cfg: AssistantConfig = {
-    gatewayUrl: "https://openshell.example.com",
-    image: "sandbox:1",
+    sandbox: {
+      kind: "openshell",
+      gatewayUrl: "https://openshell.example.com",
+      image: "sandbox:1",
+    },
     model: "claude-sonnet-4-5",
     idleSeconds: 600,
     maxSandboxes: 4,
@@ -142,6 +145,10 @@ test("the version changes with the host, with the path and with the operator's l
   expect(() => noticeFacts({ ...cfg, modelOperator: undefined })).toThrow();
   expect(version({ modelOperator: "Someone else" })).not.toBe(base?.version);
   expect(version({ model: "claude-opus-4-1" })).toBe(base?.version);
-  expect(version({ gatewayUrl: "https://gw.example.com" })).toBe(base?.version);
+  expect(
+    version({
+      sandbox: { kind: "mac", program: "/opt/claude", dir: "/opt/memory" },
+    }),
+  ).toBe(base?.version);
   expect(noticeFacts({ ...cfg, personalNotes: false })).toBeNull();
 });

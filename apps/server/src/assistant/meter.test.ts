@@ -20,6 +20,7 @@ import {
   type AddressInfo,
   connect,
   createServer as createNetServer,
+  Server,
   Socket,
 } from "node:net";
 import { tmpdir } from "node:os";
@@ -45,6 +46,7 @@ import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TEST_METER_KEY } from "../testing/assistant.js";
 import { certificate } from "../testing/certificate.js";
 import { forEachServerEngine, type Kit, newMember } from "../testing/kit.js";
+import { connects } from "../testing/ports.js";
 import {
   createMeter,
   MAX_BODY_BYTES,
@@ -425,16 +427,6 @@ async function abandon(
   before?.();
   req.destroy();
 }
-
-const connects = (port: number, host: string) =>
-  new Promise<boolean>((resolve) => {
-    const s = connect(port, host);
-    s.on("connect", () => {
-      s.destroy();
-      resolve(true);
-    });
-    s.on("error", () => resolve(false));
-  });
 
 const canBind = (host: string) =>
   new Promise<boolean>((resolve) => {
@@ -1418,6 +1410,34 @@ forEachServerEngine("meter", (get) => {
     const six = await begin(get(), { host: "::1" });
     expect(await connects(six.port, "::1")).toBe(true);
     expect(await connects(six.port, "127.0.0.1")).toBe(false);
+  });
+
+  it("a second address on the same port is served too, and closing ends both", async (ctx) => {
+    if (!(await canBind("::1"))) ctx.skip();
+    const t = await begin(get());
+    await t.meter.listen(t.port, "::1");
+    expect(await connects(t.port, "127.0.0.1")).toBe(true);
+    expect(await connects(t.port, "::1")).toBe(true);
+    await t.meter.close();
+    expect(await connects(t.port, "127.0.0.1")).toBe(false);
+    expect(await connects(t.port, "::1")).toBe(false);
+  });
+
+  it("each error of a listener after it opened is logged by its code and ends nothing", async () => {
+    const listen = vi.spyOn(Server.prototype, "listen");
+    onTestFinished(() => listen.mockRestore());
+    const t = await begin(get());
+    const own = (listen.mock.contexts as Server[]).find(
+      (s) => (s.address() as AddressInfo | null)?.port === t.port,
+    );
+    if (own === undefined) throw new Error("the meter's listener is not found");
+    const error = Object.assign(new Error("canary"), { code: "EMFILE" });
+    own.emit("error", error);
+    own.emit("error", error);
+    expect(t.lines).toEqual(
+      Array(2).fill("assistant: meter listener failed: EMFILE"),
+    );
+    expect((await t.send()).status).toBe(200);
   });
 
   it("closing the meter ends every turn and frees the port", async () => {
