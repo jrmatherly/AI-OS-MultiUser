@@ -39,7 +39,7 @@ import {
   pathOf,
   removeProgram,
 } from "./assistant/program.js";
-import { codeOf } from "./assistant/step.js";
+import { codeOf, StepError } from "./assistant/step.js";
 import {
   ADDRESS_ERRORS,
   parseAddress,
@@ -1353,7 +1353,7 @@ function main() {
       }
     });
   serveAssistant("shell:set-assistant", (wish) => {
-    if (restoring) throw new Error("refused");
+    if (restoring) throw new StepError("refused");
     return assistant.set(wish);
   });
   serveAssistant("shell:stop-download", () => assistant.stopDownload());

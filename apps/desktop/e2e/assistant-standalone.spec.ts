@@ -758,6 +758,15 @@ test("when its port is taken it says that it is not running, and can be turned o
   await expect(shell.getByText(REACHES)).toBeVisible();
   await noViolations(shell, "failed");
   await shot("failed");
+  // A new key whose download then failed.
+  await tell({
+    kind: "failed",
+    model: "claude-haiku-5-5",
+    failed: "download",
+  });
+  await expect(alerts()).toHaveText([
+    "The download did not finish. Try again.",
+  ]);
   await restart();
 
   await open();

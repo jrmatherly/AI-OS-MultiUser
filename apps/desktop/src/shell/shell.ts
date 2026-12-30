@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import type {
   AssistantAnswer,
+  AssistantFailure,
   AssistantState,
   AssistantWish,
   NoteBlock,
@@ -75,12 +76,11 @@ const MODELS: Record<AssistantModel, string> = {
   "claude-opus-5-6": "Claude Opus 5.6",
 };
 
-type AssistantOff = Extract<AssistantState, { kind: "off" }>;
 /** The states with a form in them. */
 type AssistantForm = Extract<AssistantState, { kind: "off" | "on" | "failed" }>;
 type AssistantProblem =
   | Exclude<AssistantAnswer, "ok">
-  | NonNullable<AssistantOff["failed"]>
+  | AssistantFailure
   | "no-key";
 
 const ASSISTANT_PROBLEMS: Record<AssistantProblem, string> = {
@@ -551,9 +551,7 @@ function assistantSwitch(on: boolean) {
 
 /** What the page has to say of the last try. How it ended is no news while the next one is under way. */
 const problemOf = (state: AssistantForm): AssistantProblem | undefined =>
-  assistantDoing === undefined
-    ? (assistantProblem ?? (state.kind === "off" ? state.failed : undefined))
-    : undefined;
+  assistantDoing === undefined ? (assistantProblem ?? state.failed) : undefined;
 
 /** Ties `hints` to `field`, and what is wrong with it, which is put after it. */
 function explain(

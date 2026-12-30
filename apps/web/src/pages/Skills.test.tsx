@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { alone, renderInto } from "../assistant/test-render";
 import {
   SKILL_ORG_BOX,
+  SKILL_ORG_WRITERS,
   SKILL_PERSONAL_OFF,
   SKILL_REFUSED,
   SKILL_SEND,
@@ -26,11 +27,19 @@ const SKILL = {
 };
 
 /** The Skills page, with GET answered with one skill and POST by `sent`. */
-async function open(sent: () => Response, personalNotes = true) {
+async function open(
+  sent: () => Response,
+  personalNotes = true,
+  audience = SKILL.audience,
+) {
   const fetch = vi.fn(async (_url: string, init?: RequestInit) =>
     init?.method === "POST"
       ? sent()
-      : Response.json({ skills: [SKILL], mayApprove: false, personalNotes }),
+      : Response.json({
+          skills: [{ ...SKILL, audience }],
+          mayApprove: false,
+          personalNotes,
+        }),
   );
   vi.stubGlobal("fetch", fetch);
   const router = createMemoryRouter(
@@ -108,13 +117,16 @@ it("a version sent says it waits and reads the list again", async () => {
 });
 
 it("one person alone approves for themselves, and is not asked who may use a skill", async () => {
-  const server = await open(() => new Response(null, { status: 204 }));
+  const nothing = () => new Response(null, { status: 204 });
+  const server = await open(nothing, true, "org-writers");
   expect(server.container.textContent).toContain(SKILL_ORG_BOX);
+  expect(server.container.textContent).toContain(SKILL_ORG_WRITERS);
   document.body.replaceChildren();
   alone();
-  const { container } = await open(() => new Response(null, { status: 204 }));
+  const { container } = await open(nothing, true, "org-writers");
   expect(container.textContent).toContain(words().SKILLS_INTRO);
   expect(container.textContent).not.toContain(SKILL_ORG_BOX);
+  expect(container.textContent).not.toContain(SKILL_ORG_WRITERS);
   expect(
     [...container.querySelectorAll("form button")].map((b) => b.textContent),
   ).toEqual([words().SKILL_SEND]);

@@ -376,13 +376,17 @@ forEachServerEngine("one assistant turn", (get) => {
     expect(carried).toContain("first answer");
   });
 
-  it.each([401, 429, 500] as const)(
-    "a failing model (%i) ends the turn with MODEL",
-    async (status) => {
+  it.each([
+    [401, "KEY"],
+    [429, "MODEL"],
+    [500, "MODEL"],
+  ] as const)(
+    "a failing model (%i) ends the turn with %s, and nothing of its answer is told",
+    async (status, code) => {
       const { events } = await turn([{ status }], { prompt: "promptcanary" });
-      expect(events).toEqual([{ type: "error", code: "MODEL" }]);
+      expect(events).toEqual([{ type: "error", code }]);
       const log = get().log.text();
-      expect(log).toContain("assistant turn failed: MODEL");
+      expect(log).toContain(`assistant turn failed: ${code}`);
       // claude's own name for it: the turn went well, and its answer is an error.
       expect(log).toContain("assistant: a turn's result was success");
       expect(log).not.toContain("promptcanary");

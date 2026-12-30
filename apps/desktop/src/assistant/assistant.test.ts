@@ -311,6 +311,28 @@ test("a download that fails says at which step, and a second try works", async (
   }
 });
 
+test("a change that fails while it is on, or did not start, says why, until the next one or a launch", async () => {
+  for (const kind of ["on", "failed"] as const) {
+    const s = turnedOn();
+    if (kind === "failed")
+      s.program.check.mockRejectedValueOnce(new ProgramError("check", "CODE"));
+    await s.launch();
+    s.program.ensure.mockRejectedValueOnce(
+      new ProgramError("download", "CODE"),
+    );
+    expect(await s.assistant.set(wish)).toBe("ok");
+    expect(s.assistant.state()).toMatchObject({ kind, failed: "download" });
+    await s.launch();
+    expect(s.assistant.state()).not.toHaveProperty("failed");
+    s.program.ensure.mockRejectedValueOnce(
+      new ProgramError("download", "CODE"),
+    );
+    await s.assistant.set(wish);
+    await s.assistant.set(wish);
+    expect(s.assistant.state()).toEqual({ kind: "restart", to: "on" });
+  }
+});
+
 test("a launch clears an earlier disk, opens a new one, starts the server and sets the limit", async () => {
   const { assistant, now, did, server, launch } = turnedOn(20);
   expect(await launch()).toBe(true);

@@ -1,4 +1,9 @@
-import type { AssistantAnswer, AssistantState, AssistantWish } from "../ipc.js";
+import type {
+  AssistantAnswer,
+  AssistantFailure,
+  AssistantState,
+  AssistantWish,
+} from "../ipc.js";
 import {
   type AssistantModel,
   isLimit,
@@ -7,7 +12,7 @@ import {
 } from "../settings.js";
 import { assistantEnv } from "./model.js";
 import { ProgramError } from "./program.js";
-import { codeOf, limited, step } from "./step.js";
+import { codeOf, limited, StepError, step } from "./step.js";
 
 /** A start with the assistant that takes longer is given up, and the notes start without it. */
 const START_MS = 30_000;
@@ -69,7 +74,7 @@ function wishOf(v: unknown): AssistantWish {
     (key !== undefined && typeof key !== "string") ||
     (limit !== undefined && !isLimit(limit))
   )
-    throw new Error("refused");
+    throw new StepError("refused");
   return {
     enabled,
     model,
@@ -94,7 +99,7 @@ export function createAssistant(deps: Deps) {
   /** The one change under way. Two downloads at once break each other. */
   let change: { stop: AbortController; done: Promise<unknown> } | undefined;
   let progress: { done: number; total: number } | undefined;
-  let failed: Extract<AssistantState, { kind: "off" }>["failed"];
+  let failed: AssistantFailure | undefined;
   /** One at a time: a disk still being made would be mounted after it was cleared. */
   let diskWork: Promise<unknown> = Promise.resolve();
 
@@ -116,7 +121,8 @@ export function createAssistant(deps: Deps) {
     if (!shown() || launching !== undefined) return { kind: "hidden" };
     if (progress !== undefined) return { kind: "downloading", ...progress };
     if (due !== undefined) return { kind: "restart", to: due };
-    if (launched.kind !== "off") return launched;
+    const last = failed !== undefined && { failed };
+    if (launched.kind !== "off") return { ...launched, ...last };
     const { assistant } = deps.settings();
     return {
       kind: "off",
@@ -124,14 +130,14 @@ export function createAssistant(deps: Deps) {
       hasKey: deps.key() !== undefined,
       hasProgram: deps.program.have(),
       needsLimit: assistant === undefined,
-      ...(failed !== undefined && { failed }),
+      ...last,
     };
   }
 
   /** Throws unless a change may begin now, in one of the states `kinds`. */
   function begins(...kinds: AssistantState["kind"][]) {
     if (change !== undefined || !kinds.includes(state().kind))
-      throw new Error("refused");
+      throw new StepError("refused");
     failed = undefined;
   }
 
@@ -221,7 +227,7 @@ export function createAssistant(deps: Deps) {
     // Answered before a download has ended.
     return new Promise((resolve, reject) => {
       changing((signal) => turnOn(wish, signal, resolve)).catch(() =>
-        reject(new Error("refused")),
+        reject(new StepError("refused")),
       );
     });
   }
@@ -291,6 +297,7 @@ export function createAssistant(deps: Deps) {
     launching = run;
     launched = { kind: "off" };
     due = undefined;
+    failed = undefined;
     try {
       const cleared = deps.supported && (await clearLeftover());
       const on = wanted(server.key);
