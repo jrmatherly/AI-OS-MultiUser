@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built: 1 and 2 are on `main` (pull requests 82 and 83), 3 to 6 in pull request 84, with Task 7's Steps 1 to 3. Task 7 was rewritten on 2026-12-30 after a review against the code. Its Steps 1 to 4 are done. The owner cleared the merge on 2026-12-30, ahead of his sitting (Step 5), which is next. The close (Step 6) follows it.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built: 1 and 2 are on `main` (pull requests 82 and 83), 3 to 6 in pull request 84, with Task 7's Steps 1 to 3. Task 7 was rewritten on 2026-12-30 after a review against the code. Its Steps 1 to 4 are done. The owner cleared the merge on 2026-12-30, ahead of his sitting (Step 5). Task 8, a gateway of the person's own, is proposed and waits for his word. The sitting follows it, and then the close (Step 6).
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -40,7 +40,7 @@ Rows 2, 10 and 11 of "Decisions for the owner" in `../research/phase-5/deploymen
 
 - **Schedules in standalone, the tray and the login item.** They follow this plan (2026-12-26).
 - **Windows and Intel Macs.** Decided.
-- **An organization's gateway or a cloud as the model source in standalone.** Nobody has asked.
+- **A cloud as the model source in standalone.** Nobody has asked. A gateway was left out too, until the owner asked for one on 2026-12-30: Task 8 proposes it.
 - **A record of refused network requests.** macOS gives the server none, so the audit log gets no such row in standalone.
 - **A network that needs a proxy, or a certificate authority of its own.** The download follows the Mac's settings. The meter does not, so the key check goes the meter's way and says at once that Anthropic cannot be reached.
 - **A memory limit for Claude Code.** macOS has none to give a process from outside. The turn's time limit holds.
@@ -415,7 +415,7 @@ What tests hold already, with a fake model and the app not packaged: turning it 
 - [ ] **Step 5: the owner's,** after the merge, which he cleared first. The preview line hides the feature until then. It settles the largest open question, whether the hardened app may start the sandbox, and run B of `deployment.md`: the headers, the cost, and what a question costs against decision 10.
   1. The build: `pnpm --filter @aios/desktop package:signed` on this Mac signs with the Developer ID in the keychain. Without the notarization key in the environment it is not notarized, which Gatekeeper asks for and the sandbox should not (inferred). `codesign -dv --verbose=2` on the app must name the Developer ID and `runtime`.
   2. A folder of its own: start `AIOS.app/Contents/MacOS/AIOS --user-data-dir=<folder>`, choose "On this computer only", quit, add `"assistantPreview": true` to `<folder>/settings.json`, and start it again. The app writes that file from memory, so it must not run meanwhile.
-  3. The owner types the key, from a Console key with a small spend limit. Turn it on, restart, ask about a note, restart, ask again. Usage against Anthropic's Console gives the cost.
+  3. The owner types the key, from a Console key with a small spend limit, or once Task 8 is built the address and key of his gateway. A gateway does not settle the cost against Anthropic's bill, nor the direct path: say in the record which was run. Turn it on, restart, ask about a note, restart, ask again. Usage against Anthropic's Console gives the cost.
   4. Ask about a note in Organization and close the lid for ten minutes. A turn has 300 s, so expected: an answer, or "This answer took too long, so the assistant stopped it." The next question works.
   5. Look at the settings page in dark mode, and hear it with VoiceOver: the switch, a refused key and the download.
   6. Turn it off, restart, and only then "Remove Claude Code" and "Forget the key": both are refused before the restart.
@@ -430,6 +430,70 @@ What tests hold already, with a fake model and the app not packaged: turning it 
 - The app's server process ends when the main process is killed, which nothing had shown, and Claude Code with it. The table of Step 2 holds as written. The test fails with the guard of `mac.ts` taken out (Claude Code still ran after 10 s) and with the clearing at a launch taken out (the assistant does not start, since a disk is there).
 - The word was looked for as plain bytes in every file of the app's folder. Text that a file holds compressed or encoded would not be found.
 - From the review of the pull request (84): a launch that stops before the server, such as one with no secure storage, now also ends the disk that a killed app left. Before the notes are opened Settings shows nothing of the assistant, since a change there blamed the key or the secure storage. A key check that does not reach Anthropic, and a limit that is not set, leave their code in the log.
+
+### Task 8: A gateway of the person's own (proposed 2026-12-30, not approved)
+
+The owner asked for it on 2026-12-30: he would use a gateway that he runs, and a key of Anthropic's own must go on working. It comes before Task 7's Step 5, which then tries the gateway. It reopens "What this plan leaves out". Nothing of it is built.
+
+**Proposed decisions**
+
+1. **Two sources, Anthropic at first.** Settings asks "Where answers come from": "Anthropic", or "A gateway of your own" with an address. One is in use at a time, and there is no falling back from one to the other: that would send notes, or a bill, where the person did not choose.
+2. **The key and its address are one thing.** They are stored together in `secrets.bin`, and nowhere else. A key is kept when a download is stopped, before `settings.json` knows of the assistant, so an address kept there could be lost and the gateway's key then sent to Anthropic. Another source or address asks for the key again. "Forget the key", and a restore, take both.
+3. **The address** is `https`, has no user name, query or fragment, and stops before `/v1`: the server's own rule (`isModelBase` and the check beside it in `packages/core/src/config/assistant.ts`), used and not written again.
+4. **The check of a key** is the same request to the chosen address, `GET <address>/v1/models`. A gateway that has no such page answers 404, and its key cannot be checked: then the assistant is not turned on. Ask more of it only when someone has such a gateway.
+5. **The same three models,** which the gateway must serve under Anthropic's names.
+6. **The limit counts Anthropic's list prices.** The page says so, since a gateway may charge something else or nothing.
+7. **What is said names the receiver.** With a gateway no page says that text goes to Anthropic alone: it goes to the gateway, and whoever runs that decides where next. The notice names its host, which the server does already, and a changed address asks for the agreement again (`a changed model base URL asks again` in `apps/server/src/http/routes/assistant.test.ts`).
+8. **Left out:** a gateway with a certificate authority of its own, one that takes its key in another header, and one that needs the Mac's proxy settings.
+
+**Terms.** A gateway may be backed by anything. The design's rule stands: a proxy backed by subscription-plan logins may not serve a deployment's users ("The assistant's model source"). The app cannot tell, so `deploy/DESKTOP.md` says it. Whether a person may use such a proxy for themselves alone is question 6 for Anthropic in `../research/phase-5/deployment.md`.
+
+**What was looked at, 2026-12-30.** The owner's gateway, by its version's source and by requests without a key and with a made-up one, from Node as the app sends them: a certificate from a public authority, the key taken in `x-api-key`, and 401 for a wrong key on the three paths the app and the meter use. Not tried: a good key, its list of models, an answer.
+
+**Data**
+
+```ts
+// apps/desktop/src/secrets.ts. Optional, so today's files still open. An address without a key is no state.
+type Secrets = { /* as today */ modelKey?: string; /** Where `modelKey` belongs. Missing: Anthropic. */ modelGateway?: string };
+
+// apps/desktop/src/ipc.ts
+type AssistantWish = { enabled: false } | { enabled: true; model: AssistantModel; key?: string; limit?: number | null; /** Missing: Anthropic. */ gateway?: string };
+type AssistantAnswer = /* as today */ | "bad-address";
+// `off`, `on` and `failed` gain `gateway?: string`, the address of the kept key. `restart` and `downloading` gain it as well, for the page's first line.
+```
+
+`settings.json` gains nothing.
+
+**Our sentences,** for the owner to change:
+
+| Where | Words |
+|---|---|
+| The choice | "Where answers come from", with "Anthropic" and "A gateway of your own" |
+| The address | "Gateway address", and under it "Starts with https and stops before /v1. The gateway must offer the model you choose." |
+| The key, with a gateway | "Gateway key" |
+| The page's first line, with a gateway | "Your notes are kept on this computer. When you ask the assistant, what it reads goes to your gateway at `<host>`, and from there to whoever it uses." |
+| A wrong address | "Type an address that starts with https and stops before /v1." |
+| No key typed after a change of source | "Type the key for this address." |
+| A refused key | "Your gateway did not accept this key." |
+| No answer | "The key could not be checked. Look at the address and your connection, and try again." |
+| Under the limit | "AIOS stops at this limit. It counts Anthropic's list prices, which may not be what your gateway costs." |
+| The notice's line, after the host | "It goes to a gateway that you chose. Whoever runs it, and whoever it uses, may keep the text." |
+| An answer that ends with `KEY` | "Your gateway refused your key. Check it in AIOS's settings." |
+| An answer that ends with `ACCOUNT` | "The account behind your gateway has no credit left, or has reached a limit of its own." |
+| Usage, the introduction's last sentence | "These are Anthropic's list prices. Your gateway may cost something else." |
+
+**Files**
+- Modify: `packages/core/src/config/assistant.ts` (the address rule as one exported function), `apps/desktop/src/secrets.ts`, `ipc.ts`, `assistant/assistant.ts`, `assistant/model.ts`, `main.ts`, `shell/shell.ts`, `apps/web/src/copy.ts` and what calls `words()` for the four sentences above
+- Test: the tests beside them, `apps/desktop/e2e/assistant-standalone.spec.ts`
+- The server's code does not change: `ASSISTANT_MODEL_BASE_URL` and `ASSISTANT_MODEL_OPERATOR` are there
+
+- [ ] **Step 0:** The owner runs one command with his key against his gateway: does it list the three models? It is his to run, since no session handles the key. A name that is missing is settled first.
+- [ ] **Step 1:** Tests that fail. A kept gateway key is never sent to another address: change the source with no key typed, after a finished turn-on and after a stopped download, and no request leaves. An address with `http`, a user name, a query or `/v1` is refused before any request. A redirect is not followed. An old `secrets.bin` opens, and its key belongs to Anthropic. An address without a key in the file is dropped. Neither the address nor the key is in a backup, `settings.json` or the log: an address can name a private network.
+- [ ] **Step 2:** `secrets.ts` and `assistant.ts`: `storeKey` takes the key and its address as one value. `startOnce` in `main.ts` keeps a key that was stored during a start: it must keep the address with it, or a new key gets an old address. `checkKey` asks the chosen address. `assistantEnv` adds `ASSISTANT_MODEL_BASE_URL` and the notice's line when there is a gateway.
+- [ ] **Step 3:** The settings page: the choice, the address, and each sentence in its place, by keyboard and in the narrowest window. The state says which source is kept, so a page opened later shows it.
+- [ ] **Step 4:** The product's pages. `words()` learns of the gateway from the notice's host, which `GET /api/assistant` gives before the agreement too (`noticeFacts` in `packages/core/src/notice/notice.ts`, and personal notes are always on in standalone). On a server nothing changes.
+- [ ] **Step 5:** The browser test: a second fake at another address with another key. Turn on with it, restart, ask, and the question arrives there with that key while the first gets nothing. Then back to Anthropic, which asks for a key.
+- [ ] **Step 6:** `deploy/DESKTOP.md`, the design's "Model key" and `.claude/rules/server.md` (a kept key goes to its own address alone). One pull request, on the owner's word, still behind the preview line.
 
 ## Order
 
