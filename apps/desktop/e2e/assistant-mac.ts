@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   constants,
@@ -61,6 +62,27 @@ export const listeningOn = async (a: ElectronApplication, folder: string) =>
   (await appListeners(a, folder)).map((line) =>
     line.replace(/^.*TCP (\S+) \(LISTEN\)$/, "$1"),
   );
+
+/** How many disks in memory are mounted for the app on `folder`. */
+export const disksOf = (folder: string) =>
+  execFileSync("/sbin/mount", { encoding: "utf8" })
+    .split("\n")
+    .filter((line) =>
+      line.includes(` on ${join(folder, "assistant", "memory")} (`),
+    ).length;
+
+/** The process ids of Claude Code that the app on `folder` started. */
+export const claudesOf = (folder: string) => {
+  const claude = pathOf(join(folder, "assistant"));
+  return execFileSync("/bin/ps", ["-axww", "-o", "pid=,comm="], {
+    encoding: "utf8",
+  })
+    .split("\n")
+    .flatMap((line) => {
+      const [, pid, comm] = /^\s*(\d+) (.*)$/.exec(line) ?? [];
+      return comm === claude ? [Number(pid)] : [];
+    });
+};
 
 /** How often the app on `folder` asked to be started again. `start` in connect-helpers.ts writes it down. */
 export const relaunched = (folder: string) => {

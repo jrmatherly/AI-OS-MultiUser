@@ -189,6 +189,12 @@ export async function appListeners(
   );
 }
 
+/** The process id of the server the app runs, which is not the app's own. */
+export const serverPid = (a: ElectronApplication) =>
+  a.evaluate(
+    ({ app }) => app.getAppMetrics().find((m) => m.name === "aios-server")?.pid,
+  );
+
 /** The open window whose page is served from `origin`, once there is one. */
 export async function windowAt(
   app: ElectronApplication,

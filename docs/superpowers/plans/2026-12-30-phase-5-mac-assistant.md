@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built: 1 and 2 are on `main` (pull requests 82 and 83), 3 to 6 on `phase-5-mac-app` with no pull request yet. Task 7 is not started. It was rewritten on 2026-12-30 after a review against the code.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built: 1 and 2 are on `main` (pull requests 82 and 83), 3 to 6 on `phase-5-mac-app` with no pull request yet. Task 7 was rewritten on 2026-12-30 after a review against the code. Its Steps 1 to 3 are done; the pull request, the owner's sitting and the close are not.
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -396,8 +396,8 @@ Steps 1 to 4 need no key and no person. Step 5 is the owner's, in one sitting. A
 
 What tests hold already, with a fake model and the app not packaged: turning it on and off, an answer, one port or none, a restart, removing the program (`e2e/assistant-standalone.spec.ts`). A server that is killed takes Claude Code with it (`mac.test.ts`) and leaves one disk after a new start (`e2e/standalone.spec.ts`).
 
-- [ ] **Step 1: the real download, through the page.** Once and by hand, not in CI: 180 MB. The app not packaged, with `AIOS_TEST_KEY_CHECK`, `AIOS_TEST_MODEL_URL` and `AIOS_TEST_MODEL_CA` set as the spec does, and without `AIOS_TEST_DOWNLOAD`. Expected: progress, then "Save your notes, then restart AIOS to finish.", and after a start an answer to a question for which the fake model reads a note.
-- [ ] **Step 2: the app killed during an answer.** A test in `e2e/assistant-standalone.spec.ts`. The fake model reads a personal note that holds a word made for the test, and then hangs. `kill -9` the app's main process, whose utility process no test has shown to end with it. Look for the word in every file under the data folder, and for `claude` and the mount, at three moments:
+- [x] **Step 1: the real download, through the page.** Once and by hand, not in CI: 180 MB. The app not packaged, with `AIOS_TEST_KEY_CHECK`, `AIOS_TEST_MODEL_URL` and `AIOS_TEST_MODEL_CA` set as the spec does, and without `AIOS_TEST_DOWNLOAD`. Expected: progress, then "Save your notes, then restart AIOS to finish.", and after a start an answer to a question for which the fake model reads a note.
+- [x] **Step 2: the app killed during an answer.** A test in `e2e/assistant-standalone.spec.ts`. The fake model reads a personal note that holds a word made for the test, and then hangs. `kill -9` the app's main process, whose utility process no test has shown to end with it. Look for the word in every file under the data folder, and for `claude` and the mount, at three moments:
 
   | Moment | The word | Claude Code | The disk |
   |---|---|---|---|
@@ -405,7 +405,7 @@ What tests hold already, with a fake model and the app not packaged: turning it 
   | Killed, before the next launch | the same | gone within a few seconds | still mounted: decision 5 |
   | After the next launch, with its notes open | nowhere | none of the old | one, and new |
 
-- [ ] **Step 3: the guides and the rules.** Each statement with how it is known.
+- [x] **Step 3: the guides and the rules.** Each statement with how it is known.
   - `deploy/DESKTOP.md` has the files on disk and the overrides. It gains what a person does and sees, the port, and what the log says when it does not start.
   - `.claude/rules/server.md` gains rows for the profile, the port and the pin. The environment and the two codes are there.
   - `deploy/README.md`, "The assistant (not finished)": its heading, "plan 6b, is not", "standalone mode has no entry" and "Not run".
@@ -423,6 +423,12 @@ What tests hold already, with a fake model and the app not packaged: turning it 
 
   If the sandbox does not start, the page says "The assistant is not running", and `<folder>/logs/app.log` has `assistant: sandbox check failed: …` and `assistant: not started: AssistantCheckError`. Then stop and bring it to the owner: Claude Code is never started outside the sandbox.
 - [ ] **Step 6: close.** What Step 5 showed goes into the guides, "Open and unverified", `mac-sandbox.md` ("Not run") and `decisions/log.md`. `plans/later-not-yet-scheduled.skeleton.md` gains what follows Anthropic's answer: the preview line goes, and the version that shows the feature gets its changelog lines. Move the plan to `completed/`, and mend what names its old place: `git grep 2026-12-30-phase-5-mac-assistant`, less `decisions/log.md`, which is append-only, and this plan's own links to `../research/` and `completed/`. Merge on the owner's word.
+
+**Found in Steps 1 to 3 (2026-12-30):**
+
+- The real download through the page took 3.9 s from the press of the switch to "Save your notes, then restart AIOS to finish.", on a fast line. The page showed 0 to 181 MB. The file had the pinned hash, its size and mode 0500, and after the restart an answer used a note. The spec that did it was thrown away.
+- The app's server process ends when the main process is killed, which nothing had shown, and Claude Code with it. The table of Step 2 holds as written. The test fails with the guard of `mac.ts` taken out (Claude Code still ran after 10 s) and with the clearing at a launch taken out (the assistant does not start, since a disk is there).
+- The word was looked for as plain bytes in every file of the app's folder. Text that a file holds compressed or encoded would not be found.
 
 ## Order
 

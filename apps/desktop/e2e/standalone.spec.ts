@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -34,6 +34,7 @@ import {
   launch,
   openSettings,
   openVault,
+  serverPid,
   setUpPersonal,
   shellShowing,
   unlock,
@@ -41,6 +42,8 @@ import {
   windowAt,
 } from "./app.js";
 import {
+  claudesOf,
+  disksOf,
   fakeAnthropic,
   KEY,
   listeningOn,
@@ -136,11 +139,6 @@ const settingsText = () =>
 
 let connectorPort: number;
 let firstToken: string;
-
-const serverPid = (a: ElectronApplication) =>
-  a.evaluate(
-    ({ app }) => app.getAppMetrics().find((m) => m.name === "aios-server")?.pid,
-  );
 
 test.beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "aios-e2e-standalone-"));
@@ -658,20 +656,13 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
   const LIMIT = { model: "claude-sonnet-5-6", limit: 20 } as const;
   let folder: string;
   let memory: string;
-  let claude: string;
   let anthropic: Awaited<ReturnType<typeof fakeAnthropic>>;
 
   const saved = () =>
     JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
   const logOf = () => readFileSync(join(folder, "logs", "app.log"), "utf8");
-  const disks = () =>
-    execFileSync("/sbin/mount", { encoding: "utf8" })
-      .split("\n")
-      .filter((line) => line.includes(` on ${memory} (`)).length;
-  const claudes = () =>
-    execFileSync("/bin/ps", ["-axww", "-o", "comm="], { encoding: "utf8" })
-      .split("\n")
-      .filter((line) => line === claude).length;
+  const disks = () => disksOf(folder);
+  const claudes = () => claudesOf(folder).length;
   const ports = (a: ElectronApplication) => listeningOn(a, folder);
   /** The settings page once the start is over, and what it shows of the assistant. */
   async function settled(a: ElectronApplication) {
@@ -686,7 +677,7 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     mkdirSync(folder);
     folder = realpathSync(folder);
     memory = join(folder, "assistant", "memory");
-    claude = placeClaude(folder);
+    placeClaude(folder);
     anthropic = await fakeAnthropic();
     writeFileSync(join(folder, "settings.json"), '{"mode":"standalone"}');
   });

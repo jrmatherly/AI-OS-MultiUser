@@ -1,11 +1,14 @@
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import {
@@ -16,7 +19,7 @@ import {
 import { createServer as createHttpsServer, type Server } from "node:https";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import {
   type ElectronApplication,
   expect,
@@ -28,16 +31,22 @@ import {
   type FakeModel,
   startFakeModel,
 } from "../../server/src/testing/model.js";
+import { closeLeftover } from "../src/assistant/memory-disk.js";
+import { pathOf } from "../src/assistant/program.js";
 import type { AssistantState } from "../src/ipc.js";
 import {
   call,
   h1,
   noViolations,
   openSettings,
+  serverPid,
   setUpPersonal,
+  unlock,
   windowAt,
 } from "./app.js";
 import {
+  claudesOf,
+  disksOf,
   fakeAnthropic,
   KEY,
   listeningOn,
@@ -225,6 +234,12 @@ test.afterAll(async () => {
   for (const name of ["MODEL_URL", "MODEL_CA", "METER_PORT"])
     delete process.env[`AIOS_TEST_${name}`];
   if (dir === undefined) return;
+  // Left by an app that a test killed and nothing started again.
+  if (folder !== undefined && disksOf(folder) > 0)
+    await closeLeftover(
+      join(folder, "assistant", "memory"),
+      pathOf(join(folder, "assistant")),
+    );
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -793,4 +808,108 @@ test("off again, no port is open, and turning it on asks for no limit", async ()
     enabled: true,
     model: "claude-haiku-5-5",
   });
+});
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The files under the app's folder that hold `word`, the disk in memory included. */
+const holding = (word: string) =>
+  readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((file) => {
+      try {
+        return readFileSync(file).includes(word);
+      } catch (e) {
+        // The app that runs removes files of its own meanwhile.
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw e;
+      }
+    })
+    .map((file) => relative(folder, file));
+
+test("an app that is killed during an answer takes Claude Code with it, and the next launch leaves no text of the note", async () => {
+  test.setTimeout(240_000);
+  const memory = join(folder, "assistant", "memory");
+  const word = `heron${randomBytes(8).toString("hex")}`;
+  await restart();
+  const product = await open();
+  await expect(box().getByText(/^The assistant is on\./)).toBeVisible();
+  await unlock(product);
+  const id = await product.evaluate(async (body) => {
+    const r = await fetch("/api/notes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        scope: "personal",
+        path: "killed/birds.md",
+        title: "Birds",
+        body,
+      }),
+    });
+    return ((await r.json()) as { id: string }).id;
+  }, `By the pond: ${word}.`);
+  await product
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Assistant" })
+    .click();
+  const personal = product.getByRole("checkbox", {
+    name: "Use my personal notes",
+  });
+  await personal.click();
+  await product
+    .getByRole("button", { name: "Let the assistant read my personal notes" })
+    .click();
+  await expect(personal).toBeChecked();
+  // Nothing has written the note's text down before the assistant reads it.
+  expect(holding(word)).toEqual([]);
+
+  model.script([
+    { tool: "mcp__notes__read_personal_note", input: { id } },
+    { hang: true },
+  ]);
+  await product.getByLabel("Ask the assistant").fill("What is by the pond?");
+  await product.getByRole("button", { name: "Send" }).click();
+  // The second request carries the note, and its answer never ends.
+  await expect.poll(() => model.open(), { timeout: 60_000 }).toBe(1);
+  expect(model.requests).toHaveLength(2);
+  expect(JSON.stringify(model.requests[1]?.body.messages)).toContain(word);
+
+  const onDiskAlone = async () => {
+    await expect.poll(() => holding(word)).not.toEqual([]);
+    for (const file of holding(word))
+      expect(file).toMatch(/^assistant\/memory\//);
+  };
+  await onDiskAlone();
+  const claudes = claudesOf(folder);
+  expect(claudes).toHaveLength(1);
+  expect(disksOf(folder)).toBe(1);
+  const made = statSync(memory).birthtimeMs;
+  const server = (await serverPid(running())) as number;
+  expect(alive(server)).toBe(true);
+
+  const closed = running().waitForEvent("close");
+  process.kill(running().process().pid as number, "SIGKILL");
+  await closed;
+  app = undefined;
+  await expect
+    .poll(() => [alive(server), claudesOf(folder)], { timeout: 10_000 })
+    .toEqual([false, []]);
+  // The disk outlives the app, so the text is there until the next launch.
+  expect(disksOf(folder)).toBe(1);
+  await onDiskAlone();
+
+  await unlock(await open());
+  await expect(box().getByText(/^The assistant is on\./)).toBeVisible();
+  expect(holding(word)).toEqual([]);
+  expect(claudesOf(folder)).toEqual([]);
+  expect(disksOf(folder)).toBe(1);
+  expect(statSync(memory).birthtimeMs).toBeGreaterThan(made);
 });
