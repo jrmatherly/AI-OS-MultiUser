@@ -94,7 +94,8 @@ export async function openMemoryDisk(
   if (device === undefined) throw new StepError("attach OUTPUT");
   try {
     const raw = device.replace("/dev/", "/dev/r");
-    // hdiutil lets the group `staff` read both, and every account on the Mac is in it.
+    // hdiutil lets the group `staff` read both, and every account on the Mac is in it. One that opens a node before this
+    // still reads the disk after it (run). diskutil's are closed from the start.
     for (const node of [device, raw]) await step("device", chmod(node, 0o600));
     await command("format", ["/sbin/newfs_hfs", "-v", "AIOS assistant", raw]);
     await step("folder", mkdir(at, { recursive: true }));

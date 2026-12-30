@@ -253,6 +253,7 @@ Built with this plan, in its pull request. Without it the next release of the se
 - A disk is found by its mount point alone, never by a device kept from before. macOS gives the number of an ejected disk to the next one, and `-force` on that could take the person's own disk. Two disks can be mounted at one point, and macOS ends no disk that another covers (run), so closing takes the last one first and stops at one that fails.
 - `ps` writes an accent in a path as an escape unless its locale is UTF-8, and an app opened from the Finder has none. Without that set, a Claude Code left behind would not be found for a person whose folder has one (run).
 - `hdiutil` leaves both device nodes readable by `staff`. `diskutil image attach` makes them 0600 by itself (run). So `diskutil` is tried first, and `hdiutil` when it fails. A command that runs out of time ends the try: it may have done its work.
+- **Open, on a Mac whose `diskutil` cannot make such a disk:** there `hdiutil` makes it, and between that and our `chmod` another account's program can open the device. It then reads the notes on the disk for as long as it holds it open (run, with both opened by one account). `umask` does not change the mode (run). Decision 7 says that no other account can. An encrypted volume on the disk would close it, and is not tried. Which versions of macOS are concerned is not known: 27.3.1 is not.
 - A server that sends nothing for 30 s is a failed download. Without that the page would say "Downloading" until the person stops it.
 
 **For Task 4:**
