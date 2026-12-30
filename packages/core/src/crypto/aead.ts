@@ -60,6 +60,21 @@ export async function open(
   }
 }
 
+/** Opens `sealed` under `from` and seals the same bytes under `to`, with a fresh nonce and the same associated data. */
+export async function reseal(
+  from: Buffer,
+  to: Buffer,
+  sealed: Sealed,
+  aad: Buffer = NONE,
+): Promise<Sealed> {
+  const plain = await open(from, sealed, aad);
+  try {
+    return await seal(to, plain, aad);
+  } finally {
+    plain.fill(0);
+  }
+}
+
 // A newline or a lone surrogate (which UTF-8 encodes as U+FFFD) in an id would
 // let two different triples encode to the same bytes.
 const goodId = (id: string) =>
@@ -108,13 +123,7 @@ export async function resealNote(
   aad: NoteAad,
   sealed: Sealed,
 ): Promise<Sealed> {
-  const bytes = noteAad(aad);
-  const plain = await open(dek, sealed, bytes);
-  try {
-    return await seal(newDek, plain, bytes);
-  } finally {
-    plain.fill(0);
-  }
+  return reseal(dek, newDek, sealed, noteAad(aad));
 }
 
 export async function openNote(

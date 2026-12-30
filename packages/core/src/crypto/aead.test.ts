@@ -1,10 +1,12 @@
-import { randomBytes } from "node:crypto";
-import { expect, it } from "vitest";
+import { randomBytes, webcrypto } from "node:crypto";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
   DecryptError,
   type NoteAad,
+  open,
   openNote,
   type PersonalPayload,
+  reseal,
   seal,
   sealNote,
 } from "./aead.js";
@@ -61,6 +63,25 @@ it("two seals of the same payload have different nonces", async () => {
   expect(a.ciphertext.length).toBe(
     Buffer.byteLength(JSON.stringify(payload)) + 16,
   );
+});
+
+it("resealed bytes open under the new key alone, and the decrypted ones are zero-filled", async () => {
+  const [from, to] = [randomBytes(32), randomBytes(32)];
+  const bound = Buffer.from("row-1");
+  const old = await seal(from, Buffer.from("Private"), bound);
+  const decrypt = vi.spyOn(webcrypto.subtle, "decrypt");
+  onTestFinished(() => decrypt.mockRestore());
+
+  const again = await reseal(from, to, old, bound);
+  // `open` hands out a view of this memory and not a copy.
+  const plain = Buffer.from(
+    (await decrypt.mock.results[0]?.value) as ArrayBuffer,
+  );
+  expect(plain).toEqual(Buffer.alloc("Private".length));
+  expect((await open(to, again, bound)).toString()).toBe("Private");
+  expect(again.nonce.equals(old.nonce)).toBe(false);
+  await expect(open(from, again, bound)).rejects.toBeInstanceOf(DecryptError);
+  await expect(open(to, again)).rejects.toBeInstanceOf(DecryptError);
 });
 
 it("an id with a newline is refused, so two triples never share associated data", async () => {

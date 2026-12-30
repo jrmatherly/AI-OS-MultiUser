@@ -1,4 +1,10 @@
-import { DecryptError, open, seal } from "../crypto/aead.js";
+import {
+  DecryptError,
+  open,
+  reseal,
+  type Sealed,
+  seal,
+} from "../crypto/aead.js";
 import type { Tx } from "../db/tx.js";
 
 type Row = { sealed: Uint8Array; nonce: Uint8Array };
@@ -7,31 +13,25 @@ type Row = { sealed: Uint8Array; nonce: Uint8Array };
 const aad = (userId: string, runId: string) =>
   Buffer.from(`schedule-answer:own:v1:${userId}:${runId}`, "utf8");
 
-async function sealBytes(
-  dek: Buffer,
-  userId: string,
-  runId: string,
-  answer: Buffer,
-): Promise<{ sealed: Buffer; nonce: Buffer }> {
-  const { ciphertext, nonce } = await seal(dek, answer, aad(userId, runId));
-  return { sealed: ciphertext, nonce };
-}
-
-const openBytes = (dek: Buffer, userId: string, runId: string, row: Row) =>
-  open(
-    dek,
-    { ciphertext: Buffer.from(row.sealed), nonce: Buffer.from(row.nonce) },
-    aad(userId, runId),
-  );
+const sealedOf = (row: Row): Sealed => ({
+  ciphertext: Buffer.from(row.sealed),
+  nonce: Buffer.from(row.nonce),
+});
 
 /** Seals a second answer under the person's own key. */
-export const sealOwn = (
+export async function sealOwn(
   dek: Buffer,
   userId: string,
   runId: string,
   answer: string,
-): Promise<{ sealed: Buffer; nonce: Buffer }> =>
-  sealBytes(dek, userId, runId, Buffer.from(answer, "utf8"));
+): Promise<{ sealed: Buffer; nonce: Buffer }> {
+  const { ciphertext, nonce } = await seal(
+    dek,
+    Buffer.from(answer, "utf8"),
+    aad(userId, runId),
+  );
+  return { sealed: ciphertext, nonce };
+}
 
 export async function openOwn(
   dek: Buffer,
@@ -39,7 +39,8 @@ export async function openOwn(
   runId: string,
   row: Row,
 ): Promise<string> {
-  return (await openBytes(dek, userId, runId, row)).toString("utf8");
+  const text = await open(dek, sealedOf(row), aad(userId, runId));
+  return text.toString("utf8");
 }
 
 /**
@@ -76,33 +77,16 @@ export async function resealOwnAnswers(
       .where("id", "=", id)
       .$narrowType<Row>()
       .executeTakeFirstOrThrow();
-    const again = await reseal(from, to, userId, id, row);
+    const again = await reseal(from, to, sealedOf(row), aad(userId, id)).catch(
+      (e: unknown) => {
+        if (e instanceof DecryptError) return null;
+        throw e;
+      },
+    );
     await trx
       .updateTable("app.schedule_runs")
-      .set(again ?? { sealed: null, nonce: null })
+      .set({ sealed: again?.ciphertext ?? null, nonce: again?.nonce ?? null })
       .where("id", "=", id)
       .execute();
-  }
-}
-
-/** Undefined for an answer that does not open under `from`. */
-async function reseal(
-  from: Buffer,
-  to: Buffer,
-  userId: string,
-  runId: string,
-  row: Row,
-): Promise<Row | undefined> {
-  let plain: Buffer;
-  try {
-    plain = await openBytes(from, userId, runId, row);
-  } catch (e) {
-    if (e instanceof DecryptError) return undefined;
-    throw e;
-  }
-  try {
-    return await sealBytes(to, userId, runId, plain);
-  } finally {
-    plain.fill(0);
   }
 }

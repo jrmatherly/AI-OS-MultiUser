@@ -291,7 +291,8 @@ const shown = (trx: Tx, userId: string, teamIds: string[], now: number) => {
         and not exists (select 1 from app.schedule_runs f
           where f.schedule_id = schedule_runs.schedule_id
             and f.part_of = schedule_runs.id
-            and (f.ended_at is null or f.outcome = 'done')))`.as("waits"),
+            and (f.ended_at is null
+              or (f.outcome = 'done' and f.sealed is not null))))`.as("waits"),
     ])
     .where("user_id", "=", userId)
     .where(
@@ -346,7 +347,11 @@ export async function claimFinish(
   return insertRun(trx, userId, run.scheduleId, part, now, boot);
 }
 
-/** The first part's text, for the second part `runId`. Locks nothing and marks nothing as opened. */
+/**
+ * The first part's text, for the second part `runId`. Call it after `startRun`:
+ * NotFoundError unless the second part reads as every team the first one did.
+ * Locks nothing and marks nothing as opened.
+ */
 export async function firstPart(
   trx: Tx,
   pepper: Buffer,
@@ -360,6 +365,9 @@ export async function firstPart(
     .where("f.user_id", "=", userId)
     .where("r.user_id", "=", userId)
     .where("r.id", "=", runId)
+    .where(
+      sql<boolean>`coalesce(f.team_ids, '{}') <@ coalesce(r.team_ids, '{}')`,
+    )
     .executeTakeFirst();
   if (!first?.sealed || !first.nonce) throw new NotFoundError();
   const { id, sealed, nonce } = first;

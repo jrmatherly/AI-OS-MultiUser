@@ -1059,6 +1059,13 @@ forEachEngine(
       const last = await finish(ann, second, [], ++at);
       await finished(last.runId, "done", ++at);
       expect(await waits(ann)).toEqual([]);
+      // As a new personal key leaves one that did not open.
+      await asOwner(
+        ctx.db,
+        sql`update app.schedule_runs set sealed = null, nonce = null
+          where id = ${last.runId}`,
+      );
+      expect(await waits(ann)).toEqual([second]);
 
       const third = await answer(s.id);
       expect(await waits(ann)).toEqual([third]);
@@ -1360,6 +1367,19 @@ forEachEngine(
           where id = ${first}`,
       );
       await missing(ann, runId);
+    });
+
+    it("a second part of someone who left a team meanwhile gets no text made in it", async () => {
+      const ann = await person();
+      const s = await make(ann, { personal: true });
+      const runId = await secondPart(ann, s.id, NOW, ["t1", "t2"]);
+      const text = () => as(ann, (trx) => firstPart(trx, pepper, ann, runId));
+      // Before its start it has no teams.
+      await expect(text()).rejects.toBeInstanceOf(NotFoundError);
+      await start(ann, runId, ["t2", "t3"]);
+      await expect(text()).rejects.toBeInstanceOf(NotFoundError);
+      await start(ann, runId, ["t1", "t2", "t3"]);
+      expect(await text()).toBe("Two.");
     });
 
     it("a new personal key, a removal, a sweep and a finish at once do not deadlock", async ({
