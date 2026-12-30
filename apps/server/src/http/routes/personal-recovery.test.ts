@@ -9,7 +9,8 @@ import {
   type Tx,
 } from "@aios/core";
 import { asOwner, sql, withOwnerTx } from "@aios/core/testing";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import type { Background } from "../../assistant/background.js";
 import {
   callerOf,
   forEachServerEngine,
@@ -841,16 +842,26 @@ forEachServerEngine("personal passphrase, rotation and recovery", (get) => {
     );
   });
 
-  it("an unlock whose commit fails leaves the session locked", async () => {
+  it("an unlock whose commit fails leaves the session locked, and the runner is told after the key has gone", async () => {
     const kit = get();
     const s = await space(kit);
     await kit.request(s.user, "POST", "/api/personal/lock");
+    const held: boolean[] = [];
+    kit.deps.background = {
+      checkKeys() {
+        held.push(kit.unlock.has(callerOf(s.user)));
+      },
+    } as Background;
+    onTestFinished(() => {
+      kit.deps.background = undefined;
+    });
     await failingAudit(kit, "personal.unlocked", "commit", async () => {
       const r = await kit.request(s.user, "POST", "/api/personal/unlock", {
         dek: b64(s.dek),
       });
       expect([r.status, await codeOf(r)]).toEqual([500, "INTERNAL"]);
     });
+    expect(held).toEqual([false]);
     expect((await status(kit, s.user)).unlocked).toBe(false);
   });
 

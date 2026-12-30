@@ -516,7 +516,10 @@ export function personalRoutes(deps: ServerDeps) {
           set = true;
         });
       } catch (e) {
-        if (set) deps.unlock.drop(callerOf(actor));
+        if (set) {
+          deps.unlock.drop(callerOf(actor));
+          deps.background?.checkKeys();
+        }
         throw e;
       } finally {
         dek.fill(0);

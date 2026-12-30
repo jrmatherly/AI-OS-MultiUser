@@ -91,8 +91,8 @@ type Run = Claimed & {
 /** What a run is asked, and the personal notes it may read. */
 type Task = { asked: string; personal: PersonalNotes };
 
-/** `finishRun`'s, when the key was replaced or removed, or the person's lock was held too long. */
-const KEY_GONE = [WrongKeyError, NoUserKeyError, PersonalBusyError];
+/** `finishRun`'s, when the key was replaced or removed. */
+const KEY_GONE = [WrongKeyError, NoUserKeyError];
 
 const TICK_MS = 30_000;
 const SWEEP_MS = 3_600_000;
@@ -373,15 +373,21 @@ export function createBackground(
           finishRun(trx, pepper, userId, runId, as, deps.now()),
         );
       const storeOwn = async (done: Done, caller: Caller) => {
-        // A copy of its own until the store has settled: a lock meanwhile would
-        // empty a shared one, and the answer would be sealed under zeros.
-        const dek = deps.unlock.peek(caller);
-        try {
-          if (dek !== undefined) return await store({ ...done, dek });
-        } catch (e) {
-          if (!KEY_GONE.some((type) => e instanceof type)) throw e;
-        } finally {
-          dek?.fill(0);
+        // Twice, since a personal export holds the person's lock too.
+        for (let tries = 2; tries > 0; tries--) {
+          // A copy of its own until the store has settled: a lock meanwhile would
+          // empty a shared one, and the answer would be sealed under zeros.
+          const dek = deps.unlock.peek(caller);
+          if (dek === undefined) break;
+          try {
+            return await store({ ...done, dek });
+          } catch (e) {
+            if (e instanceof PersonalBusyError) continue;
+            if (!KEY_GONE.some((type) => e instanceof type)) throw e;
+            break;
+          } finally {
+            dek.fill(0);
+          }
         }
         end = interrupted(run.why ?? "locked");
         return store(end);

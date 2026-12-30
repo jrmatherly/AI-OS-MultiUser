@@ -1016,10 +1016,12 @@ forEachServerEngine(
       expect(rt.started).toEqual([]);
 
       const late = await waiting();
-      model.script([{ text: "Never stored.", delayMs: 1_500 }]);
+      const dropped = Promise.withResolvers<void>();
+      model.script([{ text: "Never stored.", after: dropped.promise }]);
       await until(() => runner.finishNow(late.m.actor, late.first));
       await until(() => expect(model.requests).toHaveLength(1));
       kit.unlock.drop(callerOf(late.m));
+      dropped.resolve();
       expect(await ended(late.m.id, 2)).toMatchObject(LOCKED);
       expect(await waitsOf(late.m)).toEqual([late.first]);
     });
@@ -1033,11 +1035,16 @@ forEachServerEngine(
         change: (userId: string, over: () => Promise<unknown>) => unknown,
       ) => {
         const { m, first } = await waiting();
-        model.script([{ text: "Never stored.", delayMs: 1_500 }]);
+        const changed = Promise.withResolvers<void>();
+        model.script([{ text: "Never stored.", after: changed.promise }]);
         await until(() => runner.finishNow(m.actor, first));
         await until(() => expect(model.requests).toHaveLength(1));
         const from = kit.log.lines.length;
-        await change(m.id, () => ended(m.id, 2));
+        await change(m.id, () => {
+          changed.resolve();
+          return ended(m.id, 2);
+        });
+        changed.resolve();
         expect(await ended(m.id, 2)).toMatchObject(LOCKED);
         expect(kit.log.lines.slice(from).join()).not.toContain(
           "was not stored",
@@ -1063,11 +1070,42 @@ forEachServerEngine(
         );
     });
 
+    it("an answer whose store waited too long for the person's lock is stored at the second try", async () => {
+      const kit = get();
+      const { db } = kit.deps;
+      // PGlite runs one transaction at a time, so there nothing holds the lock.
+      if (db.engine === "pglite") return;
+      const { m, dek, first } = await waiting();
+      const held = Promise.withResolvers<void>();
+      const { runner, model } = await setup(
+        [{ text: "Kept.", after: held.promise }],
+        { cfg: NOTES },
+      );
+      const peek = vi.spyOn(kit.unlock, "peek");
+      onTestFinished(() => peek.mockRestore());
+      const id = await runner.finishNow(m.actor, first);
+      await until(() => expect(model.requests).toHaveLength(1));
+      await withOwnerTx(db, async (trx) => {
+        await lockPersonalSpace(trx, m.id);
+        held.resolve();
+        // The second try has begun, or the run ended without one.
+        await until(async () => {
+          if ((await runsOf(m.id)).at(-1)?.outcome) return;
+          expect(peek).toHaveBeenCalledTimes(2);
+        });
+      });
+      expect(await ended(m.id, 2)).toMatchObject({ id, outcome: "done" });
+      expect(await answerOf(m, id, dek)).toBe("Kept.");
+      const copies = peek.mock.results.map((r) => r.value);
+      expect(copies).toEqual(Array(2).fill(Buffer.alloc(32)));
+    });
+
     it("locking does not end the same person's first part", async () => {
       const kit = get();
       const { m, schedule } = await waiting();
+      const locking = Promise.withResolvers<void>();
       const { runner, model } = await setup(
-        [{ text: "Still here.", delayMs: 3_000 }],
+        [{ text: "Still here.", after: locking.promise }],
         { cfg: NOTES },
       );
       const id = await runner.runNow(m.id, schedule);
@@ -1075,6 +1113,7 @@ forEachServerEngine(
       const locked = await kit.request(m, "POST", "/api/personal/lock", {});
       expect(locked.status).toBe(204);
       await runner.tick();
+      locking.resolve();
       expect(await ended(m.id, 2)).toMatchObject({ id, outcome: "done" });
       expect(await answerOf(m, id)).toBe("Still here.");
     });
@@ -1132,10 +1171,16 @@ forEachServerEngine(
         teamId?: string,
       ) => {
         const { m, schedule, first } = await waiting({ teamId });
-        model.script(turns);
+        const changed = Promise.withResolvers<void>();
+        model.script(
+          turns.map((t) =>
+            "tool" in t ? { ...t, after: changed.promise } : t,
+          ),
+        );
         await until(() => runner.finishNow(m.actor, first));
         await until(() => expect(model.requests).toHaveLength(1));
         await change(m);
+        changed.resolve();
         expect(await ended(m.id, 2)).toMatchObject({ ...end, answered: false });
         expect(model.requests).toHaveLength(1);
         expect(await scheduleOf(schedule)).toMatchObject({
@@ -1143,7 +1188,7 @@ forEachServerEngine(
           paused: null,
         });
       };
-      const spends: FakeTurn[] = [{ ...LIST, gapMs: 1_500 }, { text: "never" }];
+      const spends: FakeTurn[] = [LIST, { text: "never" }];
       await go(spends, () => settings({ runLimit: 1 }), {
         outcome: "failed",
         reason: "run",

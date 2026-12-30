@@ -14,17 +14,20 @@ export type FakeUsage = {
 
 export type FakeTurn =
   // delayMs waits before anything is sent, gapMs after message_start and before the rest.
+  // `after` is waited for before anything is sent, so a test can act first however slow the machine is.
   // `say` is a text block of its own ahead of the turn's.
   | {
       tool: string;
       input: Record<string, unknown>;
       say?: string;
+      after?: Promise<unknown>;
       gapMs?: number;
       usage?: FakeUsage;
     }
   | {
       text: string;
       say?: string;
+      after?: Promise<unknown>;
       delayMs?: number;
       gapMs?: number;
       usage?: FakeUsage;
@@ -184,6 +187,7 @@ export async function startFakeModel(
       fail(res, turn?.status ?? 500);
       return;
     }
+    if ("after" in turn) await turn.after;
     if ("text" in turn && turn.delayMs) {
       await new Promise((r) => setTimeout(r, turn.delayMs));
     }

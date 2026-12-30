@@ -195,9 +195,9 @@ export async function finishRun(
         /** It read the person's Automation folder. */
         readFolder?: boolean;
         /**
-         * The person's key, for a second part and no other. WrongKeyError or
-         * PersonalBusyError, and nothing is stored, when it was replaced or
-         * another request holds their space.
+         * The person's key, for a second part and no other. WrongKeyError,
+         * NoUserKeyError or PersonalBusyError, and nothing is stored, when it
+         * was replaced or removed or another request holds their space.
          */
         dek?: Buffer;
       }
