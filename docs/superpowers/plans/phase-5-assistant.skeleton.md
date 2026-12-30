@@ -1,6 +1,6 @@
 # Phase 5: Assistant (skeleton)
 
-**Status:** Umbrella for phase 5. Plans 1 to 5 and 6a are built. Plan 6b is planned (`2026-12-30-phase-5-mac-assistant.md`) and built but for the owner's run of a signed app (its Task 7, Steps 4 to 6). The owner split plan 6 in two on 2026-12-25, Kubernetes first and the Mac after it. This is not an implementation plan.
+**Status:** Umbrella for phase 5. Plans 1 to 5 and 6a are built. Plan 6b is planned (`2026-12-30-phase-5-mac-assistant.md`) and built but for the owner's run of a signed app (its Task 7, Steps 5 and 6). Its Task 8, a gateway of the person's own, is proposed. The owner split plan 6 in two on 2026-12-25, Kubernetes first and the Mac after it. This is not an implementation plan.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant". What is open is there, under "Open and unverified".
 **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`.
@@ -16,7 +16,7 @@ The owner chose the six plans and their order on 2026-12-04.
 | 4 | Skills: three skills for the assistant, an owner's approval, pinned versions, the network record | Built 2026-12-05. `completed/2026-12-05-phase-5-skills.md` |
 | 5 | Budgets and usage: the server's meter, which holds the model key | Built 2026-12-06. `completed/2026-12-05-phase-5-budgets.md` |
 | 6a | Deployment on Kubernetes: OpenShell beside the chart, the sandbox image, other model sources | Built 2026-12-26. `completed/2026-12-25-phase-5-kubernetes-assistant.md` |
-| 6b | Deployment on the Mac: the standalone install and the person's own key | Built 2026-12-30, on the macOS sandbox, hidden. The owner's run of a signed app is next. `2026-12-30-phase-5-mac-assistant.md` |
+| 6b | Deployment on the Mac: the standalone install and the person's own key | Built 2026-12-30, on the macOS sandbox, hidden. Next: a gateway of the person's own (Task 8, proposed), then the owner's run of a signed app. `2026-12-30-phase-5-mac-assistant.md` |
 
 ## Goal
 
