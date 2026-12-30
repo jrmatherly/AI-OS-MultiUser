@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 and 2 are built. The rest is not started.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 3 are built. The rest is not started.
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -150,14 +150,14 @@ On the settings page, under the heading "Assistant":
 | Where | Words |
 |---|---|
 | Off | "Ask questions about your notes. You need your own Anthropic API key, and Anthropic charges you for what you use." |
-| Off, before the download | "Turning it on downloads Claude Code from Anthropic, about 190 MB, and uses about 400 MB on this Mac." (Task 3 measures the first) |
+| Off, before the download | "Turning it on downloads Claude Code from Anthropic, about 180 MB, and uses about 400 MB on this Mac." |
 | The key's field | "Anthropic API key" |
 | Under it | "Kept in this Mac's secure storage. It is not in the backups AIOS makes." |
 | The model's field | "Model" |
 | The limit's field | "Spending limit, in dollars a month" and the box "No limit" |
 | Under it | "AIOS stops at this limit. You can also set one in your Anthropic account." |
 | The switch | "Use the assistant on this Mac" |
-| Downloading | "Downloading: 120 of 190 MB." |
+| Downloading | "Downloading: 120 of 180 MB." |
 | A restart is due | "Save your notes, then restart AIOS to finish." and the button "Restart AIOS" |
 | On | "The assistant is on. It uses port 51234 on this Mac. Only programs on this Mac can reach it, and it refuses requests without AIOS's key." |
 | A refused key | "Anthropic did not accept this key." |
@@ -230,18 +230,37 @@ Built with this plan, in its pull request. Without it the next release of the se
 ### Task 3: The program and the disk in memory
 
 **Files:**
-- Create: `apps/desktop/src/assistant/program.ts`, `apps/desktop/src/assistant/memory-disk.ts`
+- Create: `apps/desktop/src/assistant/program.ts`, `apps/desktop/src/assistant/memory-disk.ts`, `apps/desktop/src/assistant/step.ts` (what both share)
 - Test: `program.test.ts`, `memory-disk.test.ts`, `packages/core/src/repo-rules.test.ts`
 
 **Interfaces:**
 - Produces: `ensureProgram(dir, onProgress, signal, fetch): Promise<string>`, the program's path. It rejects with a `ProgramError` whose `at` is `"download"`, `"space"` or `"check"`. `haveProgram(dir): boolean`, for this build's pin. `removeProgram(dir): Promise<void>`. `main.ts` passes Electron's `net.fetch`, which follows the Mac's proxy settings. Node's does not.
-- Produces: `openMemoryDisk(at: string): Promise<{ close(): Promise<void> }>` and `closeLeftover(at: string, program: string): Promise<void>`. Each command has a time limit of 10 s. Both ways of closing first end every process whose program is ours at `program`, since one that has a file open keeps the disk (run), and then detach with `-force`. `closeLeftover` also empties the folder under the mount point.
+- Produces: `openMemoryDisk(at: string, program: string): Promise<{ close(): Promise<void> }>` and `closeLeftover(at: string, program: string): Promise<void>`. Each command has a time limit of 10 s. Both ways of closing first end every process whose program is ours at `program`, since one that has a file open keeps the disk (run), and then detach with `-force`. `closeLeftover` also empties the folder under the mount point.
 
-- [ ] **Step 1:** Tests that fail, against a local HTTP server and a small archive: a wrong hash leaves nothing in place. A body longer than its pin is cut off. A stop halfway leaves no file of the final name, and the next call succeeds. A second call with the file there fetches nothing. A program changed on disk is found and fetched again. A changed pin removes the old folder.
-- [ ] **Step 2:** Build it. The archive goes to `assistant/incoming/`, is hashed as it is written, and `/usr/bin/tar` takes `package/claude` alone out of it. Check the program's own sha256, and `codesign --verify --strict` with the requirement for Anthropic's team and identifier. Then a rename, mode 0500. Both checks run again before every launch that uses it, in about 2 s together (measured: 1.0 and 1.2 s). Look at free space first with `statfs`: 1 GB.
-- [ ] **Step 3:** The disk: `hdiutil attach -nomount ram://1048576` (512 MB, taken only as it is used), `newfs_hfs`, mode 0600 on both of its device nodes, and `diskutil mount nobrowse -mountPoint`. The nodes come readable by the group `staff`, which every account on the Mac is in, so without that another account could read the disk raw. The disk mounts with `noowners` (run), so a mode on it may not keep another account out (not tried with one): make `assistant/` itself with mode 0700, and hold that in a test too. A test holds the nodes' mode, and one closes a disk that a process is using. It took 1.1 s and no administrator (run). macOS 27 calls that form of `hdiutil` deprecated and names `diskutil image attach`, and `diskutil eject force` for `hdiutil detach -force`. Use whichever the Mac has, and test both where they exist. `closeLeftover` detaches a disk of ours that an earlier launch left, found by its mount point.
-- [ ] **Step 4:** A repository test: the pin's version equals the Agent SDK's `claudeCodeVersion`, so a bump of one alone fails. Write beside the pin how to make a new one: the version's `manifest.json` at `downloads.claude.ai/claude-code-releases/`, its signature checked by hand with the key Anthropic's setup page names.
-- [ ] **Step 5:** Run it once against the real address and put the measured size into the sentences. Commit.
+- [x] **Step 1:** Tests that fail, against a local HTTP server and a small archive: a wrong hash leaves nothing in place. A body longer than its pin is cut off. A stop halfway leaves no file of the final name, and the next call succeeds. A second call with the file there fetches nothing. A program changed on disk is found and fetched again. A changed pin removes the old folder.
+- [x] **Step 2:** Build it. The archive goes to `assistant/incoming/`, is hashed as it is written, and `/usr/bin/tar` takes `package/claude` alone out of it. Check the program's own sha256, and `codesign --verify --strict` with the requirement for Anthropic's team and identifier. Then a rename, mode 0500. Both checks run again before every launch that uses it, in about 2 s together (measured: 1.0 and 1.2 s). Look at free space first with `statfs`: 1 GB.
+- [x] **Step 3:** The disk: `hdiutil attach -nomount ram://1048576` (512 MB, taken only as it is used), `newfs_hfs`, mode 0600 on both of its device nodes, and `diskutil mount nobrowse -mountPoint`. The nodes come readable by the group `staff`, which every account on the Mac is in, so without that another account could read the disk raw. The disk mounts with `noowners` (run), so a mode on it may not keep another account out (not tried with one): make `assistant/` itself with mode 0700, and hold that in a test too. A test holds the nodes' mode, and one closes a disk that a process is using. It took 1.1 s and no administrator (run). macOS 27 calls that form of `hdiutil` deprecated and names `diskutil image attach`, and `diskutil eject force` for `hdiutil detach -force`. Use whichever the Mac has, and test both where they exist. `closeLeftover` detaches a disk of ours that an earlier launch left, found by its mount point.
+- [x] **Step 4:** A repository test: the pin's version equals the Agent SDK's `claudeCodeVersion`, so a bump of one alone fails. Write beside the pin how to make a new one: the version's `manifest.json` at `downloads.claude.ai/claude-code-releases/`, its signature checked by hand with the key Anthropic's setup page names.
+- [x] **Step 5:** Run it once against the real address and put the measured size into the sentences. Commit.
+
+**Changed while building:**
+
+- The download is 181,686,834 bytes, so the sentences say 180 MB and not 190. Through Electron's `net.fetch` from the pinned address it was downloaded, unpacked, checked and in place in 2.4 s, and the checks before a launch took 0.5 s (run once, on an M3 Pro and a fast line).
+- The manifest's signature was checked by hand for 2.1.334, with the key whose fingerprint Anthropic's setup page gives: good, and its checksum is the pin's.
+- `checkProgram(dir): Promise<string>` is one more function: the two checks and nothing else. Task 4 calls it at a launch, where `ensureProgram` would start a download. It rejects with a `ProgramError` at `"check"`.
+- `openMemoryDisk` takes `program` too, since its `close` is `closeLeftover`.
+- Every rejection's message is a fixed word and a code, such as `download ERR_INTERNET_DISCONNECTED` or `attach TIMEOUT`, so Task 4 may log it as it is.
+- A disk is found by its mount point alone, never by a device kept from before. macOS gives the number of an ejected disk to the next one, and `-force` on that could take the person's own disk. Two disks can be mounted at one point, and macOS ends no disk that another covers (run), so closing takes the last one first and stops at one that fails.
+- `ps` writes an accent in a path as an escape unless its locale is UTF-8, and an app opened from the Finder has none. Without that set, a Claude Code left behind would not be found for a person whose folder has one (run).
+- `hdiutil` leaves both device nodes readable by `staff`. `diskutil image attach` makes them 0600 by itself (run). So `diskutil` is tried first, and `hdiutil` when it fails. A command that runs out of time ends the try: it may have done its work.
+- A server that sends nothing for 30 s is a failed download. Without that the page would say "Downloading" until the person stops it.
+
+**For Task 4:**
+
+- `haveProgram` is false after an update that moves the pin, and the old 400 MB stay until a download or `removeProgram`. So does what a download left when the app was killed. Call `removeProgram` at a launch where `haveProgram` is false.
+- A stop is noticed at once while bytes come, and up to about 2 s later once the last one is there (inferred). Stay in `downloading` until the promise of `ensureProgram` settles, and start no second one before: both use `assistant/incoming/`, and the second would fail (run). Tell a stop by the signal and not by the error, which may be at `"check"`.
+- `openMemoryDisk` may take 40 s when every command hangs. Let its promise settle before `closeLeftover`, at a start that gave up and at a quit, or the disk is mounted after it.
+- An app killed in the second between making the disk and mounting it leaves an empty disk that `closeLeftover` cannot find. It holds no text, and goes when the Mac restarts.
 
 ### Task 4: Key, switch, launch, quit
 
@@ -261,7 +280,7 @@ Built with this plan, in its pull request. Without it the next release of the se
 
 - [ ] **Step 1:** Tests that fail: a hand-edited `assistant` in `settings.json` falls back to off. `assistantPreview` is still there after the app saves its settings. The product page and the vault page may call none of the channels. `refused` stores nothing. Guards that pass today and must go on passing: an old `secrets.bin` opens, and a backup made with a key set does not hold it, looked for in the whole unpacked archive.
 - [ ] **Step 2:** Turning it on: check the key, store it, `ensureProgram`, and only then store `enabled: true` with the model and `newLimit`. The state is `restart`. The running server is not touched. `limit` is asked for the first time only. After that it is changed in Usage, and `newLimit` is not written again. A restore, and a start that makes new notes, remove `assistant` from the settings and keep the preview line: the limit is in the database, which is then another one, so it is asked for again.
-- [ ] **Step 3:** At every start of the server, in `begin`, so also after "Try again" and after a restore: `closeLeftover` always, and a failure of it is logged and passed over. With the preview line, `enabled`, a key and a program that passes its checks: open the disk, start the server with `assistantEnv`, set `newLimit`, times 1,000,000, through `PUT /api/admin/usage/default-limit` over the socket, see a 204, and remove it from the settings, and then open the window. If the disk, the server or the limit fails, or the start takes over 30 s, stop the server, wait for its exit, start it without the assistant, and the state is `failed`. So it is for a program that is there and does not pass its checks. `supervisor.start` has no time limit today. A limit that could not be set must not leave the assistant on without one. With `enabled` and no program for this build's pin, start without it. The page offers the download. Tests: $20 reads back as 20,000,000. A server process killed and started by "Try again" has one disk and one Claude Code at most. A command that never ends leaves the notes open.
+- [ ] **Step 3:** At every start of the server, in `begin`, so also after "Try again" and after a restore: `closeLeftover` always, and a failure of it is logged and passed over. With the preview line, `enabled`, a key and a program that passes `checkProgram`: open the disk, start the server with `assistantEnv`, set `newLimit`, times 1,000,000, through `PUT /api/admin/usage/default-limit` over the socket, see a 204, and remove it from the settings, and then open the window. If the disk, the server or the limit fails, or the start takes over 30 s, stop the server, wait for its exit, start it without the assistant, and the state is `failed`. So it is for a program that is there and does not pass its checks. `supervisor.start` has no time limit today. A limit that could not be set must not leave the assistant on without one. With `enabled` and no program for this build's pin, start without it. The page offers the download. Tests: $20 reads back as 20,000,000. A server process killed and started by "Try again" has one disk and one Claude Code at most. A command that never ends leaves the notes open.
 - [ ] **Step 4:** `shell:restart` goes through `app.quit()` and so through `before-quit`, which asks about unsaved vault text. `app.relaunch()` is called at the end of `shutDown`, not before, so a person who chose to stay gets no second start later, and the wish for it is dropped where `quitAfterVault` is. "Switch mode" does not ask today and loses such text: move it to the same path, with a test.
 - [ ] **Step 5:** `shutDown` stops the server and then closes the disk, with a time limit and its failure caught: the quit waits on it with no catch today. The next start's `closeLeftover` is behind it. An update's install, a restore and a change of mode go through it or do the same.
 - [ ] **Step 6:** Tests in `e2e/standalone.spec.ts` for Review Focus 4, 5 and 6: a meter port held by a listener in the test gets no byte, and the notes open. A half-written vault note keeps the app open when the person stays. A restore with the switch on opens the notes with the assistant off.
