@@ -341,6 +341,8 @@ function main() {
     settings: () => settings,
     save: (changed) => {
       const { assistant: _, ...rest } = settings;
+      // Forgotten even when the file cannot be written: it would leave the assistant on with no limit.
+      if (changed === undefined) settings = rest;
       const next = { ...rest, ...(changed && { assistant: changed }) };
       saveSettings(userData, next);
       settings = next;
@@ -367,7 +369,7 @@ function main() {
     },
     disk: {
       at: memory,
-      open: (program) => openMemoryDisk(memory, program),
+      open: () => openMemoryDisk(memory),
       clear: () => closeLeftover(memory, pathOf(assistantDir)),
     },
     log,
@@ -389,6 +391,7 @@ function main() {
     vault.lock("session-changed");
     // One that ends while it is tried with the assistant is started again without it.
     if (expected || assistant.trying()) return;
+    assistant.serverEnded();
     if (checkOnly) {
       log("quitting with exit code 1");
       removeCheckData();
@@ -1535,7 +1538,7 @@ function main() {
   });
 
   let stopped = false;
-  /** Saves connect mode's session and stops the server: before a quit, and before an update restarts the app. */
+  /** Saves connect mode's session, stops the server and clears the assistant's disk: before a quit, and before an update restarts the app. */
   async function shutDown() {
     // The jar takes the server's refreshed cookies as the app runs. After a
     // restore it holds the local session instead, which must not be saved.

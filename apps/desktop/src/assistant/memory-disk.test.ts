@@ -108,7 +108,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       mkdirSync(dirname(where));
       chmodSync(dirname(where), 0o755);
       const made = watched(tool);
-      const disk = await openMemoryDisk(where, program, [made.tool]);
+      await openMemoryDisk(where, [made.tool]);
       const memory = made.device() ?? "";
       expect(attached()).toContain(memory);
       expect(mode(memory)).toBe(0o600);
@@ -119,10 +119,10 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       expect(mode(dirname(where))).toBe(0o700);
       expect(mounts()).toMatch(new RegExp(`${device} on .*nobrowse`));
       writeFileSync(join(where, "note"), "text");
-      await disk.close();
+      await closeLeftover(where, program, [tool]);
       expect(devices(where)).toEqual([]);
       await vi.waitFor(() => expect(attached()).not.toContain(memory), 5_000);
-      await disk.close();
+      await closeLeftover(where, program, [tool]);
     },
   );
 
@@ -134,7 +134,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       // Gives the device to the test, and to the app only once the test has opened it.
       const wait = `"$@" > "$0"; until [ -e "$0 open" ]; do sleep 0.05; done; cat "$0"`;
       const attach = ["/bin/sh", "-c", wait, said, ...tool.attach] as const;
-      const opened = openMemoryDisk(where, program, [{ ...tool, attach }]);
+      const opened = openMemoryDisk(where, [{ ...tool, attach }]);
       const device = await vi.waitFor(() => {
         const found = /^\/dev\/disk\d+/.exec(readFileSync(said, "utf8"));
         return found?.[0] ?? expect.fail("no device yet");
@@ -167,11 +167,11 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
 
   it("a disk that our program uses closes, and only our program is ended", async () => {
     const where = at();
-    const disk = await openMemoryDisk(where, program);
+    await openMemoryDisk(where);
     const ours = await start(program, where);
     const theirs = await start(other, base);
     try {
-      await disk.close();
+      await closeLeftover(where, program);
       expect(devices(where)).toEqual([]);
       expect(await ours.ended).toEqual([null, "SIGKILL"]);
       expect(theirs.child.exitCode ?? theirs.child.signalCode).toBeNull();
@@ -184,10 +184,10 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
     "%s closes a disk that another program uses",
     async (_name, tool) => {
       const where = at();
-      const disk = await openMemoryDisk(where, program, [tool]);
+      await openMemoryDisk(where, [tool]);
       const theirs = await start(other, where);
       try {
-        await disk.close();
+        await closeLeftover(where, program, [tool]);
         expect(devices(where)).toEqual([]);
       } finally {
         theirs.child.kill("SIGKILL");
@@ -211,9 +211,9 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
 
   it("nothing is mounted over a disk that is still there, which would ask for a password", async () => {
     const where = at();
-    await openMemoryDisk(where, program);
+    await openMemoryDisk(where);
     // No tool: were one asked for, the message would be another.
-    const e = await openMemoryDisk(where, program, []).catch((e) => e);
+    const e = await openMemoryDisk(where, []).catch((e) => e);
     expect(e.message).toBe("mount TAKEN");
     expect(devices(where)).toHaveLength(1);
   });
@@ -233,7 +233,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
 
   it("a disk is ended when the processes cannot be listed", async () => {
     const where = at();
-    await openMemoryDisk(where, program);
+    await openMemoryDisk(where);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const closed = closeLeftover(where, program).catch((e) => e.message);
     while (vi.getTimerCount() === 0) await new Promise((r) => setImmediate(r));
@@ -251,7 +251,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
     mkdirSync(dirname(where));
     writeFileSync(where, "a file in its place");
     const made = watched(HDIUTIL);
-    const e = await openMemoryDisk(where, program, [made.tool]).catch((e) => e);
+    const e = await openMemoryDisk(where, [made.tool]).catch((e) => e);
     expect(e.message).toBe("folder EEXIST");
     expect(made.device()).toBeDefined();
     await vi.waitFor(
@@ -263,12 +263,10 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
   it("a Mac without the first tool uses the second", async () => {
     const gone = ["/usr/bin/gone"] as const;
     const where = at();
-    const disk = await openMemoryDisk(where, program, [
-      { attach: gone, detach: gone },
-      HDIUTIL,
-    ]);
+    const tools = [{ attach: gone, detach: gone }, HDIUTIL];
+    await openMemoryDisk(where, tools);
     expect(devices(where)).toHaveLength(1);
-    await disk.close();
+    await closeLeftover(where, program, tools);
     expect(devices(where)).toEqual([]);
   });
 
@@ -277,7 +275,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
     const hangs = ["/bin/sh", "-c", "sleep 20 & wait"] as const;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let ended = false;
-    const opened = openMemoryDisk(at(), program, [
+    const opened = openMemoryDisk(at(), [
       { attach: hangs, detach: hangs },
       HDIUTIL,
     ])

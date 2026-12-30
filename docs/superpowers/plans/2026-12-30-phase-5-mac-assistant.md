@@ -236,7 +236,7 @@ Built with this plan, in its pull request. Without it the next release of the se
 
 **Interfaces:**
 - Produces: `ensureProgram(dir, onProgress, signal, fetch): Promise<string>`, the program's path. It rejects with a `ProgramError` whose `at` is `"download"`, `"space"` or `"check"`. `haveProgram(dir): boolean`, for this build's pin. `removeProgram(dir): Promise<void>`. `main.ts` passes Electron's `net.fetch`, which follows the Mac's proxy settings. Node's does not.
-- Produces: `openMemoryDisk(at: string, program: string): Promise<{ close(): Promise<void> }>` and `closeLeftover(at: string, program: string): Promise<void>`. Each command has a time limit of 10 s. Both ways of closing first end every process whose program is ours at `program`, since one that has a file open keeps the disk (run), and then detach with `-force`. `closeLeftover` also empties the folder under the mount point.
+- Produces: `openMemoryDisk(at: string): Promise<void>` and `closeLeftover(at: string, program: string): Promise<void>`. Each command has a time limit of 10 s. `closeLeftover` is the one way to close: it first ends every process whose program is ours at `program`, since one that has a file open keeps the disk (run), and then detaches with `-force`. It also empties the folder under the mount point.
 
 - [x] **Step 1:** Tests that fail, against a local HTTP server and a small archive: a wrong hash leaves nothing in place. A body longer than its pin is cut off. A stop halfway leaves no file of the final name, and the next call succeeds. A second call with the file there fetches nothing. A program changed on disk is found and fetched again. A changed pin removes the old folder.
 - [x] **Step 2:** Build it. The archive goes to `assistant/incoming/`, is hashed as it is written, and `/usr/bin/tar` takes `package/claude` alone out of it. Check the program's own sha256, and `codesign --verify --strict` with the requirement for Anthropic's team and identifier. Then a rename, mode 0500. Both checks run again before every launch that uses it, in about 2 s together (measured: 1.0 and 1.2 s). Look at free space first with `statfs`: 1 GB.
@@ -249,7 +249,6 @@ Built with this plan, in its pull request. Without it the next release of the se
 - The download is 181,686,834 bytes, so the sentences say 180 MB and not 190. Through Electron's `net.fetch` from the pinned address it was downloaded, unpacked, checked and in place in 2.4 s, and the checks before a launch took 0.5 s (run once, on an M3 Pro and a fast line).
 - The manifest's signature was checked by hand for 2.1.334, with the key whose fingerprint Anthropic's setup page gives: good, and its checksum is the pin's.
 - `checkProgram(dir): Promise<string>` is one more function: the two checks and nothing else. Task 4 calls it at a launch, where `ensureProgram` would start a download. It rejects with a `ProgramError` at `"check"`.
-- `openMemoryDisk` takes `program` too, since its `close` is `closeLeftover`.
 - Every rejection's message is a fixed word and a code, such as `download ERR_INTERNET_DISCONNECTED` or `attach TIMEOUT`, so Task 4 may log it as it is.
 - A disk is found by its mount point alone, never by a device kept from before. macOS gives the number of an ejected disk to the next one, and `-force` on that could take the person's own disk. Two disks can be mounted at one point, and macOS ends no disk that another covers (run), so closing takes the last one first and stops at one that fails.
 - `ps` writes an accent in a path as an escape unless its locale is UTF-8, and an app opened from the Finder has none. Without that set, a Claude Code left behind would not be found for a person whose folder has one (run).
@@ -305,8 +304,12 @@ Built with this plan, in its pull request. Without it the next release of the se
 - A disk is cleared in 15 s at most, before a start and at a quit. A quit can so take about 20 s in the worst case, with the server's 5. That is added up, not run.
 - The Agent SDK's own `claude` in `node_modules` is the same file as the pinned one (same sha256). The app's tests put a copy in place, so nothing is downloaded.
 
+- A server that ends by itself, and a restore, change `on` to `failed`, or the page would name a port where nothing listens.
+- When `assistant` has to go from the settings and the file cannot be written, the app still holds it as gone, and the next save leaves it out.
+
 **For Task 5:**
 
+- While a start is under way the state is `failed` until it works, and a person can open the settings from the menu then. Draw nothing of the assistant, or add a state.
 - The page learns that a limit is needed from `no-limit-given`. The state does not say it.
 - A download or a check that fails while the state is `on` or `failed` leaves that state as it was, with a line in the log. Only `off` has a `failed` to show.
 - `AIOS_TEST_DOWNLOAD` changes the address alone. A download that succeeds needs the pinned archive itself, so a test can show progress, a stop and a failure.

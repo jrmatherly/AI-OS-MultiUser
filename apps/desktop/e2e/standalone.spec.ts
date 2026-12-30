@@ -560,6 +560,7 @@ type Shell = {
   assistant(): Promise<AssistantState>;
   setAssistant(wish: AssistantWish): Promise<AssistantAnswer>;
   restart(): Promise<void>;
+  setConnector(enabled: boolean): Promise<void>;
   switchMode(): Promise<void>;
   takeBackupKey(): Promise<string | null>;
   backupKeySeen(): Promise<void>;
@@ -960,5 +961,35 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     expect(disks()).toBe(0);
     expect(claudes()).toBe(0);
     expect(existsSync(memory)).toBe(false);
+  });
+
+  test("notes that are gone have the assistant forgotten, also when that cannot be written", async () => {
+    // The switch and the key are kept, and the limit was in the database.
+    expect(saved().assistant.enabled).toBe(true);
+    rmSync(join(folder, "data"), { recursive: true });
+    const blocked = join(folder, "settings.json.tmp");
+    mkdirSync(blocked);
+    try {
+      app = await start(folder);
+      const { shell, state } = await settled(app);
+      expect(state).toMatchObject({ kind: "off" });
+      expect(logOf()).toContain("assistant: the settings were not saved: ");
+      expect(saved().assistant.enabled).toBe(true);
+      const { limit: _, ...unlimited } = LIMIT;
+      expect(
+        await call(shell, "setAssistant", {
+          enabled: true,
+          ...unlimited,
+          key: KEY,
+        }),
+      ).toBe("no-limit-given");
+      // What is saved next leaves it out.
+      rmSync(blocked, { recursive: true });
+      await call(shell, "setConnector", false);
+      expect(saved()).not.toHaveProperty("assistant");
+    } finally {
+      rmSync(blocked, { recursive: true, force: true });
+    }
+    await quit();
   });
 });

@@ -39,7 +39,7 @@ function setup(over: Partial<Settings> = {}) {
   };
   const disk = {
     at: "/a/memory",
-    open: vi.fn(async (_program: string): Promise<void> => {
+    open: vi.fn(async (): Promise<void> => {
       did.push("open disk");
     }),
     clear: vi.fn(async () => {
@@ -49,6 +49,7 @@ function setup(over: Partial<Settings> = {}) {
   const checkKey = vi.fn(
     async (_key: string): Promise<"ok" | "refused" | "unreachable"> => "ok",
   );
+  const port = vi.fn(async () => 50123);
   const storeKey = vi.fn((key: string | undefined) => {
     now.key = key;
   });
@@ -62,7 +63,7 @@ function setup(over: Partial<Settings> = {}) {
     key: () => now.key,
     storeKey,
     checkKey,
-    port: async () => 50123,
+    port,
     program,
     disk,
     log: (line) => log.push(line),
@@ -90,6 +91,7 @@ function setup(over: Partial<Settings> = {}) {
     program,
     disk,
     checkKey,
+    port,
     storeKey,
     server,
     launch,
@@ -393,7 +395,9 @@ test("each step that fails leaves the notes open without the assistant, its serv
       "start without",
     ]);
     expect(s.assistant.state(), name).toEqual({ kind: "failed" });
-    expect(s.log, name).toEqual(["assistant: not started: step CODE"]);
+    expect(s.log, name).toEqual([
+      `assistant: not started: ${name === "the limit" ? "limit " : ""}step CODE`,
+    ]);
     // Tried again at the next launch.
     expect(s.now.settings.assistant?.newLimit, name).toBe(20);
   }
@@ -538,6 +542,92 @@ test("a quit during a launch starts no server after it, and waits for the disk b
   );
 });
 
+test("a limit or a port that fails names its step in the log", async () => {
+  const limit = turnedOn(20);
+  limit.server.setLimit.mockRejectedValue(new Error("answered 404"));
+  await limit.launch();
+  expect(limit.log).toEqual(["assistant: not started: limit Error"]);
+
+  const port = turnedOn();
+  port.port.mockRejectedValue(
+    Object.assign(new Error("no"), { code: "EMFILE" }),
+  );
+  await port.launch();
+  expect(port.log).toEqual(["assistant: not started: port EMFILE"]);
+});
+
+test("a server that ended, or was stopped for a restore, no longer shows it as on", async () => {
+  const died = turnedOn();
+  await died.launch();
+  died.now.changes = 0;
+  died.assistant.serverEnded();
+  expect(died.assistant.state()).toEqual({ kind: "failed" });
+  expect(died.now.changes).toBe(1);
+  // Its disk is still there for the quit.
+  died.did.length = 0;
+  await died.assistant.stop(died.server.stop);
+  expect(died.did).toEqual(["stop server", "clear disk"]);
+
+  const stopped = turnedOn();
+  await stopped.launch();
+  await stopped.assistant.stop(stopped.server.stop);
+  expect(stopped.assistant.state()).toEqual({ kind: "failed" });
+
+  const off = setup();
+  await off.launch();
+  off.assistant.serverEnded();
+  expect(off.assistant.state().kind).toBe("off");
+});
+
+test("a quit while an earlier disk is being cleared waits for that", async () => {
+  const s = turnedOn();
+  let clears = () => {};
+  s.disk.clear.mockImplementation(async () => {
+    await new Promise<void>((done) => {
+      clears = done;
+    });
+    s.did.push("clear disk");
+  });
+  const launched = s.launch();
+  await vi.advanceTimersByTimeAsync(0);
+  let ended = false;
+  const stopped = s.assistant.stop(s.server.stop).then(() => {
+    ended = true;
+  });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(ended).toBe(false);
+  s.disk.clear.mockImplementation(async () => {});
+  clears();
+  await stopped;
+  expect(await launched).toBe(false);
+  expect(s.did).toEqual(["stop server", "clear disk"]);
+});
+
+test("a stop as the download ends stores nothing", async () => {
+  const s = setup();
+  s.program.ensure.mockImplementation(async (onProgress) => {
+    onProgress(180e6, 180e6);
+    s.assistant.stopDownload();
+    return "/a/claude";
+  });
+  expect(await s.assistant.set(wish)).toBe("ok");
+  await vi.waitFor(() => expect(s.assistant.state().kind).toBe("off"));
+  expect(s.now.settings).not.toHaveProperty("assistant");
+});
+
+test("a server started again during a download leaves what it has so far", async () => {
+  const s = setup();
+  await s.launch();
+  s.now.program = false;
+  s.program.ensure.mockImplementation((onProgress) => {
+    onProgress(0, 180e6);
+    return never();
+  });
+  expect(await s.assistant.set(wish)).toBe("ok");
+  await s.launch();
+  expect(s.program.remove).not.toHaveBeenCalled();
+});
+
 test("a quit or a restore ends a turn-on that is under way, and it stores nothing after", async () => {
   const s = setup();
   s.program.ensure.mockImplementation(
@@ -593,8 +683,9 @@ test("on any other computer, and in --check-only, nothing of it runs", async () 
     log: () => {},
     changed: () => {},
   });
-  await other.launch({ key: KEY, ...s.server });
+  const launched = other.launch({ key: KEY, ...s.server });
   await other.stop(s.server.stop);
+  await launched;
   expect(other.state()).toEqual({ kind: "hidden" });
   expect(clear).not.toHaveBeenCalled();
   expect(s.did).toEqual(["start without", "stop server"]);

@@ -28,7 +28,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { openMemoryDisk } from "./memory-disk.js";
+import { closeLeftover, openMemoryDisk } from "./memory-disk.js";
 import {
   checkProgram,
   ensureProgram,
@@ -295,7 +295,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
 
   it("a full disk is told apart, before, during and after the download", async () => {
     const at = join(temp(), "assistant", "memory");
-    const disk = await openMemoryDisk(at, join(dirname(at), "claude"));
+    await openMemoryDisk(at);
     try {
       // The disk has 512 MB.
       dir = join(at, "assistant");
@@ -334,7 +334,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
       const full = await ensure().catch((e) => e);
       expect(full.message).toBe("space folder ENOSPC");
     } finally {
-      await disk.close();
+      await closeLeftover(at, join(dirname(at), "claude"));
     }
   }, 60_000);
 });

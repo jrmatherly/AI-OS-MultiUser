@@ -94,14 +94,7 @@ async function endAll(program: string): Promise<void> {
  * them too: the disk is mounted without owners, so a mode on it may not keep them out. Rejects with a StepError, also
  * when a disk is mounted there: `closeLeftover` comes first.
  */
-export async function openMemoryDisk(
-  at: string,
-  program: string,
-  tools = TOOLS,
-): Promise<{
-  /** `closeLeftover`, so it is safe to call twice. */
-  close(): Promise<void>;
-}> {
+export async function openMemoryDisk(at: string, tools = TOOLS): Promise<void> {
   await ownFolder(dirname(at));
   // macOS asks the person for an administrator's password before it mounts a disk over an encrypted one (run).
   if ((await mountedAt(at)).length > 0) throw new StepError("mount TAKEN");
@@ -131,13 +124,12 @@ export async function openMemoryDisk(
     await first("detach", tools, device).catch(() => {});
     throw e;
   }
-  return { close: () => closeLeftover(at, program, tools) };
 }
 
 /**
  * Ends every process that runs `program`, then every disk mounted at `at`, used or not, and removes the folder. A disk
  * is found by where it is mounted and never by a device kept from before: macOS gives the number of an ejected disk to
- * the next one, which may be the person's. Rejects with a StepError.
+ * the next one, which may be the person's. Safe to call twice. Rejects with a StepError.
  */
 export async function closeLeftover(
   at: string,

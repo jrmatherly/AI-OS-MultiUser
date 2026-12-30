@@ -7,7 +7,7 @@ import {
 } from "../settings.js";
 import { assistantEnv } from "./model.js";
 import { ProgramError } from "./program.js";
-import { codeOf, limited } from "./step.js";
+import { codeOf, limited, step } from "./step.js";
 
 /** A start with the assistant that takes longer is given up, and the notes start without it. */
 const START_MS = 30_000;
@@ -36,7 +36,7 @@ type Deps = {
   /** The disk in memory, mounted at `at`. */
   disk: {
     at: string;
-    open(program: string): Promise<unknown>;
+    open(): Promise<void>;
     clear(): Promise<void>;
   };
   log(line: string): void;
@@ -83,7 +83,7 @@ export function createAssistant(deps: Deps) {
     | { kind: "off" }
     | { kind: "on"; model: AssistantModel; port: number }
     | { kind: "failed" } = { kind: "off" };
-  /** Aborted by a quit or a restore. */
+  /** Aborted by a quit. */
   let launching: AbortController | undefined;
   /** While the server runs with the assistant and is not known to work: its end is then no news for the person. */
   let trying = false;
@@ -242,19 +242,19 @@ export function createAssistant(deps: Deps) {
     { model, key, newLimit }: NonNullable<ReturnType<typeof wanted>>,
     signal: AbortSignal,
   ): Promise<typeof launched> {
-    const step = async <T>(work: Promise<T>): Promise<T> => {
+    const next = async <T>(work: Promise<T>): Promise<T> => {
       const made = await work;
       signal.throwIfAborted();
       return made;
     };
-    const program = await step(deps.program.check());
-    await step(onDisk(() => deps.disk.open(program)));
-    const port = await step(deps.port());
+    const program = await next(deps.program.check());
+    await next(onDisk(() => deps.disk.open()));
+    const port = await next(step("port", deps.port()));
     const dir = deps.disk.at;
-    await step(server.start(assistantEnv({ program, dir, model, key, port })));
+    await next(server.start(assistantEnv({ program, dir, model, key, port })));
     // Before the window opens: a limit that is not there yet must not leave it on without one.
     if (newLimit !== undefined) {
-      await step(server.setLimit(newLimit));
+      await next(step("limit", server.setLimit(newLimit)));
       deps.save({ enabled: true, model });
     }
     return { kind: "on", model, port };
@@ -277,8 +277,8 @@ export function createAssistant(deps: Deps) {
   }
 
   /**
-   * Starts `server`, with the assistant when it is on, and once more without it when that fails. False when a quit or a
-   * restore stopped it. Rejects when the server does not start without the assistant either.
+   * Starts `server`, with the assistant when it is on, and once more without it when that fails. False when a quit
+   * stopped it. Rejects when the server does not start without the assistant either.
    */
   async function launch(server: Server): Promise<boolean> {
     const run = new AbortController();
@@ -331,14 +331,24 @@ export function createAssistant(deps: Deps) {
     }
   }
 
+  /** The server has gone, and the assistant with it. Its disk is cleared at the next start or at the quit. */
+  function serverEnded(): void {
+    if (launched.kind !== "on") return;
+    launched = { kind: "failed" };
+    deps.changed();
+  }
+
   /** Ends a launch or a change under way, the server, and then the disk its assistant used: for a quit, an update and a restore. */
   async function stop(stopServer: () => Promise<void>): Promise<void> {
+    // A launch may still be clearing an earlier disk, or making one.
+    const used = launching !== undefined || launched.kind !== "off";
     launching?.abort();
     change?.stop.abort();
     try {
       await stopServer();
     } finally {
-      if (launched.kind !== "off")
+      serverEnded();
+      if (used && deps.supported)
         await clear().catch(logged("the disk was not cleared"));
       if (change !== undefined)
         await limited("change", 5_000, change.done).catch(
@@ -352,6 +362,7 @@ export function createAssistant(deps: Deps) {
     set,
     launch,
     stop,
+    serverEnded,
     /** Whether the server that runs is one that this may still start again without the assistant. */
     trying: () => trying,
 
