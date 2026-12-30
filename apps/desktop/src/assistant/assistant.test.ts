@@ -155,6 +155,7 @@ test("turning it on checks the key, keeps it, has the program and only then stor
     model: "claude-sonnet-5-6",
     hasKey: false,
     hasProgram: true,
+    needsLimit: true,
   });
   expect(await assistant.set(wish)).toBe("ok");
   expect(now.settings.assistant).toEqual({
@@ -335,7 +336,7 @@ test("a launch clears an earlier disk, opens a new one, starts the server and se
 });
 
 test("a person can change the model or turn it off while it is on, and each waits for a restart", async () => {
-  const { assistant, now, launch, server } = turnedOn();
+  const { assistant, now, launch, server, program } = turnedOn();
   await launch();
   const { limit: _, key: __, ...without } = wish;
   expect(await assistant.set(without)).toBe("ok");
@@ -357,10 +358,18 @@ test("a person can change the model or turn it off while it is on, and each wait
     kind: "off",
     model: "claude-sonnet-5-6",
     hasKey: true,
+    needsLimit: false,
   });
   assistant.forgetKey();
+  program.remove.mockRejectedValueOnce(new StepError("remove EACCES"));
+  await assistant.removeProgram();
+  expect(assistant.state()).toMatchObject({
+    hasProgram: true,
+    failed: "not-removed",
+  });
   await assistant.removeProgram();
   expect(assistant.state()).toMatchObject({ hasKey: false, hasProgram: false });
+  expect(assistant.state()).not.toHaveProperty("failed");
   expect(now.key).toBeUndefined();
 });
 
@@ -394,13 +403,35 @@ test("each step that fails leaves the notes open without the assistant, its serv
       "clear disk",
       "start without",
     ]);
-    expect(s.assistant.state(), name).toEqual({ kind: "failed" });
+    expect(s.assistant.state(), name).toEqual({
+      kind: "failed",
+      model: "claude-opus-5-6",
+    });
     expect(s.log, name).toEqual([
       `assistant: not started: ${name === "the limit" ? "limit " : ""}step CODE`,
     ]);
     // Tried again at the next launch.
     expect(s.now.settings.assistant?.newLimit, name).toBe(20);
   }
+});
+
+test("while a launch is under way nothing of it is shown, and the page hears of its end", async () => {
+  const s = turnedOn();
+  let answers = () => {};
+  s.server.start.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        answers = done;
+      }),
+  );
+  const launched = s.launch();
+  await vi.waitFor(() => expect(s.server.start).toHaveBeenCalled());
+  expect(s.assistant.state()).toEqual({ kind: "hidden" });
+  s.now.changes = 0;
+  answers();
+  await launched;
+  expect(s.now.changes).toBe(1);
+  expect(s.assistant.state().kind).toBe("on");
 });
 
 test("a step that never ends leaves the notes open after 30 seconds", async () => {
@@ -462,7 +493,10 @@ test("an earlier disk that is not cleared is logged, and no other is opened", as
     expect(s.log).toEqual([
       `assistant: an earlier disk was not cleared: ${code}`,
     ]);
-    expect(s.assistant.state()).toEqual({ kind: "failed" });
+    expect(s.assistant.state()).toEqual({
+      kind: "failed",
+      model: "claude-opus-5-6",
+    });
   }
 });
 
@@ -561,7 +595,10 @@ test("a server that ended, or was stopped for a restore, no longer shows it as o
   await died.launch();
   died.now.changes = 0;
   died.assistant.serverEnded();
-  expect(died.assistant.state()).toEqual({ kind: "failed" });
+  expect(died.assistant.state()).toEqual({
+    kind: "failed",
+    model: "claude-opus-5-6",
+  });
   expect(died.now.changes).toBe(1);
   // Its disk is still there for the quit.
   died.did.length = 0;
@@ -571,7 +608,10 @@ test("a server that ended, or was stopped for a restore, no longer shows it as o
   const stopped = turnedOn();
   await stopped.launch();
   await stopped.assistant.stop(stopped.server.stop);
-  expect(stopped.assistant.state()).toEqual({ kind: "failed" });
+  expect(stopped.assistant.state()).toEqual({
+    kind: "failed",
+    model: "claude-opus-5-6",
+  });
 
   const off = setup();
   await off.launch();

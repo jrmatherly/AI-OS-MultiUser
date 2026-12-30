@@ -17,7 +17,6 @@ import { join } from "node:path";
 import { openDatabase } from "@aios/core";
 import { dumpSql } from "@aios/core/testing";
 import { schemaConfig } from "@aios/server/testing";
-import AxeBuilder from "@axe-core/playwright";
 import {
   type Browser,
   type BrowserContext,
@@ -40,6 +39,7 @@ import {
   clickToClose,
   h1,
   launch,
+  noViolations,
   openVault,
   vaultOpen,
   windowAt,
@@ -179,17 +179,6 @@ const calls = (a: ElectronApplication, channel: string) =>
     (_, ch) => (globalThis as { calls?: Record<string, number> }).calls?.[ch],
     channel,
   );
-
-async function noViolations(v: Page, state: string) {
-  // Legacy mode: the default opens a page of its own, which Electron does not support.
-  const { violations } = await new AxeBuilder({ page: v })
-    .setLegacyMode(true)
-    .analyze();
-  expect(
-    violations.map((x) => `${x.id}: ${x.nodes.map((n) => n.target).join()}`),
-    state,
-  ).toEqual([]);
-}
 
 const lanAddress = () =>
   Object.values(networkInterfaces())

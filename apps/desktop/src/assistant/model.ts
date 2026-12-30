@@ -66,20 +66,32 @@ export async function freePort(): Promise<number> {
   return port;
 }
 
-/** For tests of the app: other addresses for the download and the key check, and the meter's port. A packaged build never reads the variables. */
+/** For tests of the app: other addresses for the download, the key check and the model, and the meter's port. A packaged build never reads the variables. */
 export function testOverrides(
   packaged: boolean,
   env: NodeJS.ProcessEnv,
-): { download?: string; keyCheck?: string; port?: number } {
+): {
+  download?: string;
+  keyCheck?: string;
+  port?: number;
+  /** Beside `assistantEnv`: where the meter sends a question, and the certificate it trusts there. */
+  server?: Record<string, string>;
+} {
   if (packaged) return {};
   const {
     AIOS_TEST_DOWNLOAD: download,
     AIOS_TEST_KEY_CHECK: keyCheck,
     AIOS_TEST_METER_PORT: port,
+    AIOS_TEST_MODEL_URL: url,
+    AIOS_TEST_MODEL_CA: ca,
   } = env;
   return {
     ...(download !== undefined && { download }),
     ...(keyCheck !== undefined && { keyCheck }),
     ...(port !== undefined && { port: Number(port) }),
+    ...(url !== undefined &&
+      ca !== undefined && {
+        server: { ASSISTANT_MODEL_BASE_URL: url, ASSISTANT_MODEL_CA: ca },
+      }),
   };
 }

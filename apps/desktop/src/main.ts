@@ -39,6 +39,7 @@ import {
   pathOf,
   removeProgram,
 } from "./assistant/program.js";
+import { codeOf } from "./assistant/step.js";
 import {
   ADDRESS_ERRORS,
   parseAddress,
@@ -357,6 +358,7 @@ function main() {
     },
     checkKey: (key) => checkKey(key, fetch, overrides.keyCheck),
     port: async () => overrides.port ?? freePort(),
+    serverEnv: overrides.server,
     program: {
       have: () => haveProgram(assistantDir),
       check: () => checkProgram(assistantDir),
@@ -482,6 +484,8 @@ function main() {
       width: 560,
       height: 440,
       show: !background,
+      // As the notes window's.
+      minWidth: 390,
       title: "AIOS",
       webPreferences: {
         session: shellSession(),
@@ -1335,13 +1339,28 @@ function main() {
     app.quit();
   }
   serve("shell:assistant", () => assistant.state());
-  serve("shell:set-assistant", (wish) => {
+  /** The page says that the log says why. */
+  const serveAssistant = (
+    channel: string,
+    fn: (...args: unknown[]) => unknown,
+  ) =>
+    serve(channel, async (...args) => {
+      try {
+        return await fn(...args);
+      } catch (e) {
+        log(`${channel} did not work: ${codeOf(e)}`);
+        throw e;
+      }
+    });
+  serveAssistant("shell:set-assistant", (wish) => {
     if (restoring) throw new Error("refused");
     return assistant.set(wish);
   });
-  serve("shell:stop-download", () => assistant.stopDownload());
-  serve("shell:forget-model-key", () => assistant.forgetKey());
-  serve("shell:remove-assistant-program", () => assistant.removeProgram());
+  serveAssistant("shell:stop-download", () => assistant.stopDownload());
+  serveAssistant("shell:forget-model-key", () => assistant.forgetKey());
+  serveAssistant("shell:remove-assistant-program", () =>
+    assistant.removeProgram(),
+  );
   serve("shell:connector", () => {
     const { enabled, port } = settings.connector;
     return {

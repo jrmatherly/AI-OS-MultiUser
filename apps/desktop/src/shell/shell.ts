@@ -8,6 +8,7 @@ import type {
   ShellState,
   UpdateState,
 } from "../ipc.js";
+import type { AssistantModel } from "../settings.js";
 
 declare global {
   interface Window {
@@ -61,6 +62,42 @@ type Blocked = Extract<ShellState, { view: "blocked" }>["reason"];
 
 const LOCAL_ONLY =
   "Your notes stay on this computer. Nothing is sent to a server.";
+
+const REACHES_ANTHROPIC =
+  "Your notes are kept on this computer. When you ask the assistant, what it reads goes to Anthropic.";
+
+const ASSISTANT_SWITCH = "Use the assistant on this Mac";
+
+/** In the order they are offered. This page can import types alone, so the names are written out. */
+const MODELS: Record<AssistantModel, string> = {
+  "claude-sonnet-5-6": "Claude Sonnet 5.6",
+  "claude-haiku-5-5": "Claude Haiku 5.5",
+  "claude-opus-5-6": "Claude Opus 5.6",
+};
+
+type AssistantOff = Extract<AssistantState, { kind: "off" }>;
+/** The states with a form in them. */
+type AssistantForm = Extract<AssistantState, { kind: "off" | "on" | "failed" }>;
+type AssistantProblem =
+  | Exclude<AssistantAnswer, "ok">
+  | NonNullable<AssistantOff["failed"]>
+  | "no-key";
+
+const ASSISTANT_PROBLEMS: Record<AssistantProblem, string> = {
+  "no-key": "Type your Anthropic API key.",
+  refused: "Anthropic did not accept this key.",
+  unreachable:
+    "The key could not be checked. Look at your connection and try again.",
+  "not-stored":
+    "This Mac's secure storage did not take the key, so nothing was changed.",
+  "no-limit-given": "Type an amount from 0 to 1 million, or choose No limit.",
+  download: "The download did not finish. Try again.",
+  space:
+    "There is not enough space on this Mac. The assistant needs about 1 GB free while it is set up.",
+  check:
+    "The download is not what Anthropic published, so AIOS did not keep it. Try again later.",
+  "not-removed": "Claude Code was not removed. The log says why.",
+};
 
 const BLOCKED: Record<Blocked, { heading: string; text: string }> = {
   "storage-unavailable": {
@@ -139,6 +176,32 @@ let current: ShellState = { view: "starting" };
 let typedAddress = "";
 let addressBack: ShellState | undefined;
 
+/** What the app last said of the assistant, or undefined while a new box waits for it. */
+let assistantState: AssistantState | undefined;
+/** What a change under way says of itself. */
+let assistantDoing: string | undefined;
+let assistantProblem: AssistantProblem | undefined;
+/** What is typed in the assistant's form, for when it is drawn again. The key only until it is sent. */
+const typed = {
+  key: "",
+  model: undefined as AssistantModel | undefined,
+  limit: "20",
+  unlimited: false,
+};
+let progressHeardAt = 0;
+
+const keyKept = (state: AssistantForm) => state.kind !== "off" || state.hasKey;
+const needsLimit = (state: AssistantForm) =>
+  state.kind === "off" && state.needsLimit;
+
+/** Dollars and cents, as isLimit in settings.ts takes them, or undefined. */
+function limitOf(text: string): number | undefined {
+  // Number("") is 0, which would be a limit.
+  if (!/^\d+(\.\d{1,2})?$/.test(text.trim())) return undefined;
+  const dollars = Number(text);
+  return dollars <= 1_000_000 ? dollars : undefined;
+}
+
 function choice(b: HTMLButtonElement, text: string) {
   const id = `choice-${++ids}`;
   const p = el("p", text, { id });
@@ -170,14 +233,21 @@ async function backUp(action: () => Promise<unknown>) {
   }
 }
 
-/** The connector switch, the port, and when it is open the command to copy. */
-function renderConnector(box: HTMLElement, c: Connector, focus = false) {
-  const sw = el("button", "", { type: "button", id: "connector-switch" });
+const didNotWork = () => say("That did not work. The log says why.", "alert");
+
+function switchButton(id: string, name: string, on: boolean) {
+  const sw = el("button", "", { type: "button", id });
   sw.setAttribute("role", "switch");
-  sw.setAttribute("aria-checked", String(c.enabled));
+  sw.setAttribute("aria-checked", String(on));
   const track = el("span", "", { className: "track" });
   track.setAttribute("aria-hidden", "true");
-  sw.append(track, CONNECTOR_SWITCH);
+  sw.append(track, name);
+  return sw;
+}
+
+/** The connector switch, the port, and when it is open the command to copy. */
+function renderConnector(box: HTMLElement, c: Connector, focus = false) {
+  const sw = switchButton("connector-switch", CONNECTOR_SWITCH, c.enabled);
   const port = el("input", "", {
     id: "connector-port",
     type: "text",
@@ -245,14 +315,379 @@ function renderConnector(box: HTMLElement, c: Connector, focus = false) {
   if (focus) sw.focus();
 }
 
+/** The assistant's part of the settings, with its heading. Empty until the app has said what to draw. */
+function assistantBox() {
+  const box = el("div", "", { id: "assistant", className: "assistant" });
+  assistantState = undefined;
+  window.aiosShell.assistant().then((state) => {
+    // A change that came meanwhile is newer, or another follows it.
+    if (assistantState === undefined) showAssistant(state);
+  });
+  return box;
+}
+
+function showAssistant(state: AssistantState) {
+  // The limit and the model are kept with the settings now, and a later form starts from there.
+  if (state.kind === "restart") {
+    typed.model = undefined;
+    typed.limit = "20";
+    typed.unlimited = false;
+  }
+  assistantState = state;
+  drawAssistant();
+}
+
+/** One change at a time: Anthropic may take 15 seconds to answer about a key. */
+async function changeAssistant(
+  doing: string,
+  work: () => Promise<AssistantAnswer> | Promise<void>,
+) {
+  if (assistantDoing !== undefined) return;
+  document.getElementById("said")?.remove();
+  assistantDoing = doing;
+  assistantProblem = undefined;
+  drawAssistant();
+  try {
+    const answer = await work();
+    if (typeof answer === "string" && answer !== "ok")
+      assistantProblem = answer;
+  } catch {
+    didNotWork();
+  }
+  assistantDoing = undefined;
+  drawAssistant();
+}
+
+/** Sends the form, or says on the page what is missing in it. */
+function sendAssistant(state: AssistantForm) {
+  if (assistantDoing !== undefined) return;
+  const key = typed.key.trim();
+  const limit = typed.unlimited ? null : limitOf(typed.limit);
+  const missing =
+    key === "" && !keyKept(state)
+      ? "no-key"
+      : needsLimit(state) && limit === undefined
+        ? "no-limit-given"
+        : undefined;
+  if (missing !== undefined) {
+    assistantProblem = missing;
+    drawAssistant();
+    document
+      .getElementById(
+        missing === "no-key" ? "assistant-key" : "assistant-limit",
+      )
+      ?.focus();
+    return;
+  }
+  const wish: AssistantWish = {
+    enabled: true,
+    model: typed.model ?? state.model,
+    ...(key !== "" && { key }),
+    ...(needsLimit(state) && { limit }),
+  };
+  typed.key = "";
+  void changeAssistant("Checking the key with Anthropic.", () =>
+    window.aiosShell.setAssistant(wish),
+  );
+}
+
+/** Draws what the app last said, with what the person has typed. The focus stays where it was. */
+function drawAssistant() {
+  const box = document.getElementById("assistant");
+  const state = assistantState;
+  if (box === null || state === undefined) return;
+  const progress = document.getElementById("assistant-progress");
+  if (state.kind === "downloading" && progress !== null) {
+    // Not drawn again: that would take the focus off the button at each megabyte.
+    showProgress(progress, state);
+    return;
+  }
+  const drawn = JSON.stringify([state, assistantDoing, assistantProblem]);
+  // The same is not drawn, and said, twice.
+  if (drawn === box.dataset.drawn) return;
+  box.dataset.drawn = drawn;
+  const focused = box.contains(document.activeElement)
+    ? document.activeElement?.id
+    : undefined;
+  const heading = el("h2", "Assistant", {
+    id: "assistant-heading",
+    tabIndex: -1,
+  });
+  if (state.kind === "hidden") box.replaceChildren();
+  else box.replaceChildren(heading, ...assistantParts(state));
+  const reaches =
+    state.kind === "restart" || state.kind === "on" || state.kind === "failed";
+  const where = document.getElementById("where-notes-are");
+  if (where !== null)
+    where.textContent = reaches ? REACHES_ANTHROPIC : LOCAL_ONLY;
+  if (focused !== undefined)
+    (document.getElementById(focused) ?? heading).focus();
+}
+
+function assistantParts(
+  state: Exclude<AssistantState, { kind: "hidden" }>,
+): HTMLElement[] {
+  const restart = () => {
+    const b = button("Restart AIOS", () =>
+      window.aiosShell.restart().catch(didNotWork),
+    );
+    b.id = "assistant-restart";
+    return b;
+  };
+  switch (state.kind) {
+    case "off": {
+      const parts: HTMLElement[] = [
+        el(
+          "p",
+          "Ask questions about your notes. You need your own Anthropic API key, and Anthropic charges you for what you use.",
+        ),
+      ];
+      if (!state.hasProgram)
+        parts.push(
+          el(
+            "p",
+            "Turning it on downloads Claude Code from Anthropic, about 180 MB, and uses about 400 MB on this Mac.",
+          ),
+        );
+      parts.push(assistantForm(state));
+      if (state.hasKey) {
+        const forget = button(
+          "Forget the key",
+          () => changeAssistant("", window.aiosShell.forgetModelKey),
+          true,
+        );
+        forget.id = "assistant-forget";
+        parts.push(forget);
+      }
+      if (state.hasProgram) {
+        const remove = button(
+          "Remove Claude Code",
+          () => changeAssistant("", window.aiosShell.removeAssistantProgram),
+          true,
+        );
+        remove.id = "assistant-remove";
+        const removal = choice(
+          remove,
+          "Frees about 400 MB. Your notes and your key stay.",
+        );
+        if (problemOf(state) === "not-removed")
+          removal.append(
+            el("p", ASSISTANT_PROBLEMS["not-removed"], { role: "alert" }),
+          );
+        parts.push(removal);
+      }
+      return parts;
+    }
+    case "downloading": {
+      const progress = el("p", "", { id: "assistant-progress" });
+      progress.setAttribute("aria-hidden", "true");
+      const heard = el("p", "", { id: "assistant-heard", className: "heard" });
+      heard.setAttribute("role", "status");
+      progressHeardAt = Number.NEGATIVE_INFINITY;
+      showProgress(progress, state, heard);
+      const stop = button(
+        "Stop the download",
+        () => window.aiosShell.stopDownload().catch(didNotWork),
+        true,
+      );
+      stop.id = "assistant-stop";
+      return [progress, heard, stop];
+    }
+    case "restart":
+      return [
+        el("p", "Save your notes, then restart AIOS to finish.", {
+          role: "status",
+        }),
+        restart(),
+      ];
+    case "on":
+      return [
+        el(
+          "p",
+          `The assistant is on. It uses port ${state.port} on this Mac. Only programs on this Mac can reach it, and it refuses requests without AIOS's key.`,
+        ),
+        assistantSwitch(true),
+        assistantForm(state),
+      ];
+    case "failed":
+      return [
+        el(
+          "p",
+          "The assistant is not running. Your notes are not affected. The log says where it stopped.",
+        ),
+        restart(),
+        assistantSwitch(true),
+        assistantForm(state),
+      ];
+  }
+}
+
+/** What is seen follows each megabyte. What a screen reader says changes at most every ten seconds. */
+function showProgress(
+  seen: HTMLElement,
+  { done, total }: Extract<AssistantState, { kind: "downloading" }>,
+  heard = document.getElementById("assistant-heard"),
+) {
+  const mb = (bytes: number) => Math.trunc(bytes / 1e6);
+  seen.textContent = `Downloading: ${mb(done)} of ${mb(total)} MB.`;
+  if (heard === null || Date.now() - progressHeardAt < 10_000) return;
+  progressHeardAt = Date.now();
+  heard.textContent = seen.textContent;
+}
+
+/** Off, it sends the form it is in. On, it turns the assistant off. */
+function assistantSwitch(on: boolean) {
+  const sw = switchButton("assistant-switch", ASSISTANT_SWITCH, on);
+  if (assistantDoing !== undefined) sw.setAttribute("aria-disabled", "true");
+  if (!on) sw.type = "submit";
+  else
+    sw.addEventListener("click", () =>
+      changeAssistant("", () =>
+        window.aiosShell.setAssistant({ enabled: false }),
+      ),
+    );
+  return sw;
+}
+
+/** What the page has to say of the last try. How it ended is no news while the next one is under way. */
+const problemOf = (state: AssistantForm): AssistantProblem | undefined =>
+  assistantDoing === undefined
+    ? (assistantProblem ?? (state.kind === "off" ? state.failed : undefined))
+    : undefined;
+
+/** Ties `hints` to `field`, and what is wrong with it, which is put after it. */
+function explain(
+  field: HTMLElement,
+  hints: string[],
+  problem: AssistantProblem | undefined,
+) {
+  if (problem !== undefined) {
+    const id = `${field.id}-error`;
+    field.after(el("p", ASSISTANT_PROBLEMS[problem], { id, role: "alert" }));
+    field.setAttribute("aria-invalid", "true");
+    hints.unshift(id);
+  }
+  field.setAttribute("aria-describedby", hints.join(" "));
+}
+
+/** The key and the model, and the limit when none was ever given. */
+function assistantForm(state: AssistantForm) {
+  const problem = problemOf(state);
+  const form = el("form", "", { noValidate: true });
+
+  const key = el("input", "", {
+    id: "assistant-key",
+    type: "password",
+    autocomplete: "off",
+    spellcheck: false,
+    value: typed.key,
+  });
+  const hints = ["assistant-key-hint"];
+  form.append(
+    el("label", "Anthropic API key", { htmlFor: "assistant-key" }),
+    key,
+  );
+  if (keyKept(state)) {
+    form.append(
+      el(
+        "p",
+        "A key is kept. Leave this empty to use it, or type another one.",
+        { id: "assistant-key-kept" },
+      ),
+    );
+    hints.push("assistant-key-kept");
+  }
+  form.append(
+    el(
+      "p",
+      "Kept in this Mac's secure storage. It is not in the backups AIOS makes.",
+      { id: "assistant-key-hint" },
+    ),
+  );
+  explain(
+    key,
+    hints,
+    problem === "no-key" ||
+      problem === "refused" ||
+      problem === "unreachable" ||
+      problem === "not-stored"
+      ? problem
+      : undefined,
+  );
+
+  const model = el("select", "", { id: "assistant-model" });
+  for (const [value, label] of Object.entries(MODELS))
+    model.append(el("option", label, { value }));
+  model.value = typed.model ?? state.model;
+  form.append(el("label", "Model", { htmlFor: "assistant-model" }), model);
+
+  const limit = el("input", "", {
+    id: "assistant-limit",
+    type: "text",
+    inputMode: "decimal",
+    autocomplete: "off",
+    value: typed.limit,
+    disabled: typed.unlimited,
+  });
+  const unlimited = el("input", "", {
+    id: "assistant-no-limit",
+    type: "checkbox",
+    checked: typed.unlimited,
+  });
+  if (needsLimit(state)) {
+    const none = el("label", "", { className: "check" });
+    none.append(unlimited, "No limit");
+    form.append(
+      el("label", "Spending limit, in dollars a month", {
+        htmlFor: "assistant-limit",
+      }),
+      limit,
+    );
+    explain(
+      limit,
+      ["assistant-limit-hint"],
+      problem === "no-limit-given" ? problem : undefined,
+    );
+    form.append(
+      none,
+      el(
+        "p",
+        "AIOS stops at this limit. You can also set one in your Anthropic account.",
+        { id: "assistant-limit-hint" },
+      ),
+    );
+  }
+
+  if (problem === "download" || problem === "space" || problem === "check")
+    form.append(el("p", ASSISTANT_PROBLEMS[problem], { role: "alert" }));
+  if (state.kind === "off") form.append(assistantSwitch(false));
+  else
+    form.append(el("button", "Save", { id: "assistant-save", type: "submit" }));
+  form.append(
+    el("p", assistantDoing ?? "", { id: "assistant-doing", role: "status" }),
+  );
+
+  form.addEventListener("input", () => {
+    typed.key = key.value;
+    typed.model = model.value as AssistantModel;
+    typed.limit = limit.value;
+    typed.unlimited = unlimited.checked;
+    limit.disabled = unlimited.checked;
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendAssistant(state);
+  });
+  return form;
+}
+
 /** Shown first in settings: the app never restarts into an update on its own. */
 function updateParts(u: UpdateState): HTMLElement[] {
-  const failed = () => say("That did not work. The log says why.", "alert");
   if (u.kind !== "available") {
     const install = button("Restart and install", () =>
       window.aiosShell.installUpdate().then((r) => {
         if (r?.error === "BUSY") say(RESTORE_ERRORS.BUSY, "alert");
-      }, failed),
+      }, didNotWork),
     );
     install.disabled = u.kind === "downloading";
     return [
@@ -268,7 +703,7 @@ function updateParts(u: UpdateState): HTMLElement[] {
   return [
     el("p", `Version ${u.version} is available.`),
     button("Open the release page", () =>
-      window.aiosShell.openReleasePage().catch(failed),
+      window.aiosShell.openReleasePage().catch(didNotWork),
     ),
   ];
 }
@@ -528,7 +963,7 @@ function render(state: ShellState) {
           ? "No backup yet"
           : `Last backup: ${new Date(state.lastBackupAt).toLocaleString()}`;
       parts.push(
-        el("p", LOCAL_ONLY),
+        el("p", LOCAL_ONLY, { id: "where-notes-are" }),
         el("h2", "Backups"),
         el(
           "p",
@@ -557,6 +992,7 @@ function render(state: ShellState) {
         ),
         el("h2", "AI apps"),
         connectorBox(),
+        assistantBox(),
         el("h2", "Mode"),
         choice(
           button("Switch mode", () => window.aiosShell.switchMode(), true),
@@ -599,4 +1035,5 @@ function render(state: ShellState) {
 }
 
 window.aiosShell.onState(render);
+window.aiosShell.onAssistant(showAssistant);
 window.aiosShell.state().then(render);

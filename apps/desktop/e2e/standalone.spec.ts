@@ -1,8 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync,
-  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -13,7 +11,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -26,16 +23,13 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import type {
-  AssistantAnswer,
-  AssistantState,
-  AssistantWish,
-} from "../src/ipc.js";
+import type { AssistantState } from "../src/ipc.js";
 import { openBackup, readKey } from "../src/standalone/backup.js";
 import {
   APP_DIR,
   appListeners,
   BACKGROUND,
+  call,
   h1,
   launch,
   openSettings,
@@ -46,6 +40,13 @@ import {
   vaultOpen,
   windowAt,
 } from "./app.js";
+import {
+  fakeAnthropic,
+  KEY,
+  listeningOn,
+  placeClaude,
+  relaunched,
+} from "./assistant-mac.js";
 import { start } from "./connect-helpers.js";
 
 const CHOOSE = "How do you want to use AIOS?";
@@ -556,40 +557,6 @@ test("--check-only never opens the connector port, whatever settings.json says",
   }
 });
 
-type Shell = {
-  assistant(): Promise<AssistantState>;
-  setAssistant(wish: AssistantWish): Promise<AssistantAnswer>;
-  restart(): Promise<void>;
-  setConnector(enabled: boolean): Promise<void>;
-  switchMode(): Promise<void>;
-  takeBackupKey(): Promise<string | null>;
-  backupKeySeen(): Promise<void>;
-  backupNow(): Promise<unknown>;
-  restore(key: string): Promise<unknown>;
-};
-/** Calls a function of the shell page's bridge, as the settings page does. */
-const call = <K extends keyof Shell>(
-  shell: Page,
-  name: K,
-  ...args: Parameters<Shell[K]>
-): Promise<Awaited<ReturnType<Shell[K]>>> =>
-  shell.evaluate(
-    ([n, a]) =>
-      (
-        window as unknown as {
-          aiosShell: Record<string, (...a: unknown[]) => Promise<never>>;
-        }
-      ).aiosShell[n as string]?.(...(a as unknown[])) as Promise<never>,
-    [name, args] as const,
-  );
-const relaunched = (folder: string) => {
-  try {
-    return readFileSync(join(folder, "relaunched"), "utf8").length;
-  } catch {
-    return 0;
-  }
-};
-
 test("a restart and a change of mode ask about a half-written vault note, and staying drops both", async () => {
   test.setTimeout(240_000);
   await quit();
@@ -688,15 +655,11 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     "the assistant is on an Apple Silicon Mac alone",
   );
 
-  const KEY = "sk-ant-e2e-0123456789";
   const LIMIT = { model: "claude-sonnet-5-6", limit: 20 } as const;
   let folder: string;
   let memory: string;
   let claude: string;
-  /** In place of Anthropic's list of models. */
-  const anthropic = createHttpServer((req, res) => {
-    res.writeHead(req.headers["x-api-key"] === KEY ? 200 : 401).end("{}");
-  });
+  let anthropic: Awaited<ReturnType<typeof fakeAnthropic>>;
 
   const saved = () =>
     JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
@@ -709,10 +672,7 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     execFileSync("/bin/ps", ["-axww", "-o", "comm="], { encoding: "utf8" })
       .split("\n")
       .filter((line) => line === claude).length;
-  const ports = async (a: ElectronApplication) =>
-    (await appListeners(a, folder)).map((line) =>
-      line.replace(/^.*TCP (\S+) \(LISTEN\)$/, "$1"),
-    );
+  const ports = (a: ElectronApplication) => listeningOn(a, folder);
   /** The settings page once the start is over, and what it shows of the assistant. */
   async function settled(a: ElectronApplication) {
     page = await windowAt(a, "app://aios");
@@ -726,48 +686,14 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     mkdirSync(folder);
     folder = realpathSync(folder);
     memory = join(folder, "assistant", "memory");
-    // The Agent SDK's own copy is the same file as the pinned one, so nothing is downloaded.
-    const sdk = createRequire(
-      createRequire(join(APP_DIR, "..", "server", "package.json")).resolve(
-        "@anthropic-ai/claude-agent-sdk",
-      ),
-    );
-    const { claudeCodeVersion } = JSON.parse(
-      readFileSync(
-        join(
-          APP_DIR,
-          "..",
-          "server",
-          "node_modules",
-          "@anthropic-ai",
-          "claude-agent-sdk",
-          "package.json",
-        ),
-        "utf8",
-      ),
-    );
-    const at = join(folder, "assistant", claudeCodeVersion);
-    mkdirSync(at, { recursive: true });
-    claude = join(at, "claude");
-    copyFileSync(
-      sdk.resolve("@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"),
-      claude,
-      constants.COPYFILE_FICLONE,
-    );
-    chmodSync(claude, 0o500);
-    await new Promise<void>((r) => anthropic.listen(0, "127.0.0.1", r));
-    const { port } = anthropic.address() as AddressInfo;
-    process.env.AIOS_TEST_KEY_CHECK = `http://127.0.0.1:${port}/v1/models`;
-    // Nothing may be downloaded either, whatever a test does.
-    process.env.AIOS_TEST_DOWNLOAD = `http://127.0.0.1:${port}/none.tgz`;
+    claude = placeClaude(folder);
+    anthropic = await fakeAnthropic();
     writeFileSync(join(folder, "settings.json"), '{"mode":"standalone"}');
   });
 
   test.afterAll(async () => {
     await quit();
-    anthropic.close();
-    delete process.env.AIOS_TEST_KEY_CHECK;
-    delete process.env.AIOS_TEST_DOWNLOAD;
+    anthropic?.close();
     delete process.env.AIOS_TEST_METER_PORT;
   });
 
@@ -785,6 +711,7 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
       model: "claude-sonnet-5-6",
       hasKey: false,
       hasProgram: true,
+      needsLimit: true,
     });
     expect(await ports(app)).toEqual([]);
     expect(disks()).toBe(0);
@@ -925,7 +852,10 @@ test.describe("the assistant on an Apple Silicon Mac", () => {
     );
     try {
       app = await start(folder);
-      expect((await settled(app)).state).toEqual({ kind: "failed" });
+      expect((await settled(app)).state).toEqual({
+        kind: "failed",
+        model: LIMIT.model,
+      });
       await expect(h1(page, "Set up your personal space")).toBeVisible({
         timeout: 60_000,
       });

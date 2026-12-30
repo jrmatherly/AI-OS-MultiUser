@@ -96,6 +96,8 @@ test("the tests' addresses are read only by an app that is not packaged", () => 
     AIOS_TEST_DOWNLOAD: "http://127.0.0.1:1/a.tgz",
     AIOS_TEST_KEY_CHECK: "http://127.0.0.1:1/v1/models",
     AIOS_TEST_METER_PORT: "50123",
+    AIOS_TEST_MODEL_URL: "https://localhost:1",
+    AIOS_TEST_MODEL_CA: "/a/model.crt",
   };
   expect(testOverrides(true, env)).toEqual({});
   expect(testOverrides(false, {})).toEqual({});
@@ -103,5 +105,9 @@ test("the tests' addresses are read only by an app that is not packaged", () => 
     download: "http://127.0.0.1:1/a.tgz",
     keyCheck: "http://127.0.0.1:1/v1/models",
     port: 50123,
+    server: {
+      ASSISTANT_MODEL_BASE_URL: "https://localhost:1",
+      ASSISTANT_MODEL_CA: "/a/model.crt",
+    },
   });
 });

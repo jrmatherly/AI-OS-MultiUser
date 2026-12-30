@@ -113,22 +113,24 @@ export type ShellState =
 
 /** What the settings page draws of the assistant. One value, so no two of these can be true at once. */
 export type AssistantState =
-  /** No preview line in the settings, not standalone, or not an Apple Silicon Mac. */
+  /** No preview line in the settings, not standalone, not an Apple Silicon Mac, or a start is under way. */
   | { kind: "hidden" }
   | {
       kind: "off";
       model: AssistantModel;
       hasKey: boolean;
       hasProgram: boolean;
-      /** Why the last try to turn it on did not work. */
-      failed?: "download" | "space" | "check" | "not-stored";
+      /** The first turn-on asks for a limit. After that it is in Usage alone. */
+      needsLimit: boolean;
+      /** Why the last try to turn it on, or to remove the program, did not work. */
+      failed?: "download" | "space" | "check" | "not-stored" | "not-removed";
     }
   /** In bytes. */
   | { kind: "downloading"; done: number; total: number }
   | { kind: "restart"; to: "on" | "off" }
   | { kind: "on"; model: AssistantModel; port: number }
   /** On, and it did not start. */
-  | { kind: "failed" };
+  | { kind: "failed"; model: AssistantModel };
 
 /** What the settings page asks for. `limit` is in dollars a month, null for none, and is needed the first time alone. */
 export type AssistantWish =

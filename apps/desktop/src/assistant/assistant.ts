@@ -24,6 +24,8 @@ type Deps = {
   storeKey(key: string | undefined): void;
   checkKey(key: string): Promise<"ok" | "refused" | "unreachable">;
   port(): Promise<number>;
+  /** For tests: settings of the server's, over the assistant's own. */
+  serverEnv?: Record<string, string>;
   program: {
     have(): boolean;
     check(): Promise<string>;
@@ -82,7 +84,7 @@ export function createAssistant(deps: Deps) {
   let launched:
     | { kind: "off" }
     | { kind: "on"; model: AssistantModel; port: number }
-    | { kind: "failed" } = { kind: "off" };
+    | { kind: "failed"; model: AssistantModel } = { kind: "off" };
   /** Aborted by a quit. */
   let launching: AbortController | undefined;
   /** While the server runs with the assistant and is not known to work: its end is then no news for the person. */
@@ -110,26 +112,25 @@ export function createAssistant(deps: Deps) {
   };
 
   function state(): AssistantState {
-    if (!shown()) return { kind: "hidden" };
+    // What a launch makes of it is not known before it ends.
+    if (!shown() || launching !== undefined) return { kind: "hidden" };
     if (progress !== undefined) return { kind: "downloading", ...progress };
     if (due !== undefined) return { kind: "restart", to: due };
     if (launched.kind !== "off") return launched;
+    const { assistant } = deps.settings();
     return {
       kind: "off",
-      model: deps.settings().assistant?.model ?? "claude-sonnet-5-6",
+      model: assistant?.model ?? "claude-sonnet-5-6",
       hasKey: deps.key() !== undefined,
       hasProgram: deps.program.have(),
+      needsLimit: assistant === undefined,
       ...(failed !== undefined && { failed }),
     };
   }
 
   /** Throws unless a change may begin now, in one of the states `kinds`. */
   function begins(...kinds: AssistantState["kind"][]) {
-    if (
-      launching !== undefined ||
-      change !== undefined ||
-      !kinds.includes(state().kind)
-    )
+    if (change !== undefined || !kinds.includes(state().kind))
       throw new Error("refused");
     failed = undefined;
   }
@@ -251,7 +252,12 @@ export function createAssistant(deps: Deps) {
     await next(onDisk(() => deps.disk.open()));
     const port = await next(step("port", deps.port()));
     const dir = deps.disk.at;
-    await next(server.start(assistantEnv({ program, dir, model, key, port })));
+    await next(
+      server.start({
+        ...assistantEnv({ program, dir, model, key, port }),
+        ...deps.serverEnv,
+      }),
+    );
     // Before the window opens: a limit that is not there yet must not leave it on without one.
     if (newLimit !== undefined) {
       await next(step("limit", server.setLimit(newLimit)));
@@ -289,7 +295,7 @@ export function createAssistant(deps: Deps) {
       const cleared = deps.supported && (await clearLeftover());
       const on = wanted(server.key);
       if (on !== undefined && !run.signal.aborted) {
-        launched = { kind: "failed" };
+        launched = { kind: "failed", model: on.model };
         if (cleared && (await attempt(server, on, run.signal))) return true;
       }
       if (run.signal.aborted) return false;
@@ -334,7 +340,7 @@ export function createAssistant(deps: Deps) {
   /** The server has gone, and the assistant with it. Its disk is cleared at the next start or at the quit. */
   function serverEnded(): void {
     if (launched.kind !== "on") return;
-    launched = { kind: "failed" };
+    launched = { kind: "failed", model: launched.model };
     deps.changed();
   }
 
@@ -376,8 +382,11 @@ export function createAssistant(deps: Deps) {
     },
     async removeProgram(): Promise<void> {
       begins("off");
-      await changing(() => deps.program.remove()).catch(
-        logged("the program was not removed"),
+      await changing(() =>
+        deps.program.remove().catch((e) => {
+          logged("the program was not removed")(e);
+          failed = "not-removed";
+        }),
       );
     },
     /** For a database that is another one, with no limit in it. */
