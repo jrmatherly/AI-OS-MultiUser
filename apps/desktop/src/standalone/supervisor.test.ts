@@ -99,6 +99,20 @@ test("stop kills after 5 s", async () => {
   expect(exits).toEqual([true]);
 });
 
+test("a start that never ends is ended by stop, is no unexpected exit, and another can follow", async () => {
+  vi.useFakeTimers();
+  const { supervisor, children, child, exits } = setup();
+  const started = expect(supervisor.start(options)).rejects.toThrow("exited");
+  const stopped = supervisor.stop();
+  vi.advanceTimersByTime(5_000);
+  await stopped;
+  await started;
+  expect(child().killed).toBe(true);
+  expect(exits).toEqual([]);
+  void supervisor.start(options);
+  expect(children).toHaveLength(2);
+});
+
 test("an exit nobody asked for calls onExit with false", async () => {
   vi.useFakeTimers();
   const { supervisor, children, child, exits } = setup();
