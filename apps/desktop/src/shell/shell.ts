@@ -1,5 +1,8 @@
 /// <reference lib="dom" />
 import type {
+  AssistantAnswer,
+  AssistantState,
+  AssistantWish,
   NoteBlock,
   RestoreResult,
   ShellState,
@@ -26,6 +29,13 @@ declare global {
       installUpdate(): Promise<{ error: "BUSY" } | undefined>;
       openReleasePage(): Promise<void>;
       back(): Promise<void>;
+      assistant(): Promise<AssistantState>;
+      setAssistant(wish: AssistantWish): Promise<AssistantAnswer>;
+      stopDownload(): Promise<void>;
+      forgetModelKey(): Promise<void>;
+      removeAssistantProgram(): Promise<void>;
+      restart(): Promise<void>;
+      onAssistant(fn: (state: AssistantState) => void): void;
       onState(fn: (state: ShellState) => void): void;
     };
   }

@@ -127,6 +127,7 @@ describe.skipIf(process.platform !== "darwin")("on a Mac", () => {
     expect(statSync(path).mode & 0o777).toBe(0o500);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(readdirSync(dir)).toEqual(["1.2.3"]);
+    expect(seen[0]).toEqual([0, archive.length]);
     expect(seen.at(-1)).toEqual([archive.length, archive.length]);
   });
 

@@ -23,6 +23,19 @@ export const step = <T>(word: string, made: Promise<T>): Promise<T> =>
     throw new StepError(`${word} ${codeOf(e)}`);
   });
 
+/** What `work` gives, or a StepError after `ms`. The work goes on. */
+export function limited<T>(
+  word: string,
+  ms: number,
+  work: Promise<T>,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new StepError(`${word} TIMEOUT`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 /** Runs a program of macOS's own, by its full path, gives it `input` to read, and gives what it printed. After `ms` it is killed, and given up whether or not it ends. */
 export const run = (
   word: string,

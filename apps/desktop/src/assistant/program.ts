@@ -10,7 +10,7 @@ import {
   statfs,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { codeOf, ownFolder, run, step } from "./step.js";
+import { codeOf, ownFolder, run, StepError, step } from "./step.js";
 
 /** One version of Claude Code, and what makes a file it. */
 export type Pin = {
@@ -55,7 +55,7 @@ const PIN: Pin = {
 const SILENCE_MS = 30_000;
 
 /** `at` is what the settings page tells apart. The message is that word and a code, never a path, so the log may hold it. */
-export class ProgramError extends Error {
+export class ProgramError extends StepError {
   override name = "ProgramError";
   constructor(
     readonly at: "download" | "space" | "check",
@@ -68,7 +68,9 @@ export class ProgramError extends Error {
 /** Electron's `net.fetch`, which follows the Mac's proxy settings. */
 type Fetch = (url: string, init: { signal: AbortSignal }) => Promise<Response>;
 
-const pathOf = (dir: string, pin: Pin) => join(dir, pin.version, "claude");
+/** Where this build's Claude Code is, or would be. */
+export const pathOf = (dir: string, pin = PIN) =>
+  join(dir, pin.version, "claude");
 
 /** Whether this build's Claude Code is there. It is not checked. */
 export const haveProgram = (dir: string, pin = PIN): boolean =>
@@ -154,6 +156,7 @@ async function download(
     timer = setTimeout(() => silent.abort(), SILENCE_MS);
   };
   const file = await open(to, "wx", 0o600);
+  onProgress(0, pin.size);
   try {
     heard();
     const res = await fetch(pin.url, {

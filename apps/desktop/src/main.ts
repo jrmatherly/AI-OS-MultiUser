@@ -29,6 +29,16 @@ import {
   shell,
   utilityProcess,
 } from "electron";
+import { createAssistant } from "./assistant/assistant.js";
+import { closeLeftover, openMemoryDisk } from "./assistant/memory-disk.js";
+import { checkKey, freePort, testOverrides } from "./assistant/model.js";
+import {
+  checkProgram,
+  ensureProgram,
+  haveProgram,
+  pathOf,
+  removeProgram,
+} from "./assistant/program.js";
 import {
   ADDRESS_ERRORS,
   parseAddress,
@@ -72,7 +82,7 @@ import {
   testKeychain,
   writeSecrets,
 } from "./secrets.js";
-import { loadSettings, saveSettings } from "./settings.js";
+import { loadSettings, type Settings, saveSettings } from "./settings.js";
 import { checkFault, honoursCheckOnly, releaseSignature } from "./signature.js";
 import {
   type BackupContents,
@@ -95,6 +105,7 @@ import {
   restoreLeftovers,
   restorePending,
   type StartPlan,
+  setAssistantLimit,
   signInLocal,
   standaloneEnv,
 } from "./standalone/first-run.js";
@@ -290,6 +301,8 @@ function main() {
   let dirtyPath: string | undefined;
   // A quit waits for the vault window's "Close without saving?" and goes on once the window has closed.
   let quitAfterVault = false;
+  // Set while a quit is to start the app again, in another mode when it names one. Dropped when the person stays.
+  let restartAs: Pick<Settings, "mode"> | undefined;
   let vaultProxy: Promise<void> | undefined;
   const sessionStore = () =>
     sealed(createFileStorage(join(userData, "connect.json")), keychain);
@@ -319,6 +332,51 @@ function main() {
     log,
   });
 
+  const overrides = testOverrides(app.isPackaged, process.env);
+  const assistantDir = join(userData, "assistant");
+  const memory = join(assistantDir, "memory");
+  const assistant = createAssistant({
+    supported:
+      !checkOnly && process.platform === "darwin" && process.arch === "arm64",
+    settings: () => settings,
+    save: (changed) => {
+      const { assistant: _, ...rest } = settings;
+      const next = { ...rest, ...(changed && { assistant: changed }) };
+      saveSettings(userData, next);
+      settings = next;
+    },
+    key: () => secrets?.modelKey,
+    storeKey: (modelKey) => {
+      if (secrets === undefined) throw new Error("the server is not running");
+      const { modelKey: _, ...rest } = secrets;
+      const next = { ...rest, ...(modelKey !== undefined && { modelKey }) };
+      writeSecrets(userData, keychain, next);
+      secrets = next;
+    },
+    checkKey: (key) => checkKey(key, fetch, overrides.keyCheck),
+    port: async () => overrides.port ?? freePort(),
+    program: {
+      have: () => haveProgram(assistantDir),
+      check: () => checkProgram(assistantDir),
+      ensure: (onProgress, signal) =>
+        // net.fetch follows the Mac's proxy settings, and Node's does not.
+        ensureProgram(assistantDir, onProgress, signal, (url, init) =>
+          net.fetch(overrides.download ?? url, init),
+        ),
+      remove: () => removeProgram(assistantDir),
+    },
+    disk: {
+      at: memory,
+      open: (program) => openMemoryDisk(memory, program),
+      clear: () => closeLeftover(memory, pathOf(assistantDir)),
+    },
+    log,
+    changed: () => {
+      if (shellWin !== undefined && !shellWin.isDestroyed())
+        shellWin.webContents.send("shell:assistant-changed", assistant.state());
+    },
+  });
+
   const stopUsingServer = () => {
     connectorOpen = false;
     upstream = undefined;
@@ -329,7 +387,8 @@ function main() {
   supervisor.onExit((expected) => {
     stopUsingServer();
     vault.lock("session-changed");
-    if (expected) return;
+    // One that ends while it is tried with the assistant is started again without it.
+    if (expected || assistant.trying()) return;
     if (checkOnly) {
       log("quitting with exit code 1");
       removeCheckData();
@@ -600,8 +659,11 @@ function main() {
           cancelId: 1,
         })
         .then(({ response }) => {
-          if (response !== 0 || win.isDestroyed()) {
+          // Gone meanwhile, with the vault's lock. A quit that waited for it goes on.
+          if (win.isDestroyed()) return;
+          if (response !== 0) {
             quitAfterVault = false;
+            restartAs = undefined;
             return;
           }
           leaving = true;
@@ -644,18 +706,19 @@ function main() {
       });
   });
 
-  async function startServer(s: Secrets, dir: string) {
+  /** Starts the server with `extra` beside its own settings, and signs the person in. */
+  async function startOnce(
+    s: Secrets,
+    dir: string,
+    extra: Record<string, string>,
+  ) {
+    // What a start that failed left.
+    stopUsingServer();
     socket = socketName(process.platform, app.getPath("temp"));
     const token = randomBytes(32).toString("base64url");
-    const stopAndBlock = async () => {
-      await supervisor.stop();
-      stopUsingServer();
-      if (checkOnly) fail("quitting with exit code 1");
-      else show({ view: "blocked", reason: "database" });
-    };
     try {
       await supervisor.start({
-        env: standaloneEnv(s, dir),
+        env: { ...standaloneEnv(s, dir), ...extra },
         socketPath: socket.path,
         launchToken: token,
         account: { email: LOCAL_ACCOUNT_EMAIL, password: s.password },
@@ -665,8 +728,7 @@ function main() {
       });
     } catch (e) {
       log(`standalone did not start: ${e instanceof Error ? e.message : e}`);
-      await stopAndBlock();
-      return;
+      throw e;
     }
     log("standalone ready");
     try {
@@ -680,10 +742,31 @@ function main() {
       // Never saved: each launch is a new session, so the personal space starts locked.
       jar.clear();
       await signInLocal(upstream, jar, s.password);
-    } catch {
+    } catch (e) {
       // The stored password does not open this database's account.
       log("local sign-in failed");
-      await stopAndBlock();
+      throw e;
+    }
+  }
+
+  async function startServer(s: Secrets, dir: string) {
+    try {
+      const started = await assistant.launch({
+        key: s.modelKey,
+        start: (extra) => startOnce(s, dir, extra),
+        stop: () => supervisor.stop(),
+        setLimit: async (dollars) => {
+          if (upstream === undefined) throw new Error("the server has gone");
+          await setAssistantLimit(upstream, jar, dollars);
+        },
+      });
+      // The app quits.
+      if (!started) return;
+    } catch {
+      await supervisor.stop();
+      stopUsingServer();
+      if (checkOnly) fail("quitting with exit code 1");
+      else show({ view: "blocked", reason: "database" });
       return;
     }
     if (!checkOnly && !settings.notesMade) {
@@ -722,7 +805,10 @@ function main() {
       show({ view: "blocked", reason: plan.reason });
       return;
     }
-    if (plan.firstRun) log("standalone first run");
+    if (plan.firstRun) {
+      log("standalone first run");
+      assistant.forget();
+    }
     await startServer(plan.secrets, dataDir);
   }
 
@@ -740,6 +826,7 @@ function main() {
       return;
     }
     if (recovered !== "none") log(`an unfinished restore: ${recovered}`);
+    if (recovered === "finish") assistant.forget();
     if (recovered === "roll-back")
       show({ view: "blocked", reason: "restore-rolled-back" });
     else if (settings.mode === "standalone") {
@@ -1063,7 +1150,7 @@ function main() {
       show({ view: "starting" });
       vault.lock("session-changed");
       dropProduct();
-      await supervisor.stop();
+      await assistant.stop(() => supervisor.stop());
       stopUsingServer();
       secrets = undefined;
       const placed = await placeRestore(
@@ -1118,6 +1205,7 @@ function main() {
       restoring = false;
     }
     log("restored from a backup");
+    assistant.forget();
     // As "Forget this server" does, so a late sign-in link cannot replace the local session; serverUrl stays saved.
     clearTimeout(giveUp);
     try {
@@ -1231,15 +1319,26 @@ function main() {
   // Each mode keeps its own state: the data folder and the saved server both stay.
   serve("shell:switch-mode", () => {
     if (settings.mode === undefined || starting || restoring) return;
-    vault.lock("session-changed");
-    settings = {
-      ...settings,
+    restart({
       mode: settings.mode === "standalone" ? "connect" : "standalone",
-    };
-    saveSettings(userData, settings);
-    app.relaunch();
-    app.quit();
+    });
   });
+  serve("shell:restart", () => {
+    if (!restoring) restart({});
+  });
+  /** Quits, which asks about unsaved vault text, and then starts the app again. */
+  function restart(as: Pick<Settings, "mode">) {
+    restartAs = as;
+    app.quit();
+  }
+  serve("shell:assistant", () => assistant.state());
+  serve("shell:set-assistant", (wish) => {
+    if (restoring) throw new Error("refused");
+    return assistant.set(wish);
+  });
+  serve("shell:stop-download", () => assistant.stopDownload());
+  serve("shell:forget-model-key", () => assistant.forgetKey());
+  serve("shell:remove-assistant-program", () => assistant.removeProgram());
   serve("shell:connector", () => {
     const { enabled, port } = settings.connector;
     return {
@@ -1451,7 +1550,7 @@ function main() {
       } catch (e) {
         log(`the session could not be saved: ${(e as Error).name}`);
       }
-    await supervisor.stop();
+    await assistant.stop(() => supervisor.stop());
     stopped = true;
     stopUsingServer();
     removeCheckData();
@@ -1470,8 +1569,25 @@ function main() {
     vault.lock("asked");
     if (stopped) return;
     e.preventDefault();
-    void shutDown().then(() => app.exit(exitCode));
+    void shutDown()
+      .catch((e: Error) => log(`the shutdown did not finish: ${e.name}`))
+      .then(relaunch)
+      .finally(() => app.exit(exitCode));
   });
+  /** Starts the app again after this quit, when that was asked. */
+  function relaunch() {
+    if (restartAs === undefined) return;
+    const next = { ...settings, ...restartAs };
+    // Once, however often the quit was asked.
+    restartAs = undefined;
+    try {
+      saveSettings(userData, next);
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      log(`the mode could not be saved: ${err.code ?? err.name}`);
+    }
+    app.relaunch();
+  }
   process.on("SIGTERM", () => app.quit());
 
   app.whenReady().then(() => {

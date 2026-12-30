@@ -28,6 +28,17 @@ contextBridge.exposeInMainWorld("aiosShell", {
   installUpdate: () => ipcRenderer.invoke("shell:install-update"),
   openReleasePage: () => ipcRenderer.invoke("shell:open-release-page"),
   back: () => ipcRenderer.invoke("shell:back"),
+  assistant: () => ipcRenderer.invoke("shell:assistant"),
+  setAssistant: (wish: unknown) =>
+    ipcRenderer.invoke("shell:set-assistant", wish),
+  stopDownload: () => ipcRenderer.invoke("shell:stop-download"),
+  forgetModelKey: () => ipcRenderer.invoke("shell:forget-model-key"),
+  removeAssistantProgram: () =>
+    ipcRenderer.invoke("shell:remove-assistant-program"),
+  restart: () => ipcRenderer.invoke("shell:restart"),
+  onAssistant: (fn: (state: unknown) => void) => {
+    ipcRenderer.on("shell:assistant-changed", (_e, state) => fn(state));
+  },
   onState: (fn: (state: unknown) => void) => {
     ipcRenderer.on("shell:state-changed", (_e, state) => fn(state));
   },
