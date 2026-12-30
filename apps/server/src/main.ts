@@ -15,7 +15,7 @@ import {
 import { shippedSkills } from "@aios/skills";
 import { serve } from "@hono/node-server";
 import { createBackground, startSchedules } from "./assistant/background.js";
-import { BETAS, createMeter } from "./assistant/meter.js";
+import { BETAS, createMeter, kind } from "./assistant/meter.js";
 import { openShellRuntime } from "./assistant/openshell.js";
 import {
   createPool,
@@ -51,6 +51,9 @@ function modelAuthorities(path: string): string[] {
   }
 }
 
+/** What the caller makes of the assistant: standalone its runtime, a test also the model the meter forwards to. */
+export type AssistantParts = { runtime?: SandboxRuntime; upstream?: string };
+
 /**
  * The deployed wiring. The mailer is made once, and its presence turns the
  * mail senders on. The one unlock store is also the key bus Better Auth drops
@@ -60,7 +63,7 @@ export function buildDeps(
   config: Config,
   db: Db,
   log: (line: string) => void,
-  test?: { runtime?: SandboxRuntime; upstream?: string },
+  assistant?: AssistantParts,
 ): ServerDeps {
   const unlock = createUnlockStore({ idleSeconds: config.personalIdleSeconds });
   const mail = config.smtp && createMailer(config.smtp);
@@ -94,17 +97,20 @@ export function buildDeps(
     if (keys === undefined) throw new Error("the assistant has no keys");
     const meter = createMeter(deps, {
       upstream:
-        test?.upstream ?? cfg.modelBaseUrl ?? "https://api.anthropic.com",
+        assistant?.upstream ?? cfg.modelBaseUrl ?? "https://api.anthropic.com",
       modelKey: keys.model,
       meterKey: keys.meter,
       betas: BETAS,
       ca: cfg.modelCa === undefined ? undefined : modelAuthorities(cfg.modelCa),
     });
     deps.meter = meter;
-    let runtime = test?.runtime;
+    let runtime = assistant?.runtime;
     if (runtime === undefined) {
-      const openShell = openShellRuntime(cfg, {
+      if (cfg.sandbox.kind !== "openshell")
+        throw new Error("the caller makes this sandbox's runtime");
+      const openShell = openShellRuntime(cfg.sandbox, {
         deployment: config.publicUrl,
+        meterUrl: cfg.meterUrl,
         meterKey: keys.meter,
         log,
       });
@@ -119,6 +125,26 @@ export function buildDeps(
   return deps;
 }
 
+/** Ends every run, waits for them `graceMs` at most, and then closes the meter, which they use. Their last rows need the database, so close that after. */
+export async function stopAssistant(
+  { assistant, background, meter, log }: ServerDeps,
+  graceMs: number,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    Promise.all([assistant?.stopAll(), background?.stopAll()]),
+    new Promise<void>((r) => {
+      timer = setTimeout(() => {
+        log("assistant: runs did not stop: TIMEOUT");
+        r();
+      }, graceMs);
+    }),
+  ])
+    .catch((e) => log(`assistant: runs did not stop: ${kind(e)}`))
+    .finally(() => clearTimeout(timer));
+  await meter?.close();
+}
+
 /** Starts the server and stops it on SIGINT or SIGTERM. `test` replaces OpenShell's sandboxes and the model the meter forwards to. */
 export async function run(
   test?: (config: Config) => { runtime: SandboxRuntime; upstream: string },
@@ -130,6 +156,11 @@ export async function run(
   process.once("SIGTERM", early);
   const log = (line: string) => console.log(line);
   const config = loadConfig();
+  if (config.assistant?.sandbox.kind === "mac") {
+    throw new ConfigError(
+      "ASSISTANT_MAC_PROGRAM is for the desktop app's own server alone",
+    );
+  }
   // A container deployment migrates in its own one-shot service, which alone holds the owner URL.
   if (config.engine === "pglite" || config.migrateDatabaseUrl !== undefined) {
     await migrateAll(config);
@@ -168,20 +199,12 @@ export async function run(
     endSchedules();
     // Ends the chats' runs, whose streams the close below would wait on, and the
     // scheduled ones, whose ends need the database.
-    const assistant =
-      deps.assistant &&
-      Promise.race([
-        Promise.all([deps.assistant.stopAll(), deps.background?.stopAll()]),
-        new Promise((r) => setTimeout(r, STOP_GRACE_MS)),
-      ]);
+    const assistant = stopAssistant(deps, STOP_GRACE_MS);
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
     void Promise.all([
       closeWithin(server, STOP_GRACE_MS).catch(() => {}),
-      assistant
-        ?.catch(() => {})
-        .then(() => meter?.close())
-        .catch(() => {}),
+      assistant.catch(() => {}),
     ])
       .then(() => db.close())
       .then(() => process.exit(0));

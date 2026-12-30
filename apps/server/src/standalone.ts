@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import {
+  type Config,
   ConfigError,
   type Db,
   dumpDatabase,
@@ -9,6 +10,9 @@ import {
   restoreDatabase,
 } from "@aios/core";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
+import { macRuntime } from "./assistant/mac.js";
+import { kind, type Meter } from "./assistant/meter.js";
+import type { SandboxRuntime } from "./assistant/sandbox.js";
 import { completeWithToken, prepareBootstrap } from "./auth/bootstrap.js";
 import { pruneDelistedClients, seedClients } from "./connector/clients.js";
 import { mcpCalls } from "./connector/mount.js";
@@ -17,11 +21,11 @@ import type { ServerDeps } from "./deps.js";
 import { createApp } from "./http/app.js";
 import { closeWithin } from "./http/close.js";
 import { toErrorBody } from "./http/errors.js";
-import { buildDeps } from "./main.js";
+import { type AssistantParts, buildDeps, stopAssistant } from "./main.js";
 import { migrateAll } from "./migrate-all.js";
 
 export type StandaloneOptions = {
-  /** PUBLIC_URL, PGLITE_DIR, BETTER_AUTH_SECRETS, PERSONAL_KEY_PEPPER. Never process.env. */
+  /** PUBLIC_URL, PGLITE_DIR, BETTER_AUTH_SECRETS, PERSONAL_KEY_PEPPER, and the ASSISTANT_ variables with the assistant on. Never process.env. */
   env: Record<string, string>;
   /** Inside a fresh 0700 folder the caller makes: that folder and the token are the guard, and it holds no stale socket. */
   socketPath: string;
@@ -121,13 +125,64 @@ function connectorFetch(
   };
 }
 
+/** The meter's port could not be opened. The name alone reaches the app's log. */
+export class AssistantPortError extends Error {
+  override name = "AssistantPortError";
+}
+
+/** The assistant's part of a stop. The desktop app kills the process at 5 seconds. */
+const STOP_MS = 3_000;
+
+/** macOS's sandbox, once it has shown that it holds. Undefined with the assistant off. */
+async function checkedRuntime(
+  config: Config,
+  log: (line: string) => void,
+): Promise<SandboxRuntime | undefined> {
+  const { assistant, assistantKeys } = config;
+  if (assistant === undefined || assistantKeys === undefined) return undefined;
+  if (assistant.sandbox.kind !== "mac") {
+    throw new ConfigError(
+      "Standalone runs the assistant under macOS's own sandbox: set ASSISTANT_MAC_PROGRAM and not ASSISTANT_OPENSHELL_URL",
+    );
+  }
+  const { program, dir } = assistant.sandbox;
+  const meterKey = assistantKeys.meter;
+  const runtime = macRuntime({ program, dir, meterKey, log });
+  await runtime.check();
+  return runtime;
+}
+
+/** Holds the port on 127.0.0.1, which claude is told, and on ::1, which the profile lets it reach too. */
+async function openMeter(
+  meter: Meter,
+  port: number,
+  log: (line: string) => void,
+): Promise<void> {
+  for (const host of ["127.0.0.1", "::1"]) {
+    try {
+      await meter.listen(port, host);
+    } catch (e) {
+      const { code = "" } = e as NodeJS.ErrnoException;
+      // This Mac has no IPv6, so nobody else holds that side either.
+      if (host === "::1" && ["EADDRNOTAVAIL", "EAFNOSUPPORT"].includes(code))
+        continue;
+      log(
+        `assistant: the meter's port did not open on ${host}: ${code || kind(e)}`,
+      );
+      throw new AssistantPortError("The meter's port did not open");
+    }
+  }
+}
+
 /**
  * The whole server for one person on this machine: PGlite, an account made on
- * the first start, and a socket with no TCP port. Every request must carry
- * the launch token.
+ * the first start, and a socket, where every request must carry the launch
+ * token. The start opens a TCP port, the meter's, only with the assistant on.
+ * `assistant` is for tests: a runtime given is used without a check.
  */
 export async function startStandalone(
   opts: StandaloneOptions,
+  assistant: AssistantParts = {},
 ): Promise<Standalone> {
   // An empty token would compare equal to a missing header.
   if (!TOKEN.test(opts.launchToken)) {
@@ -144,12 +199,13 @@ export async function startStandalone(
       "Standalone has no custodians: RECOVERY_MODE must be codes",
     );
   }
+  const runtime = assistant.runtime ?? (await checkedRuntime(config, opts.log));
   await migrateAll(config);
   const db = await openDatabase(config);
   let deps: ServerDeps | undefined;
   let server: ServerType | undefined;
   try {
-    deps = buildDeps(config, db, opts.log);
+    deps = buildDeps(config, db, opts.log, { ...assistant, runtime });
     // The token stays in this function: the account is made here, not at /setup.
     const { token } = await prepareBootstrap(deps);
     if (token !== undefined) {
@@ -166,6 +222,8 @@ export async function startStandalone(
       );
     }
     await seedClients(deps);
+    if (deps.meter && config.assistant)
+      await openMeter(deps.meter, config.assistant.meterPort, opts.log);
 
     const app = createApp(deps, { webRoot: opts.webRoot });
     const expected = Buffer.from(opts.launchToken);
@@ -292,6 +350,7 @@ async function shutdown(
   } finally {
     try {
       deps?.unlock.stop();
+      if (deps) await stopAssistant(deps, STOP_MS);
     } finally {
       await db.close();
     }

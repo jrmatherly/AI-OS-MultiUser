@@ -24,7 +24,7 @@ import {
   SdkError,
 } from "@ai-openshell/sdk";
 import { ProviderReadinessState as State } from "@ai-openshell/sdk/raw";
-import type { AssistantConfig } from "@aios/core";
+import type { OpenShellSandbox } from "@aios/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { certificate } from "../testing/certificate.js";
 import { fakeProviders } from "../testing/providers.js";
@@ -37,19 +37,12 @@ import {
 import { deploymentId } from "./provider.js";
 import { SandboxError } from "./sandbox.js";
 
-const cfg: AssistantConfig = {
+const cfg: OpenShellSandbox = {
+  kind: "openshell",
   gatewayUrl: "http://127.0.0.1:1",
   image: "sandbox:1",
-  model: "claude-test",
-  idleSeconds: 600,
-  maxSandboxes: 4,
-  turnSeconds: 60,
-  personalNotes: false,
-  approvalSeconds: 300,
-  meterUrl: "http://127.0.0.1:1",
-  meterHost: "127.0.0.1",
-  meterPort: 0,
 };
+const METER_URL = "http://127.0.0.1:1";
 
 /** An exec session the test drives. Aborting the exec's signal ends it as the SDK does: output throws and `done` rejects. */
 function fakeSession(signal?: AbortSignal) {
@@ -248,6 +241,7 @@ function fakeApi() {
 const runtimeOn = (api: OpenShellApi, o: Partial<OpenShellOptions> = {}) =>
   openShellRuntime(cfg, {
     deployment: "https://a.example",
+    meterUrl: METER_URL,
     meterKey: "meter-key",
     connect: async () => api,
     ...o,
@@ -424,7 +418,11 @@ describe("the OpenShell runtime", () => {
     use();
     const runtime = openShellRuntime(
       { ...cfg, gatewayUrl: `https://localhost:${port}`, tls },
-      { deployment: "https://a.example", meterKey: "meter-key" },
+      {
+        deployment: "https://a.example",
+        meterUrl: METER_URL,
+        meterKey: "meter-key",
+      },
     );
     await expect(runtime.start("user-1")).rejects.toBeInstanceOf(SandboxError);
     expect(new Set(seen)).toEqual(new Set(["one"]));
@@ -440,7 +438,11 @@ describe("the OpenShell runtime", () => {
     expect(() =>
       openShellRuntime(
         { ...cfg, tls: { ca: missing, cert: missing, key: missing } },
-        { deployment: "https://a.example", meterKey: "meter-key" },
+        {
+          deployment: "https://a.example",
+          meterUrl: METER_URL,
+          meterKey: "meter-key",
+        },
       ),
     ).toThrow("ENOENT");
   });

@@ -57,9 +57,9 @@ export type Config = {
   };
   /** PostgreSQL pools give up on a connection after this long, so a stalled connect fails /readyz instead of hanging it. */
   connectTimeoutMs?: number;
-  /** Absent when ASSISTANT_OPENSHELL_URL is unset. */
+  /** Absent when the environment names no sandbox for it. */
   assistant?: AssistantConfig;
-  /** Set exactly when `assistant` is. `model` is the organization's credential. `meter` is what OpenShell puts in x-api-key. */
+  /** Set exactly when `assistant` is. `model` is the model credential. `meter` is what a sandbox's requests carry in x-api-key. */
   assistantKeys?: { model: string; meter: string };
 };
 

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import {
+  type AssistantConfig,
   ConfigError,
   type Db,
   latestMigration,
@@ -47,9 +48,12 @@ const INTERNAL = {
   error: { code: "INTERNAL", message: "Something went wrong" },
 };
 
-const assistantConfig = {
-  gatewayUrl: "http://127.0.0.1:1",
-  image: "sandbox:1",
+const assistantConfig: AssistantConfig = {
+  sandbox: {
+    kind: "openshell",
+    gatewayUrl: "http://127.0.0.1:1",
+    image: "sandbox:1",
+  },
   model: "claude-test",
   modelBaseUrl: "https://models.invalid",
   idleSeconds: 600,

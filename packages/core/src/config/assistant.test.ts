@@ -22,9 +22,12 @@ test("an absent URL gives no assistant and ignores a bad ASSISTANT_IMAGE", () =>
 
 test("the defaults apply when only the required variables are set", () => {
   expect(parseAssistant(on)).toEqual({
-    gatewayUrl: "https://openshell.example.com:8080",
-    tls: undefined,
-    image: "ghcr.io/example/sandbox:1.2.3",
+    sandbox: {
+      kind: "openshell",
+      gatewayUrl: "https://openshell.example.com:8080",
+      tls: undefined,
+      image: "ghcr.io/example/sandbox:1.2.3",
+    },
     model: "claude-sonnet-4-5",
     modelBaseUrl: undefined,
     modelCa: undefined,
@@ -59,16 +62,18 @@ test("an http gateway is refused unless its host is 127.0.0.1, [::1] or localhos
   for (const host of ["127.0.0.1", "[::1]", "localhost"]) {
     const url = `http://${host}:8080`;
     expect(
-      parseAssistant({ ...on, ASSISTANT_OPENSHELL_URL: url })?.gatewayUrl,
-    ).toBe(url);
+      parseAssistant({ ...on, ASSISTANT_OPENSHELL_URL: url })?.sandbox,
+    ).toMatchObject({ gatewayUrl: url });
   }
 });
 
 test("the three TLS paths are read together", () => {
-  expect(parseAssistant({ ...on, ...TLS })?.tls).toEqual({
-    ca: "/run/secrets/ca.pem",
-    cert: "/run/secrets/cert.pem",
-    key: "/run/secrets/key.pem",
+  expect(parseAssistant({ ...on, ...TLS })?.sandbox).toMatchObject({
+    tls: {
+      ca: "/run/secrets/ca.pem",
+      cert: "/run/secrets/cert.pem",
+      key: "/run/secrets/key.pem",
+    },
   });
 });
 
@@ -105,7 +110,9 @@ test("an image with no tag is refused", () => {
 
 test("an image pinned by digest is accepted", () => {
   const image = `ghcr.io/example/sandbox@sha256:${"a".repeat(64)}`;
-  expect(parseAssistant({ ...on, ASSISTANT_IMAGE: image })?.image).toBe(image);
+  expect(
+    parseAssistant({ ...on, ASSISTANT_IMAGE: image })?.sandbox,
+  ).toMatchObject({ image });
 });
 
 test("ASSISTANT_MODEL is required", () => {
@@ -288,6 +295,77 @@ test("an operator's line with a line break, of 201 characters or of only spaces 
       /ASSISTANT_MODEL_OPERATOR/,
     );
   }
+});
+
+const mac = {
+  ASSISTANT_MAC_PROGRAM: "/data/assistant/claude",
+  ASSISTANT_MAC_DIR: "/data/assistant/memory",
+  ASSISTANT_MODEL: "claude-sonnet-5-6",
+  ASSISTANT_METER_URL: "http://127.0.0.1:51234",
+  ASSISTANT_METER_PORT: "51234",
+};
+
+test("the two Mac paths give the macOS sandbox, with no image, and its keys are read", () => {
+  const v = parseAssistant(mac);
+  expect(v?.sandbox).toEqual({
+    kind: "mac",
+    program: "/data/assistant/claude",
+    dir: "/data/assistant/memory",
+  });
+  expect(v).toMatchObject({
+    meterUrl: "http://127.0.0.1:51234",
+    meterHost: "127.0.0.1",
+    meterPort: 51_234,
+    model: "claude-sonnet-5-6",
+  });
+  const meter = "m".repeat(32);
+  expect(
+    parseAssistantKeys({
+      ...mac,
+      ASSISTANT_MODEL_KEY: "model-key",
+      ASSISTANT_METER_KEY: meter,
+    }),
+  ).toEqual({ model: "model-key", meter });
+  expect(() => parseAssistantKeys(mac)).toThrow(/ASSISTANT_MODEL_KEY/);
+});
+
+test.each(["ASSISTANT_MAC_PROGRAM", "ASSISTANT_MAC_DIR"] as const)(
+  "%s is required and absolute, and may not stand beside the gateway",
+  (name) => {
+    const { [name]: path, ...rest } = mac;
+    expect(() => parseAssistant(rest)).toThrow(`Missing or invalid: ${name}`);
+    expect(() => parseAssistant({ ...mac, [name]: "assistant/x" })).toThrow(
+      `Missing or invalid: ${name}`,
+    );
+    const both = { ...on, [name]: path };
+    expect(() => parseAssistant(both)).toThrow(/not both/);
+    expect(() => parseAssistantKeys(both)).toThrow(/not both/);
+  },
+);
+
+test("on the Mac the meter is plain HTTP on 127.0.0.1 and its own port", () => {
+  for (const url of [
+    "http://127.0.0.1:51235",
+    "http://localhost:51234",
+    "http://[::1]:51234",
+    "https://127.0.0.1:51234",
+    "http://127.0.0.1:51234/v1",
+    "https://meter.example.com",
+  ]) {
+    expect(refusal({ ...mac, ASSISTANT_METER_URL: url }, [url])).toContain(
+      "ASSISTANT_METER_URL",
+    );
+  }
+  expect(() =>
+    parseAssistant({ ...mac, ASSISTANT_METER_HOST: "0.0.0.0" }),
+  ).toThrow(/ASSISTANT_METER_HOST/);
+  const tls = {
+    ASSISTANT_METER_TLS_CERT: "/run/secrets/meter-cert.pem",
+    ASSISTANT_METER_TLS_KEY: "/run/secrets/meter-key.pem",
+  };
+  expect(() => parseAssistant({ ...mac, ...tls })).toThrow(
+    /ASSISTANT_METER_TLS_CERT/,
+  );
 });
 
 test("loadConfig carries the assistant", () => {

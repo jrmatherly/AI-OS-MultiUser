@@ -12,15 +12,54 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigError } from "@aios/core";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { AssistantCheckError } from "./assistant/mac.js";
+import type { SandboxRuntime } from "./assistant/sandbox.js";
+import type { ServerDeps } from "./deps.js";
+import { run, stopAssistant } from "./main.js";
+import {
+  AssistantPortError,
   restoreStandalone,
   type Standalone,
   type StandaloneOptions,
   startStandalone,
 } from "./standalone.js";
+import {
+  localSandbox,
+  TEST_METER_KEY,
+  TEST_MODEL_KEY,
+} from "./testing/assistant.js";
 import { countUsers, personalSetupBody } from "./testing/kit.js";
 import { toolCall } from "./testing/mcp.js";
+import { type FakeModel, startFakeModel } from "./testing/model.js";
+import { canBind, connects, freePort } from "./testing/ports.js";
+
+/** How many databases are open now. */
+const databases = vi.hoisted(() => ({ open: 0 }));
+vi.mock("@aios/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@aios/core")>();
+  return {
+    ...real,
+    openDatabase: async (...args: Parameters<typeof real.openDatabase>) => {
+      const db = await real.openDatabase(...args);
+      databases.open += 1;
+      const close = db.close.bind(db);
+      db.close = async () => {
+        await close();
+        databases.open -= 1;
+      };
+      return db;
+    },
+  };
+});
 
 type Reply = { status: number; headers: IncomingHttpHeaders; text: string };
 
@@ -61,13 +100,35 @@ const junkTokens = () => {
   return [`${t.slice(0, 42)}!`, `${t} `, `${t.slice(0, 20)}.${t.slice(20)}`];
 };
 
-/** A port nothing listens on now, from the system. */
-async function freePort(): Promise<number> {
-  const s = createServer();
-  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
-  const { port } = s.address() as AddressInfo;
-  await new Promise((r) => s.close(r));
-  return port;
+type Call = (
+  method: string,
+  path: string,
+  headers?: Record<string, string>,
+  body?: unknown,
+) => Promise<Reply>;
+
+/** One request over the socket of the server `opts` starts, with its launch token. */
+const callOn = (
+  opts: StandaloneOptions,
+  ...[method, path, headers = {}, body]: Parameters<Call>
+) =>
+  send(
+    opts.socketPath,
+    method,
+    path,
+    { "x-launch-token": opts.launchToken, ...headers },
+    body,
+  );
+
+/** Signs the account in, and gives the headers of its next requests. */
+async function signInOn(call: Call) {
+  const origin = "http://localhost";
+  const r = await call("POST", "/api/auth/sign-in/email", { origin }, ACCOUNT);
+  expect(r.status).toBe(200);
+  const cookie = (r.headers["set-cookie"] ?? [])
+    .map((c) => c.split(";")[0])
+    .join("; ");
+  return { cookie, origin };
 }
 
 /** One request over TCP to 127.0.0.1:`port`. `headers.host` replaces the one node sets. */
@@ -153,32 +214,8 @@ describe("startStandalone", () => {
     await current?.close();
     current = undefined;
   };
-  const call = (
-    method: string,
-    path: string,
-    headers: Record<string, string> = {},
-    body?: unknown,
-  ) =>
-    send(
-      opts.socketPath,
-      method,
-      path,
-      { "x-launch-token": opts.launchToken, ...headers },
-      body,
-    );
-  const signIn = async () => {
-    const r = await call(
-      "POST",
-      "/api/auth/sign-in/email",
-      { origin: "http://localhost" },
-      ACCOUNT,
-    );
-    expect(r.status).toBe(200);
-    const cookie = (r.headers["set-cookie"] ?? [])
-      .map((c) => c.split(";")[0])
-      .join("; ");
-    return { cookie, origin: "http://localhost" };
-  };
+  const call: Call = (...args) => callOn(opts, ...args);
+  const signIn = () => signInOn(call);
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "aios-sa-"));
@@ -591,31 +628,8 @@ describe("the connector port", () => {
   const token = randomBytes(32).toString("base64url");
   const lines: string[] = [];
 
-  const call = (
-    method: string,
-    path: string,
-    headers: Record<string, string> = {},
-    body?: unknown,
-  ) =>
-    send(
-      opts.socketPath,
-      method,
-      path,
-      { "x-launch-token": opts.launchToken, ...headers },
-      body,
-    );
-  const signIn = async () => {
-    const r = await call(
-      "POST",
-      "/api/auth/sign-in/email",
-      { origin: "http://localhost" },
-      ACCOUNT,
-    );
-    const cookie = (r.headers["set-cookie"] ?? [])
-      .map((c) => c.split(";")[0])
-      .join("; ");
-    return { cookie, origin: "http://localhost" };
-  };
+  const call: Call = (...args) => callOn(opts, ...args);
+  const signIn = () => signInOn(call);
   /** POST /mcp on the port, as an MCP client sends it: the bearer token, no Origin. */
   const mcp = (
     body: unknown,
@@ -940,4 +954,284 @@ describe("the connector port", () => {
     await running.close();
     expect(await refused(port)).toBe(true);
   });
+});
+
+describe("the assistant in standalone", () => {
+  let dir: string;
+  let port: number;
+  let model: FakeModel;
+  let opts: StandaloneOptions;
+  const lines: string[] = [];
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "aios-as-"));
+    model = await startFakeModel([]);
+    opts = {
+      env: {
+        PUBLIC_URL: "http://localhost",
+        PGLITE_DIR: join(dir, "db"),
+        BETTER_AUTH_SECRETS: `1:${randomBytes(32).toString("base64url")}`,
+        PERSONAL_KEY_PEPPER: randomBytes(32).toString("base64"),
+      },
+      socketPath: join(dir, "s.sock"),
+      launchToken: randomBytes(32).toString("base64url"),
+      account: ACCOUNT,
+      webRoot: dir,
+      log: (line) => {
+        lines.push(line);
+      },
+    };
+  });
+  beforeEach(async () => {
+    port = await freePort();
+    lines.length = 0;
+  });
+  afterAll(async () => {
+    await model.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /** The assistant's settings. The folder has no disk mounted on it, so the real check refuses it on every platform. */
+  const env = (name = "db") => ({
+    ...opts.env,
+    PGLITE_DIR: join(dir, name),
+    ASSISTANT_MAC_PROGRAM: "/opt/claude",
+    ASSISTANT_MAC_DIR: dir,
+    ASSISTANT_MODEL: "claude-test",
+    ASSISTANT_MODEL_KEY: TEST_MODEL_KEY,
+    ASSISTANT_METER_KEY: TEST_METER_KEY,
+    ASSISTANT_METER_URL: `http://127.0.0.1:${port}`,
+    ASSISTANT_METER_PORT: String(port),
+  });
+  /** Starts with a runtime of the test's, so with no check. */
+  const startOn = (runtime: SandboxRuntime) =>
+    startStandalone({ ...opts, env: env() }, { runtime, upstream: model.url });
+  const call: Call = (...args) => callOn(opts, ...args);
+  const signIn = () => signInOn(call);
+  const ask = async (headers: Record<string, string>) => {
+    const r = await call("POST", "/api/assistant/turns", headers, {
+      prompt: "hi",
+    });
+    expect(r.status).toBe(200);
+    return (JSON.parse(r.text) as { chat: string }).chat;
+  };
+
+  /** A listener on the meter's port that keeps every byte it is sent. */
+  const hold = async (host: string) => {
+    let got = "";
+    const holder = createServer((s) => {
+      s.on("data", (d) => {
+        got += d;
+      });
+    });
+    await new Promise<void>((r) => holder.listen(port, host, r));
+    return {
+      got: () => got,
+      close: () => new Promise((r) => holder.close(r)),
+    };
+  };
+  const answers = (host: string) => connects(port, host);
+
+  it(
+    "a question is answered over the socket, and close frees both sides of the meter's port",
+    async () => {
+      model.script([{ text: "from the model" }]);
+      const running = await startOn(localSandbox(model));
+      try {
+        expect(await answers("127.0.0.1")).toBe(true);
+        const headers = await signIn();
+        const chat = await ask(headers);
+        const events = await call(
+          "GET",
+          `/api/assistant/chats/${chat}/events?after=0`,
+          headers,
+        );
+        expect(events.text).toContain("from the model");
+        expect(events.text).toContain("event: done");
+        expect(model.requests[0]?.headers["x-api-key"]).toBe(TEST_MODEL_KEY);
+      } finally {
+        await running.close();
+      }
+      expect(await answers("127.0.0.1")).toBe(false);
+      expect(await answers("::1")).toBe(false);
+    },
+    SLOW,
+  );
+
+  it.for(["127.0.0.1", "::1"])(
+    "a program that holds %s on the meter's port stops the start and gets nothing, and the notes open without the assistant",
+    { timeout: SLOW },
+    async (host, ctx) => {
+      if (!(await canBind(host))) ctx.skip();
+      const before = await startStandalone(opts);
+      const created = await call("POST", "/api/notes", await signIn(), {
+        scope: "org",
+        path: `kept-${host.length}.md`,
+        title: "Kept",
+        body: "kept",
+      });
+      expect(created.status).toBe(201);
+      const { id } = JSON.parse(created.text) as { id: string };
+      await before.close();
+
+      const holder = await hold(host);
+      const open = databases.open;
+      try {
+        const refused = startOn(localSandbox(model));
+        await expect(refused).rejects.toBeInstanceOf(AssistantPortError);
+        await expect(refused).rejects.toHaveProperty(
+          "name",
+          "AssistantPortError",
+        );
+        expect(lines).toContain(
+          `assistant: the meter's port did not open on ${host}: EADDRINUSE`,
+        );
+        expect(databases.open).toBe(open);
+        // The side that did open is closed again.
+        const free = host === "::1" ? "127.0.0.1" : "::1";
+        expect(await answers(free)).toBe(false);
+        const again = await startStandalone(opts);
+        try {
+          const r = await call("GET", `/api/notes/${id}`, await signIn());
+          expect(r.status).toBe(200);
+        } finally {
+          await again.close();
+        }
+        expect(holder.got()).toBe("");
+      } finally {
+        await holder.close();
+      }
+    },
+  );
+
+  it.each([
+    ["EADDRNOTAVAIL", "starts"],
+    ["EAFNOSUPPORT", "starts"],
+    ["EACCES", "AssistantPortError"],
+  ])(
+    "when ::1 answers %s, it %s",
+    async (code, outcome) => {
+      const original = Server.prototype.listen as (
+        ...args: unknown[]
+      ) => Server;
+      const listen = vi
+        .spyOn(Server.prototype, "listen")
+        .mockImplementation(function (this: Server, ...args: unknown[]) {
+          if (args[1] !== "::1") return original.apply(this, args);
+          setImmediate(() =>
+            this.emit("error", Object.assign(new Error("no"), { code })),
+          );
+          return this;
+        });
+      try {
+        const got = await startOn(localSandbox(model)).then(
+          async (s) => {
+            await s.close();
+            return "starts";
+          },
+          (e: Error) => e.name,
+        );
+        expect(got).toBe(outcome);
+      } finally {
+        listen.mockRestore();
+      }
+    },
+    SLOW,
+  );
+
+  it("the runs end before the meter closes, and a run that fails or never ends is logged and does not keep it open", async () => {
+    const stopping = async (stopAll: () => Promise<void>) => {
+      const order: string[] = [];
+      const log = (line: string) => void order.push(line);
+      const deps = {
+        log,
+        assistant: {
+          stopAll: () => stopAll().then(() => void order.push("runs")),
+        },
+        meter: { close: async () => void order.push("meter") },
+      } as unknown as ServerDeps;
+      await stopAssistant(deps, 50);
+      return order;
+    };
+    expect(await stopping(() => new Promise((r) => setTimeout(r, 10)))).toEqual(
+      ["runs", "meter"],
+    );
+    expect(await stopping(() => Promise.reject(new TypeError("no")))).toEqual([
+      "assistant: runs did not stop: TypeError",
+      "meter",
+    ]);
+    expect(await stopping(() => new Promise(() => {}))).toEqual([
+      "assistant: runs did not stop: TIMEOUT",
+      "meter",
+    ]);
+  });
+
+  it("a sandbox that does not hold stops the start before the notes are opened", async () => {
+    await expect(
+      startStandalone({ ...opts, env: env("untouched") }),
+    ).rejects.toBeInstanceOf(AssistantCheckError);
+    expect(existsSync(join(dir, "untouched"))).toBe(false);
+    expect(await answers("127.0.0.1")).toBe(false);
+  });
+
+  it("the deployed server refuses the Mac's sandbox before it opens the notes", async () => {
+    for (const [name, value] of Object.entries(env("deployed")))
+      vi.stubEnv(name, value);
+    const on = vi.spyOn(process, "once").mockReturnValue(process);
+    try {
+      const refused = run();
+      await expect(refused).rejects.toThrow(ConfigError);
+      await expect(refused).rejects.toThrow(/ASSISTANT_MAC_PROGRAM/);
+      expect(existsSync(join(dir, "deployed"))).toBe(false);
+    } finally {
+      on.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("OpenShell's settings are refused", async () => {
+    const env = {
+      ...opts.env,
+      ASSISTANT_OPENSHELL_URL: "http://127.0.0.1:1",
+      ASSISTANT_IMAGE: "sandbox:1",
+      ASSISTANT_MODEL: "claude-test",
+      ASSISTANT_MODEL_KEY: TEST_MODEL_KEY,
+      ASSISTANT_METER_KEY: TEST_METER_KEY,
+      ASSISTANT_METER_URL: `http://127.0.0.1:${port}`,
+    };
+    const refused = startStandalone({ ...opts, env });
+    await expect(refused).rejects.toThrow(ConfigError);
+    await expect(refused).rejects.toThrow(/ASSISTANT_MAC_PROGRAM/);
+  });
+
+  it(
+    "close during an answer ends within 4 seconds when the sandbox never stops, and the folder opens again",
+    async () => {
+      model.script([{ hang: true }]);
+      const real = localSandbox(model);
+      let stops = 0;
+      const running = await startOn({
+        start: async (id, signal) => {
+          const sandbox = await real.start(id, signal);
+          return {
+            ...sandbox,
+            stop: () => {
+              stops += 1;
+              return new Promise(() => {});
+            },
+          };
+        },
+      });
+      const closeDb = vi.spyOn(running.deps.db, "close");
+      await ask(await signIn());
+      await expect.poll(() => model.open(), { timeout: SLOW }).toBe(1);
+      expect(await within(running.close(), 4_000)).toBe(true);
+      expect(stops).toBe(1);
+      expect(closeDb).toHaveBeenCalledTimes(1);
+      expect(await answers("127.0.0.1")).toBe(false);
+      await expect.poll(() => real.live()).toBe(0);
+      await (await startStandalone(opts)).close();
+    },
+    SLOW,
+  );
 });

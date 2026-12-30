@@ -17,6 +17,7 @@ import {
   withUser,
 } from "@aios/core";
 import type { ServerDeps } from "../deps.js";
+import { closeWithin } from "../http/close.js";
 import { CHARS_PER_TOKEN, usageReader } from "./meter-usage.js";
 
 export const TURN_HEADER = "x-aios-turn";
@@ -63,13 +64,13 @@ export type Meter = {
     onLimit: (which: BackgroundLimit) => void,
     background?: { runId: string },
   ): MeterTurn;
-  /** Resolves with the port it listens on. `tls` holds paths to PEM files, as cfg.meterTls does. */
+  /** Resolves with the port it listens on. A call for another address adds to the first. `tls` holds paths to PEM files, as cfg.meterTls does. */
   listen(
     port: number,
     host: string,
     tls?: { cert: string; key: string },
   ): Promise<number>;
-  /** Closes every turn, then the listener and its connections. */
+  /** Closes every turn, then every listener and its connections. */
   close(): Promise<void>;
 };
 
@@ -175,7 +176,7 @@ export function createMeter(
   const turns = new Map<string, Live>();
   /** Each person's usage rows still being written, as one promise that never rejects. */
   const writes = new Map<string, Promise<void>>();
-  let server: http.Server | undefined;
+  const servers: http.Server[] = [];
 
   const record = (
     live: Live,
@@ -611,6 +612,8 @@ export function createMeter(
             );
       s.maxConnections = 256;
       s.on("connect", (_req, socket) => {
+        // Node has taken its own listener off this socket, and without one a reset would end the process.
+        socket.on("error", () => {});
         const body = errorBody(
           "not_found_error",
           "The meter serves only POST /v1/messages and /v1/messages/count_tokens.",
@@ -619,22 +622,26 @@ export function createMeter(
           `HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\nx-should-retry: false\r\nconnection: close\r\n\r\n${body}`,
         );
       });
-      server = s;
+      servers.push(s);
       return new Promise((resolve, reject) => {
         s.once("error", reject);
-        s.listen(port, host, () => resolve((s.address() as AddressInfo).port));
+        s.listen(port, host, () => {
+          s.off("error", reject);
+          // An accept error such as EMFILE must not end the process.
+          s.on("error", (e: NodeJS.ErrnoException) =>
+            deps.log(`assistant: meter listener failed: ${e.code ?? kind(e)}`),
+          );
+          resolve((s.address() as AddressInfo).port);
+        });
       });
     },
 
     async close() {
       for (const live of [...turns.values()]) live.turn.close();
-      const s = server;
-      if (s !== undefined) {
-        await new Promise<void>((resolve) => {
-          s.close(() => resolve());
-          s.closeAllConnections();
-        });
-      }
+      await Promise.all(
+        // One that did not open rejects.
+        servers.map((s) => closeWithin(s, 0).catch(() => {})),
+      );
       await Promise.all(writes.values());
     },
   };

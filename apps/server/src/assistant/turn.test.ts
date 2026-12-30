@@ -103,8 +103,11 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const baseCfg: AssistantConfig = {
-  gatewayUrl: "http://127.0.0.1:1",
-  image: "sandbox:1",
+  sandbox: {
+    kind: "openshell",
+    gatewayUrl: "http://127.0.0.1:1",
+    image: "sandbox:1",
+  },
   model: "claude-test",
   idleSeconds: 600,
   maxSandboxes: 4,

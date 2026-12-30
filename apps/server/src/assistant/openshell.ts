@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { OpenShellClient } from "@ai-openshell/sdk";
 import { ProviderReadinessState } from "@ai-openshell/sdk/raw";
-import type { AssistantConfig } from "@aios/core";
+import type { OpenShellSandbox } from "@aios/core";
 import {
   deploymentId,
   grpcCode,
@@ -13,7 +13,12 @@ import {
   unanswered,
   WORKSPACE,
 } from "./provider.js";
-import { type Sandbox, SandboxError, type SandboxRuntime } from "./sandbox.js";
+import {
+  placeable,
+  type Sandbox,
+  SandboxError,
+  type SandboxRuntime,
+} from "./sandbox.js";
 
 export type OpenShellApi = {
   sandbox: Pick<
@@ -34,6 +39,7 @@ export type OpenShellApi = {
 
 export type OpenShellOptions = {
   deployment: string; // the server's public URL
+  meterUrl: string;
   meterKey: string;
   connect?: () => Promise<OpenShellApi>; // tests only
   binaries?: string[]; // the real-sandbox suite adds curl
@@ -132,7 +138,7 @@ export function sandboxName(deployment: string, id: string): string {
  * prepare, start or stop ended at, and how a placing of the skills failed.
  */
 export function openShellRuntime(
-  cfg: AssistantConfig,
+  cfg: OpenShellSandbox,
   o: OpenShellOptions,
 ): SandboxRuntime & {
   /** Makes the gateway ready for this deployment: deletes the sandboxes an earlier server left, and registers the provider. Logs a failure and rejects with SandboxError. A start does it again when it failed. */
@@ -248,7 +254,7 @@ export function openShellRuntime(
       api.raw,
       {
         id: provider,
-        meterUrl: cfg.meterUrl,
+        meterUrl: o.meterUrl,
         meterKey: o.meterKey,
         binaries: o.binaries,
       },
@@ -377,12 +383,6 @@ for (const [file, text] of Object.entries(files)) {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(to, text);
 }`;
-
-const placeable = (name: string, files: Record<string, string>) =>
-  /^[a-z0-9]+$/.test(name) &&
-  Object.keys(files).every(
-    (f) => !f.startsWith("/") && !f.split("/").includes(".."),
-  );
 
 function openShellSandbox(
   first: OpenShellApi,

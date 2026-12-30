@@ -16,12 +16,7 @@ import {
   globalAgent,
   request as httpsRequest,
 } from "node:https";
-import {
-  type AddressInfo,
-  connect,
-  createServer as createNetServer,
-  Socket,
-} from "node:net";
+import { type AddressInfo, connect, Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -45,6 +40,7 @@ import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TEST_METER_KEY } from "../testing/assistant.js";
 import { certificate } from "../testing/certificate.js";
 import { forEachServerEngine, type Kit, newMember } from "../testing/kit.js";
+import { canBind, connects } from "../testing/ports.js";
 import {
   createMeter,
   MAX_BODY_BYTES,
@@ -426,23 +422,6 @@ async function abandon(
   req.destroy();
 }
 
-const connects = (port: number, host: string) =>
-  new Promise<boolean>((resolve) => {
-    const s = connect(port, host);
-    s.on("connect", () => {
-      s.destroy();
-      resolve(true);
-    });
-    s.on("error", () => resolve(false));
-  });
-
-const canBind = (host: string) =>
-  new Promise<boolean>((resolve) => {
-    const s = createNetServer();
-    s.once("error", () => resolve(false));
-    s.listen(0, host, () => s.close(() => resolve(true)));
-  });
-
 forEachServerEngine("meter", (get) => {
   it("a request with no access key, a wrong one, no token, an unknown token, a token sent twice or a closed turn's token is refused, and nothing reaches the model", async () => {
     const t = await begin(get());
@@ -501,6 +480,25 @@ forEachServerEngine("meter", (get) => {
     socket.destroy();
     expect(res.statusCode).toBe(404);
     expect(t.up.got).toHaveLength(0);
+  });
+
+  it("a CONNECT whose sender resets at once does not end the process", async () => {
+    const t = await begin(get());
+    const thrown: unknown[] = [];
+    const onThrown = (e: unknown) => thrown.push(e);
+    process.prependListener("uncaughtException", onThrown);
+    onTestFinished(() => void process.off("uncaughtException", onThrown));
+    for (let i = 0; i < 20; i++) {
+      const s = connect(t.port, "127.0.0.1");
+      s.on("error", () => {});
+      await new Promise<void>((r) => s.once("connect", () => r()));
+      s.write("CONNECT x:1 HTTP/1.1\r\nhost: x\r\n\r\n", () =>
+        s.resetAndDestroy(),
+      );
+      await new Promise((r) => s.once("close", r));
+    }
+    expect((await t.send()).status).toBe(200);
+    expect(thrown).toEqual([]);
   });
 
   it("the model gets the organization's key and only the listed headers", async () => {
@@ -1418,6 +1416,34 @@ forEachServerEngine("meter", (get) => {
     const six = await begin(get(), { host: "::1" });
     expect(await connects(six.port, "::1")).toBe(true);
     expect(await connects(six.port, "127.0.0.1")).toBe(false);
+  });
+
+  it("a second address on the same port is served too, and closing ends both", async (ctx) => {
+    if (!(await canBind("::1"))) ctx.skip();
+    const t = await begin(get());
+    await t.meter.listen(t.port, "::1");
+    expect(await connects(t.port, "127.0.0.1")).toBe(true);
+    expect(await connects(t.port, "::1")).toBe(true);
+    await t.meter.close();
+    expect(await connects(t.port, "127.0.0.1")).toBe(false);
+    expect(await connects(t.port, "::1")).toBe(false);
+  });
+
+  it("each error of a listener after it opened is logged by its code and ends nothing", async () => {
+    const listen = vi.spyOn(Server.prototype, "listen");
+    onTestFinished(() => listen.mockRestore());
+    const t = await begin(get());
+    const own = (listen.mock.contexts as Server[]).find(
+      (s) => (s.address() as AddressInfo | null)?.port === t.port,
+    );
+    if (own === undefined) throw new Error("the meter's listener is not found");
+    const error = Object.assign(new Error("canary"), { code: "EMFILE" });
+    own.emit("error", error);
+    own.emit("error", error);
+    expect(t.lines).toEqual(
+      Array(2).fill("assistant: meter listener failed: EMFILE"),
+    );
+    expect((await t.send()).status).toBe(200);
   });
 
   it("closing the meter ends every turn and frees the port", async () => {

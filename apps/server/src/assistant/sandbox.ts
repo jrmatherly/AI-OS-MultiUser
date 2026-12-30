@@ -17,7 +17,7 @@ export type Sandbox = {
   /**
    * Starts a command inside the sandbox. `env` is everything the process gets beyond the sandbox's own. Returns at once.
    * `signal` and `kill` should end the process with no grace: claude given a grace calls the model once more.
-   * The test kit's local sandbox kills at once (SIGKILL). OpenShell only cancels the exec stream and sends no kill:
+   * The Mac's and the test kit's local sandbox kill at once (SIGKILL). OpenShell only cancels the exec stream and sends no kill:
    * the remote process was gone within 10 seconds (`a stopped turn's process is gone` in openshell.sandbox.ts).
    */
   spawn(
@@ -50,3 +50,10 @@ export type SandboxRuntime = {
 };
 
 export class SandboxError extends Error {}
+
+/** Whether `place` may write these: a plain folder name, and no path that leaves the folder. */
+export const placeable = (name: string, files: Record<string, string>) =>
+  /^[a-z0-9]+$/.test(name) &&
+  Object.keys(files).every(
+    (f) => !f.startsWith("/") && !f.split("/").includes(".."),
+  );
