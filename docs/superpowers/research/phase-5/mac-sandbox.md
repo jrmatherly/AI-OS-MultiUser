@@ -1,6 +1,6 @@
 # The macOS sandbox in place of a virtual machine
 
-Researched and run on 2026-12-30, for plan 6b. The owner asked for more research before approving a plan built on OpenShell v0.1.12. This is what it found, and why the plan changed. Three agents read, and the lead session ran what is marked "run". The files are in `scripts/mac/seatbelt/`.
+Researched and run on 2026-12-30, for plan 6b. The owner asked for more research before approving a plan built on OpenShell v0.1.12. This is what it found, and why the plan changed. Three agents read, and the lead session ran what is marked "run". The profile and the scripts for the ports, the files, the environment and the 135 tests are in `scripts/mac/seatbelt/`. The other rows were run by hand and have no script.
 
 ## Why OpenShell was left
 
@@ -14,7 +14,7 @@ On an M3 Pro with macOS 27.3.1. The program is the Agent SDK's `claude` 2.1.334 
 
 | Question | Answer |
 |---|---|
-| Do real turns work? | Yes. `turn.test.ts`, `leak.test.ts` and `chats.test.ts`, with `localSandbox` wrapped: 135 passed, none failed. The PostgreSQL half was skipped |
+| Does the real Claude Code work under it, with a fake model? | Yes. `turn.test.ts`, `leak.test.ts` and `chats.test.ts`, with `localSandbox` wrapped: 135 passed, none failed. The PostgreSQL half was skipped |
 | What does the profile let a program reach? | With `curl` as the program: the one port answered. Another local port, an internet address, a name, `~/.zshrc` and `/etc/hosts` were refused |
 | The keychain? | `security` found no keychain and no item |
 | Another program, or a child? | `/bin/ls` was refused. Claude Code runs with forking denied |
@@ -39,8 +39,8 @@ Other ways looked at: Apple's `container` needs macOS 26 and an administrator. k
 
 ## Anthropic's terms, read on 2026-12-30
 
-- A product may run Claude Code with each person's own key. Its maker agrees to the Commercial Terms, the program is run as published, no sign-in method is removed or restricted, and nobody resells use (`code.claude.com/docs/en/legal-and-compliance`).
-- Gateways that hold the key, through `ANTHROPIC_BASE_URL`, are a documented setup for an organization (`code.claude.com/docs/en/llm-gateway`). Whether a product whose sandbox reaches only such a gateway restricts sign-in is said nowhere. It needs Anthropic's answer.
+- A product may run Claude Code with each person's own key. Its maker agrees to the Commercial Terms, the program is run as published, no sign-in method is removed or restricted, and the maker does not pay for, resell or intermediate the use: each person signs in with their own key and is billed directly (`code.claude.com/docs/en/legal-and-compliance`).
+- Gateways that hold the key, through `ANTHROPIC_BASE_URL`, are a documented setup for an organization (`code.claude.com/docs/en/llm-gateway`). Whether a product whose sandbox reaches only such a gateway restricts sign-in, and whether a meter on the person's own Mac intermediates their use, is said nowhere. Both need Anthropic's answer.
 - A feature may not be named "Claude Code". Plain text may say that it runs it.
 - npm is a supported way to get it, and not deprecated.
 
@@ -53,7 +53,7 @@ Other ways looked at: Apple's `container` needs macOS 26 and an administrator. k
 
 ## Found on the way
 
-The Agent SDK's platform package holds Claude Code itself, 400 MB. `pnpm deploy` copied it into the server image and the app. Neither has been released since the SDK came in on 2026-12-04. Fixed in plan 6b's Task 1.
+The Agent SDK's platform package holds Claude Code itself, 400 MB. `pnpm deploy` copied it into the server image and the app. Neither has been released since the SDK came in on 2026-12-04. Fixed in plan 6b's Task 1. The SDK's own JavaScript, which both do carry, has the same licence text (read).
 
 ## Not run
 

@@ -1,9 +1,9 @@
 # Phase 5, plan 6b: The assistant on the Mac (skeleton)
 
-**Status:** The plan is written: `2026-12-30-phase-5-mac-assistant.md`. It uses the macOS sandbox, not OpenShell (the owner, 2026-12-30). Where this page differs, the plan is right. Skeleton for 6b, the Mac half. It records what that half builds, what is decided and what is still open. It is not an implementation plan. **6a, the Kubernetes half, is built (2026-12-26): `completed/2026-12-25-phase-5-kubernetes-assistant.md`, with the guide `deploy/ASSISTANT.md`.** This file held both halves until then. What it said of 6a is in that plan and in the research record.
+**Status:** Replaced on 2026-12-30 by `../2026-12-30-phase-5-mac-assistant.md`, which uses the macOS sandbox and not OpenShell (the owner's choice). Kept as it stood before that: what it calls decided, open or not run is of then. Skeleton for 6b, the Mac half. It records what that half builds, what is decided and what is still open. It is not an implementation plan. **6a, the Kubernetes half, is built (2026-12-26): `2026-12-25-phase-5-kubernetes-assistant.md`, with the guide `deploy/ASSISTANT.md`.** This file held both halves until then. What it said of 6a is in that plan and in the research record.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-multi-user-aios-design.md`, "Assistant" (the sandbox table and "Model key"), "Deployment", "Platform support".
-**Umbrella:** `phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`. **Research:** `docs/superpowers/research/phase-5/deployment.md` (2026-12-25).
+**Umbrella:** `../phase-5-assistant.skeleton.md`. **Prototype results:** `docs/superpowers/research/phase-5/prototypes.md`. **Research:** `docs/superpowers/research/phase-5/deployment.md` (2026-12-25).
 **Depends on:** plans 1 to 5 and 6a. Phase 4's Helm chart (`deploy/chart`) and phase 3's desktop app.
 
 ## Goal
@@ -38,7 +38,7 @@ Measured on OpenShell 0.1.11 on one Apple Silicon Mac.
 
 ## What plan 4 leaves this plan
 
-Plan 4 was built on 2026-12-05 (`completed/2026-12-05-phase-5-skills.md`). Each line is read from that plan or its code unless it says otherwise.
+Plan 4 was built on 2026-12-05 (`2026-12-05-phase-5-skills.md`). Each line is read from that plan or its code unless it says otherwise.
 
 - **Skills need no new setting.** No `ASSISTANT_*` variable was added (checked: `packages/core/src/config/assistant.ts` names no skill). Migration `0012_skills` adds two tables. The three shipped texts are in the server image, in `@aios/skills`' `dist/assistant/`.
 - **`grill-me` and `onboard` are offered to nobody unless `ASSISTANT_PERSONAL_NOTES` is `true`.** A deployment with it off has one skill, `onboard-organization`, for owners, administrators and editors.
@@ -50,7 +50,7 @@ Plan 4 was built on 2026-12-05 (`completed/2026-12-05-phase-5-skills.md`). Each 
 
 ## What plan 5 leaves this plan
 
-Plan 5 was built on 2026-12-05 and 2026-12-06 (`completed/2026-12-05-phase-5-budgets.md`). Each line is read from that plan, its guide or its code unless it says otherwise.
+Plan 5 was built on 2026-12-05 and 2026-12-06 (`2026-12-05-phase-5-budgets.md`). Each line is read from that plan, its guide or its code unless it says otherwise.
 
 - **The model's key is the server's now.** The server reads `ASSISTANT_MODEL_KEY` and `ASSISTANT_METER_KEY`, or the file each `_FILE` variable names. OpenShell's provider holds the meter's access key. Since plan 6a the server registers its own profile and provider at start, so nothing is imported by hand.
 - **A sandbox must reach the meter and nothing else.** The meter listens on its own port, 8788 by default, and binds `127.0.0.1` unless `ASSISTANT_METER_HOST` says otherwise. On the Mac a sandbox reaches it as `host.openshell.internal`.

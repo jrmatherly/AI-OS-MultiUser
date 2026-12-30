@@ -470,16 +470,16 @@ Keep it terse. Future-you will thank present-you for capturing the *why*, not ju
 
 **Decision:** The owner asked for more research before approving the Mac plan, and for its confirmed findings to be written in as our decisions. He then chose the macOS sandbox over OpenShell v0.1.12. The plan holds the thirteen decisions (`docs/superpowers/plans/2026-12-30-phase-5-mac-assistant.md`). This replaces "Mac first, using OpenShell" and, of the entry of 2026-12-29 above, the OpenShell version, the disk tools and the second port.
 
-**Why:** The assistant has no shell, file or web tool, so there is one process to hold. 135 tests with real turns passed under a profile that denies everything but one folder and one local port. No release of OpenShell since v0.1.12 has a driver for the Mac, and none is dated.
+**Why:** The assistant has no shell, file or web tool, so there is one process to hold. 135 tests, which run the real Claude Code against a fake model, passed under a profile that denies everything but one folder and one local port. No release of OpenShell since v0.1.12 has a driver for the Mac, and none is dated.
 
 **Alternatives considered:** OpenShell v0.1.12 behind a hidden switch, with a public base image and three safeguards off. Both, with the image published for a later shell. Apple's `container`, which needs macOS 26 and an administrator.
 
-**Consequence:** The sandbox shares the Mac's kernel, so it holds a malicious Claude Code less well than a virtual machine. Apple calls the command deprecated. The app checks at each launch that it still refuses a file and a port. The owner has to agree to Anthropic's Commercial Terms, if that is not done, and ask whether our sandbox restricts Claude Code's sign-in. Until the answer the assistant stays hidden on the Mac.
+**Consequence:** The sandbox shares the Mac's kernel, so it holds a malicious Claude Code less well than a virtual machine. Apple calls the command deprecated. The app is to check at each launch that it still refuses a file and a port (Task 2, not built). The owner has to agree to Anthropic's Commercial Terms, if that is not done, and ask whether our sandbox restricts Claude Code's sign-in and whether our public packages may carry the Agent SDK's JavaScript. He also has to ask whether a meter on the person's own Mac, which forwards their requests with their own key, "intermediates" their use, which the terms forbid. Until the first and the last of these are answered the assistant stays hidden on the Mac.
 
 ## 2026-12-30 - Our packages carry no Claude Code
 
-**Decision:** The builds of the server image and the desktop app remove the Agent SDK's own copy of Claude Code, and fail if one is left.
+**Decision:** The builds of the server image and the desktop app remove the Agent SDK's own copy of Claude Code, and fail if a file over 50 MB is left.
 
-**Why:** Its licence grants no right to pass it on, and the server never starts it. The next release of either would have published it. None so far has.
+**Why:** The server never starts it, and we have no written yes from Anthropic to publish it. The next release of either would have. None so far has.
 
-**Consequence:** The image goes from 1.16 GB to 555 MB, and the staged app from 560 MB to 177 MB.
+**Consequence:** The image goes from 1.16 GB to 555 MB, and the staged app from 560 MB to 177 MB. This does not settle the licence question: the Agent SDK's JavaScript has the same licence text and still ships in both. It is one of the questions for Anthropic.

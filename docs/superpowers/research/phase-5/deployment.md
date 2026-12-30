@@ -1,6 +1,6 @@
 # Phase 5, plan 6 (deployment): research record
 
-Written 2026-12-25 for plan 6, before the plan was written. The brief is `docs/superpowers/plans/phase-5-6-deployment.skeleton.md`. Code was read at `54665b7`. OpenShell was read at v0.1.14 unless a line names another version.
+Written 2026-12-25 for plan 6, before the plan was written. The brief is `docs/superpowers/plans/completed/phase-5-6-deployment.skeleton.md`. Code was read at `54665b7`. OpenShell was read at v0.1.14 unless a line names another version.
 
 Each line says how it is known. "Lead" means the lead session opened the source or ran the command. "Reported" means a research agent read it and the lead session did not. "Inferred" means nobody has seen it happen. The research itself ran no cluster, gateway, virtual machine or model provider. **The kind trial (run A) ran afterwards, on the same day. Its results are in "What the kind trial showed", and where they differ from a line elsewhere, they are right.**
 
@@ -113,6 +113,8 @@ Each is for plan 6 to fix, whatever the owner decides.
 
 ### Standalone on a Mac
 
+**Replaced on 2026-12-30** by `mac-sandbox.md`. Kept as the OpenShell design.
+
 - Off until the person turns it on. The rule "standalone opens no TCP port by default" then still holds. With it on there are two ports, both on `127.0.0.1`: the gateway behind a client certificate, and the meter behind its key and a live turn's token.
 - e2fsprogs is built in our CI and ships in the app. Its source, our build script and the licence texts go on the same release (a reading of GPL-2.0 section 3, not legal advice).
 - The app owns the gateway's whole life: download, checksum, certificates, start, stop, a stale process after a crash, and old image disks, which the driver never removes.
@@ -133,6 +135,8 @@ These are readings of `code.claude.com/docs/en/legal-and-compliance` and the Age
 1. May a public registry image that anyone can pull, without agreeing to any terms, include Claude Code? The legal page allows preinstalling it in a product under conditions, and says nothing about anonymous public redistribution (reported). Decision 4 no longer waits on this.
 2. An organization's key serves its own members. The terms allow a customer to manage keys for its own authorized users, and forbid paying for or reselling its end users' usage. Which is this?
 3. The terms say a product may not remove or restrict Claude Code's own sign-in methods. Our sandbox reaches only the meter. Is that a restriction?
+4. May a public server image and a public desktop app carry the Agent SDK's own JavaScript? Its licence is Claude Code's, "All rights reserved" with a link to the legal page (added 2026-12-30).
+5. The terms say a product's maker may not pay for, resell or intermediate its users' usage. On a Mac our meter holds the person's own key and forwards their requests, and Anthropic bills them directly. Does it intermediate (added 2026-12-30)?
 
 ## Decisions for the owner
 
