@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 5 are built. The rest is not started.
+**Status:** Written 2026-12-30. The owner chose the macOS sandbox over OpenShell that day, after the research he asked for, and asked for its confirmed findings to be written here as our decisions. Tasks 1 to 6 are built. The rest is not started.
 
 **Goal:** A person alone on an Apple Silicon Mac turns the assistant on in the app's settings with their own Anthropic key, and it answers, with nothing else for them to install.
 
@@ -355,9 +355,39 @@ Built with this plan, in its pull request. Without it the next release of the se
 - Modify: `apps/web/src/copy.ts` (`noticeOperator` among it), `apps/web/src/pages/Usage.tsx`, `apps/web/src/assistant/api.ts`, `apps/server/src/assistant/meter.ts`, `turn.ts`, `background.ts`
 - Test: `Usage.test.tsx`, the assistant's tests, `meter.test.ts`, `turn.test.ts`
 
-- [ ] **Step 1:** Usage with `isStandalone()`: one sum, one limit, the prices. No table of people. The limit it changes is the default one, which Task 4 sets.
-- [ ] **Step 2:** Two new codes end a turn. `KEY` for the model's 401 and 403. `ACCOUNT` for 402, for a 400 whose message says "credit balance is too low" or "specified API usage limits", and for a 429 with `enforced_spend_limit_reached`. The meter tells a turn only about its own limit today, so `meter.open` gains a way to tell it these. On a server the page shows today's words for `MODEL`, since a member can do nothing about either, and a scheduled run stores both as `MODEL`. The status of an empty account is reported by others and not in Anthropic's docs, so match the message.
-- [ ] **Step 3:** Look for every sentence that names an administrator, an organization or other people on the pages the assistant opens. Put the list in the pull request, with our words for each. Commit.
+- [x] **Step 1:** Usage with `isStandalone()`: one sum, one limit, the prices. No table of people. The limit it changes is the default one, which Task 4 sets.
+- [x] **Step 2:** Two new codes end a turn. `KEY` for the model's 401 and 403. `ACCOUNT` for 402, for a 400 whose message says "credit balance is too low" or "specified API usage limits", and for a 429 with `enforced_spend_limit_reached`. The meter tells a turn only about its own limit today, so `meter.open` gains a way to tell it these. On a server the page shows today's words for `MODEL`, since a member can do nothing about either, and a scheduled run stores both as `MODEL`. The status of an empty account is reported by others and not in Anthropic's docs, so match the message.
+- [x] **Step 3:** Look for every sentence that names an administrator, an organization or other people on the pages the assistant opens. Put the list in the pull request, with our words for each. Commit.
+
+**The list, for the pull request.** The two versions stand side by side in `words()` in `apps/web/src/copy.ts`. A server's sentences did not change.
+
+| Where | On a server | For one person |
+|---|---|---|
+| The assistant is full | "The assistant is busy with other people. Try again in a few minutes." | "The assistant is busy. Try again in a few minutes." |
+| An approval, for a note in Organization | "This note belongs to the organization." | "This note is one of your notes in Organization." |
+| The notice's last line | "It asks you before it changes any note other people can read." | "It asks you before it changes a note, or adds one to Organization." |
+| The notice has changed | "Your organization changed these settings while this was open. Read it again." | "This changed while it was open. Read it again." |
+| What is left of the limit | "… It starts again on 31 December." (the browser's day) | "… It starts again on 1 January, UTC." |
+| Skills, the introduction | "A skill is a set of instructions the assistant follows for everyone it is offered to. A change takes effect when an owner approves it." | "A skill is a set of instructions the assistant follows. A change takes effect when you approve it." |
+| Versions that wait | "1 version is waiting for an owner." | "1 version is waiting for your approval." |
+| The form's button | "Send to an owner" | "Save for your approval" |
+| Sent | "Version 2 of x is waiting for an owner." | "Version 2 of x is waiting for your approval." |
+| Five wait already | "You have 5 versions waiting for an owner. One stops counting when an owner approves or turns down …" | "You have 5 versions waiting for your approval. One stops counting when you approve or turn down …" |
+| Fifty skills | "This server already has 50 skills." | "You already have 50 skills." |
+| What approving means | "If you approve it, the assistant follows this for everyone who is offered the skill." | "If you approve it, the assistant follows this whenever it uses the skill." |
+| The button | "Approve for everyone" | "Approve" |
+| A skill is stopped | "Nobody is offered x now." | "The assistant no longer offers x." |
+| Who a skill is for | two sentences and a box | not shown: both are the one person |
+| Usage, below the total | the table and a limit for each person | "Your limit is $20.00 a month." or "You have no limit." |
+| Usage, the limit is saved or removed | "Everyone's default limit is now $20.00." and "There is no default limit now." | "Your limit is now $20.00." and "There is no limit now.", with the button "Remove the limit" |
+
+Left as they are: the shipped skill "onboard-organization", whose name and text are about an organization, and the sentences that say "the server", such as "It came with the server". The pages for schedules and the Automation folder do not open in standalone.
+
+**Changed while building:**
+
+- A workspace's own limit at Anthropic has another sentence, "specified workspace API usage limits". `ACCOUNT` matches it too.
+- `ACCOUNT` ends the turn at once, since `claude` may go on asking after a 429. `KEY` is said when the turn then fails: a gateway may refuse a key for one model alone, and a turn can go on after that. No test has such a turn.
+- The audit log and the server's log say `KEY` and `ACCOUNT` on a server too, where an administrator can act on them.
 
 ### Task 7: The whole path, and the record
 
