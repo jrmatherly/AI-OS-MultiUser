@@ -91,8 +91,10 @@ type Run = Claimed & {
 /** What a run is asked, and the personal notes it may read. */
 type Task = { asked: string; personal: PersonalNotes };
 
-/** `finishRun`'s, when the key was replaced or removed. */
-const KEY_GONE = [WrongKeyError, NoUserKeyError];
+/** The run was stopped while its answer was being stored. */
+class StoppedError extends Error {}
+/** That, or `finishRun`'s when the key was replaced or removed. */
+const NOT_STORED = [StoppedError, WrongKeyError, NoUserKeyError];
 
 const TICK_MS = 30_000;
 const SWEEP_MS = 3_600_000;
@@ -369,31 +371,42 @@ export function createBackground(
         end = interrupted("access");
       else if (run.why) end = interrupted(run.why);
       const store = (as: End) =>
-        withUser(deps.db, userId, (trx) =>
-          finishRun(trx, pepper, userId, runId, as, deps.now()),
-        );
-      const storeOwn = async (done: Done, caller: Caller) => {
+        withUser(deps.db, userId, async (trx) => {
+          const stored = await finishRun(
+            trx,
+            pepper,
+            userId,
+            runId,
+            as,
+            deps.now(),
+          );
+          // It may have waited long for a lock. The throw undoes the store, so
+          // only a stop during the commit itself comes too late.
+          if (as.outcome === "done" && run.why) throw new StoppedError();
+          return stored;
+        });
+      const storeDone = async (done: Done, caller?: Caller) => {
         // Twice, since a personal export holds the person's lock too.
         for (let tries = 2; tries > 0 && run.why === undefined; tries--) {
           // A copy of its own until the store has settled: a lock meanwhile would
           // empty a shared one, and the answer would be sealed under zeros.
-          const dek = deps.unlock.peek(caller);
-          if (dek === undefined) break;
+          const dek = caller && deps.unlock.peek(caller);
+          if (caller && dek === undefined) break;
           try {
             return await store({ ...done, dek });
           } catch (e) {
             if (e instanceof PersonalBusyError) continue;
-            if (!KEY_GONE.some((type) => e instanceof type)) throw e;
+            if (!NOT_STORED.some((type) => e instanceof type)) throw e;
             break;
           } finally {
-            dek.fill(0);
+            dek?.fill(0);
           }
         }
         end = interrupted(run.why ?? "locked");
         return store(end);
       };
-      const stored = await (run.caller && end.outcome === "done"
-        ? storeOwn(end, run.caller)
+      const stored = await (end.outcome === "done"
+        ? storeDone(end, run.caller)
         : store(end)
       ).catch((e: unknown) => {
         deps.log(

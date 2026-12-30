@@ -31,6 +31,7 @@ import {
   startRun,
   sweepSchedules,
   type Target,
+  type Tx,
   turnFolderOff,
   withSystem,
   withUser,
@@ -377,6 +378,17 @@ forEachServerEngine(
       );
       return runs.filter((r) => r.waits).map((r) => r.id);
     };
+    /** Until one transaction waits for a lock. PostgreSQL only. */
+    const lockAwaited = () =>
+      until(async () => {
+        const { rows } = await asOwner(
+          get().deps.db,
+          ownerSql`select 1 from pg_locks l
+            join pg_stat_activity a on a.pid = l.pid
+            where not l.granted and a.datname = current_database()`,
+        );
+        expect(rows).toHaveLength(1);
+      });
     const LOCKED = {
       outcome: "interrupted",
       reason: "locked",
@@ -757,16 +769,7 @@ forEachServerEngine(
       await withOwnerTx(kit.deps.db, async (trx) => {
         await lockPersonalSpace(trx, m.id);
         await runner.tick();
-        await until(async () => {
-          const waiting = await asOwner(
-            kit.deps.db,
-            ownerSql`select 1 from pg_locks l
-              join pg_stat_activity a on a.pid = l.pid
-              where l.locktype = 'advisory' and not l.granted
-                and a.datname = current_database()`,
-          );
-          expect(waiting.rows).toHaveLength(1);
-        });
+        await lockAwaited();
         await new Promise((r) => setTimeout(r, 200));
         expect(model.requests).toHaveLength(1);
       });
@@ -1131,6 +1134,53 @@ forEachServerEngine(
         outcome: "interrupted",
         reason: "stopped",
       });
+    });
+
+    it("a stop while a finished answer waits to be stored drops it, whichever lock it waits for", async () => {
+      const kit = get();
+      const { db } = kit.deps;
+      // PGlite runs one transaction at a time, so there nothing holds a lock.
+      if (db.engine === "pglite") return;
+      const { runner, model } = await setup([], { cfg: NOTES });
+      type Hold = (trx: Tx, userId: string, schedule: string) => unknown;
+      const person: Hold = (trx, id) => lockPersonalSpace(trx, id);
+      const schedule: Hold = (trx, _, id) =>
+        ownerSql`select 1 from app.schedules where id = ${id} for update`.execute(
+          trx,
+        );
+      const lock = async (m: TestUser) => {
+        const r = await kit.request(m, "POST", "/api/personal/lock", {});
+        expect(r.status).toBe(204);
+      };
+      for (const [part, hold, stop, reason] of [
+        ["second", person, lock, "locked"],
+        ["second", schedule, lock, "locked"],
+        ["first", schedule, () => runner.stopRunning(), "stopped"],
+      ] as const) {
+        const w = await waiting();
+        const { m, first } = w;
+        const held = Promise.withResolvers<void>();
+        model.script([{ text: "Never stored.", after: held.promise }]);
+        const id = await until(() =>
+          part === "second"
+            ? runner.finishNow(m.actor, first)
+            : runner.runNow(m.id, w.schedule),
+        );
+        await until(() => expect(model.requests).toHaveLength(1));
+        await withOwnerTx(db, async (trx) => {
+          await hold(trx, m.id, w.schedule);
+          held.resolve();
+          await lockAwaited();
+          await stop(m);
+        });
+        expect(await ended(m.id, 2)).toMatchObject({
+          id,
+          outcome: "interrupted",
+          reason,
+          answered: false,
+        });
+        expect(await waitsOf(m)).toEqual([first]);
+      }
     });
 
     it("locking does not end the same person's first part", async () => {
